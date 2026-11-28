@@ -40,7 +40,7 @@ Room singers can send one JPEG or PNG photo at a time. With a desktop host, Boot
 
 **Preferences → Library & Sources → Caching & Filesystem** controls whether new downloads remain after the show. KaraBooth prepares tracks in a temporary folder when retention is off and cleans that folder during a normal quit. It leaves earlier downloads in place. The custom cache folder applies to all supported sources. Without a custom folder, YouTube and Karaoke Nerds use **Videos → The Proper Volume Karaoke** and KaraFun and Party Tyme use account-scoped folders under the app profile. Commercial media always needs fresh playback authorization. Existing videos remain where they were downloaded.
 
-Karaoke Nerds brand and artist lists are stored in the local **settings.json** as `karaokeNerdsBrands` and `karaokeNerdsArtists`. Queueing prepares tracks individually. Automatic bulk downloads are planned.
+Branded Karaoke Nerds videos are stored under `karaokenerds/Brands/<brand-slug>/<artist>/` in the cache folder. Karaoke Nerds brand and artist lists are stored in the local **settings.json** as `karaokeNerdsBrands` and `karaokeNerdsArtists`. Queueing prepares tracks individually. Automatic bulk downloads are planned.
 
 ## Choose Search Sources
 

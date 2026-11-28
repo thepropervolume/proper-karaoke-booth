@@ -134,7 +134,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
             }))} />
           </> },
         { title: 'Search Results', keywords: 'unavailable disconnected playback search catalog', controls: <>
-            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showUnavailableSources} onChange={event => setDraft({ ...draft, showUnavailableSources: event.target.checked })} /> Show results from unavailable sources</label><SettingsHelp label="Unavailable sources help" text="By default, KaraBooth shows free sources and services connected for playback. Turn this on to browse catalog entries you may need to obtain or play elsewhere." /></div>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showUnavailableSources} onChange={event => { const showUnavailableSources = event.currentTarget.checked; setDraft({ ...draft, showUnavailableSources, providerCatalogEnabled: draft.providerCatalogEnabled || showUnavailableSources }); }} /> Show results from unavailable sources</label><SettingsHelp label="Unavailable sources help" text="By default, KaraBooth shows free sources and services connected for playback. Turn this on to browse catalog entries you may need to obtain or play elsewhere." /></div>
           </> },
         { id: 'youtube', title: 'YouTube Search', keywords: 'channels approved blocked allowlist blacklist subscriptions import Google Takeout', controls: <>
           <YouTubeSearchSettings value={draft} onChange={setDraft} bridge={window.tpv.youtubeSearch} />
