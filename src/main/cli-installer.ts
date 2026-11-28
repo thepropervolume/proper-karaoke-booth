@@ -8,10 +8,17 @@ import { promisify } from 'node:util';
 const runFile = promisify(execFile);
 const START = '# >>> The Proper Volume Karaoke CLI >>>';
 const END = '# <<< The Proper Volume Karaoke CLI <<<';
-const BLOCK = `${START}\ncase ":$PATH:" in\n  *":$HOME/.local/bin:"*) ;;\n  *) PATH="$HOME/.local/bin\${PATH:+:$PATH}"; export PATH ;;\nesac\n${END}\n`;
 const MARKER = '# Managed by The Proper Volume Karaoke Booth CLI installer';
 const COMMAND = 'karabooth-cli';
 const MAX_PROFILE = 2 * 1024 * 1024;
+const LOCAL_BIN = '.local/bin';
+const PRIVATE_BIN = '.karabooth-cli/bin';
+const DEBIAN_CLI = `/usr/bin/${COMMAND}`;
+const DEBIAN_TARGET = `/opt/proper-karaoke-booth/${COMMAND}`;
+
+function profileBlock(relativeBin: string): string {
+  return `${START}\ncase ":$PATH:" in\n  *":$HOME/${relativeBin}:"*) ;;\n  *) PATH="$HOME/${relativeBin}\${PATH:+:$PATH}"; export PATH ;;\nesac\n${END}\n`;
+}
 
 export type CliInstallResult = { ok: boolean; command?: string; message: string; files?: string[] };
 export type CliInstallOptions = { platform: NodeJS.Platform; packaged: boolean; executable: string; resources: string;
@@ -20,6 +27,18 @@ type Verified = { target: string; appDirectory: string };
 
 function validPath(value: string): boolean { return isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value); }
 function shellQuote(value: string): string { return `'${value.replace(/'/g, "'\\''")}'`; }
+
+async function verifiedDebianCli(target: string): Promise<boolean> {
+  if (process.platform !== 'linux' || target !== DEBIAN_TARGET) return false;
+  try {
+    const directory = await lstat(dirname(DEBIAN_CLI));
+    const launcher = await lstat(DEBIAN_CLI);
+    if (!directory.isDirectory() || directory.uid !== 0 || directory.mode & 0o022 ||
+        !launcher.isFile() || launcher.uid !== 0 || launcher.mode & 0o022 || launcher.size > 1024) return false;
+    await access(DEBIAN_CLI, fsConstants.X_OK);
+    return await readFile(DEBIAN_CLI, 'utf8') === `#!/bin/sh\nexec ${DEBIAN_TARGET} "$@"\n`;
+  } catch { return false; }
+}
 
 /** Test the bundled Electron+CLI pair before changing any user files or PATH. */
 async function verify(options: CliInstallOptions): Promise<Verified> {
@@ -42,12 +61,14 @@ async function verify(options: CliInstallOptions): Promise<Verified> {
   return { target, appDirectory };
 }
 
+class UnsafeCliDirectory extends Error {}
+
 async function checkedDirectory(path: string, create: boolean): Promise<void> {
   try { if (create) await mkdir(path, { mode: 0o700 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const info = await lstat(path);
   if (!info.isDirectory() || info.isSymbolicLink() || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o022) !== 0)))
-    throw new Error(`Refusing unsafe or shared directory: ${path}`);
+    throw new UnsafeCliDirectory(`Refusing unsafe or shared directory: ${path}`);
   await access(path, fsConstants.W_OK);
 }
 
@@ -75,8 +96,20 @@ async function atomicWrite(path: string, bytes: Buffer, previous: ExistingFile, 
 /** Add a clearly delimited profile block and a launcher under the current user. */
 export async function installPosixCli(home: string, shell: string, target: string, pathValue: string, zDotDir = ''): Promise<CliInstallResult> {
   if (process.platform !== 'win32' && home.includes(':')) throw new Error('Your home directory cannot be safely added to PATH because it contains a colon.');
-  const local = join(home, '.local'), bin = join(local, 'bin');
-  await checkedDirectory(home, false); await checkedDirectory(local, true); await checkedDirectory(bin, true);
+  await checkedDirectory(home, false);
+  let relativeBin = LOCAL_BIN;
+  try {
+    await checkedDirectory(join(home, '.local'), true);
+    await checkedDirectory(join(home, LOCAL_BIN), true);
+  } catch (error) {
+    if (!(error instanceof UnsafeCliDirectory)) throw error;
+    // Shared or symlinked ~/.local folders belong to the user's setup. Install
+    // in a separate, owner-controlled directory without editing those paths.
+    relativeBin = PRIVATE_BIN;
+    await checkedDirectory(join(home, dirname(PRIVATE_BIN)), true);
+    await checkedDirectory(join(home, PRIVATE_BIN), true);
+  }
+  const bin = join(home, relativeBin), block = profileBlock(relativeBin);
   const launcher = join(bin, COMMAND), oldLauncher = await inspectFile(launcher);
   if (oldLauncher && !oldLauncher.bytes.toString('utf8').startsWith(`#!/bin/sh\n${MARKER}\n`))
     throw new Error(`A different command already exists at ${launcher}. Rename it before installing.`);
@@ -111,9 +144,13 @@ export async function installPosixCli(home: string, shell: string, target: strin
     const start = original.indexOf(START), end = original.indexOf(END);
     if ((start < 0) !== (end < 0) || (start >= 0 && (end < start || original.indexOf(START, start + 1) >= 0 || original.indexOf(END, end + 1) >= 0)))
       throw new Error(`The existing managed CLI block is malformed: ${profile}`);
-    if (start >= 0 && !original.slice(start).startsWith(BLOCK)) throw new Error(`The existing CLI block was changed. Review ${profile} before installing.`);
-    if (start < 0) edits.push({ path: profile, previous: oldProfile, mode: oldProfile?.mode ?? 0o600,
-      content: Buffer.from(original + (original && !original.endsWith('\n') ? '\n' : '') + BLOCK) });
+    const existingBlock = start < 0 ? '' : [profileBlock(LOCAL_BIN), profileBlock(PRIVATE_BIN)].find(value => original.slice(start).startsWith(value));
+    if (existingBlock === undefined) throw new Error(`The existing CLI block was changed. Review ${profile} before installing.`);
+    if (existingBlock !== block) {
+      const updated = existingBlock ? original.slice(0, start) + block + original.slice(start + existingBlock.length) :
+        original + (original && !original.endsWith('\n') ? '\n' : '') + block;
+      edits.push({ path: profile, previous: oldProfile, mode: oldProfile?.mode ?? 0o600, content: Buffer.from(updated) });
+    }
   }
   const written: { path: string; previous: ExistingFile; content: Buffer }[] = [];
   try {
@@ -149,5 +186,7 @@ export async function installWindowsCliPath(appDirectory: string, environment: N
 export async function installControlCli(options: CliInstallOptions): Promise<CliInstallResult> {
   const { target, appDirectory } = await verify(options);
   if (options.platform === 'win32') return installWindowsCliPath(appDirectory, options.environment ?? process.env);
+  if (options.platform === 'linux' && await verifiedDebianCli(target))
+    return { ok: true, command: COMMAND, files: [], message: `The Debian package already installed the CLI. Run ${COMMAND} --help or ${DEBIAN_CLI} --help.` };
   return installPosixCli(options.home, options.shell, target, (options.environment ?? process.env).PATH ?? '', (options.environment ?? process.env).ZDOTDIR ?? '');
 }

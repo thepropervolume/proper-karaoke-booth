@@ -66,6 +66,40 @@ test('updates a previously managed command and preserves an unrelated legacy ali
   assert.equal(await readFile(legacy, 'utf8'), 'user command\n');
 }));
 
+test('a shared user bin directory falls back to a private launcher and migrates only its managed profile block',
+  { skip: process.platform === 'win32' }, () => fixture(async home => {
+    const bin = join(home, '.local', 'bin'), rc = join(home, '.bashrc');
+    await writeFile(rc, '# Keep this setting\n');
+    await installPosixCli(home, '/bin/bash', '/opt/tpv/launcher', '');
+    const previous = await readFile(join(bin, 'karabooth-cli'));
+    await chmod(bin, 0o775);
+    const result = await installPosixCli(home, '/bin/bash', '/opt/tpv/new-launcher', '');
+    const fallback = join(home, '.karabooth-cli', 'bin', 'karabooth-cli');
+    assert.ok(result.files?.includes(fallback));
+    assert.match(await readFile(fallback, 'utf8'), /exec '\/opt\/tpv\/new-launcher'/);
+    assert.deepEqual(await readFile(join(bin, 'karabooth-cli')), previous);
+    assert.equal((await lstat(bin)).mode & 0o777, 0o775);
+    const profile = await readFile(rc, 'utf8');
+    assert.match(profile, /^# Keep this setting\n/);
+    assert.match(profile, /\$HOME\/\.karabooth-cli\/bin/);
+    assert.doesNotMatch(profile, /\$HOME\/\.local\/bin/);
+    await installPosixCli(home, '/bin/bash', '/opt/tpv/new-launcher', '');
+    assert.equal(await readFile(rc, 'utf8'), profile);
+  }));
+
+test('a symlinked bin stays untouched and a shared fallback is rejected',
+  { skip: process.platform === 'win32' }, () => fixture(async home => {
+    const local = join(home, '.local'), unrelated = join(home, 'unrelated'), shared = join(home, '.karabooth-cli');
+    await mkdir(local); await mkdir(unrelated); await mkdir(shared); await chmod(shared, 0o777);
+    await symlink(unrelated, join(local, 'bin'));
+    await assert.rejects(installPosixCli(home, '/bin/bash', '/opt/tpv/launcher', ''), /unsafe or shared directory/);
+    await assert.rejects(lstat(join(unrelated, 'karabooth-cli')), (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+    await chmod(shared, 0o700);
+    const installed = await installPosixCli(home, '/bin/bash', '/opt/tpv/launcher', '');
+    assert.ok(installed.files?.includes(join(shared, 'bin', 'karabooth-cli')));
+    assert.ok((await lstat(join(local, 'bin'))).isSymbolicLink());
+  }));
+
 test('rejects malformed profile blocks and symlinked user locations before changing files', () => fixture(async home => {
   const rc = join(home, '.bashrc'); await writeFile(rc, '# >>> The Proper Volume Karaoke CLI >>>\n');
   await assert.rejects(installPosixCli(home, '/bin/bash', '/opt/tpv/launcher', ''), /malformed/);
