@@ -225,8 +225,11 @@ export function createQueueRelayHandler(options: Options) {
         const input = await readJson(request, 2048, bodyTimeout);
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_REQUEST');
         if (path.endsWith('/hosts')) {
-          if (Object.keys(input).length) throw new HttpError(400, 'INVALID_REQUEST');
-          respond(response, 200, mobile.issue()); return;
+          const keys = Object.keys(input);
+          if (!keys.length) { respond(response, 200, mobile.issue()); return; }
+          if (keys.length !== 1 || !('deviceProof' in input) || typeof input.deviceProof !== 'string' ||
+              !/^[A-Za-z0-9_-]{43}$/.test(input.deviceProof)) throw new HttpError(400, 'INVALID_REQUEST');
+          respond(response, 200, mobile.issue(input.deviceProof)); return;
         }
         if (Object.keys(input).some(key => key !== 'query' && key !== 'source' && key !== 'cursor') || !('query' in input) ||
           typeof input.query !== 'string' || input.query.trim().length < 2 || input.query.length > 200 || /[\x00-\x1f\x7f]/.test(input.query)) throw new HttpError(400, 'INVALID_QUERY');

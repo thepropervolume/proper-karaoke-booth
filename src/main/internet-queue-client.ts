@@ -109,7 +109,9 @@ export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, 
   } catch { return denied(); }
 }
 
-class ConnectionFileError extends Error {}
+class ConnectionFileError extends Error {
+  constructor(message: string, readonly missing = false) { super(message); }
+}
 class ShowRecoveryError extends Error {}
 
 async function readConnection(file: string, requirePrivate = true): Promise<Connection> {
@@ -139,7 +141,7 @@ async function readConnection(file: string, requirePrivate = true): Promise<Conn
     if (error instanceof ConnectionFileError) throw error;
     if (requirePrivate && (error as NodeJS.ErrnoException)?.code === 'ENOENT') throw new ConnectionFileError(process.platform === 'win32'
       ? 'This computer needs a private internet-session connection file. Ask the room administrator to provision this device.'
-      : 'This computer needs its own internet-session connection file. Ask the room administrator for one, then choose it here.');
+      : 'This computer needs its own internet-session connection file. Ask the room administrator for one, then choose it here.', true);
     throw new ConnectionFileError('The connection file could not be read or is invalid. Ask the room administrator for a valid file for this computer.');
   }
 }
@@ -149,7 +151,7 @@ class RelayFailure extends Error {
 }
 
 /** Bounded JSON on a single trusted HTTPS origin. Redirects and arbitrary proxy targets are forbidden. */
-async function post(fetcher: Fetcher, config: Connection, operation: 'open' | 'poll' | 'reply' | 'close' | 'screen', payload: unknown,
+async function post(fetcher: Fetcher, config: Connection | null, operation: 'open' | 'poll' | 'reply' | 'close' | 'screen' | 'access', payload: unknown,
   signal: AbortSignal, timeoutMs: number, maxResponse = MAX_POLL): Promise<unknown> {
   const controller = new AbortController();
   let rejectAbort!: (reason: Error) => void;
@@ -161,8 +163,11 @@ async function post(fetcher: Fetcher, config: Connection, operation: 'open' | 'p
   const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new RelayFailure(true)); }, timeoutMs); });
   const work = (async () => {
     try {
-      const response = await fetcher(`${config.baseUrl}/v1/relay/host/${operation}`, {
-        method: 'POST', headers: { Authorization: `Bearer ${config.ownerToken}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      if (!config && operation !== 'access') throw new RelayFailure(false);
+      const path = operation === 'access' ? '/v1/mobile/hosts' : `/v1/relay/host/${operation}`;
+      const response = await fetcher(INTERNET_QUEUE_ORIGIN + path, {
+        method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
+          'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       });
       if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); throw new RelayFailure(true); }
@@ -216,6 +221,7 @@ async function sleep(ms: number, signal: AbortSignal): Promise<void> {
 export type InternetQueueClientOptions = {
   coordinator: RemoteAuthorityCoordinator;
   configurationFile: string;
+  deviceProof?: () => Promise<string>;
   publish?: (value: InternetSessionStatus) => void;
   suggestedSlug?: () => string;
   onMissingRequest?: () => void;
@@ -232,6 +238,7 @@ export class InternetQueueClient {
   private slug: string | null = null;
   private message = 'Start a session to invite singers.';
   private config: Connection | undefined;
+  private automatic: { connection: Connection; expiresAt: number } | undefined;
   private currentRoom: Room | undefined;
   private scope: RemoteRelayScope | undefined;
   private invitation = '';
@@ -311,6 +318,32 @@ export class InternetQueueClient {
     try { this.scope.close(); this.scope = undefined; this.invitation = ''; return true; } catch { return false; }
   }
   private live(controller: AbortController, epoch: number): boolean { return !controller.signal.aborted && !this.disposed && this.epoch === epoch; }
+  private async roomConnection(signal: AbortSignal): Promise<Connection> {
+    try { return await readConnection(this.options.configurationFile); }
+    catch (error) {
+      if (!(error instanceof ConnectionFileError) || !error.missing || !this.options.deviceProof) throw error;
+    }
+    if (this.automatic && this.automatic.expiresAt > Date.now() + 30_000) return this.automatic.connection;
+    let deviceProof: string;
+    try { deviceProof = await this.options.deviceProof!(); }
+    catch { throw new ConnectionFileError('Could not open private room storage on this device. Check that your KaraBooth profile is writable.'); }
+    if (!SECRET.test(deviceProof)) throw new ConnectionFileError('Could not verify private room storage on this device.');
+    const fetcher = this.options.fetch ?? fetch;
+    let result: unknown;
+    try { result = await post(fetcher, null, 'access', { deviceProof }, signal, 5000, 512); }
+    catch (error) {
+      // Older relays accept only the zero-field mobile registration. A legacy
+      // token can reopen the same room while this app process is running.
+      if (!(error instanceof RelayFailure) || error.code !== 400 || signal.aborted) throw error;
+      result = await post(fetcher, null, 'access', {}, signal, 5000, 512);
+    }
+    if (!record(result) || !exact(result, ['token', 'expiresAt']) || typeof result.token !== 'string' || !SECRET.test(result.token) ||
+        typeof result.expiresAt !== 'number' || !Number.isSafeInteger(result.expiresAt) || result.expiresAt <= Date.now())
+      throw new RelayFailure(false);
+    const connection = { baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken: result.token } as const;
+    this.automatic = { connection, expiresAt: result.expiresAt };
+    return connection;
+  }
   async importConnection(file: string): Promise<void> {
     if (process.platform === 'win32' || this.disposed || this.configuring || this.state !== 'stopped' || this.opening || this.stopping)
       throw new Error('End the internet session before choosing a connection file.');
@@ -354,7 +387,8 @@ export class InternetQueueClient {
     this.controller = controller; this.slug = slug; this.state = 'starting'; this.message = 'Starting your internet session…'; this.changed();
     const work = (async () => {
       try {
-        this.config = await readConnection(this.options.configurationFile);
+        this.config = undefined;
+        this.config = await this.roomConnection(controller.signal);
         if (!this.live(controller, epoch)) return;
         this.pendingOpen = { slug, openId: randomUUID() };
         await this.connect(controller, epoch);
@@ -370,7 +404,14 @@ export class InternetQueueClient {
         if (error instanceof ConnectionFileError) this.message = error.message;
         else if (error instanceof ShowRecoveryError) this.message = 'The show needs recovery. Restart Booth before opening another session.';
         else if (error instanceof RelayFailure && error.code === 409) this.message = 'That session name is already in use. Choose another name.';
-        else if (error instanceof RelayFailure && (error.code === 401 || error.code === 403)) this.message = 'The relay rejected this device’s connection file. Ask the room administrator for a replacement.';
+        else if (error instanceof RelayFailure && error.code === 429 && !this.pendingOpen)
+          this.message = 'Room access is temporarily limited. Wait a moment and try again.';
+        else if (error instanceof RelayFailure && (error.code === 401 || error.code === 403)) {
+          if (this.options.deviceProof && (!this.config || this.config === this.automatic?.connection)) {
+            this.automatic = undefined;
+            this.message = 'The room access expired. Start again to reconnect this device.';
+          } else this.message = 'The relay rejected this device’s connection file. Ask the room administrator for a replacement.';
+        }
         else this.message = this.pendingOpen ? 'The relay could not confirm the room opened. End this attempt and try again once you are online.'
           : 'The relay could not open a room. Check your network connection and try again.';
         this.changed(); throw new Error(this.message);

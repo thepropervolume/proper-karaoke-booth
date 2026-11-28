@@ -112,17 +112,49 @@ class RelayFixture {
     return this.replies.at(-1)!.responses;
   }
 }
-function clientFixture(screenFrame?: () => Buffer | null) {
+function clientFixture(screenFrame?: () => Buffer | null, device?: { proof: string; legacy?: boolean; requests: unknown[] }) {
   const f = show(), relay = new RelayFixture(), directory = mkdtempSync(join(tmpdir(), 'tpv-internet-client-'));
   const configurationFile = join(directory, 'connection.json'), owner = token();
   writeFileSync(configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken: owner }), { mode: 0o600 });
   let copied = '';
-  const client = new InternetQueueClient({ coordinator: f.coordinator, configurationFile, fetch: relay.fetch, reconnectDelayMs: 0, screenFrame, writeClipboard: value => { copied = value; } });
+  const fetcher: typeof fetch = async (input, init) => {
+    if (new URL(String(input)).pathname !== '/v1/mobile/hosts') return relay.fetch(input, init);
+    if (!device) throw new Error('Unexpected managed room access call');
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('Origin'), INTERNET_QUEUE_ORIGIN);
+    assert.equal(headers.has('Authorization'), false);
+    const payload = JSON.parse(String(init?.body));
+    device.requests.push(payload);
+    if (device.legacy && payload.deviceProof) return response({ error: 'INVALID_REQUEST' }, 400);
+    return response({ token: owner, expiresAt: Date.now() + 3600_000 });
+  };
+  const client = new InternetQueueClient({ coordinator: f.coordinator, configurationFile, fetch: fetcher, reconnectDelayMs: 0, screenFrame,
+    ...(device ? { deviceProof: async () => device.proof } : {}), writeClipboard: value => { copied = value; } });
   return { ...f, relay, client, configurationFile, owner, copied: () => copied, async dispose() {
     await client.stop(); f.store.close();
     assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); rmSync(directory, { recursive: true, force: true });
   } };
 }
+
+test('missing operator profiles acquire scoped access, with an old-relay fallback', async () => {
+  for (const legacy of [false, true]) {
+    const device = { proof: token(), legacy, requests: [] as unknown[] };
+    const f = clientFixture(undefined, device);
+    try {
+      await f.client.start({ slug: 'configured-room' });
+      assert.deepEqual(device.requests, [], 'An explicit private profile retains precedence.');
+      await f.client.stop();
+      unlinkSync(f.configurationFile);
+      await f.client.start({ slug: 'managed-room' });
+      await until(() => f.relay.pending !== undefined);
+      assert.equal(f.client.status().joinUrl, INTERNET_QUEUE_ORIGIN + '/managed-room');
+      await f.client.stop();
+      await f.client.start({ slug: 'managed-room' });
+      assert.deepEqual(device.requests, [{ deviceProof: device.proof }, ...(legacy ? [{}] : [])]);
+      assert.doesNotMatch(JSON.stringify(f.client.status()), new RegExp(device.proof));
+    } finally { await f.dispose(); }
+  }
+});
 
 test('screen sharing is explicit, private to each stream and stopped with its room', async () => {
   let captures = 0;

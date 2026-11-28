@@ -47,6 +47,12 @@ test('queue home opens Rooms, and nearby discovery matches a trusted IPv6 subnet
   assert.equal(await closed.json().then(value => value.online), false);
 }, true, true));
 test('mobile hosts require exact origins, get isolated temporary capabilities and share the singer protocol', async () => fixture(async call => {
+  const deviceProof = 'n'.repeat(43);
+  assert.equal((await call('/v1/mobile/hosts', { deviceProof })).status, 403);
+  assert.equal((await call('/v1/mobile/hosts', { deviceProof, owner: ownerId }, { origin })).status, 400);
+  const desktop = await (await call('/v1/mobile/hosts', { deviceProof }, { origin })).json();
+  assert.match(desktop.token, /^[A-Za-z0-9_-]{43}$/);
+  assert.doesNotMatch(JSON.stringify(desktop), new RegExp(deviceProof));
   assert.equal((await call('/v1/mobile/hosts', {})).status, 403);
   assert.equal((await call('/v1/mobile/hosts', {}, { origin: 'https://attacker.test' })).status, 403);
   const access = await (await call('/v1/mobile/hosts', {}, { origin })).json();
