@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { LocalControlClient } from '../../src/control/client';
 import { runControlCli, CONTROL_CLI_EXIT, defaultControlProfile } from '../../src/control/cli';
 import { CONTROL_DISCOVERY_NAME, ControlError, INSTANCE_HEADERS } from '../../src/control/protocol';
+import type { ControlRoomAction, ControlRoomStatus } from '../../src/control/room';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { DEFAULT_SHORTCUTS } from '../../src/domain/shortcuts';
 import { fixtureAccess, privateFixture, serverFixture } from './fixtures';
@@ -31,6 +32,30 @@ test('CLI discovers one profile, returns JSON snapshots and uses only advertised
     assert.equal((await invoke(['open','settings'])).code,0);assert.equal((await invoke(['--settings'])).code,0);assert.equal(opened,2);
     const unsupported=await invoke(['open','keybindings']);assert.equal(unsupported.code,CONTROL_CLI_EXIT.unsupported);assert.equal(JSON.parse(unsupported.err).error.code,'unsupported');
   },{adapter:{getState:()=>({showId:'qa-show'}),getSettings:()=>({...DEFAULT_SETTINGS,sharedCatalogConfigFile:'/private/catalog.json',providerCatalogProfiles:{...DEFAULT_SETTINGS.providerCatalogProfiles,sunfly:'/private/sunfly.key'}}),getShortcuts:()=>DEFAULT_SHORTCUTS,openSettings:()=>{opened++;}}});
+});
+
+test('CLI room commands use the authenticated host API and enforce exact arguments', async () => {
+  const commands: ControlRoomAction[] = [];
+  const status: ControlRoomStatus = { available: true, state: 'stopped', slug: null, suggestedSlug: 'qa-room', joinUrl: null, message: '' };
+  await serverFixture(async (_server, _discovery, profile) => {
+    const invoke = async (args: string[]) => {
+      let stdout = '';
+      let stderr = '';
+      const exit = await runControlCli(['--profile-dir', profile, 'room', ...args], {
+        access: fixtureAccess, out: value => { stdout += value; }, err: value => { stderr += value; },
+      });
+      return { exit, stdout, stderr };
+    };
+    assert.deepEqual(JSON.parse((await invoke(['status'])).stdout).result, status);
+    assert.equal((await invoke(['start', 'qa-room'])).exit, 0);
+    assert.equal((await invoke(['stop'])).exit, 0);
+    assert.equal((await invoke(['toggle'])).exit, 0);
+    assert.equal((await invoke(['start', 'qa-room', 'unexpected'])).exit, CONTROL_CLI_EXIT.usage);
+    assert.deepEqual(commands, [{ action: 'start', slug: 'qa-room' }, { action: 'stop' }, { action: 'toggle' }]);
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    getRoom: () => status, applyRoomAction: action => { commands.push(action); return status; },
+  } });
 });
 
 test('dead-PID discovery never causes an HTTP request and has a stable not-running exit',async()=>serverFixture(async(_server,_d,profile)=>{

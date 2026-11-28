@@ -2,6 +2,7 @@ import { CONTROL_API_VERSION, CONTROL_LIMITS, ControlError, INSTANCE_HEADERS, ty
 import { ownerOnlyDiscoveryAccess, processIsRunning, readControlDiscovery, type DiscoveryAccess } from './discovery';
 import type { ControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
+import { parseControlRoomAction, type ControlRoomAction } from './room';
 
 export type ControlReply={ok:true;instance:ControlInstance;result:unknown};
 type FetchFn=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
@@ -94,5 +95,14 @@ export class LocalControlClient{
     if (!(capabilities.result as { reads: string[] }).reads.includes('library'))
       throw new ControlError('unsupported', 'This host does not publish a library view.');
     return this.request(d, `/v1/library?${params}`);
+  }
+  async room(action?: ControlRoomAction): Promise<ControlReply> {
+    const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
+    if (!(capabilities.result as { reads: string[] }).reads.includes('room'))
+      throw new ControlError('unsupported', 'This host does not publish room status.');
+    const actions = (capabilities.result as { roomActions?: unknown }).roomActions;
+    if (action && (!Array.isArray(actions) || !actions.includes(action.action)))
+      throw new ControlError('unsupported', 'This host does not support that room action.');
+    return this.request(d, '/v1/room', action && parseControlRoomAction(action));
   }
 }

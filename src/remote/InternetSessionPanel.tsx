@@ -42,16 +42,14 @@ export function InternetSessionPanel({ bridge }: { bridge: InternetSessionBridge
   const active = !!status && !['stopped', 'failed'].includes(status.state);
   const shareable = status?.state === 'online' && validSessionLink(status.joinUrl, status.slug);
   return <section className="remote-host-panel" aria-label="Internet singer session">
-    <h2>Internet Session</h2>
-    <p>Let singers browse your loaded songs and send requests from their phones, on venue Wi-Fi or the internet. Keep this app open and connected.</p>
+    <h2>Remote Room</h2>
+    <p>Let singers browse your songs and send requests from their phones. Keep KaraBooth open and online.</p>
     <p role="status" aria-live="polite">{message || status?.message || 'Loading internet session…'}</p>
     <label>Session address<input value={slug} onChange={event => { editedRef.current = true; setSlug(event.target.value); }}
       disabled={!canStart || busy} maxLength={48} autoCapitalize="none" autoComplete="off" spellCheck={false}
       aria-describedby="internet-session-address-help" /></label>
-    <p id="internet-session-address-help">Choose an easy name to share, such as proper-volume. Session names are temporary and may already be in use.</p>
+    <p id="internet-session-address-help">Choose a room code to share, such as proper-volume. Singers can enter it on queue.thepropervolume.com.</p>
     {canStart && <button type="button" disabled={busy} onClick={start}>Start Session</button>}
-    {status?.canImportConnection && bridge.chooseConnectionFile && <button type="button" disabled={busy}
-      onClick={() => void run(() => bridge.chooseConnectionFile!())}>Choose Connection File…</button>}
     {shareable && <>
       <p>Anyone with this link can join. Share it with the people you want in your show.</p>
       <label>Singer link<input readOnly value={status.joinUrl!} onFocus={event => event.currentTarget.select()} /></label>

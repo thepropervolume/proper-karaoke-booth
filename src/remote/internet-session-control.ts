@@ -16,6 +16,7 @@ export type InternetSessionBridge = {
   status(): Promise<InternetSessionStatus>;
   subscribe(callback: (status: InternetSessionStatus) => void): () => void;
   start(input: { slug: string }): Promise<void>;
+  toggle?(): Promise<void>;
   chooseConnectionFile?(): Promise<void>;
   stop(): Promise<void>;
   copyLink(): Promise<void>;

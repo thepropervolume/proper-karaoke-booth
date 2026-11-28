@@ -40,6 +40,16 @@ test('adding host fullscreen preserves any existing F11 binding', () => {
   assert.throws(() => parseShortcuts({ ...DEFAULT_SHORTCUTS, previous: ['F11'] }), /Conflicting/);
 });
 
+test('remote room defaults support both desktop conventions and preserve an existing custom binding', () => {
+  const input = { code: 'KeyR', control: false, alt: true, shift: false, meta: false };
+  const keys = parseShortcuts({});
+  assert.equal(matchesShortcut(keys, 'toggleRemoteRoom', { ...input, control: true }), true);
+  assert.equal(matchesShortcut(keys, 'toggleRemoteRoom', { ...input, meta: true }), true);
+  const withCustomSearch = parseShortcuts({ search: ['Control+Alt+KeyR'] });
+  assert.deepEqual(withCustomSearch.toggleRemoteRoom, ['Alt+Meta+KeyR']);
+  assert.deepEqual(withCustomSearch.search, ['Control+Alt+KeyR']);
+});
+
 test('old custom bindings survive new help/fullscreen defaults without stealing another existing action', () => {
   const migrated = parseShortcuts({ search: ['KeyF'], playPause: ['F1', 'Space'] });
   assert.deepEqual(migrated.search, ['KeyF']);

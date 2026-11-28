@@ -5,7 +5,7 @@ info:
   description: |
     Owner-only loopback API. Enable it in Preferences > Local API and CLI.
     Queue changes have a separately disabled preference. This contract covers
-    reads, navigation and the listed queue commands.
+    reads, navigation, remote room controls and the listed queue commands.
 
     Read control-api.json from the selected canonical app profile, never from a
     shared or untrusted location. The file must belong to the current user with
@@ -189,6 +189,41 @@ paths:
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '501': {$ref: '#/components/responses/Unsupported'}
         default: {$ref: '#/components/responses/ControlFailure'}
+  /v1/room:
+    get:
+      operationId: readRemoteRoom
+      summary: Read the state of the desktop's internet request room.
+      responses:
+        '200':
+          description: Room state and its public singer link when available.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/Unsupported'}
+        default: {$ref: '#/components/responses/ControlFailure'}
+    post:
+      operationId: changeRemoteRoom
+      summary: Start, stop or toggle the desktop's internet request room.
+      description: Consult capabilities.roomActions first. Success means the operation was accepted. Poll GET to confirm the transition completed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RoomAction'}
+      responses:
+        '200':
+          description: State immediately after accepting the operation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/Busy'}
+        '501': {$ref: '#/components/responses/Unsupported'}
+        default: {$ref: '#/components/responses/ControlFailure'}
   /v1/shortcuts:
     get:
       operationId: readShortcuts
@@ -336,12 +371,16 @@ components:
           type: array
           uniqueItems: true
           minItems: 4
-          maxItems: 6
-          items: {type: string, enum: [capabilities, state, settings, shortcuts, queue, library]}
+          maxItems: 7
+          items: {type: string, enum: [capabilities, state, settings, shortcuts, queue, library, room]}
         queueCommands:
           type: array
           uniqueItems: true
           items: {type: string, enum: [request, accept, rejectRequest, removeRequest, moveRequest, promoteRequest]}
+        roomActions:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [start, stop, toggle]}
         actions:
           type: object
           additionalProperties: false
@@ -359,6 +398,33 @@ components:
             concurrent: {type: integer, minimum: 1, maximum: 16, default: 4}
             deadlineMs: {type: integer, minimum: 20, maximum: 60000, default: 5000}
         completeApplicationControl: {const: false}
+    RoomAction:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: {const: start}
+            slug:
+              type: string
+              pattern: '^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$'
+              description: Optional room code. Reserved names are rejected.
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: {type: string, enum: [stop, toggle]}
+    RoomStatus:
+      type: object
+      additionalProperties: false
+      required: [available, state, suggestedSlug, slug, joinUrl, message]
+      properties:
+        available: {type: boolean}
+        state: {type: string, enum: [stopped, starting, online, reconnecting, stopping, failed]}
+        suggestedSlug: {type: string}
+        slug: {type: [string, 'null']}
+        joinUrl: {type: [string, 'null'], format: uri}
+        message: {type: string}
     NavigationAction:
       type: object
       additionalProperties: false
@@ -548,6 +614,7 @@ components:
         removeRequest: {$ref: '#/components/schemas/Bindings'}
         singerDisplay: {$ref: '#/components/schemas/Bindings'}
         toggleFullscreen: {$ref: '#/components/schemas/Bindings'}
+        toggleRemoteRoom: {$ref: '#/components/schemas/Bindings'}
         importVideo: {$ref: '#/components/schemas/Bindings'}
         importDirectory: {$ref: '#/components/schemas/Bindings'}
         importCdg: {$ref: '#/components/schemas/Bindings'}
@@ -584,6 +651,14 @@ components:
           required: [result]
           properties:
             result: {$ref: '#/components/schemas/SettingsProjection'}
+      unevaluatedProperties: false
+    RoomResponse:
+      allOf:
+        - {$ref: '#/components/schemas/SuccessIdentity'}
+        - type: object
+          required: [result]
+          properties:
+            result: {$ref: '#/components/schemas/RoomStatus'}
       unevaluatedProperties: false
     ShortcutsResponse:
       allOf:

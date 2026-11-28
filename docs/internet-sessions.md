@@ -1,19 +1,18 @@
 # Internet singer sessions
 
-The 0.3.0 host has a **Remote Sessions** workspace for the experimental hosted singer flow. It uses `https://queue.thepropervolume.com` and an outbound connection from the booth; singers do not need a certificate, IP address, port number or account. The host computer remains responsible for the queue and all playback. No internet session starts automatically at launch.
+KaraBooth uses an outbound HTTPS connection to [the queue service](https://queue.thepropervolume.com/). The host computer runs the queue and playback. Open a room from the toolbar or from the **Remote Sessions** workspace.
 
 ## Host a session
 
-1. Open **Remote Sessions** in the left menu.
-2. Keep the suggested session name or enter your own, such as `proper-volume`. Names use 3–48 lowercase letters, numbers and interior hyphens. Reserved or currently owned names are unavailable.
-3. If this is a new Linux or macOS host, use **Choose Connection File…** to install the private connection file issued for this computer. Choose **Start Session** and wait for **Session online**.
-4. Choose **Copy Link** and share the singer address, for example `https://queue.thepropervolume.com/proper-volume`. Anyone with that link can join while the session is active. It works for guests on venue Wi-Fi and on the internet; keep the booth connected and running.
-5. Review joined singers in the workspace. **Remove Access** revokes a current singer session; a public link still admits new guests, so end the session if the link has spread beyond the intended group.
-6. Choose **End Session** when finished. This revokes internet access without deleting songs, requests or show history, and leaves a separately opened local-network room independent.
+1. Choose **Remote Room** in the toolbar. The saved host handle is the room code. To edit the code for this show, open **Remote Sessions** and use **Session address**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
+2. Wait for **Room Live**. Continue your show on this computer.
+3. Share the QR shown by KaraBooth, click it to copy the link, or use **Copy Link** in Remote Sessions. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
+4. Review joined singers in the workspace. **Remove Access** revokes a current singer session. End the session if its public link has spread beyond the intended group.
+5. Choose **End Session** when finished. This closes internet guest access and keeps your library and show history.
 
-Each computer needs its own private connection file from the room administrator. Booth stores it as `remote-queue-connection.json` in its app-data directory. It contains the fixed relay origin and a device-scoped owner token and stays in the host process. Linux and macOS install the selected profile with mode `0600` and check ownership and permissions when opening it. Windows uses a separately provisioned file with a current-user and SYSTEM-only access list. Connection profiles are excluded from installers. Self-service device provisioning is planned.
+KaraBooth obtains private, temporary relay access automatically. It keeps the generated device key in its app profile and uses that key to reopen an existing code on the same device. Older relays can open rooms with temporary access that lasts for the current app process. Installations with an existing administrator-provisioned profile continue to use it.
 
-If Booth asks for a connection file on a new computer, request one for that device. If the relay rejects a profile, request a replacement. If Booth reports that the show needs recovery, restart the app before trying again. When the relay could not confirm a room opened, choose **End Session** to resolve the previous attempt before retrying.
+**Ctrl+Alt+R** on Windows or Linux and **Cmd+Option+R** on macOS toggle the same room as the toolbar. Enable the local API to use `karabooth-cli room status`, `room start [CODE]`, `room stop`, or `room toggle`. Read status to confirm a requested transition. When the relay cannot confirm a room opened, choose **End Session** to resolve the previous attempt before retrying.
 
 ## Singer flow
 
@@ -29,7 +28,7 @@ The relay handles only a fixed, bounded set of singer operations. There is no ar
 
 ## Developer verification
 
-Run `npm run build` and `npm run build:mobile`, then run `node --import tsx scripts/internet-session-smoke.mjs . <synthetic-mp4>` with a synthetic MP4 at least 30 seconds long. The rehearsal runs the mobile web app in Chromium, opens an internet room in Electron and confirms that a mobile clap reaches the desktop singer screen during a performance. It also checks credits and points. The browsers and the loopback relay use disposable profiles, generated credentials and an in-memory lease store. The fixture intercepts public relay URLs.
+Run `npm run build` and `npm run build:mobile`, then run `node --import tsx scripts/internet-session-smoke.mjs . <synthetic-mp4>` with a synthetic MP4 at least 30 seconds long. Set `TPV_QA_AUTOMATIC_ROOM=yes` to start without a connection file, toggle the room from the toolbar and verify the same device can reuse its room code after relaunch. The rehearsal runs the mobile web app in Chromium, opens an internet room in Electron and confirms that a mobile clap reaches the desktop singer screen during a performance. It also checks credits and points. The browsers and the loopback relay use disposable profiles, generated credentials and an in-memory lease store. The fixture intercepts public relay URLs.
 
 The Windows rehearsal passed Start/custom address/Copy/End, browser joining and requests, withdrawal, availability, missing-song requests, no autoplay, ended-generation rejection and app shutdown. This does not establish public-network or production-database operation. Focused tests also cover private-file permissions, malformed success responses, uncertain delivery, original receipt recovery and independent local-network access; the POSIX filesystem-permission test requires Linux or macOS and is skipped on Windows.
 

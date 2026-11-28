@@ -7,6 +7,7 @@ import { ownerOnlyDiscoveryAccess, profileIdentity, publishControlDiscovery, typ
 import { CONTROL_API_VERSION, CONTROL_DISCOVERY_NAME, CONTROL_LIMITS, ControlError, INSTANCE_HEADERS, controlJson, controlSettings, type ControlAdapter, type ControlDiscovery, type ControlInstance } from './protocol';
 import { CONTROL_QUEUE_COMMANDS, parseControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
+import { CONTROL_ROOM_ACTIONS, parseControlRoomAction } from './room';
 
 type Lease={controller:AbortController;pending?:Promise<unknown>};
 export type LocalControlStatus={status:'disabled'}|{status:'stopped';pendingOperations:number}|{status:'ready';port:number;instance:ControlInstance;discoveryFile:string};
@@ -133,6 +134,13 @@ export class LocalControlServer{
       const work=(async()=>{
         if(!request.url||request.url.length>2048||!request.url.startsWith('/')||request.url.startsWith('//'))throw new ControlError('invalid-request','Invalid control API path.');
         const url=new URL(request.url,`http://127.0.0.1:${d.port}`);
+        if (url.pathname === '/v1/room' && request.method === 'POST') {
+          if (url.search) throw new ControlError('invalid-request', 'Room actions do not accept URL parameters.');
+          const action = parseControlRoomAction(await this.readJson(request, signal));
+          signal.throwIfAborted();
+          if (!this.options.adapter.applyRoomAction) throw new ControlError('unsupported', 'This host does not support remote room actions.');
+          return this.options.adapter.applyRoomAction(action, signal);
+        }
         if(url.pathname==='/v1/queue/commands'){
           if(request.method!=='POST')throw new ControlError('method-not-allowed','Use POST for queue commands.');
           if(url.search)throw new ControlError('invalid-request','Queue commands do not accept URL parameters.');
@@ -156,7 +164,8 @@ export class LocalControlServer{
         if(request.headers['transfer-encoding']!==undefined||request.headers['content-length']!==undefined&&request.headers['content-length']!=='0')throw new ControlError('invalid-request','Read-only requests do not accept a body.');
         if(url.pathname!=='/v1/settings'&&url.pathname!=='/v1/library'&&url.search)throw new ControlError('invalid-request','This control resource does not accept URL parameters.');
         if(url.pathname==='/v1/capabilities')return{apiVersion:CONTROL_API_VERSION,applicationVersion:this.options.applicationVersion??'unknown',
-          reads:['capabilities','state','settings','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
+          reads:['capabilities','state','settings','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
+          ...(this.options.adapter.applyRoomAction ? { roomActions: CONTROL_ROOM_ACTIONS } : {}),
           ...(this.options.adapter.getQueue ? { queueCommands: this.options.adapter.applyQueueCommand && this.options.adapter.isQueueControlEnabled?.() ? CONTROL_QUEUE_COMMANDS : [] } : {}),
           limits:{requestBytes:this.maxRequestBytes,responseBytes:this.maxResponseBytes,concurrent:this.maxConcurrent,deadlineMs:this.deadlineMs},completeApplicationControl:false};
         if(url.pathname==='/v1/queue'){
@@ -166,6 +175,10 @@ export class LocalControlServer{
         if(url.pathname==='/v1/library'){
           if(!this.options.adapter.getLibrary)throw new ControlError('unsupported','This host does not publish a library view.');
           return this.options.adapter.getLibrary(parseControlLibraryQuery(url.searchParams),signal);
+        }
+        if (url.pathname === '/v1/room') {
+          if (!this.options.adapter.getRoom) throw new ControlError('unsupported', 'This host does not publish room status.');
+          return this.options.adapter.getRoom(signal);
         }
         if(url.pathname==='/v1/state')return await this.options.adapter.getState(signal);
         if(url.pathname==='/v1/shortcuts')return parseShortcuts(await this.options.adapter.getShortcuts(signal));

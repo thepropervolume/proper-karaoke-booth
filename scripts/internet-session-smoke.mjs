@@ -29,12 +29,15 @@ const staticHandler = createSingerStaticHandler(join(repo, 'dist/ui'));
 const requireFromRepo = createRequire(join(repo, 'package.json'));
 const { _electron: electron, chromium } = requireFromRepo('playwright-core'), executablePath = requireFromRepo('electron');
 const publicOrigin = 'https://queue.thepropervolume.com', ownerToken = randomBytes(32).toString('base64url');
+const managed = process.env.TPV_QA_AUTOMATIC_ROOM === 'yes';
+const slug = `qa-${randomBytes(5).toString('hex')}`;
 const temporary = await mkdtemp(join(tmpdir(), 'tpv-internet-qa-'));
 const profile = join(temporary, 'profile'); await mkdir(profile);
 const canonicalProfile = await realpath(profile);
 const video = join(temporary, 'Artist - Internet Sample.mp4'); await copyFile(fixture, video);
-await writeFile(join(profile, 'remote-queue-connection.json'), JSON.stringify({ baseUrl: publicOrigin, ownerToken }), { mode: 0o600 });
+if (!managed) await writeFile(join(profile, 'remote-queue-connection.json'), JSON.stringify({ baseUrl: publicOrigin, ownerToken }), { mode: 0o600 });
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, desktopUpdateMode: 'off', sharedCatalogEnabled: false,
+  hostHandle: slug, hostSetupPending: false,
   providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false, autoBumper: false, bumperOnLaunch: false,
   autoAdvance: false, mobileRoomDiscovery: false, masterVolume: 0 }));
 const { RelayStore } = await import(pathToFileURL(join(repo, 'src/relay/store.ts')).href);
@@ -85,9 +88,16 @@ try {
   assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).state, 'stopped'); assert.equal(relayDb.prepare('SELECT COUNT(*) AS count FROM relay_leases').get().count, 0);
   await host.evaluate(() => window.tpv.importFiles('files'));
   await waitForHostCondition(host, async () => (await window.tpv.getState()).versions.length === 1);
-  await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
-  const slug = `qa-${randomBytes(5).toString('hex')}`;
-  await host.getByLabel('Session address').fill(slug); await host.getByRole('button', { name: 'Start Session', exact: true }).click();
+  const roomToggle = host.getByRole('button', { name: 'Toggle Remote Room', exact: true });
+  if (managed) {
+    await roomToggle.click();
+    await roomToggle.getByText('Room Live', { exact: true }).waitFor();
+    await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
+  } else {
+    await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
+    await host.getByLabel('Session address').fill(slug);
+    await host.getByRole('button', { name: 'Start Session', exact: true }).click();
+  }
   await host.getByText('Session online. Share the singer link to invite your guests.', { exact: true }).waitFor();
   const link = await host.getByLabel('Singer link').inputValue(); assert.equal(link, `${publicOrigin}/${slug}`);
   await host.getByRole('button', { name: 'Copy Link', exact: true }).click();
@@ -199,14 +209,28 @@ try {
   await badge.waitFor({ state: 'detached' });
   await host.evaluate(() => window.tpv.command({ type: 'stop' }));
 
-  await host.getByRole('button', { name: 'End Session', exact: true }).click();
-  await host.getByText('Session ended. Internet singers no longer have access.', { exact: true }).waitFor(); assert.equal(relayStore.lookup(slug)?.active, false);
+  if (managed) await roomToggle.click();
+  else await host.getByRole('button', { name: 'End Session', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).state === 'stopped');
+  assert.equal(relayStore.lookup(slug)?.active, false);
   await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
   await singer.getByText('This session ended or changed. Check with the host before joining again.', { exact: true }).waitFor();
+  await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
   await host.getByRole('button', { name: 'Start Session', exact: true }).click();
   await host.getByLabel('Singer link').waitFor(); assert.equal(relayStore.lookup(slug)?.active, true);
   await browser.close(); browser = undefined;
   await app.close(); app = undefined; assert.equal(relayStore.lookup(slug)?.active, false, 'application shutdown must close its internet session');
+  if (managed) {
+    app = await electron.launch({ executablePath, args: [bootstrap, `--user-data-dir=${canonicalProfile}`, '--mute-audio'], cwd: repo, env, timeout: 30000 });
+    host = await waitForHostWindow(app);
+    const relaunchedToggle = host.getByRole('button', { name: 'Toggle Remote Room', exact: true });
+    await relaunchedToggle.click();
+    await relaunchedToggle.getByText('Room Live', { exact: true }).waitFor();
+    assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).joinUrl, link);
+    await app.close(); app = undefined;
+    assert.equal(relayStore.lookup(slug)?.active, false, 'relaunched application must also close its room');
+    console.log('PASS: managed device provisioning and room code reuse across app restart.');
+  }
   console.log('PASS: desktop room lifecycle, share QR and clipboard, singer requests, mobile applause, both visual cues, credits and points. Synthetic video was muted and the relay ran on loopback.');
 } catch (error) {
   if (host && !host.isClosed()) console.error('Host session diagnostic:', JSON.stringify(await host.evaluate(() => window.tpv?.internetSessions.status()).catch(() => null)));

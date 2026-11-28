@@ -7,6 +7,7 @@ import { DEFAULT_SHORTCUTS } from '../../src/domain/shortcuts';
 import { LocalControlServer } from '../../src/control/server';
 import { CONTROL_DISCOVERY_NAME } from '../../src/control/protocol';
 import { readControlDiscovery } from '../../src/control/discovery';
+import { projectControlRoom } from '../../src/control/room';
 import { fixtureAccess, httpControl, privateFixture, serverFixture } from './fixtures';
 
 test('control API is disabled by default without creating discovery or invoking the authority',async()=>privateFixture(async profile=>{
@@ -31,6 +32,33 @@ test('loopback reads require bearer auth, exact Host and no browser Origin; unsu
     assert.equal(result.headers['cache-control'],'no-store');
     assert.equal((result.body as {result:{token:string}}).result.token,'[redacted]');assert.doesNotMatch(JSON.stringify(result.body),/adapter-private-value/);
   },{adapter:{getState:()=>{reads++;return{showId:'synthetic',token:'adapter-private-value'};},getSettings:()=>DEFAULT_SETTINGS,getShortcuts:()=>DEFAULT_SHORTCUTS}});
+});
+
+test('remote room actions are authenticated and publish only the public singer link', async () => {
+  let action = '';
+  const snapshot = projectControlRoom({
+    available: true, state: 'online', suggestedSlug: 'test-room', slug: 'test-room',
+    joinUrl: 'https://queue.thepropervolume.com/test-room', message: 'Online',
+    guests: [{ singerId: 'private-id', name: 'Private Singer' }], screenUrl: 'https://booth.thepropervolume.com/test-room/screen#private-proof',
+  });
+  await serverFixture(async (_server, d) => {
+    const post = (body: unknown, anonymous = false) => httpControl(d, '/v1/room', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), anonymous,
+    });
+    assert.equal((await post({ action: 'stop' }, true)).status, 401);
+    assert.equal((await post({ action: 'stop', slug: 'test-room' })).status, 400);
+    assert.equal((await post({ action: 'start', slug: 'admin' })).status, 400);
+    assert.equal(action, '');
+    const result = await httpControl(d, '/v1/room');
+    assert.equal(result.status, 200);
+    assert.match(JSON.stringify(result.body), /queue\.thepropervolume\.com\/test-room/);
+    assert.doesNotMatch(JSON.stringify(result.body), /private-id|private-proof|Private Singer/);
+    assert.equal((await post({ action: 'start', slug: 'test-room' })).status, 200);
+    assert.equal(action, 'start');
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    getRoom: () => snapshot, applyRoomAction: command => { action = command.action; return snapshot; },
+  } });
 });
 
 test('settings paths require explicit projection and only registered navigation callbacks can mutate',async()=>{

@@ -3,6 +3,7 @@ import { PROVIDER_CATALOG_IDS } from '../domain/provider-catalog';
 import type { Outcome } from '../domain';
 import type { ControlQueueEnvelope, ControlQueueView } from './queue';
 import type { ControlLibraryPage, ControlLibraryQuery } from './library';
+import type { ControlRoomAction, ControlRoomStatus } from './room';
 
 export const CONTROL_API_VERSION = 1;
 export const CONTROL_DISCOVERY_NAME = 'control-api.json';
@@ -18,6 +19,8 @@ export type ControlAdapter = {
   openKeybindings?(signal:AbortSignal):void | Promise<void>;
   getQueue?(signal: AbortSignal): ControlQueueView;
   getLibrary?(query: ControlLibraryQuery, signal: AbortSignal): ControlLibraryPage;
+  getRoom?(signal: AbortSignal): ControlRoomStatus;
+  applyRoomAction?(command: ControlRoomAction, signal: AbortSignal): ControlRoomStatus;
   isQueueControlEnabled?(): boolean;
   applyQueueCommand?(command: ControlQueueEnvelope, signal: AbortSignal): Outcome;
 };

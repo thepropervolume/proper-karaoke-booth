@@ -6,6 +6,7 @@ export const SHORTCUT_ACTIONS = [
   { id: 'keybindings', label: 'Open Keyboard Shortcuts', group: 'Application', scope: 'application' },
   { id: 'backupShow', label: 'Back Up Show', group: 'Application', scope: 'application' },
   { id: 'restoreShow', label: 'Restore Show Backup', group: 'Application', scope: 'application' },
+  { id: 'toggleRemoteRoom', label: 'Toggle Remote Room', group: 'Application', scope: 'host' },
   { id: 'toggleHostFullscreen', label: 'Toggle Host Full Screen', group: 'Application', scope: 'host' },
   { id: 'playPause', label: 'Play/Pause', group: 'Playback', scope: 'application' },
   { id: 'previous', label: 'Restart Current Song', group: 'Playback', scope: 'application' },
@@ -38,6 +39,7 @@ export const DEFAULT_SHORTCUTS: Shortcuts = {
   preferences: ['Control+Comma', 'Meta+Comma', 'Alt+Comma'],
   keybindings: ['Control+Slash', 'Meta+Slash', 'F1'],
   toggleHostFullscreen: ['F11'],
+  toggleRemoteRoom: ['Control+Alt+KeyR', 'Alt+Meta+KeyR'],
   toggleFullscreen: ['KeyF', 'Shift+KeyF'],
   previous: [], stop: [], skip: [], seekBackward: [], seekForward: [], singerDisplay: [],
   removeRequest: ['Delete'],
@@ -67,6 +69,7 @@ export function parseShortcuts(value: unknown): Shortcuts {
       ? (input[action] as unknown[]).map(canonicalShortcut) : []));
   // When upgrading a file that pre-dates host fullscreen, a custom F11 binding should win.
   const fullscreenDefaultTaken = Object.values(input).some(bindings => Array.isArray(bindings) && bindings.includes('F11'));
+  const explicitBindings = new Set(Object.values(input).flatMap(bindings => Array.isArray(bindings) ? bindings : []));
   const result = {} as Shortcuts, used = new Map<string, string>();
   for (const action of SHORTCUT_ACTIONS) {
     const explicit = Object.hasOwn(input, action.id);
@@ -74,7 +77,8 @@ export function parseShortcuts(value: unknown): Shortcuts {
     // editor submits every action, so editing still detects all conflicts.
     const bindings = explicit ? input[action.id] : DEFAULT_SHORTCUTS[action.id].filter(binding =>
       action.id === 'search' || action.id === 'playPause' || !legacyOverrides.has(binding) &&
-        (action.id !== 'toggleHostFullscreen' || !fullscreenDefaultTaken));
+        (action.id !== 'toggleHostFullscreen' || !fullscreenDefaultTaken) &&
+        (action.id !== 'toggleRemoteRoom' || !explicitBindings.has(binding)));
     if (!Array.isArray(bindings) || bindings.length > MAX_SHORTCUTS_PER_ACTION)
       throw new Error(`${action.label} must have between 0 and ${MAX_SHORTCUTS_PER_ACTION} bindings.`);
     result[action.id] = bindings.map(binding => {

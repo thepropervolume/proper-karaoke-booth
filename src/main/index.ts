@@ -35,6 +35,8 @@ import { makeConfiguration, mergeConfiguration, readConfiguration, saveConfigura
 import { openDocumentationWindow } from './documentation-window';
 import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
+import { ControlError } from '../control/protocol';
+import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
 import { sourceIsVisible } from '../domain/source-visibility';
@@ -54,6 +56,7 @@ import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { InternetQueueClient } from './internet-queue-client';
+import { loadOrCreateRoomDeviceKey } from './room-device-key';
 import { createSingerStaticHandler } from './remote-static';
 import { fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
 import { inspectMediaLocation, MediaReview } from './media-review';
@@ -1004,6 +1007,43 @@ function enableConnectedSearch(source: 'karafun' | 'partytyme'): Promise<void> {
   });
 }
 let localControl: LocalControlServer | null = null;
+function activeRoomClient(): InternetQueueClient {
+  if (shuttingDown || !internetQueue) throw new ControlError('unsupported', 'Remote rooms are unavailable.');
+  return internetQueue;
+}
+function defaultRoomCode(client: InternetQueueClient): string {
+  const status = client.status();
+  const slug = status.suggestedSlug || status.slug;
+  if (!slug) throw new ControlError('invalid-request', 'Choose a room code in Remote Sessions.');
+  return slug;
+}
+async function startInternetRoom(input: unknown): Promise<void> {
+  try { await activeRoomClient().start(input); diagnostics?.record('room-online'); }
+  catch (error) { diagnostics?.record('room-start-failed'); throw error; }
+}
+async function stopInternetRoom(): Promise<void> {
+  const client = activeRoomClient();
+  if (client.needsShutdownWait()) { await client.stop(); diagnostics?.record('room-ended'); }
+}
+async function toggleInternetRoom(): Promise<void> {
+  const client = activeRoomClient(), status = client.status();
+  if (status.state === 'starting' || status.state === 'stopping') throw new ControlError('busy', 'Wait for the current room action to finish.');
+  if (client.needsShutdownWait()) await stopInternetRoom();
+  else await startInternetRoom({ slug: defaultRoomCode(client) });
+}
+function controlRoomAction(command: ControlRoomAction, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const client = activeRoomClient(), status = client.status();
+  if (status.state === 'starting' || status.state === 'stopping') throw new ControlError('busy', 'Wait for the current room action to finish.');
+  if (command.action === 'start' && client.needsShutdownWait()) throw new ControlError('busy', 'End the current room before starting another.');
+  const slug = command.action === 'start' ? command.slug || defaultRoomCode(client) :
+    command.action === 'toggle' && !client.needsShutdownWait() ? defaultRoomCode(client) : undefined;
+  // A relay action may outlast the local API deadline. Report its accepted
+  // transition immediately and expose recovery through the room status.
+  const work = slug ? startInternetRoom({ slug }) : stopInternetRoom();
+  void work.catch(() => {});
+  return projectControlRoom(client.status());
+}
 let localControlError = '';
 function localControlStatus(): LocalControlUiStatus {
   const status = localControl?.status();
@@ -1021,6 +1061,8 @@ async function reconcileLocalControl(): Promise<void> {
   const service = new LocalControlServer({ enabled: true, profileDirectory: app.getPath('userData'), applicationVersion: app.getVersion(), adapter: {
     getState: signal => { available(signal); return state; },
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
+    getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
+    applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);
       const saved = visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) &&
@@ -1897,6 +1939,7 @@ else {
         ]) };
       });
     internetQueue = new InternetQueueClient({coordinator:remoteAuthority,configurationFile:join(app.getPath('userData'),'remote-queue-connection.json'),
+      deviceProof: () => loadOrCreateRoomDeviceKey(join(app.getPath('userData'), 'remote-room-device.key')),
       suggestedSlug: () => settings.hostHandle,
       publish:value=>{mobileRoomBeacon.update(value,settings.boothName,settings.mobileRoomDiscovery);if(host&&!host.isDestroyed())host.webContents.send('host:internet-state',value);publishDisplay();},onMissingRequest:publishMissingRequests,writeClipboard:value=>clipboard.writeText(value),
       screenFrame: () => { const frame = singerFrames.current; if (!frame) return null; const image = nativeImage.createFromBuffer(frame.jpeg); if (image.isEmpty()) return null;
@@ -2457,12 +2500,8 @@ else {
   });
   ipcMain.handle('host:remote-status', event => { guardHost(event.sender.id); return remoteHost.status(); });
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});
-  ipcMain.handle('host:internet-start', async (event, input: unknown) => {
-    guardHost(event.sender.id);
-    if (shuttingDown || !internetQueue) throw new Error('Internet sessions are unavailable.');
-    try { await internetQueue.start(input); diagnostics?.record('room-online'); }
-    catch (error) { diagnostics?.record('room-start-failed'); throw error; }
-  });
+  ipcMain.handle('host:internet-start', async (event, input: unknown) => { guardHost(event.sender.id); await startInternetRoom(input); });
+  ipcMain.handle('host:internet-toggle', async event => { guardHost(event.sender.id); await toggleInternetRoom(); });
   ipcMain.handle('host:internet-choose-connection', async event => {
     guardHost(event.sender.id);
     if (shuttingDown || !host || !internetQueue?.status().canImportConnection) throw new Error('Connection file installation is unavailable.');
@@ -2471,7 +2510,7 @@ else {
     });
     if (!selection.canceled && selection.filePaths[0] && !shuttingDown) await internetQueue.importConnection(selection.filePaths[0]);
   });
-  ipcMain.handle('host:internet-stop', async event => { guardHost(event.sender.id); await internetQueue?.stop(); diagnostics?.record('room-ended'); });
+  ipcMain.handle('host:internet-stop', async event => { guardHost(event.sender.id); await stopInternetRoom(); });
   ipcMain.handle('host:internet-screen-start', async event=>{guardHost(event.sender.id);if(shuttingDown||!internetQueue)throw new Error('Internet sessions are unavailable.');await internetQueue.startScreen();});
   ipcMain.handle('host:internet-screen-stop', async event=>{guardHost(event.sender.id);await internetQueue?.stopScreen();});
   ipcMain.handle('host:internet-screen-copy', event=>{guardHost(event.sender.id);if(!internetQueue)throw new Error('Internet sessions are unavailable.');internetQueue.copyScreenLink();});

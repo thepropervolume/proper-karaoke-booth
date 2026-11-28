@@ -57,6 +57,7 @@ import { CommunityCatalogPanel } from './CommunityCatalogPanel';
 import { SongResults } from './SongResults';
 import { unifiedSongResults, type SongResult, type SongResultProvider } from './unified-song-results';
 import { RoomShareCard } from './RoomShareCard';
+import { RoomToggleButton } from './RoomToggleButton';
 import { HostSetupDialog } from './HostSetupDialog';
 import { libraryColumns, type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
 import type { MetadataApplyResult, MetadataApplySelection, MetadataProposal } from '../main/metadata-preview';
@@ -702,6 +703,21 @@ function App() {
     if (!timeline.generation || !timeline.seekable || timeline.seeking) return { ok: false, error: 'The current song is not ready to seek.' };
     return window.tpv.seek({ generation: timeline.generation, position: Math.max(0, Math.min(timeline.duration - .001, timeline.position + seconds)) });
   });
+  const toggleRemoteRoom = async () => {
+    const remote = window.tpv.internetSessions;
+    try {
+      const status = await remote.status();
+      if (status.state === 'stopped' && !status.suggestedSlug && !status.slug) {
+        setScreen('remote');
+        setNotice('Choose a room code, then select Start Session.');
+        return;
+      }
+      await remote.toggle?.();
+    } catch (error) {
+      setScreen('remote');
+      setNotice(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : 'Could not change the remote room.', 'error');
+    }
+  };
   actionHandler.current = action => {
     if (action === 'toggleHostFullscreen') { void window.tpv.toggleHostFullscreen().catch(() => {}); return; }
     if (mediaReviewOpen && action !== 'stop') return;
@@ -726,6 +742,7 @@ function App() {
     if (busy || settingsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
     switch (action) {
       case 'playPause': void playPause(); break;
+      case 'toggleRemoteRoom': void toggleRemoteRoom(); break;
       case 'previous': void run(() => window.tpv.restartTrack()); break;
       case 'skip': skip(); break;
       case 'seekBackward': void seekOffset(-10); break;
@@ -776,6 +793,7 @@ function App() {
         <Tooltip text={`Search (${shortcuts.search.map(formatShortcut).join(', ')})`}><button className="icon-button" aria-label="Open library search" onClick={focusSearch}><Icon name="search" /></button></Tooltip>
         <Tooltip text={shortcutHint('Singer Display', 'singerDisplay')}><button className="icon-button" aria-label="Singer display" onClick={() => void run(() => window.tpv.openDisplay())}><Icon name="display" /></button></Tooltip>
         <Tooltip text={shortcutHint('Toggle singer display fullscreen', 'toggleFullscreen')}><button className="icon-button" aria-label="Toggle singer display fullscreen" onClick={() => void run(() => window.tpv.toggleDisplayFullscreen())}><Icon name="fullscreen" /></button></Tooltip>
+        <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Remote Room', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
         <Tooltip text={shortcutHint('Preferences', 'preferences')}><button className="icon-button" aria-label="Preferences" onClick={() => openPreferences()} disabled={!settingsPath || accentSaving}><Icon name="settings" /></button></Tooltip>
       </div>
     </header>
@@ -789,7 +807,9 @@ function App() {
     </nav>
     <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />
     <main className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}>
-      {screen==='remote' && <><SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings} onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} /><InternetSessionPanel bridge={window.tpv.internetSessions} /><p className="muted">Singers open your link, enter their name and request songs from your library. Keep this app running. This internet link also works for guests on venue Wi-Fi.</p></>}
+      {screen==='remote' && <><InternetSessionPanel bridge={window.tpv.internetSessions} />
+        <details><summary>LAN Singer Screens</summary><SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
+          onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} /></details></>}
       {notice && <div className={`notice notice--${noticeTone}`} role={noticeTone === 'error' ? 'alert' : 'status'} aria-live={noticeTone === 'error' ? 'assertive' : 'polite'}>
         <Icon name={noticeTone === 'error' ? 'warning' : noticeTone === 'success' ? 'check' : 'info'} />
         <p>{notice}</p>
