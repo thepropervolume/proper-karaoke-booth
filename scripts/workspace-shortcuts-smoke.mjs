@@ -282,7 +282,10 @@ try {
   // Focused player keys, plus requested settings/help shortcuts from that window.
   await host.keyboard.press('f');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()), false);
-  const [display] = await Promise.all([app.waitForEvent('window', { timeout: 15000 }), host.evaluate(() => window.tpv.openDisplay())]);
+  await host.evaluate(() => window.tpv.openDisplay());
+  await waitForHostCondition(host, () => !!window.tpv);
+  const display = app.windows().find(window => window.url().includes('/display/index.html'))
+    ?? await app.waitForEvent('window', { predicate: window => window !== host, timeout: 15000 });
   await untilApp(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(window => window.getTitle().startsWith('Singer Display')));
   await display.waitForURL(url => url.pathname.endsWith('/display/index.html'), { waitUntil: 'load', timeout: 15000 });
   await waitForHostCondition(display, () => document.readyState === 'complete' && !!window.tpvDisplay && !!document.querySelector('#video'), undefined, { timeout: 10000, polling: 30 });

@@ -52,10 +52,11 @@ export function SingerBrandingSettings({ value, onChange, bridge = window.tpv }:
     <div className="settings-logo-picker">
       <div className="settings-logo-preview" aria-label="Singer screen logo placement preview" data-position={value.displayLogoPosition}
         style={{ '--logo-preview-size': `${value.displayLogoSize}%` } as React.CSSProperties}>
-        {value.showDisplayLogo && logo && <img src={logo} alt="Selected singer display logo" />}
+        {value.showDisplayLogo && logo && <img src={logo} alt="" />}
         <span>{value.boothName}</span>
       </div>
       <div className="settings-logo-picker__controls">
+        {logo && <img className="settings-logo-thumbnail" src={logo} alt="Selected singer display logo" />}
         <label className="settings-check"><input type="checkbox" checked={value.showDisplayLogo} onChange={event => onChange({ ...value, showDisplayLogo: event.target.checked })} /> Show custom logo</label>
         <div className="settings-logo-actions"><button type="button" disabled={busy} onClick={() => void updateLogo()}>Choose Logo…</button><button type="button" disabled={busy || !logo} onClick={() => void updateLogo(true)}>Remove Logo</button></div>
         <SettingsHelp info label="Logo file help" text="Choose a PNG or JPEG up to 2 MB. Selecting or removing a file applies immediately. Save preferences to change its placement or size." />

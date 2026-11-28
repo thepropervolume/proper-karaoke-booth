@@ -76,7 +76,7 @@
   .singer-branding-settings { display: grid; gap: .9rem; }
   .settings-logo-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; }
   .settings-logo-picker__controls { display: grid; gap: .7rem; }
-  .settings-logo-picker__controls p { font-size: .85rem; }
+  .settings-logo-thumbnail { width: 3rem; height: 3rem; padding: .2rem; object-fit: contain; border: 1px solid var(--line); }
   .settings-logo-preview { position: relative; isolation: isolate; box-sizing: border-box; width: min(15rem, 100%); aspect-ratio: 16 / 9; display: grid; place-items: center; padding: .5rem; border: 1px solid var(--line-strong); background: #090e18; }
   .settings-logo-preview img { position: absolute; width: var(--logo-preview-size, 50%); max-height: 55%; object-fit: contain; }
   .settings-logo-preview[data-position='classic'] img { align-self: start; top: 5%; }
