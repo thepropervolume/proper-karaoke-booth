@@ -1,5 +1,7 @@
+import { isLogoPosition, type LogoPosition } from '../domain/singer-logo-position';
+
 export type SingerDisplayBranding = {
-  boothName: string; displayLogoSize: number; bannerEnabled: boolean; bannerText: string;
+  boothName: string; displayLogoSize: number; displayLogoPosition?: LogoPosition; bannerEnabled: boolean; bannerText: string;
   bannerPosition: 'top' | 'bottom'; bannerExpiresAt: string;
 };
 const DEFAULT_BRANDING: SingerDisplayBranding = {
@@ -27,6 +29,7 @@ export function createSingerDisplayBranding(elements: BrandingElements, clock: B
       const name = typeof value.boothName === 'string' && value.boothName.trim() ? value.boothName.trim().slice(0, 120) : DEFAULT_BRANDING.boothName;
       const size = typeof value.displayLogoSize === 'number' && Number.isFinite(value.displayLogoSize) ? Math.max(10, Math.min(85, value.displayLogoSize)) : DEFAULT_BRANDING.displayLogoSize;
       for (const element of elements.names) element.textContent = name;
+      if (elements.root?.dataset) elements.root.dataset.logoPosition = isLogoPosition(value.displayLogoPosition) ? value.displayLogoPosition : 'classic';
       elements.root?.style?.setProperty('--display-logo-size', `${size}vw`);
       for (const image of elements.logos) {
         image.hidden = !logo;

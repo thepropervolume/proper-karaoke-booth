@@ -39,7 +39,7 @@ function updateRoomQr(url: string | null): void {
 const caption = document.querySelector<HTMLElement>('#caption')!;
 const next = document.querySelector<HTMLElement>('#next')!;
 const branding = createSingerDisplayBranding({ root: document.documentElement,
-  names: document.querySelectorAll<HTMLElement>('[data-booth-name]'), logos: document.querySelectorAll<HTMLImageElement>('#idle-logo, #header-logo'),
+  names: document.querySelectorAll<HTMLElement>('[data-booth-name]'), logos: document.querySelectorAll<HTMLImageElement>('#idle-logo, #header-logo, #corner-logo'),
   banner: document.querySelector<HTMLElement>('#booth-banner'), bannerText: document.querySelector<HTMLElement>('#booth-banner-text'),
 });
 window.addEventListener('beforeunload', () => branding.dispose());

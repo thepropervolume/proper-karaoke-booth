@@ -3,7 +3,6 @@ import { APPEARANCE_FONTS, isAppearanceFont } from '../domain/appearance-font';
 import type { Settings } from '../domain/settings';
 import { AudioOutputPicker } from './AudioOutputPicker';
 import { BumperControls } from './BumperPanel';
-import { HostRemotePanel } from '../remote/HostRemotePanel';
 import { SharedCatalogControls } from './SharedCatalogControls';
 import { KeyboardShortcuts } from './KeyboardShortcuts';
 import { RatingProfileControls } from './RatingProfileControls';
@@ -12,7 +11,7 @@ import { Icon } from './Icon';
 import { BlacklistSettings } from './BlacklistSettings';
 import { YouTubeSearchSettings } from './YouTubeSearchSettings';
 import { SingerBrandingSettings } from './SingerBrandingSettings';
-import { Tooltip } from './Tooltip';
+import { SettingsHelp } from './SettingsHelp';
 import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
 import { DesktopUpdateSettings } from './DesktopUpdateSettings';
@@ -28,10 +27,6 @@ import '../styles/settings.scss';
 const groupForSection = { blacklist: 'library', ratings: 'library', youtube: 'library' } as const;
 
 
-function SettingsHelp({ label, text }: { label: string; text: string }) {
-  return <Tooltip text={text}><button type="button" className="help-button" aria-label={label}>?</button></Tooltip>;
-}
-
 export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveShortcuts, initialSection = 'general', focusRequest = 0, onSave, onClose }: {
   value: Settings; path: string; shortcutsPath: string; onSave: (value: Partial<Settings>) => Promise<void>; onClose: () => void;
   shortcuts: Shortcuts; onSaveShortcuts: (value: Shortcuts) => Promise<void>; initialSection?: SettingsSection; focusRequest?: number;
@@ -46,7 +41,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ appearance: true });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const terms = preferenceSearchTerms(query);
   useEffect(() => { baseline.current!.appearance = value.appearance; setDraft(current => ({ ...current, appearance: value.appearance })); }, [value.appearance]);
   useEffect(() => { baseline.current!.accentColor = value.accentColor; setDraft(current => ({ ...current, accentColor: value.accentColor })); }, [value.accentColor]);
@@ -57,7 +52,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
     if (initialSection === 'general') return;
     const group = initialSection in groupForSection ? groupForSection[initialSection as keyof typeof groupForSection] : initialSection;
     setQuery('');
-    setOpenGroups(current => ({ ...current, [group]: true }));
+    setOpenGroups({ [group]: true });
     const frame = requestAnimationFrame(() => {
       const section = dialog.current?.querySelector(`[data-settings-section="${initialSection}"]`);
       section?.scrollIntoView({ block: 'start' });
@@ -111,9 +106,23 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
           </> }
     ] },
     { id: 'library', title: 'Library & Sources', topics: [
+        { title: 'Caching & Filesystem', keywords: 'video downloads directory cache folder ffmpeg yt-dlp executable brands artists automatic caching', controls: <>
+          <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.retainRemoteMedia}
+              onChange={event => setDraft({ ...draft, retainRemoteMedia: event.target.checked })} /> Keep downloaded tracks between sessions</label>
+              <SettingsHelp label="Remote media caching help" text="Controls retention for new YouTube, Karaoke Nerds, KaraFun and Party Tyme downloads. Turn it off to prepare tracks in a temporary folder for this run. Commercial playback still requires current provider access." /></div>
+            <label>Remote media cache folder<input type="text" value={draft.karaokeNerdsCacheDirectory} onChange={event => setDraft({ ...draft, karaokeNerdsCacheDirectory: event.target.value })} placeholder="Choose an absolute directory path" /></label>
+            <div className="settings-inline-help"><button type="button" onClick={() => { void window.tpv.chooseVideoCacheDirectory().then(directory => { if (directory) setDraft({ ...draft, karaokeNerdsCacheDirectory: directory }); }).catch(() => setError('Could not choose a download folder.')); }}>Choose cache folder…</button> <button type="button" onClick={() => { void window.tpv.revealVideoCacheDirectory().catch(() => setError('The saved download folder is not available yet.')); }}>Open saved cache folder</button><SettingsHelp info label="Cache folder buttons help" text="Choose a cache location and save preferences to use it. Open Saved Cache Folder opens the saved location in the file manager." /></div>
+            <SettingsHelp label="Cache folder help" text="Without a custom folder, Karaoke Nerds and YouTube use The Proper Volume Karaoke in Videos. Commercial services use account-specific folders inside the app profile. Setting a folder applies to new downloads; existing files stay where they are." />
+            <MediaToolSettings channel={draft.ytDlpChannel} customExecutable={draft.ytDlpExecutable} changeChannel={ytDlpChannel => setDraft(current => ({ ...current, ytDlpChannel }))} />
+            <label>Custom yt-dlp executable<input type="text" value={draft.ytDlpExecutable} onChange={event => setDraft({ ...draft, ytDlpExecutable: event.target.value })} placeholder="Leave blank to use the managed build" /></label>
+            <label className="settings-check"><input type="checkbox" checked={draft.karaokeNerdsAutoCache} onChange={event => setDraft({ ...draft, karaokeNerdsAutoCache: event.target.checked })} /> Plan automatic caching when available</label>
+            <label>Brands to cache (1-per-line)<textarea rows={3} value={cacheBrands} onChange={event => setCacheBrands(event.target.value)} /></label>
+            <label>Artists to cache (1-per-line)<textarea rows={3} value={cacheArtists} onChange={event => setCacheArtists(event.target.value)} /></label>
+            <SettingsHelp label="Automatic video caching help" text="These preferences are saved to settings.json under karaokeNerdsBrands and karaokeNerdsArtists. Automatic bulk downloads are planned. Tracks queued during a show download individually." />
+          </> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
-          <label>Filename and folder templates, one per line<textarea rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
-            <div className="settings-inline-help"><span className="muted">Tried in order on new imports.</span><SettingsHelp label="Filename templates help" text={'Use ${Artist}, ${Title} (or ${Track Name}), ${DJ Code}, ${Track Number} and / for folders. Repeated fields must agree; extra variables are ignored. Put specific patterns first. Existing songs keep their metadata.'} /></div>
+          <label>Filename and folder templates (1-per-line)<textarea rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
+            <div className="settings-inline-help"><SettingsHelp label="Filename templates help" text={'Use ${Artist}, ${Title} (or ${Track Name}), ${DJ Code}, ${Track Number} and / for folders. Repeated fields must agree; name extra fields as variables. Put specific patterns first. Use the preview to check existing songs before applying changes.'} /></div>
             <label>When no template matches<select value={draft.metadataFormat} onChange={event => setDraft({ ...draft, metadataFormat: event.target.value as Settings['metadataFormat'] })}>
               <option value="artist-title">Artist - Title</option><option value="title-artist">Title - Artist</option><option value="filename">Full filename as title</option>
             </select></label>
@@ -123,25 +132,15 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
           <SearchSourceCheckboxes value={searchSourceChoices(draft)} onChange={(id, checked) => setDraft(current => ({
               ...current, ...sourceSearchPatch(current, { ...searchSourceChoices(current), [id]: checked }),
             }))} />
-            <label className="settings-check"><input type="checkbox" checked={draft.providerCatalogEnabled} onChange={event => setDraft({ ...draft, providerCatalogEnabled: event.target.checked })} /> Include search-only service catalogs</label>
-            <div className="settings-inline-help"><span>Connect accounts in Sources.</span><SettingsHelp label="Karaoke service search help" text="KaraFun, Party Tyme and Sunfly Store have public catalogs. Sunfly Store artist search is unverified. Stingray and the Sunfly partner catalog need developer profiles. Search-only services cannot be queued until playback is connected." /></div>
+          </> },
+        { title: 'Search Results', keywords: 'unavailable disconnected playback search catalog', controls: <>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showUnavailableSources} onChange={event => setDraft({ ...draft, showUnavailableSources: event.target.checked })} /> Show results from unavailable sources</label><SettingsHelp label="Unavailable sources help" text="By default, KaraBooth shows free sources and services connected for playback. Turn this on to browse catalog entries you may need to obtain or play elsewhere." /></div>
           </> },
         { id: 'youtube', title: 'YouTube Search', keywords: 'channels approved blocked allowlist blacklist subscriptions import Google Takeout', controls: <>
           <YouTubeSearchSettings value={draft} onChange={setDraft} bridge={window.tpv.youtubeSearch} />
           </> },
         { title: 'Shared Karaoke Nerds Catalog', keywords: 'shared public private catalog connection configuration profile offline KaraokeNerds', controls: <>
           <SharedCatalogControls value={draft} onChange={setDraft} />
-          </> },
-        { title: 'Video Downloads & Cache', keywords: 'video downloads directory cache folder ffmpeg yt-dlp executable brands artists automatic caching', controls: <>
-          <div className="settings-inline-help"><span className="muted">YouTube downloads are kept on this host.</span><SettingsHelp label="Video download help" text="Booth downloads a verified yt-dlp build on first use. Nightly may pick up YouTube fixes earlier. FFmpeg is needed to merge separate audio and video streams, and for CD+G and LRC imports. A blank folder uses The Proper Volume Karaoke in your Videos folder." /></div>
-            <label>Base directory for cached videos<input type="text" value={draft.karaokeNerdsCacheDirectory} onChange={event => setDraft({ ...draft, karaokeNerdsCacheDirectory: event.target.value })} placeholder="Choose an absolute directory path" /></label>
-            <div><button type="button" onClick={() => { void window.tpv.chooseVideoCacheDirectory().then(directory => { if (directory) setDraft({ ...draft, karaokeNerdsCacheDirectory: directory }); }).catch(() => setError('Could not choose a download folder.')); }}>Choose download folder…</button> <button type="button" onClick={() => { void window.tpv.revealVideoCacheDirectory().catch(() => setError('The saved download folder is not available yet.')); }}>Open saved download folder</button></div>
-            <MediaToolSettings channel={draft.ytDlpChannel} customExecutable={draft.ytDlpExecutable} changeChannel={ytDlpChannel => setDraft(current => ({ ...current, ytDlpChannel }))} />
-            <label>Custom yt-dlp executable<input type="text" value={draft.ytDlpExecutable} onChange={event => setDraft({ ...draft, ytDlpExecutable: event.target.value })} placeholder="Leave blank to use the managed build" /></label>
-            <label className="settings-check"><input type="checkbox" checked={draft.karaokeNerdsAutoCache} onChange={event => setDraft({ ...draft, karaokeNerdsAutoCache: event.target.checked })} /> Plan automatic caching when available</label>
-            <label>Brands to cache, one per line<textarea rows={3} value={cacheBrands} onChange={event => setCacheBrands(event.target.value)} /></label>
-            <label>Artists to cache, one per line<textarea rows={3} value={cacheArtists} onChange={event => setCacheArtists(event.target.value)} /></label>
-            <SettingsHelp label="Automatic video caching help" text="Bulk caching is planned. Selected artists will use the most recently published video for each song, with upload date as fallback." />
           </> },
         { id: 'blacklist', title: 'Song and Artist Blacklist', keywords: 'blocked song artist exclude restriction ban blacklist', controls: <>
           <BlacklistSettings value={draft} onChange={setDraft} />
@@ -154,31 +153,31 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
         { title: 'Queue Management', keywords: 'rotation rotate singers fairly FIFO automatic automatically approve new requests play next song future limits enable singer points scoring moderation', controls: <>
           <label className="settings-check"><input type="checkbox" checked={draft.rotationMode === 'singer'} onChange={event => setDraft({ ...draft, rotationMode: event.target.checked ? 'singer' : 'fifo' })} /> Rotate singers fairly</label>
             <SettingsHelp label="Singer rotation help" text="Fair rotation gives each singer a turn before their next song. Turn it off for request order. The next song stays first when changing modes, and you can move it in the queue." />
-            <label className="settings-check"><input type="checkbox" checked={draft.autoApprove} onChange={event => setDraft({ ...draft, autoApprove: event.target.checked })} /> Automatically approve new requests</label>
-            <label className="settings-check"><input type="checkbox" checked={draft.autoAdvance} onChange={event => setDraft({ ...draft, autoAdvance: event.target.checked })} /> Automatically play the next song</label>
-            <label className="settings-check"><input type="checkbox" checked={draft.pointsEnabled} onChange={event => setDraft({ ...draft, pointsEnabled: event.target.checked })} /> Enable singer points</label>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.autoApprove} onChange={event => setDraft({ ...draft, autoApprove: event.target.checked })} /> Automatically approve new requests</label><SettingsHelp label="Request approval help" text="Turn this off to review singer requests before they enter the rotation." /></div>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.autoAdvance} onChange={event => setDraft({ ...draft, autoAdvance: event.target.checked })} /> Automatically play the next song</label><SettingsHelp label="Automatic playback help" text="Starts the next ready song after the configured pause. Press Stop to cancel automatic advance." /></div>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.pointsEnabled} onChange={event => setDraft({ ...draft, pointsEnabled: event.target.checked })} /> Enable singer points</label><SettingsHelp label="Singer points help" text="Award points for show participation such as queuing songs and sending applause." /></div>
             <SettingsHelp label="Automatic queue playback help" text="Approved requests prepare automatically. After a completed or skipped song, the next starts once the pause interval ends and playback is ready. Stop cancels automatic advancement. Requests already awaiting approval stay pending." />
             <label>Future requests per singer<input type="number" min="0" max="50" step="1" required value={draft.maxFutureRequestsPerSinger} onChange={event => setDraft({ ...draft, maxFutureRequestsPerSinger: event.target.valueAsNumber })} /></label>
             <SettingsHelp label="Future request limits help" text="Counts pending, accepted and prepared songs, excluding the current song. Zero means unlimited. Lowering the limit keeps existing requests." />
           </> },
         { title: 'Remote Queueing', keywords: 'internet room discover nearby mobile private local network guest LAN TLS certificates invitation access', controls: <>
           <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
-          <label><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} />Show room QR code while online</label>
+          <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show room QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
           <label>Custom QR destination<input type="url" value={draft.roomQrUrl} maxLength={500} placeholder="Use the current room link" onChange={event => setDraft({ ...draft, roomQrUrl: event.target.value })} /></label>
-          <p className="muted">Leave the custom address blank to share the active room link. Use a public address that singers can open.</p>
-          <label><input type="checkbox" checked={draft.mobileRoomDiscovery} onChange={event => setDraft({ ...draft, mobileRoomDiscovery: event.target.checked })} />Suggest my active internet room to nearby mobile singers</label><p className="muted">Shares the public room address on trusted local networks and with devices using the same internet connection. Joining still needs approval from the singer.</p><HostRemotePanel bridge={window.tpv.remote} />
+          <SettingsHelp label="Custom QR destination help" text="Leave this blank to open the active room. Use an address that singers can access." />
+          <label className="settings-check"><input type="checkbox" checked={draft.mobileRoomDiscovery} onChange={event => setDraft({ ...draft, mobileRoomDiscovery: event.target.checked })} /> Suggest my active internet room to nearby mobile singers</label><SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Start or stop remote queueing from the main toolbar." />
           </> }
     ] },
     { id: 'audio-display', title: 'Audio & Display', topics: [
         { title: 'Audio Controls', keywords: 'output device speaker headphones sink playback volume gain pause interval seconds gap between songs enable applause clap', controls: <>
           <AudioOutputPicker value={draft.audioOutputId} onChange={audioOutputId => setDraft({ ...draft, audioOutputId })} />
-            <label className="settings-check"><input type="checkbox" checked={draft.applauseEnabled} onChange={event => setDraft({ ...draft, applauseEnabled: event.target.checked })} /> Enable applause</label>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.applauseEnabled} onChange={event => setDraft({ ...draft, applauseEnabled: event.target.checked })} /> Enable applause</label><SettingsHelp label="Applause help" text="Allows the host and singers to send applause during the show." /></div>
             <label>Playback Volume <input type="range" aria-label="Playback Volume" min="0" max="100" step="1" value={Math.round(draft.masterVolume * 100)} onChange={event => setDraft({ ...draft, masterVolume: Number(event.target.value) / 100 })} /><span>{Math.round(draft.masterVolume * 100)}%</span></label>
             <label>Pause Interval (seconds)<input type="number" min="0" max="300" step="1" value={draft.pauseIntervalSeconds} onChange={event => setDraft({ ...draft, pauseIntervalSeconds: Number(event.target.value) })} /></label>
-            <p className="muted">Gap between songs. The next song starts automatically unless disabled in Queue & Rooms.</p>
+            <SettingsHelp label="Pause interval help" text="Sets the gap before the next song starts when automatic playback is enabled in Queue & Rooms." />
           </> },
         { title: 'Bumper Music', keywords: 'play music Zen bumper interlude filler auto automatic between songs when app opens launch fade in include built in background soundtrack next track preview add custom audio', controls: <>
-          <label className="settings-check"><input type="checkbox" checked={draft.bumperOnLaunch} onChange={event => setDraft({ ...draft, bumperOnLaunch: event.target.checked })} /> Play bumper music when the app opens</label>
+          <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.bumperOnLaunch} onChange={event => setDraft({ ...draft, bumperOnLaunch: event.target.checked })} /> Play bumper music when the app opens</label><SettingsHelp label="Startup music help" text="Starts the selected bumper after your audio output and workspace are ready." /></div>
             <label>Bumper Fade-In<span className="settings-range"><input aria-label="Bumper Fade-In" type="range" min="500" max="1700" step="50" value={draft.bumperFadeMs} onChange={event => setDraft({ ...draft, bumperFadeMs: Number(event.target.value) })} /><output>{draft.bumperFadeMs} ms</output></span></label>
             <BumperControls autoBumper={draft.autoBumper} autoBumperTrackId={draft.autoBumperTrackId}
               includeBuiltIn={draft.includeBuiltInBumpers}
@@ -197,8 +196,8 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
               <button type="button" onClick={() => { void window.tpv.chooseLyricBackdrop().then(file => { if (file) setDraft(current => ({ ...current, lyricBackdrop: 'custom', lyricBackdropFile: file })); }).catch(reason => setError(String(reason))); }}>Choose Backdrop Video…</button>
             </>}
             <SettingsHelp label="Lyric backdrop help" text="Loops silently behind new CD+G and LRC imports. Save before importing. Reimport an existing pair to update its backdrop." />
-            <label className="settings-check"><input type="checkbox" checked={draft.showNextSingers} onChange={event => setDraft({ ...draft, showNextSingers: event.target.checked })} /> Show the next singers</label>
-            <label className="settings-check"><input type="checkbox" checked={draft.singerDisplayFullscreen} onChange={event => setDraft({ ...draft, singerDisplayFullscreen: event.target.checked })} /> Open singer display fullscreen</label>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showNextSingers} onChange={event => setDraft({ ...draft, showNextSingers: event.target.checked })} /> Show the next singers</label><SettingsHelp label="Next singers help" text="Add upcoming performers to the bottom of the singer display." /></div>
+            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.singerDisplayFullscreen} onChange={event => setDraft({ ...draft, singerDisplayFullscreen: event.target.checked })} /> Open singer display fullscreen</label><SettingsHelp label="Fullscreen singer display help" text="Open the separate singer window fullscreen on its saved display." /></div>
             <SingerBrandingSettings value={draft} onChange={setDraft} />
           </> }
     ] },
@@ -239,26 +238,36 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
       if (!group || !id || group.open && !field.closest('[hidden]')) return;
       event.preventDefault();
       setQuery('');
-      setOpenGroups(current => ({ ...current, [id]: true }));
+      setOpenGroups({ [id]: true });
       requestAnimationFrame(() => { field.focus(); field.reportValidity(); });
     }}>
       <div className="settings-dialog__header">
-        <div className="settings-inline-help"><h2 id="settings-title">Preferences</h2><SettingsHelp label="Saving preferences help" text="Save to apply preferences. Logo selection applies immediately. Keyboard shortcuts save separately." /></div>
+        <div className="settings-inline-help"><h2 id="settings-title">Preferences</h2><SettingsHelp label="Saving preferences help" text="Expand one section or hold Alt or Option while opening another. Save to apply preferences. Logo selection and keyboard shortcuts save separately." /></div>
         <button type="button" className="icon-button settings-dialog__close" aria-label="Close preferences" onClick={onClose} disabled={saving}><Icon name="close" /></button>
       </div>
       <div className="settings-search">
         <div className="search-field">
           <Icon name="search" />
           <input type="search" aria-label="Search preferences" placeholder="Search preferences" value={query}
-            onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => {
+            onChange={event => {
+              const nextQuery = event.currentTarget.value;
+              const nextTerms = preferenceSearchTerms(nextQuery);
+              const matches = nextTerms.length ? groups.filter(group => group.topics.some(topic =>
+                preferenceTopicMatches(nextTerms, group.title, topic.title ?? '', topic.keywords))) : [];
+              setQuery(nextQuery);
+              setOpenGroups(matches.length === 1 ? { [matches[0].id]: true } : {});
+            }} onKeyDown={event => {
               if (event.key === 'Enter') event.preventDefault();
-              if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); }
+              if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); setOpenGroups({}); }
             }} />
         </div>
+        <button type="button" disabled={!Object.values(openGroups).some(Boolean)} onClick={() => setOpenGroups({})}>Collapse all</button>
       </div>
-      <div className="settings-groups">
+      <div className="settings-groups" data-expanded={Object.values(openGroups).some(Boolean)}>
         {groups.map(group => <PreferenceCategory key={group.id} {...group} terms={terms} open={!!openGroups[group.id]}
-          onToggle={() => setOpenGroups(current => ({ ...current, [group.id]: !current[group.id] }))} />)}
+          onToggle={keepOthers => setOpenGroups(current => current[group.id]
+            ? { ...current, [group.id]: false }
+            : { ...(keepOthers ? current : {}), [group.id]: true })} />)}
         {!hasMatches && <p role="status">No preferences match your search.</p>}
       </div>
       {error && <p role="alert">{error}</p>}

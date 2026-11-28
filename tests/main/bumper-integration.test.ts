@@ -10,23 +10,15 @@ import { BumperController } from '../../src/main/bumper-controller';
 import { createBumperPlayer } from '../../src/display/bumper-player';
 import { serveBumper } from '../../src/main/bumper-media';
 
-test('Zen is the default built-in and the three original alternatives generate distinct waveforms', async () => {
+test('Zen is the only built-in and existing generated files are left alone', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tpv-builtins-'));
   try {
     const old = join(dir, 'builtin-ambient-v1.wav');
     writeFileSync(old, 'keep existing file');
     const zenPath = join(import.meta.dirname, '../../assets/audio/bumpers/Zen.ogg');
-    const tracks = builtInBumperTracks(dir, zenPath);
-    assert.equal(tracks.length, 4);
-    assert.equal(new Set(tracks.map(t => t.id)).size, 4);
-    assert.equal(tracks[0].id, 'builtin-zen');
-    const hashes = new Set<string>();
-    for (const track of tracks.slice(1)) {
-      const bytes = readFileSync(track.path);
-      assert.equal(bytes.toString('ascii', 0, 4), 'RIFF');
-      assert.equal(bytes.toString('ascii', 8, 12), 'WAVE');
-      hashes.add(createHash('sha256').update(bytes).digest('hex'));
-    }
+    const tracks = builtInBumperTracks(zenPath);
+    assert.deepEqual(tracks, [{ id: 'builtin-zen', name: 'Zen', path: zenPath }]);
+    assert.deepEqual(builtInBumperTracks(join(dir, 'missing.ogg')), []);
     const zen = readFileSync(tracks[0].path);
     assert.equal(createHash('sha256').update(zen).digest('hex'), 'e64206946fceefe2f4a640ae7afe7911041f45fcd01b11b60275180cf1006250');
     const response = await serveBumper(new Request('tpv-media://bumper/demo', { headers: { Range: 'bytes=0-3' } }),
@@ -34,9 +26,8 @@ test('Zen is the default built-in and the three original alternatives generate d
     assert.equal(response.status, 206);
     assert.equal(response.headers.get('Content-Type'), 'audio/ogg');
     assert.equal(await response.text(), 'OggS');
-    assert.equal(hashes.size, 3);
     assert.equal(readFileSync(old, 'utf8'), 'keep existing file');
-    assert.deepEqual(builtInBumperTracks(dir, zenPath), tracks);
+    assert.deepEqual(builtInBumperTracks(zenPath), tracks);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

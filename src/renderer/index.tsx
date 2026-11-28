@@ -455,8 +455,8 @@ function App() {
   const importSort: LibrarySort = librarySort === 'import-newest' ? 'import-newest' : 'import-oldest';
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey]);
   const catalogSearch = useLibraryCatalogSearch(search, screen === 'library' && settings.sourceVisibility.karaokenerds && offersSource('karaokenerds'), communityCatalogScope, window.tpv.searchCommunityCatalog);
-  const providerCatalogScope = JSON.stringify([providerCatalogRevision, settings.providerCatalogEnabled, settings.providerCatalogProfiles, state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymeAccount.state, partyTymeAccount.revision]);
-  const providerSearch = useProviderCatalogSearch(search, settings.providerCatalogEnabled && screen === 'library' && libraryFilter === 'all'
+  const providerCatalogScope = JSON.stringify([providerCatalogRevision, settings.providerCatalogEnabled, settings.showUnavailableSources, settings.providerCatalogProfiles, state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymeAccount.state, partyTymeAccount.revision]);
+  const providerSearch = useProviderCatalogSearch(search, settings.providerCatalogEnabled && settings.showUnavailableSources && screen === 'library' && libraryFilter === 'all'
     && (offersSource('partytyme') || offersSource('sunfly') || offersSource('stingray')), providerCatalogScope, window.tpv.searchProviderCatalog);
   const libraryRows = useMemo(() => {
     if (!state) return [];
@@ -969,7 +969,7 @@ function App() {
       if (!result.ok) throw new Error(result.error || 'The request could not be updated.');
       setNotice('Queued request updated.', 'success');
     }} />}
-    {hostSetup && <HostSetupDialog save={async patch => { setSettings(await window.tpv.saveSettings(patch)); setHostSetup(false); }} />}
+    {hostSetup && <HostSetupDialog settings={settings} save={async patch => { setSettings(await window.tpv.saveSettings(patch)); setHostSetup(false); }} />}
     {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} initialSection={settingsSection} focusRequest={settingsFocusRequest} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
     {editingVersion && <EditMetadataDialog version={editingVersion} onClose={() => setEditingVersion(null)} onSave={async (title, artist, isDuet) => {
       const result = await window.tpv.command({ type: 'editVersion', id: editingVersion.id, title, artist, isDuet });

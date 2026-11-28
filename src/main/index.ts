@@ -5,8 +5,8 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, prot
 import desktopIdentity from '../../assets/branding/desktop-identity.json';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { unlink, readFile, lstat, open } from 'node:fs/promises';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { unlink, readFile, lstat, open, rm } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
@@ -482,8 +482,23 @@ function publishTimeline(): void {
   if (host && !host.isDestroyed()) host.webContents.send('host:timeline', value);
 }
 
+let temporaryRemoteMedia: string | undefined;
+function transientMediaRoot(): string {
+  return temporaryRemoteMedia ??= mkdtempSync(join(app.getPath('temp'), 'karabooth-playback-'));
+}
 function videoCacheDirectory(): string {
   return settings.karaokeNerdsCacheDirectory || join(app.getPath('videos'), 'The Proper Volume Karaoke');
+}
+function protectedMediaDirectory(provider: 'karafun' | 'partytyme'): string {
+  if (!settings.retainRemoteMedia) return join(transientMediaRoot(), provider);
+  if (!settings.karaokeNerdsCacheDirectory) return join(app.getPath('userData'), provider + '-cache');
+  const parent = join(settings.karaokeNerdsCacheDirectory, 'Provider Cache');
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const info = lstatSync(parent);
+  if (!info.isDirectory() || info.isSymbolicLink() ||
+      process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))
+    throw new Error('Choose a private cache folder for subscription media.');
+  return join(parent, provider);
 }
 function queueMediaReady(versionId: string): boolean {
   const media = store.media(versionId);
@@ -600,7 +615,8 @@ async function startYouTubeDownload(versionId: string) {
     if (!sameStoredMedia(originalMedia, currentMedia)) throw new Error('The saved video link changed while preparing this download.');
     if (retry && !cachedVideoIdentityMatches(retry.media.path, retry.identity)) throw new Error('The saved video changed after it was checked. Retry after file changes finish.');
     if (!retry && currentMedia && existsSync(currentMedia.path)) return null;
-    const directory = videoCacheDirectory(), config = JSON.stringify([directory, executable]);
+    const directory = settings.retainRemoteMedia ? videoCacheDirectory() : join(transientMediaRoot(), 'videos');
+    const config = JSON.stringify([directory, executable]);
     if (!youtubeDownloads || config !== youtubeDownloadConfig) {
       youtubeDownloads = new YouTubeDownloads(directory, executable, asset => {
         const current = state.versions.find(item => item.id === asset.versionId);
@@ -724,7 +740,7 @@ function publishDisplay(): void {
     position: store.position(playback.generationId), title: version.title, singer: singerNames([request.singerId, request.coSingerId]), volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
   display.webContents.send('display:state', { playback: current, next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? roomShareUrl(internetQueue?.status() ?? null, settings.roomQrUrl) : null,
-    branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, bannerEnabled: settings.bannerEnabled,
+    branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
 }
 // The state transition and completion history are committed together. A renderer
@@ -1758,7 +1774,8 @@ else {
   const localControlDefault = process.platform === 'win32' && app.isPackaged &&
     existsSync(join(process.resourcesPath, 'tpv-booth-local-api-default'));
   settings = readSettings(settingsPath, localControlDefault);
-  if (settingsCreated) settings = writeSettings(settingsPath, { ...settings, hostSetupPending: true });
+  if ((settingsCreated || app.isPackaged) && !settings.hostHandle && !settings.hostSetupPending)
+    settings = writeSettings(settingsPath, { ...settings, hostSetupPending: true });
   try { startupSplash = new StartupSplash(uiRoot, settings.appearance, applicationIcon); }
   catch { /* Startup remains available if a window manager cannot show the splash. */ }
   try {
@@ -1804,7 +1821,7 @@ else {
   store.save(state);
   startIntentFence.observe(state, settings, Date.now());
   karaFunAccount = new KaraFunAccount({ sessionStore: new KaraFunSessionVault(join(app.getPath('userData'), 'karafun-session.bin')) });
-  karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(join(app.getPath('userData'), 'karafun-cache')), {
+  karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(() => protectedMediaDirectory('karafun')), {
     state: () => state, settings: () => settings, media: id => store.media(id), songSeenBefore: version => store.songSeenBefore(version),
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
@@ -1815,7 +1832,7 @@ else {
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-account', value);
   });
   partyTymeAccount = new PartyTymeAccount({vault:new KaraFunSessionVault(join(app.getPath('userData'),'partytyme-session.bin'))});
-  partyTymeHost = new PartyTymeHost(partyTymeAccount,new PartyTymeMediaCache(join(app.getPath('userData'),'partytyme-cache')),{
+  partyTymeHost = new PartyTymeHost(partyTymeAccount,new PartyTymeMediaCache(() => protectedMediaDirectory('partytyme')),{
     state:()=>state,settings:()=>settings,media:id=>store.media(id),songSeenBefore:version=>store.songSeenBefore(version),
     commit:(next,media=[])=>{if(shuttingDown)throw new Error('The application is closing.');store.save(next,media);installShowState(next);try{broadcast();}catch{}},
     changed:()=>showAdvance.changed(),
@@ -1894,7 +1911,7 @@ else {
   try {
     bumperCatalog = new BumperCatalog(join(app.getPath('userData'), 'bumper-tracks.json'));
     const bundledZen = app.isPackaged ? join(process.resourcesPath, 'bumpers', 'Zen.ogg') : join(app.getAppPath(), 'assets', 'audio', 'bumpers', 'Zen.ogg');
-    builtInBumpers = builtInBumperTracks(join(app.getPath('userData'), 'bumper-builtins'), bundledZen);
+    builtInBumpers = builtInBumperTracks(bundledZen);
     bumperOutput = new BumperDisplayOutput(request => {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);
@@ -2098,7 +2115,7 @@ else {
   ipcMain.handle('host:choose-video-cache', async event => {
     guardHost(event.sender.id);
     if (!host || shuttingDown) return null;
-    const selection = await dialog.showOpenDialog(host, { title: 'Choose permanent video download folder', properties: ['openDirectory', 'createDirectory'] });
+    const selection = await dialog.showOpenDialog(host, { title: 'Choose remote media cache folder', properties: ['openDirectory', 'createDirectory'] });
     return selection.canceled || shuttingDown ? null : selection.filePaths[0] ?? null;
   });
   ipcMain.handle('host:reveal-video-cache', async event => {
@@ -2773,7 +2790,7 @@ app.on('before-quit', event => {
   const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending;
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
-  const wait = singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
+  const wait = !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
   const shutdown = remoteHost.shutdown();
   const internetShutdown=internetQueue?.shutdown() ?? Promise.resolve(true);
   const backupShutdown = showBackup.shutdown();
@@ -2793,6 +2810,12 @@ app.on('before-quit', event => {
       // without closing it underneath that work; the OS releases it on exit.
       await stopBeforeRestore();
       app.exit(1); return;
+    }
+    if (temporaryRemoteMedia) {
+      // Only the directory created by this process belongs to this cleanup.
+      if (display && !display.isDestroyed()) display.destroy();
+      await rm(temporaryRemoteMedia, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+      temporaryRemoteMedia = undefined;
     }
     const restore = restorePending;
     restorePending = null;

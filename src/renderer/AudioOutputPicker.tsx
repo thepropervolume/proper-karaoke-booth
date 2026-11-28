@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SettingsHelp } from './SettingsHelp';
 
 export function AudioOutputPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -18,12 +19,12 @@ export function AudioOutputPicker({ value, onChange }: { value: string; onChange
   }, []);
   const missing = value && !devices.some(device => device.deviceId === value);
   return <>
-    <label>Output Device<select value={value} onChange={event => onChange(event.target.value)}>
+    <div className="settings-inline-help"><label htmlFor="settings-audio-output">Output Device</label><SettingsHelp label="Output device help" text="Changing the output or unplugging a device pauses active playback. Resume when the output is ready. System default follows your operating system." /></div>
+    <select id="settings-audio-output" value={value} onChange={event => onChange(event.target.value)}>
       <option value="">System default</option>
       {missing && <option value={value}>Previously selected output unavailable</option>}
       {devices.map((device, index) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Audio output ${index + 1}`}</option>)}
-    </select></label>
-    <p className="muted">Changing output pauses an active song. If audio devices change, playback pauses until you deliberately resume. System default follows your operating system.</p>
+    </select>
     {error && <p role="status">Could not list outputs: {error}</p>}
   </>;
 }

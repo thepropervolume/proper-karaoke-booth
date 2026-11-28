@@ -101,16 +101,16 @@ test('automatic bumper migrates old defaults and a subsequent deliberate opt-out
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('the Zen default migrates only the old enabled built-in default', () => {
+test('retired built-in tracks migrate to Zen and custom choices are preserved', () => {
   const directory = mkdtempSync(join(tmpdir(), 'tpv-zen-settings-'));
   const path = join(directory, 'settings.json');
   try {
     for (const [input, expected] of [
       [{ settingsVersion: 2, autoBumperTrackId: 'builtin-ambient' }, 'builtin-zen'],
-      [{ settingsVersion: 2, includeBuiltInBumpers: false, autoBumperTrackId: 'builtin-ambient' }, 'builtin-ambient'],
+      [{ settingsVersion: 2, includeBuiltInBumpers: false, autoBumperTrackId: 'builtin-ambient' }, 'builtin-zen'],
       [{ settingsVersion: 2, autoBumperTrackId: 'custom-track-id' }, 'custom-track-id'],
-      [{ settingsVersion: 2, autoBumperTrackId: 'builtin-sunset' }, 'builtin-sunset'],
-      [{ settingsVersion: 3, autoBumperTrackId: 'builtin-ambient' }, 'builtin-ambient'],
+      [{ settingsVersion: 2, autoBumperTrackId: 'builtin-sunset' }, 'builtin-zen'],
+      [{ settingsVersion: 3, autoBumperTrackId: 'builtin-ambient' }, 'builtin-zen'],
     ] as const) {
       writeFileSync(path, JSON.stringify(input));
       const read = readSettings(path);

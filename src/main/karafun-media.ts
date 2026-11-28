@@ -35,7 +35,7 @@ function aborted(signal: AbortSignal): void {
  * descriptor through the current account authority before each preparation. */
 export class KaraFunMediaCache {
   private pending = new Map<string, Promise<KaraFunPreparedMedia>>();
-  constructor(private readonly directory: string, private readonly dependencies: {
+  constructor(private readonly directory: string | (() => string), private readonly dependencies: {
     fetch?: typeof fetch; parse?: (data: Uint8Array) => KaraFunKit; timeoutMs?: number;
   } = {}) {}
 
@@ -45,14 +45,17 @@ export class KaraFunMediaCache {
     }): Promise<KaraFunPreparedMedia> {
     if (!/^[a-f0-9]{64}$/.test(accountScope) || !/^[1-9]\d{0,11}$/.test(source.songId) || !['catalog', 'community'].includes(source.catalog))
       return Promise.reject(invalid());
-    const key = `${accountScope}:${source.catalog}:${source.songId}:${!!options.existingOnly}`;
+    let directory: string;
+    try { directory = typeof this.directory === 'function' ? this.directory() : this.directory; }
+    catch { return Promise.reject(new KaraFunMediaError('cache-unavailable', 'The KaraFun cache directory is unavailable.')); }
+    const key = `${directory}:${accountScope}:${source.catalog}:${source.songId}:${!!options.existingOnly}`;
     const existing = this.pending.get(key);
     if (existing) return existing;
-    const task = this.acquire(source, accountScope, authorize, options).finally(() => { if (this.pending.get(key) === task) this.pending.delete(key); });
+    const task = this.acquire(directory, source, accountScope, authorize, options).finally(() => { if (this.pending.get(key) === task) this.pending.delete(key); });
     this.pending.set(key, task); return task;
   }
 
-  private async acquire(source: KaraFunSource, scope: string, authorize: (signal: AbortSignal) => Promise<KaraFunMediaDescriptor>,
+  private async acquire(directory: string, source: KaraFunSource, scope: string, authorize: (signal: AbortSignal) => Promise<KaraFunMediaDescriptor>,
     options: { signal: AbortSignal; previousPath?: string; existingOnly?: boolean; progress?: (value: KaraFunMediaProgress) => void }): Promise<KaraFunPreparedMedia> {
     const timeout = AbortSignal.timeout(this.dependencies.timeoutMs ?? 300_000);
     const signal = AbortSignal.any([options.signal, timeout]);
@@ -62,10 +65,10 @@ export class KaraFunMediaCache {
     let url = privateUrl(descriptor.url);
     if (descriptor.expectedBytes !== null && (!Number.isSafeInteger(descriptor.expectedBytes) || descriptor.expectedBytes <= 0 || descriptor.expectedBytes > maximumBytes) ||
         descriptor.md5 !== null && !/^[a-f0-9]{32}$/i.test(descriptor.md5)) throw invalid();
-    if (!isAbsolute(this.directory)) throw new KaraFunMediaError('cache-unavailable', 'The KaraFun cache directory is unavailable.');
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    if (!(await lstat(this.directory)).isDirectory() || (await lstat(this.directory)).isSymbolicLink()) throw invalid();
-    const root = await realpath(this.directory), requested = join(root, scope);
+    if (!isAbsolute(directory)) throw new KaraFunMediaError('cache-unavailable', 'The KaraFun cache directory is unavailable.');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    if (!(await lstat(directory)).isDirectory() || (await lstat(directory)).isSymbolicLink()) throw invalid();
+    const root = await realpath(directory), requested = join(root, scope);
     await mkdir(requested, { mode: 0o700 }).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; });
     const info = await lstat(requested), folder = await realpath(requested);
     if (!info.isDirectory() || info.isSymbolicLink() || dirname(folder) !== root) throw invalid();

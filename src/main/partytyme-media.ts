@@ -13,16 +13,17 @@ export type PartyTymePrepared = {
 };
 /** Account-scoped playback preparation, never an export or permanent song import. */
 export class PartyTymeMediaCache {
-    constructor(private readonly root: string, private readonly download: typeof fetch = fetch) {
+    constructor(private readonly root: string | (() => string), private readonly download: typeof fetch = fetch) {
     }
     async prepare(videoId: string, descriptor: PartyTymeAuthorization, signal: AbortSignal, progress: (value: Omit<KaraFunPreparation, 'versionId'>) => void): Promise<PartyTymePrepared> {
         signal = AbortSignal.any([signal, AbortSignal.timeout(15 * 60000)]);
         if (!/^[a-f0-9]{64}$/.test(descriptor.accountScope) || !/^[1-9]\d{0,11}$/.test(videoId))
             throw new Error('Invalid Party Tyme cache identity.');
-        await mkdir(this.root, { recursive: true, mode: 0o700 });
-        if ((await lstat(this.root)).isSymbolicLink())
+        const root = typeof this.root === 'function' ? this.root() : this.root;
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        if ((await lstat(root)).isSymbolicLink())
             throw new Error('Party Tyme cache needs recovery.');
-        const parent = join(await realpath(this.root), descriptor.accountScope);
+        const parent = join(await realpath(root), descriptor.accountScope);
         await mkdir(parent, { mode: 0o700 }).catch(error => {
             if (error.code !== 'EEXIST')
                 throw error;

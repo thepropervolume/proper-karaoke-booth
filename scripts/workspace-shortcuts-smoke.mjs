@@ -118,9 +118,20 @@ try {
   assert.ok((await preferences().boundingBox()).width >= 800, 'Desktop settings should use the wider overlay.');
   assert.ok(await preferences().locator('summary').first().evaluate(element => parseFloat(getComputedStyle(element).fontSize) >= 20));
   assert.equal(await preferences().locator('.settings-groups > details').count(), 8);
+  const openGroups = preferences().locator('.settings-groups > details[open] > summary');
+  const groupSummary = name => preferences().getByText(name, { exact: true }).and(preferences().locator('summary'));
+  assert.deepEqual(await openGroups.allTextContents(), []);
+  await groupSummary('Appearance').click();
+  await groupSummary('Library & Sources').click();
+  assert.deepEqual(await openGroups.allTextContents(), ['Library & Sources']);
+  await groupSummary('Audio & Display').click({ modifiers: ['Alt'] });
+  assert.deepEqual(await openGroups.allTextContents(), ['Library & Sources', 'Audio & Display']);
+  await preferences().getByRole('button', { name: 'Collapse all' }).click();
+  assert.deepEqual(await openGroups.allTextContents(), []);
+
   const preferenceSearch = preferences().getByRole('searchbox', { name: 'Search preferences' });
   await preferenceSearch.fill('filename templates');
-  const draftTemplates = preferences().getByLabel('Filename and folder templates, one per line');
+  const draftTemplates = preferences().getByLabel('Filename and folder templates (1-per-line)');
   const priorTemplateValue = await draftTemplates.inputValue();
   await draftTemplates.fill('${Artist}/${Title}');
   await preferenceSearch.fill('  PAUSE interval seconds ');
@@ -264,7 +275,7 @@ try {
   const templates = ['${DJ Code}-${Track Number} - ${Artist} - ${Title}', '${Artist}/${Artist} - ${Title}', '${Artist}/${Title}', '${Artist}/${Track Number}.${Title}', '${Track Number}.${Artist} - ${Title}', '${Artist}/${Track Number} - ${Artist} - ${Title}'];
   await host.keyboard.press('Control+,'); await preferences().waitFor();
   await preferences().locator('summary').filter({ hasText: /^Library & Sources$/ }).click();
-  await preferences().getByLabel('Filename and folder templates, one per line').fill(templates.join('\n'));
+  await preferences().getByLabel('Filename and folder templates (1-per-line)').fill(templates.join('\n'));
   await preferences().getByRole('button', { name: 'Save preferences', exact: true }).click(); await preferences().waitFor({ state: 'hidden' });
   assert.deepEqual((await host.evaluate(() => window.tpv.getSettings())).settings.metadataTemplates, templates);
 

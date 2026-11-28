@@ -29,7 +29,7 @@ export function BumperControls({ autoBumper, autoBumperTrackId, includeBuiltIn, 
       const available = info.tracks.filter(track => enabled || !track.builtIn);
       const selected = available.find(track => track.id === autoBumperTrackId) ?? available[0];
       onBuiltInChange(enabled, selected?.id ?? autoBumperTrackId);
-    }} /> Include built-in bumper tracks</label>
+    }} /> Include Zen (built in)</label>
     <label className="settings-check"><input type="checkbox" checked={autoBumper} onChange={event => onAutoChange(event.target.checked, autoBumperTrackId)} /> Enable bumper music between songs</label>
     <label>Automatic bumper track<select value={autoBumperTrackId} onChange={event => onAutoChange(autoBumper, event.target.value)}>
       {!tracks.some(track => track.id === autoBumperTrackId) && <option value={autoBumperTrackId}>Selected track is unavailable</option>}

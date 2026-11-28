@@ -5,31 +5,34 @@ import { createSingerDisplayBranding } from '../../src/display/branding';
 function fixture() {
   let now = Date.parse('2026-11-15T12:00:00Z'), nextTimer = 0;
   const timers = new Map<number, { callback: () => void; delay: number }>(), styles = new Map<string, string>();
+  const dataset: Record<string, string> = {};
   const names = [{ textContent: '' }, { textContent: '' }];
   const logos = [0, 1].map(() => ({ hidden: true, src: '', removeAttribute(name: string) { if (name === 'src') this.src = ''; } }));
   const banner = { hidden: true, dataset: { position: 'bottom' } }, text = { textContent: '' };
   Object.defineProperty(text, 'innerHTML', { set() { assert.fail('Announcements must be plain text.'); } });
   const branding = createSingerDisplayBranding({
-    root: { style: { setProperty: (key: string, value: string) => styles.set(key, value) } } as unknown as HTMLElement,
+    root: { dataset, style: { setProperty: (key: string, value: string) => styles.set(key, value) } } as unknown as HTMLElement,
     names: names as HTMLElement[], logos: logos as HTMLImageElement[], banner: banner as unknown as HTMLElement, bannerText: text as HTMLElement,
   }, { now: () => now, setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
     clearTimeout: id => { timers.delete(id as number); } });
-  return { branding, styles, names, logos, banner, text, timers,
+  return { branding, styles, dataset, names, logos, banner, text, timers,
     advance(milliseconds: number) { now += milliseconds; const ready = [...timers]; timers.clear(); for (const [, timer] of ready) timer.callback(); },
   };
 }
 
 test('booth name, viewport-sized logo and plain-text banner update together without media dependencies', () => {
   const value = fixture();
-  value.branding.update({ boothName: 'Ben’s Booth', displayLogoSize: 80, bannerEnabled: true,
+  value.branding.update({ boothName: 'Ben’s Booth', displayLogoSize: 80, displayLogoPosition: 'bottom-right', bannerEnabled: true,
     bannerText: '<img src=x onerror=alert(1)> Sing with us!', bannerPosition: 'top', bannerExpiresAt: '' }, 'data:image/png;base64,AAAA');
   assert.deepEqual(value.names.map(name => name.textContent), ['Ben’s Booth', 'Ben’s Booth']);
   assert.equal(value.styles.get('--display-logo-size'), '80vw');
+  assert.equal(value.dataset.logoPosition, 'bottom-right');
   assert.ok(value.logos.every(logo => !logo.hidden && logo.src === 'data:image/png;base64,AAAA'));
   assert.equal(value.banner.hidden, false); assert.equal(value.banner.dataset.position, 'top');
   assert.equal(value.text.textContent, '<img src=x onerror=alert(1)> Sing with us!');
   assert.equal(value.timers.size, 0, 'An announcement without expiry stays until disabled or the display closes.');
   value.branding.update(undefined, null);
+  assert.equal(value.dataset.logoPosition, 'classic');
   assert.ok(value.logos.every(logo => logo.hidden && logo.src === '')); assert.equal(value.banner.hidden, true);
 });
 

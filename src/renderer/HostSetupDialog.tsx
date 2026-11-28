@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { validateSessionSlug } from '../remote/internet-session-control';
 import type { Settings } from '../domain/settings';
 
-export function HostSetupDialog({ save }: { save: (patch: Partial<Settings>) => Promise<void> }) {
+export function HostSetupDialog({ settings, save }: { settings: Settings; save: (patch: Partial<Settings>) => Promise<void> }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [brand, setBrand] = useState('');
-  const [handle, setHandle] = useState('');
+  const [brand, setBrand] = useState(settings.boothName === 'The Proper Volume Karaoke' ? '' : settings.boothName);
+  const [handle, setHandle] = useState(settings.hostHandle);
   const [feedback, setFeedback] = useState('');
   const [working, setWorking] = useState(false);
   const offerLocalApi = !navigator.userAgent.includes('Windows');
@@ -34,7 +34,7 @@ export function HostSetupDialog({ save }: { save: (patch: Partial<Settings>) => 
       <label>Host handle<input value={handle} onChange={event => setHandle(event.target.value.toLowerCase())} autoCapitalize="none"
         spellCheck={false} required minLength={3} maxLength={48} placeholder="your-brand" /></label>
       <p>Choose a short handle for your room. KaraBooth checks whether the room address is available when you start an internet session.</p>
-      {offerLocalApi && <label><input type="checkbox" checked={enableLocalApi} onChange={event => setEnableLocalApi(event.target.checked)} />
+      {offerLocalApi && <label className="settings-check"><input type="checkbox" checked={enableLocalApi} onChange={event => setEnableLocalApi(event.target.checked)} />
         Enable the authenticated local API and CLI</label>}
       {feedback && <p role="alert">{feedback}</p>}
       <button disabled={working}>Continue</button>

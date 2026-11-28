@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { LOGO_POSITIONS, isLogoPosition } from '../domain/singer-logo-position';
 import type { Settings } from '../domain/settings';
-import { Tooltip } from './Tooltip';
+import { SettingsHelp } from './SettingsHelp';
 
 export type SingerBrandingBridge = Pick<typeof window.tpv, 'getDisplayLogo' | 'onDisplayLogo' | 'chooseDisplayLogo' | 'clearDisplayLogo'>;
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -49,17 +50,25 @@ export function SingerBrandingSettings({ value, onChange, bridge = window.tpv }:
   return <div className="singer-branding-settings">
     <label>Booth Name<input aria-label="Booth Name" type="text" required maxLength={120} value={value.boothName} onChange={event => onChange({ ...value, boothName: event.target.value })} /></label>
     <div className="settings-logo-picker">
-      <div className="settings-logo-preview" aria-label="Selected singer display logo">
-        {logo ? <img src={logo} alt="Selected singer display logo" /> : <span>No logo selected</span>}
+      <div className="settings-logo-preview" aria-label="Singer screen logo placement preview" data-position={value.displayLogoPosition}
+        style={{ '--logo-preview-size': `${value.displayLogoSize}%` } as React.CSSProperties}>
+        {value.showDisplayLogo && logo && <img src={logo} alt="Selected singer display logo" />}
+        <span>{value.boothName}</span>
       </div>
       <div className="settings-logo-picker__controls">
         <label className="settings-check"><input type="checkbox" checked={value.showDisplayLogo} onChange={event => onChange({ ...value, showDisplayLogo: event.target.checked })} /> Show custom logo</label>
         <div className="settings-logo-actions"><button type="button" disabled={busy} onClick={() => void updateLogo()}>Choose Logo…</button><button type="button" disabled={busy || !logo} onClick={() => void updateLogo(true)}>Remove Logo</button></div>
-        <p className="muted">Logo selection applies immediately.</p>
+        <SettingsHelp info label="Logo file help" text="Choose a PNG or JPEG up to 2 MB. Selecting or removing a file applies immediately. Save preferences to change its placement or size." />
       </div>
     </div>
+    <label>Logo Position<select value={value.displayLogoPosition} onChange={event => {
+      const displayLogoPosition = event.currentTarget.value;
+      if (isLogoPosition(displayLogoPosition)) onChange({ ...value, displayLogoPosition });
+    }}>
+      {LOGO_POSITIONS.map(position => <option key={position.id} value={position.id}>{position.label}</option>)}
+    </select></label>
     <label>Logo Size <span className="settings-range"><input aria-label="Logo Size" type="range" min="10" max="85" step="1" value={value.displayLogoSize} onChange={event => onChange({ ...value, displayLogoSize: Number(event.target.value) })} /><output>{value.displayLogoSize}% of screen width</output></span></label>
-    <div className="settings-subheading"><h3>Scrolling Banner</h3><Tooltip text="Show a message during the show. Leave the stop time blank to keep it visible until you turn it off or quit. Enable Show After Restart to keep it on future launches."><button type="button" className="help-button" aria-label="Scrolling banner help">?</button></Tooltip></div>
+    <div className="settings-subheading"><h3>Scrolling Banner</h3><SettingsHelp label="Scrolling banner help" text="Leave the stop time blank to show the banner until you turn it off or quit. Enable Show After Restart to keep it on future launches." /></div>
     <label className="settings-check"><input type="checkbox" checked={value.bannerEnabled} onChange={event => onChange({ ...value, bannerEnabled: event.target.checked })} /> Show scrolling banner</label>
     <label>Banner Message<input aria-label="Banner Message" type="text" maxLength={1000} value={value.bannerText} onChange={event => onChange({ ...value, bannerText: event.target.value })} /></label>
     <div className="settings-field-pair">

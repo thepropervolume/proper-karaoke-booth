@@ -6,8 +6,9 @@ import { parseYouTubeChannels, type YouTubeSearchMode } from './youtube-search';
 import { isAppearanceFont, type AppearanceFont } from './appearance-font';
 import { isDesktopUpdateMode, type DesktopUpdateMode } from './desktop-update-preference';
 import { isYtDlpChannel, type YtDlpChannel } from './media-tools';
-import { DEFAULT_BUMPER_TRACK, LEGACY_DEFAULT_BUMPER_TRACK } from './bumper-settings';
+import { DEFAULT_BUMPER_TRACK, RETIRED_BUMPER_TRACKS } from './bumper-settings';
 import { DEFAULT_BOOTH_WORKSPACE, validateBoothWorkspace, type BoothWorkspaceSettings } from './booth-workspace-settings';
+import { isLogoPosition, type LogoPosition } from './singer-logo-position';
 export type Theme = 'night' | 'day' | 'system';
 export type AccentColor = 'blue' | 'pink' | 'purple';
 export const ACCENT_COLORS: readonly AccentColor[] = ['blue', 'pink', 'purple'];
@@ -19,16 +20,16 @@ export type Layout = 'standard' | 'rotation' | 'library';
 export type LyricBackdrop = 'default' | 'none' | 'custom';
 export const SETTINGS_VERSION = 3;
 export type PlaybackAutomationSettings = { settingsVersion: number; autoAdvance: boolean; bumperOnLaunch: boolean; bumperFadeMs: number };
-export type SingerBrandingSettings = { boothName: string; displayLogoSize: number; bannerEnabled: boolean; bannerText: string; bannerPosition: 'top' | 'bottom'; bannerExpiresAt: string; bannerOnLaunch: boolean };
+export type SingerBrandingSettings = { boothName: string; displayLogoSize: number; displayLogoPosition: LogoPosition; bannerEnabled: boolean; bannerText: string; bannerPosition: 'top' | 'bottom'; bannerExpiresAt: string; bannerOnLaunch: boolean };
 export const SOURCE_IDS = ['local', 'karaokenerds', 'youtube', 'karafun', 'partytyme', 'sunfly', 'stingray'] as const;
 export type SourceId = typeof SOURCE_IDS[number];
 export type SourceVisibility = Record<SourceId, boolean>;
 export const DEFAULT_SOURCE_VISIBILITY: SourceVisibility = { local: true, karaokenerds: true, youtube: true, karafun: true, partytyme: true, sunfly: true, stingray: true };
 const DEFAULT_AUTOMATION_SETTINGS: PlaybackAutomationSettings = { settingsVersion: SETTINGS_VERSION, autoAdvance: true, bumperOnLaunch: true, bumperFadeMs: 1000 };
-const DEFAULT_SINGER_BRANDING: SingerBrandingSettings = { boothName: 'The Proper Volume Karaoke', displayLogoSize: 50, bannerEnabled: false, bannerText: '', bannerPosition: 'bottom', bannerExpiresAt: '', bannerOnLaunch: false };
-export type Settings = { libraryResultFields: LibraryResultField[]; librarySourceFilters: SourceId[]; desktopUpdateMode: DesktopUpdateMode; includeBuiltInBumpers: boolean; mobileRoomDiscovery: boolean; applauseEnabled: boolean; pointsEnabled: boolean; sourceVisibility: SourceVisibility; fontFamily: AppearanceFont } & BoothWorkspaceSettings & HostLayoutSettings & PlaybackAutomationSettings & SingerBrandingSettings & { appearance: Theme; accentColor: AccentColor; autoApprove: boolean; localControlEnabled: boolean; localQueueControlEnabled: boolean; rotationMode: RotationMode; maxFutureRequestsPerSinger: number; layout: Layout; metadataFormat: MetadataFormat; metadataTemplates: string[]; masterVolume: number; audioOutputId: string; autoBumper: boolean; autoBumperTrackId: string; showNextSingers: boolean; showDisplayLogo: boolean; singerDisplayFullscreen: boolean; lyricBackdrop: LyricBackdrop; lyricBackdropFile: string; pauseIntervalSeconds: number; karaokeNerdsCacheDirectory: string; ytDlpExecutable: string; ytDlpChannel: YtDlpChannel; providerCatalogEnabled: boolean; providerCatalogProfiles: Record<ProviderCatalogId, string>; sharedCatalogEnabled: boolean; sharedCatalogConfigFile: string; ratingProfileConfigFile: string; khostBridgeConfigFile: string; karaokeNerdsAutoCache: boolean; karaokeNerdsBrands: string[]; karaokeNerdsArtists: string[]; songBlacklist: BlacklistedSong[]; artistBlacklist: string[]; youtubeSearchEnabled: boolean; youtubeSearchMode: YouTubeSearchMode; youtubeApprovedChannels: string[]; youtubeBlockedChannels: string[] };
+const DEFAULT_SINGER_BRANDING: SingerBrandingSettings = { boothName: 'The Proper Volume Karaoke', displayLogoSize: 50, displayLogoPosition: 'classic', bannerEnabled: false, bannerText: '', bannerPosition: 'bottom', bannerExpiresAt: '', bannerOnLaunch: false };
+export type Settings = { libraryResultFields: LibraryResultField[]; librarySourceFilters: SourceId[]; desktopUpdateMode: DesktopUpdateMode; includeBuiltInBumpers: boolean; mobileRoomDiscovery: boolean; applauseEnabled: boolean; pointsEnabled: boolean; sourceVisibility: SourceVisibility; fontFamily: AppearanceFont } & BoothWorkspaceSettings & HostLayoutSettings & PlaybackAutomationSettings & SingerBrandingSettings & { appearance: Theme; accentColor: AccentColor; autoApprove: boolean; localControlEnabled: boolean; localQueueControlEnabled: boolean; rotationMode: RotationMode; maxFutureRequestsPerSinger: number; layout: Layout; metadataFormat: MetadataFormat; metadataTemplates: string[]; masterVolume: number; audioOutputId: string; autoBumper: boolean; autoBumperTrackId: string; showNextSingers: boolean; showDisplayLogo: boolean; singerDisplayFullscreen: boolean; lyricBackdrop: LyricBackdrop; lyricBackdropFile: string; pauseIntervalSeconds: number; retainRemoteMedia: boolean; karaokeNerdsCacheDirectory: string; ytDlpExecutable: string; ytDlpChannel: YtDlpChannel; providerCatalogEnabled: boolean; showUnavailableSources: boolean; providerCatalogProfiles: Record<ProviderCatalogId, string>; sharedCatalogEnabled: boolean; sharedCatalogConfigFile: string; ratingProfileConfigFile: string; khostBridgeConfigFile: string; karaokeNerdsAutoCache: boolean; karaokeNerdsBrands: string[]; karaokeNerdsArtists: string[]; songBlacklist: BlacklistedSong[]; artistBlacklist: string[]; youtubeSearchEnabled: boolean; youtubeSearchMode: YouTubeSearchMode; youtubeApprovedChannels: string[]; youtubeBlockedChannels: string[] };
 
-export const DEFAULT_SETTINGS: Settings = { ...DEFAULT_BOOTH_WORKSPACE, libraryResultFields: [...DEFAULT_LIBRARY_RESULT_FIELDS], librarySourceFilters: [], desktopUpdateMode: 'notify', includeBuiltInBumpers: true, mobileRoomDiscovery: true, applauseEnabled: true, pointsEnabled: true, sourceVisibility: { ...DEFAULT_SOURCE_VISIBILITY }, ...DEFAULT_HOST_LAYOUT, ...DEFAULT_AUTOMATION_SETTINGS, ...DEFAULT_SINGER_BRANDING, appearance: 'system', accentColor: 'blue', fontFamily: 'default', autoApprove: true, localControlEnabled: false, localQueueControlEnabled: false, rotationMode: 'singer', maxFutureRequestsPerSinger: 3, layout: 'standard', metadataFormat: 'artist-title', metadataTemplates: [], masterVolume: 1, audioOutputId: '', autoBumper: true, autoBumperTrackId: DEFAULT_BUMPER_TRACK, showNextSingers: false, showDisplayLogo: true, singerDisplayFullscreen: false, lyricBackdrop: 'default', lyricBackdropFile: '', pauseIntervalSeconds: 0, karaokeNerdsCacheDirectory: '', ytDlpExecutable: '', ytDlpChannel: 'stable', providerCatalogEnabled: true, providerCatalogProfiles: { karafun: '', partytyme: '', sunfly: '', stingray: '' }, sharedCatalogEnabled: true, sharedCatalogConfigFile: '', ratingProfileConfigFile: '', khostBridgeConfigFile: '', karaokeNerdsAutoCache: false, karaokeNerdsBrands: [], karaokeNerdsArtists: [], songBlacklist: [], artistBlacklist: [], youtubeSearchEnabled: true, youtubeSearchMode: 'karaoke-channels', youtubeApprovedChannels: [], youtubeBlockedChannels: [] };
+export const DEFAULT_SETTINGS: Settings = { ...DEFAULT_BOOTH_WORKSPACE, libraryResultFields: [...DEFAULT_LIBRARY_RESULT_FIELDS], librarySourceFilters: [], desktopUpdateMode: 'notify', includeBuiltInBumpers: true, mobileRoomDiscovery: true, applauseEnabled: true, pointsEnabled: true, sourceVisibility: { ...DEFAULT_SOURCE_VISIBILITY }, ...DEFAULT_HOST_LAYOUT, ...DEFAULT_AUTOMATION_SETTINGS, ...DEFAULT_SINGER_BRANDING, appearance: 'system', accentColor: 'blue', fontFamily: 'default', autoApprove: true, localControlEnabled: false, localQueueControlEnabled: false, rotationMode: 'singer', maxFutureRequestsPerSinger: 3, layout: 'standard', metadataFormat: 'artist-title', metadataTemplates: [], masterVolume: 1, audioOutputId: '', autoBumper: true, autoBumperTrackId: DEFAULT_BUMPER_TRACK, showNextSingers: false, showDisplayLogo: true, singerDisplayFullscreen: false, lyricBackdrop: 'default', lyricBackdropFile: '', pauseIntervalSeconds: 0, retainRemoteMedia: true, karaokeNerdsCacheDirectory: '', ytDlpExecutable: '', ytDlpChannel: 'stable', providerCatalogEnabled: true, showUnavailableSources: false, providerCatalogProfiles: { karafun: '', partytyme: '', sunfly: '', stingray: '' }, sharedCatalogEnabled: true, sharedCatalogConfigFile: '', ratingProfileConfigFile: '', khostBridgeConfigFile: '', karaokeNerdsAutoCache: false, karaokeNerdsBrands: [], karaokeNerdsArtists: [], songBlacklist: [], artistBlacklist: [], youtubeSearchEnabled: true, youtubeSearchMode: 'karaoke-channels', youtubeApprovedChannels: [], youtubeBlockedChannels: [] };
 
 function validateCacheSelections(value: unknown, label: string): string[] {
   if (!Array.isArray(value) || value.length > 500) throw new Error(`Invalid Karaoke Nerds ${label} list.`);
@@ -52,9 +53,9 @@ export function parseSettings(value: unknown): Settings {
   // requested automatic interlude behavior once; subsequent opt-outs persist.
   const input: Record<string, unknown> = { ...original, settingsVersion: SETTINGS_VERSION };
   if ((original.settingsVersion === undefined || original.settingsVersion === 1) && original.autoBumper === false) input.autoBumper = true;
-  // Earlier files saved the same value for inherited and manually chosen Soft Ambient.
-  if (original.settingsVersion !== SETTINGS_VERSION && original.includeBuiltInBumpers !== false &&
-      original.autoBumperTrackId === LEGACY_DEFAULT_BUMPER_TRACK) input.autoBumperTrackId = DEFAULT_BUMPER_TRACK;
+  // Preserve custom IDs and the choice to exclude bundled music on upgrade.
+  if (typeof original.autoBumperTrackId === 'string' && RETIRED_BUMPER_TRACKS.has(original.autoBumperTrackId))
+    input.autoBumperTrackId = DEFAULT_BUMPER_TRACK;
   const unknown = Object.keys(input).filter(key => !Object.hasOwn(DEFAULT_SETTINGS, key));
   if (unknown.length) throw new Error(`Unknown settings: ${unknown.join(', ')}`);
   const merged = { ...DEFAULT_SETTINGS, ...input };
@@ -63,7 +64,7 @@ export function parseSettings(value: unknown): Settings {
   if (typeof merged.autoAdvance !== 'boolean' || typeof merged.bumperOnLaunch !== 'boolean' || !Number.isInteger(merged.bumperFadeMs) || merged.bumperFadeMs < 500 || merged.bumperFadeMs > 1700)
     throw new Error('Invalid playback automation settings: fade must be 500–1700 milliseconds.');
   if (typeof merged.boothName !== 'string' || !merged.boothName.trim() || merged.boothName.length > 120 || /[\x00-\x1f\x7f]/.test(merged.boothName) ||
-      !Number.isInteger(merged.displayLogoSize) || merged.displayLogoSize < 10 || merged.displayLogoSize > 85 ||
+      !isLogoPosition(merged.displayLogoPosition) || !Number.isInteger(merged.displayLogoSize) || merged.displayLogoSize < 10 || merged.displayLogoSize > 85 ||
       typeof merged.bannerEnabled !== 'boolean' || typeof merged.bannerOnLaunch !== 'boolean' || typeof merged.bannerText !== 'string' || merged.bannerText.length > 1000 || /[\x00-\x1f\x7f]/.test(merged.bannerText) ||
       !['top', 'bottom'].includes(merged.bannerPosition) || typeof merged.bannerExpiresAt !== 'string' ||
       merged.bannerExpiresAt !== '' && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(merged.bannerExpiresAt) || !Number.isFinite(Date.parse(merged.bannerExpiresAt))))
@@ -84,7 +85,7 @@ export function parseSettings(value: unknown): Settings {
   if (typeof merged.applauseEnabled !== 'boolean' || typeof merged.pointsEnabled !== 'boolean') throw new Error('Invalid applause or points setting: use true or false.');
   if (typeof merged.mobileRoomDiscovery !== 'boolean') throw new Error('Invalid mobile room discovery setting: use true or false.');
   if (typeof merged.localControlEnabled !== 'boolean' || typeof merged.localQueueControlEnabled !== 'boolean') throw new Error('Invalid local control setting: use true or false.');
-  if (typeof merged.providerCatalogEnabled !== 'boolean') throw new Error('Invalid provider catalog setting: use true or false.');
+  if (typeof merged.providerCatalogEnabled !== 'boolean' || typeof merged.showUnavailableSources !== 'boolean') throw new Error('Invalid provider catalog setting: use true or false.');
   const sourceFilters = merged.librarySourceFilters;
   if (!Array.isArray(sourceFilters) || sourceFilters.length > SOURCE_IDS.length ||
       !sourceFilters.every(source => SOURCE_IDS.includes(source)) || new Set(sourceFilters).size !== sourceFilters.length)
@@ -106,7 +107,7 @@ export function parseSettings(value: unknown): Settings {
   const directory = merged.karaokeNerdsCacheDirectory;
   if (typeof directory !== 'string' || directory.length > 4096 || /[\x00-\x1f\x7f]/.test(directory) ||
       (directory !== '' && !/^(?:\/|[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(directory)) ||
-      typeof merged.karaokeNerdsAutoCache !== 'boolean')
+      typeof merged.karaokeNerdsAutoCache !== 'boolean' || typeof merged.retainRemoteMedia !== 'boolean')
     throw new Error('Invalid Karaoke Nerds video-cache settings: use an absolute directory.');
   const karaokeNerdsBrands = validateCacheSelections(merged.karaokeNerdsBrands, 'brand');
   const karaokeNerdsArtists = validateCacheSelections(merged.karaokeNerdsArtists, 'artist');

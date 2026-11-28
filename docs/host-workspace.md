@@ -4,7 +4,7 @@
 
 The Signature Band startup splash uses your saved Day or Night appearance, or follows your system. Hover or focus the question mark to read about KaraBooth's license. Press **Escape** to dismiss the help or quit while the app is loading. The website link opens The Proper Volume in your browser. The splash closes when the workspace is ready.
 
-On a new profile, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code and checks availability when you start the internet room. Existing profiles can set a handle in **Preferences → Queue & Rooms → Remote Queueing**.
+On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code and checks availability when you start the internet room. Change your host handle in **Preferences → Queue & Rooms → Remote Queueing**.
 
 While an internet room is online, the sidebar and idle singer screen show a QR code. Click the sidebar code to copy the public destination. In **Remote Queueing**, hide the code or enter a custom public URL. A blank custom URL uses the active room's link.
 
@@ -14,7 +14,7 @@ Use **File → Save Session As…** and **Load Session…** for complete show sn
 
 Find the rotating local `karabooth.log` in **Preferences → Configuration Files**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 
-Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Open **Edit → Preferences** and type a term like `bumper music` or `screen port` to jump to the controls. Clearing the search restores the previous view and preserves changes you have entered. **View** changes the appearance, accent color, font, and layout. **Playback** exposes transport controls, including restart and 10-second seek actions. Use **Window** to control full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
+Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Open **Edit → Preferences** and type a term like `bumper music` or `screen port` to jump to the controls. Preferences opens with the groups collapsed. Hold Alt or Option while opening a group to keep the others open. Collapse All closes every group and keeps your edits. **View** changes the appearance, accent color, font, and layout. **Playback** exposes transport controls, including restart and 10-second seek actions. Use **Window** to control full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
 
 ## App Updates
 
@@ -23,6 +23,8 @@ Use **File** to import videos, folders, and paired lyric files or to back up and
 In **Edit → Preferences → Updates**, set **Available Updates Mechanism** and click **Save**. **Notify me on startup** is the default and offers the release page when a newer version is available. **Download Only** saves the verified package for later. Use **Show Download** to find it. **Download and Install** prepares the package and applies it after a normal quit, when the show and rooms are saved and closed. **Do Nothing** turns off automatic checks. **Check Now** is available for a manual check in any mode.
 
 The Windows setup, macOS PKG, and Linux Debian package open with the system installer and can require approval. A writable AppImage updates in place after quit. The portable Windows ZIP can be downloaded from Preferences for manual extraction.
+
+**Audio & Display → Bumper Music** includes Zen as the sole built-in track. Turn off **Include Zen (built in)** to use only your custom tracks. **Audio & Display → Singer Display** previews your selected logo, its size and its corner placement.
 
 ## Applause and Singer Points
 
@@ -34,9 +36,15 @@ Singers start with three applause credits, gain one for a completed song and can
 
 Room singers can send one JPEG or PNG photo at a time. With a desktop host, Booth can reveal the singer window and display the photo immediately for about ten seconds. Enabled singer-screen mirrors can capture it too. Booth keeps the image in memory and saves the points and a submission receipt in the show database.
 
+## Remote media cache
+
+**Preferences → Library & Sources → Caching & Filesystem** controls whether new downloads remain after the show. KaraBooth prepares tracks in a temporary folder when retention is off and cleans that folder during a normal quit. It leaves earlier downloads in place. The custom cache folder applies to all supported sources. Without a custom folder, YouTube and Karaoke Nerds use **Videos → The Proper Volume Karaoke** and KaraFun and Party Tyme use account-scoped folders under the app profile. Commercial media always needs fresh playback authorization. Existing videos remain where they were downloaded.
+
+Karaoke Nerds brand and artist lists are stored in the local **settings.json** as `karaokeNerdsBrands` and `karaokeNerdsArtists`. Queueing prepares tracks individually. Automatic bulk downloads are planned.
+
 ## Choose Search Sources
 
-Open **Sources → Show in Search** to toggle Imported / Local, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Sunfly or Stingray individually. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
+Open **Sources → Show in Search** to toggle Filesystem, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Sunfly or Stingray individually. The same switches appear under Local, Community, Commercial and Unmanaged in Preferences. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
 
 New unbranded Karaoke Nerds entries retain their catalog origin. Older saved YouTube recordings without a brand or stored origin cannot be reliably distinguished from Karaoke Nerds recordings and may be classified as YouTube; an existing YouTube identity is not silently reclassified if reused.
 
@@ -82,7 +90,7 @@ Manage song and artist blacklist rules under **Preferences**. The rules apply ac
 
 ## YouTube Karaoke Search
 
-Choose **Stable** or **Nightly** in **Preferences → Library & Sources → Video Downloads & Cache**. **Prepare yt-dlp** fetches the selected, verified tool in advance. The app can also prepare it when search or a download first needs it. This topic checks FFmpeg and FFprobe and offers setup through an available system package manager on Windows and macOS. Debian installs them as a package dependency.
+Choose **Stable** or **Nightly** in **Preferences → Library & Sources → Caching & Filesystem**. **Prepare yt-dlp** fetches the selected, verified tool in advance. The app can also prepare it when search or a download first needs it. This topic checks FFmpeg and FFprobe and offers setup through an available system package manager on Windows and macOS. Debian installs them as a package dependency.
 
 With **All Songs** selected, type at least two characters in global search to include online sources. Local, Karaoke Nerds, curated YouTube, connected KaraFun and public service matches share one selectable list. YouTube discovery uses bounded yt-dlp search, adds karaoke and excludes live/private/restricted/out-of-range candidates. Video/channel hints and artist/title suggestions are heuristics rather than a quality guarantee.
 
@@ -181,7 +189,7 @@ The unified result list identifies each provider with a label and 3px left borde
 
 Sources distinguishes public/developer catalog modes. **Choose Developer Profile…** selects optional protected Sunfly access. **Use Public Store Search** clears its selection only and retains the credential file; a bad explicitly selected profile is an error, never a silent public fallback. Stingray's **Remove Profile Selection** likewise keeps its file and leaves Stingray unconfigured. Store results retain the exact SF SKU separately from `store:productID`; these store identities are not streaming identities or proof of subscription access. Missing artist/duration remains unknown; enrichment never guesses from a URL slug.
 
-In **Preferences → Library & Sources → Search Sources**, choose which providers, local files, YouTube, and Karaoke Nerds appear in search. A successful account connection enables that service for search. The Sources switches edit the same preferences. Library & Sources also contains the blacklist and song-rating configuration. Public Party Tyme Pro snapshots are held only while the app is running, with a 24-hour refresh interval; failed refreshes may retain a clearly labeled older complete public snapshot. Sunfly Store query results are cached for five minutes and matching product detail for 24 hours in the main process. No central or disk cache exists for these catalogs yet. Strict show age restrictions or a version allowlist block provider discovery at the host boundary; local and Karaoke Nerds behavior continues normally. See [provider catalog setup and limits](provider-catalog-search.md).
+In **Preferences → Library & Sources → Search Sources**, choose which providers, local files, YouTube, and Karaoke Nerds appear in search. A successful account connection enables that service for search. The Sources switches edit the same preferences. Search Results includes an optional switch to browse entries from services without connected playback. Library & Sources also contains the blacklist and song-rating configuration. Public Party Tyme Pro snapshots are held only while the app is running, with a 24-hour refresh interval; failed refreshes may retain a clearly labeled older complete public snapshot. Sunfly Store query results are cached for five minutes and matching product detail for 24 hours in the main process. No central or disk cache exists for these catalogs yet. Strict show age restrictions or a version allowlist block provider discovery at the host boundary; local and Karaoke Nerds behavior continues normally. See [provider catalog setup and limits](provider-catalog-search.md).
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The recovered snapshot's upstream freshness is still unknown and automatic feed refresh remains disabled. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 

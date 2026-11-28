@@ -44,7 +44,7 @@
   box-shadow: none;
   color: var(--muted);
   text-align: left;
-  font-size: .92rem;
+  font-size: 1rem;
   font-weight: 750;
   border-radius: var(--radius-button);
 }
@@ -61,6 +61,9 @@
 .sources-panel { display: grid; gap: 1.25rem; }
 .sources-panel > section { padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
 .source-toggles__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .65rem 1rem; }
+.source-toggles__group { min-width: 0; margin: 0; border: 1px solid var(--line); padding: .45rem .65rem; }
+.source-toggles__group legend { padding: 0 .25rem; font-size: .78rem; font-weight: 800; }
+.source-toggles__group label + label { margin-top: .5rem; }
 .source-toggles__list label { display: flex; align-items: center; gap: .5rem; }
 .source-toggles__list input { width: 1.2rem; height: 1.2rem; flex: none; }
 

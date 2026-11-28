@@ -49,6 +49,8 @@ test('settings have validated defaults and reject malformed or misspelled values
 test('provider search settings migrate old files and keep secrets outside settings', () => {
   const settings = parseSettings({});
   assert.equal(settings.providerCatalogEnabled, true);
+  assert.equal(settings.showUnavailableSources, false);
+  assert.equal(parseSettings({ showUnavailableSources: true }).showUnavailableSources, true);
   assert.deepEqual(settings.providerCatalogProfiles, { karafun: '', partytyme: '', sunfly: '', stingray: '' });
   const profiles = { ...settings.providerCatalogProfiles, stingray: '/private/stingray.json' };
   const saved = parseSettings({ providerCatalogEnabled: false, providerCatalogProfiles: profiles });
