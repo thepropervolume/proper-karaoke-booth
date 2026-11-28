@@ -6,6 +6,7 @@ import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { waitForHostWindow } from './wait-for-host-window.mjs';
 
 if (process.platform !== 'win32') throw new Error('This rehearsal requires Windows.');
 
@@ -40,6 +41,7 @@ try {
   await mkdir(profile);
   await writeFile(join(profile, 'settings.json'), JSON.stringify({
     settingsVersion: 2, singerScreenEnabled: true, singerScreenPort: port, desktopUpdateMode: 'off',
+    hostHandle: 'startup-qa', hostSetupPending: false,
     autoBumper: false, bumperOnLaunch: false, autoAdvance: false, localControlEnabled: false,
     providerCatalogEnabled: false, sharedCatalogEnabled: false, youtubeSearchEnabled: false,
   }));
@@ -59,11 +61,7 @@ require(process.env.TPV_QA_ENTRY);
   app = await electron.launch({ args: [bootstrap, `--user-data-dir=${profile}`, '--mute-audio', '--disable-background-networking'], env, timeout: 30_000 });
   const actual = await app.evaluate(({ app }) => app.getPath('userData'));
   assert.equal(await realpath(actual), await realpath(profile), 'Use the disposable show only.');
-  await app.firstWindow();
-  const host = await Promise.any(app.windows().map(async page => {
-    await page.waitForURL(/\/renderer\/index\.html/, { timeout: 10_000 });
-    return page;
-  }));
+  const host = await waitForHostWindow(app);
   const status = () => host.evaluate(() => window.tpv.singerScreens.status());
   assert.equal((await status()).status, 'stopped');
   assert.equal(await reachable(port), false, 'Saved sharing must not open a startup listener.');
