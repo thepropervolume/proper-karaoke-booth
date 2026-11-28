@@ -1782,8 +1782,9 @@ else {
   const localControlDefault = process.platform === 'win32' && app.isPackaged &&
     existsSync(join(process.resourcesPath, 'tpv-booth-local-api-default'));
   settings = readSettings(settingsPath, localControlDefault);
-  if ((settingsCreated || app.isPackaged) && !settings.hostHandle && !settings.hostSetupPending)
-    settings = writeSettings(settingsPath, { ...settings, hostSetupPending: true });
+  const hostSetupPending = !settings.hostHandle && (settings.hostSetupPending || settingsCreated || app.isPackaged);
+  if (settings.hostSetupPending !== hostSetupPending)
+    settings = writeSettings(settingsPath, { ...settings, hostSetupPending });
   try { startupSplash = new StartupSplash(uiRoot, settings.appearance, applicationIcon); }
   catch { /* Startup remains available if a window manager cannot show the splash. */ }
   try {

@@ -252,8 +252,8 @@ try {
     await clickMenu(['File', label]);
     await untilApp((_electron, value) => globalThis.workspaceQa.dialogs.filter(item => item.title === value.title).length > value.before, { title: expected, before });
   }
-  await clickMenu(['File', 'Back up show…']);
-  await untilApp(() => globalThis.workspaceQa.dialogs.some(value => value.kind === 'save' && value.title === 'Back up show to a new file'));
+  await clickMenu(['File', 'Save Session As…']);
+  await untilApp(() => globalThis.workspaceQa.dialogs.some(value => value.kind === 'save' && value.title === 'Save Session As'));
   await clickMenu(['View', 'Appearance', 'Appearance Settings…']); await requireSection('appearance');
   await preferences().locator('summary').filter({ hasText: /^Audio & Display$/ }).click();
   await preferences().getByLabel('Pause Interval (seconds)').fill('3');
