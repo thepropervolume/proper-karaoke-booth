@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, realpath, rename, rmdir, unlink } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { YtDlpChannel } from '../domain/media-tools';
@@ -38,22 +38,75 @@ export function pinnedYtDlp(channel: YtDlpChannel, platform = process.platform, 
 const identicalPath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 const approvedAssets = new Set(['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com']);
 
+export class ManagedMediaToolsError extends Error {}
+
+class SharedToolsProfile extends ManagedMediaToolsError {}
+
+async function trustedProfileParents(profile: string, uid: number): Promise<void> {
+  for (let path = profile; ; path = dirname(path)) {
+    const entry = await lstat(path);
+    // A root-owned sticky parent such as /tmp permits users to create
+    // entries without allowing them to replace another user's directory.
+    if (!entry.isDirectory() || (entry.uid !== uid && entry.uid !== 0) ||
+        ((entry.mode & 0o022) !== 0 && !(entry.uid === 0 && (entry.mode & 0o1000) !== 0)))
+      throw new SharedToolsProfile('The app data path must resolve to a directory protected from other users. Choose a custom yt-dlp executable or check your app data permissions.');
+    if (dirname(path) === path) return;
+  }
+}
+
 /** Managed executables come directly from the upstream publisher. Never run a
  * downloaded file until its byte length and the repository pin agree. */
 export class ManagedMediaTools {
   private readonly pending = new Map<YtDlpChannel, Promise<string>>();
 
   constructor(private readonly root: string, private readonly fetchAsset: typeof fetch = fetch,
-    private readonly pin: (channel: YtDlpChannel) => PinnedMediaTool | null = pinnedYtDlp) {}
+    private readonly pin: (channel: YtDlpChannel) => PinnedMediaTool | null = pinnedYtDlp,
+    private readonly fallbackRoots: readonly string[] = []) {}
 
   private destination(root: string, channel: YtDlpChannel, asset: PinnedMediaTool): string {
     return join(root, `${channel}-${asset.version}-${asset.name}`);
   }
 
+  private async checkedCacheRoot(path: string, create: boolean): Promise<string> {
+    if (!isAbsolute(path)) throw new ManagedMediaToolsError('The managed tools folder is unavailable.');
+    // A Linux profile may live below a linked home or XDG directory. Anchor
+    // the cache to its canonical parent and require the tools folder itself
+    // to remain an owner-controlled real directory.
+    const profilePath = dirname(path);
+    if (create) await mkdir(profilePath, { recursive: true, mode: 0o700 });
+    const profile = await realpath(profilePath);
+    const uid = process.getuid?.();
+    if (uid !== undefined) await trustedProfileParents(profile, uid);
+    else if (!identicalPath(profile, profilePath)) throw new ManagedMediaToolsError('The managed tools folder is unavailable.');
+    const root = join(profile, basename(path));
+    if (create) await mkdir(root, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    const info = await lstat(root);
+    if (!info.isDirectory() || uid !== undefined && (info.uid !== uid || (info.mode & 0o022) !== 0) ||
+        !identicalPath(await realpath(root), root))
+      throw new ManagedMediaToolsError('The managed tools folder must be a private directory in your app profile. Choose a custom yt-dlp executable or check your app data permissions.');
+    return root;
+  }
+
+  private async cacheRoot(create: boolean): Promise<string> {
+    try { return await this.checkedCacheRoot(this.root, create); }
+    catch (error) {
+      if (!(error instanceof SharedToolsProfile)) throw error;
+      // A private folder inside a group-writable ancestor can still be
+      // replaced through that ancestor. Keep the verified executables in a
+      // separate owner-controlled cache while reading settings as usual.
+      for (const candidate of this.fallbackRoots) {
+        const fallback = await this.checkedCacheRoot(candidate, create).catch(() => null);
+        if (fallback) return fallback;
+      }
+      throw error;
+    }
+  }
+
   private async verify(path: string, asset: PinnedMediaTool): Promise<boolean> {
     try {
       const info = await lstat(path);
-      if (!info.isFile() || info.size !== asset.bytes || (process.platform !== 'win32' && (info.mode & 0o100) === 0)) return false;
+      const uid = process.getuid?.();
+      if (!info.isFile() || info.size !== asset.bytes || uid !== undefined && (info.uid !== uid || (info.mode & 0o122) !== 0o100)) return false;
       const hash = createHash('sha256');
       for await (const chunk of createReadStream(path)) hash.update(chunk);
       const after = await lstat(path);
@@ -65,8 +118,8 @@ export class ManagedMediaTools {
   async status(channel: YtDlpChannel): Promise<{ version: string | null; ready: boolean }> {
     const asset = this.pin(channel);
     if (!asset) return { version: null, ready: false };
-    const root = await realpath(this.root).catch(() => null);
-    return { version: asset.version, ready: !!root && identicalPath(root, this.root) && await this.verify(this.destination(root, channel, asset), asset) };
+    const root = await this.cacheRoot(false).catch(() => null);
+    return { version: asset.version, ready: !!root && await this.verify(this.destination(root, channel, asset), asset) };
   }
 
   async prepare(channel: YtDlpChannel): Promise<string> {
@@ -80,11 +133,11 @@ export class ManagedMediaTools {
 
   private async install(channel: YtDlpChannel): Promise<string> {
     const asset = this.pin(channel);
-    if (!asset) throw new Error('Managed yt-dlp is unavailable for this operating system and architecture.');
-    if (!isAbsolute(this.root)) throw new Error('Invalid managed tools folder.');
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
-    const root = await realpath(this.root);
-    if (!identicalPath(root, this.root) || !(await lstat(root)).isDirectory()) throw new Error('Invalid managed tools folder.');
+    if (!asset) throw new ManagedMediaToolsError('Managed yt-dlp is unavailable for this operating system and architecture.');
+    const root = await this.cacheRoot(true).catch(error => {
+      if (error instanceof ManagedMediaToolsError) throw error;
+      throw new ManagedMediaToolsError('Could not create or write the managed tools folder in your app profile. Check its permissions and free space.');
+    });
     const destination = this.destination(root, channel, asset);
     if (await this.verify(destination, asset)) return destination;
     const temporary = await mkdtemp(join(root, '.download-'));
@@ -115,7 +168,7 @@ export class ManagedMediaTools {
       if (!identicalPath(await realpath(root), root) || !identicalPath(await realpath(temporary), temporary)) throw new Error('Invalid download folder.');
       await rename(stage, destination);
       return destination;
-    } catch { throw new Error('Could not prepare the verified yt-dlp build. Check your connection and try again in Preferences.'); }
+    } catch { throw new ManagedMediaToolsError('Could not prepare the verified yt-dlp build. Check your connection and try again in Preferences.'); }
     finally {
       await unlink(stage).catch(() => {});
       await rmdir(temporary).catch(() => {});

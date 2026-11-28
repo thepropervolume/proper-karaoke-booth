@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -69,3 +69,66 @@ test('bad digest, excessive bytes and unexpected redirects leave no executable',
     assert.equal(requests, 3);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('POSIX managed assets can be prepared below a safely linked application profile',
+  { skip: process.platform === 'win32' }, async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'tpv-managed-profile-')));
+    try {
+      const actual = join(dir, 'owned-profile'), linked = join(dir, 'linked-profile');
+      await mkdir(actual, { mode: 0o700 });
+      await symlink(actual, linked);
+      const service = new ManagedMediaTools(join(linked, 'managed-tools'), async () => new Response(fixture), () => pin);
+      for (const channel of ['stable', 'nightly'] as const) {
+        const tool = await service.prepare(channel);
+        assert.equal(tool, join(actual, 'managed-tools', `${channel}-synthetic-yt-dlp.exe`));
+        assert.deepEqual(await readFile(tool), fixture);
+        assert.equal((await service.status(channel)).ready, true);
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+test('POSIX keeps the managed tools folder private and does not follow a link at that target',
+  { skip: process.platform === 'win32' }, async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'tpv-managed-private-')));
+    try {
+      const profile = join(dir, 'profile'), outside = join(dir, 'unrelated'), root = join(profile, 'managed-tools');
+      await mkdir(profile, { mode: 0o700 }); await mkdir(outside, { mode: 0o700 });
+      await symlink(outside, root);
+      let requests = 0;
+      const service = new ManagedMediaTools(root, async () => { requests++; return new Response(fixture); }, () => pin);
+      await assert.rejects(service.prepare('stable'), /must be a private directory/);
+      assert.deepEqual(await readdir(outside), []);
+      await chmod(profile, 0o770);
+      await assert.rejects(service.prepare('nightly'), /protected from other users/);
+      assert.equal(requests, 0);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+test('Linux skips a group-writable profile ancestor and uses a separate private cache',
+  { skip: process.platform !== 'linux' }, async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'tpv-managed-fallback-')));
+    try {
+      const shared = join(dir, 'shared'), profile = join(shared, 'profile'), linked = join(dir, 'linked');
+      const unsafeCache = join(dir, 'unsafe-cache'), privateCache = join(dir, 'private-cache', 'karaoke-tools');
+      await mkdir(profile, { recursive: true, mode: 0o700 });
+      await chmod(shared, 0o775);
+      await mkdir(unsafeCache, { mode: 0o700 });
+      await symlink(unsafeCache, join(dir, 'unsafe-fallback'));
+      await symlink(profile, linked);
+      let requests = 0;
+      const service = new ManagedMediaTools(join(linked, 'managed-tools'),
+        async () => { requests++; return new Response(fixture); }, () => pin,
+        [join(dir, 'unsafe-fallback'), privateCache]);
+      for (const channel of ['stable', 'nightly'] as const) {
+        assert.equal((await service.status(channel)).ready, false);
+        const tool = await service.prepare(channel);
+        assert.equal(tool, join(privateCache, `${channel}-synthetic-yt-dlp.exe`));
+        assert.deepEqual(await readFile(tool), fixture);
+        assert.equal((await service.status(channel)).ready, true);
+        assert.equal(await service.prepare(channel), tool);
+      }
+      assert.deepEqual(await readdir(profile), []);
+      assert.deepEqual(await readdir(unsafeCache), []);
+      assert.equal(requests, 2);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });

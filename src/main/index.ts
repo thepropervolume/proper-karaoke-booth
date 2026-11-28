@@ -95,7 +95,7 @@ import { ShowAdvance } from './show-advance';
 import { stageNextApproved } from './stage-next';
 import { StartIntentFence } from './start-intent';
 import { resolveYtDlpExecutable, type YtDlpLaunch } from './youtube-tools';
-import { ManagedMediaTools, pinnedYtDlp } from './managed-media-tools';
+import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './managed-media-tools';
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
 import { isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
 import { youtubeIdentity } from '../domain/streaming-source';
@@ -187,7 +187,15 @@ let state: ShowState;
 let settings: Settings;
 let managedMediaTools: ManagedMediaTools | undefined;
 function mediaTools(): ManagedMediaTools {
-  return managedMediaTools ??= new ManagedMediaTools(join(app.getPath('userData'), 'managed-tools'));
+  if (!managedMediaTools) {
+    const uid = process.platform === 'linux' ? process.getuid?.() : undefined;
+    const fallbackRoots = uid === undefined ? [] : [
+      join(app.getPath('home'), '.cache', 'karabooth-managed-tools'),
+      join(app.getPath('temp'), `karabooth-managed-tools-${uid}`),
+    ];
+    managedMediaTools = new ManagedMediaTools(join(app.getPath('userData'), 'managed-tools'), fetch, pinnedYtDlp, fallbackRoots);
+  }
+  return managedMediaTools;
 }
 async function resolveMediaDownloader(selected: string, channel: YtDlpChannel): Promise<YtDlpLaunch> {
   if (selected || !pinnedYtDlp(channel)) return { executable: await resolveYtDlpExecutable(selected) };
@@ -2360,7 +2368,10 @@ else {
     guardHost(event.sender.id);
     if (shuttingDown || !isYtDlpChannel(channel)) throw new Error('Cannot prepare this yt-dlp build.');
     try { await mediaTools().prepare(channel); return { ok: true }; }
-    catch { return { ok: false, error: 'Could not download a verified yt-dlp build. Check your internet connection and try again.' }; }
+    catch (error) {
+      diagnostics?.record('media-tool-prepare-failed');
+      return { ok: false, error: error instanceof ManagedMediaToolsError ? error.message : 'Could not prepare the verified yt-dlp build.' };
+    }
   });
   ipcMain.handle('host:install-ffmpeg', async event => {
     guardHost(event.sender.id);
