@@ -66,7 +66,7 @@ try {
   const bootstrap = join(temp, 'bootstrap.cjs');
   await writeFile(join(profile, 'settings.json'), JSON.stringify({ appearance: 'day', sharedCatalogEnabled: true,
     metadataTemplates: ['${DJ Code}-${Track Number} - ${Artist} - ${Title}'],
-    providerCatalogEnabled: true, youtubeSearchEnabled: true, showDisplayLogo: false, masterVolume: 0,
+    providerCatalogEnabled: true, showUnavailableSources: true, youtubeSearchEnabled: true, showDisplayLogo: false, masterVolume: 0,
     autoBumper: false, bumperOnLaunch: false, autoAdvance: false, localControlEnabled: false,
     singerDisplayFullscreen: false }));
   await writeFile(join(profile, 'catalog-connection.json'), JSON.stringify({ baseUrl: 'https://catalog.example.test', token: 'synthetic-catalog-read-token-123456789' }), { mode: 0o600 });

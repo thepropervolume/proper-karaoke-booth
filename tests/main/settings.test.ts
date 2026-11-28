@@ -20,9 +20,9 @@ test('the installer API default seeds a new profile without enabling queue write
 });
 
 test('v3 settings gain Brand beside DJ Code once and keep the other choices', () => {
-  const old = parseSettings({ settingsVersion: 3, libraryResultFields: ['title', 'code', 'filename'], autoBumperTrackId: 'builtin-ambient' });
+  const old = parseSettings({ settingsVersion: 3, libraryResultFields: ['title', 'code', 'filename'], autoBumperTrackId: 'custom-bumper' });
   assert.deepEqual(old.libraryResultFields, ['title', 'code', 'brand', 'filename']);
-  assert.equal(old.autoBumperTrackId, 'builtin-ambient');
+  assert.equal(old.autoBumperTrackId, 'custom-bumper');
   assert.deepEqual(parseSettings({ ...old, libraryResultFields: ['title', 'code', 'custom:my-version'] }).libraryResultFields,
     ['title', 'code', 'custom:my-version']);
   assert.throws(() => parseSettings({ ...old, libraryResultFields: ['title', 'custom:brand'] }), /Invalid library result fields/);

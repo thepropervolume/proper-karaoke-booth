@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { APPEARANCE_FONTS, isAppearanceFont } from '../domain/appearance-font';
 import type { Settings } from '../domain/settings';
+import { METADATA_TEMPLATE_FIELDS } from '../domain/metadata';
 import { AudioOutputPicker } from './AudioOutputPicker';
 import { BumperControls } from './BumperPanel';
 import { SharedCatalogControls } from './SharedCatalogControls';
@@ -35,9 +36,25 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
   const [draft, setDraft] = useState(value);
   const baseline = useRef<Settings | null>(null);
   if (!baseline.current) baseline.current = structuredClone(value);
+  const templateInput = useRef<HTMLTextAreaElement>(null);
   const [templates, setTemplates] = useState(value.metadataTemplates.join('\n'));
   const [cacheBrands, setCacheBrands] = useState(value.karaokeNerdsBrands.join('\n'));
   const [cacheArtists, setCacheArtists] = useState(value.karaokeNerdsArtists.join('\n'));
+  const metadataDraft = { metadataTemplates: templates.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+    metadataFormat: draft.metadataFormat };
+  const metadataSaved = JSON.stringify(metadataDraft.metadataTemplates) === JSON.stringify(value.metadataTemplates)
+    && metadataDraft.metadataFormat === value.metadataFormat;
+  const insertMetadataField = (name: string) => {
+    const input = templateInput.current;
+    if (!input || !name) return;
+    const { selectionStart, selectionEnd } = input;
+    const field = '$' + '{' + name + '}';
+    setTemplates(templates.slice(0, selectionStart) + field + templates.slice(selectionEnd));
+    requestAnimationFrame(() => {
+      input.focus();
+      input.setSelectionRange(selectionStart + field.length, selectionStart + field.length);
+    });
+  };
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
@@ -121,12 +138,15 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
             <SettingsHelp label="Automatic video caching help" text="These preferences are saved to settings.json under karaokeNerdsBrands and karaokeNerdsArtists. Automatic bulk downloads are planned. Tracks queued during a show download individually." />
           </> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
-          <label>Filename and folder templates (1-per-line)<textarea rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
-            <div className="settings-inline-help"><SettingsHelp label="Filename templates help" text={'Use ${Artist}, ${Title} (or ${Track Name}), ${DJ Code}, ${Track Number} and / for folders. Repeated fields must agree; name extra fields as variables. Put specific patterns first. Use the preview to check existing songs before applying changes.'} /></div>
+          <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
+            <div className="settings-inline-help"><select aria-label="Insert metadata field" value="" onChange={event => insertMetadataField(event.currentTarget.value)}>
+              <option value="">Insert metadata field…</option>
+              {METADATA_TEMPLATE_FIELDS.map(name => <option key={name} value={name}>{name}</option>)}
+            </select><SettingsHelp label="Filename templates help" text={'Use ${Artist}, ${Title} (or ${Track Name}), ${DJ Code}, ${Track Number} and / for folders. Repeated fields must agree; name extra fields as variables. Put specific patterns first. Use the preview to check existing songs before applying changes.'} /></div>
             <label>When no template matches<select value={draft.metadataFormat} onChange={event => setDraft({ ...draft, metadataFormat: event.target.value as Settings['metadataFormat'] })}>
               <option value="artist-title">Artist - Title</option><option value="title-artist">Title - Artist</option><option value="filename">Full filename as title</option>
             </select></label>
-            <MetadataPreview />
+            <MetadataPreview draft={metadataDraft} canApply={metadataSaved} />
           </> },
         { title: 'Search Sources', keywords: 'KaraFun Party Tyme Stingray Sunfly YouTube Karaoke Nerds services source filters search only include provider catalogs', controls: <>
           <SearchSourceCheckboxes value={searchSourceChoices(draft)} onChange={(id, checked) => setDraft(current => ({

@@ -121,7 +121,7 @@ declare global {
       getLibraryFilenames: () => Promise<Record<string, string>>;
       getMissingLocalMedia: () => Promise<string[] | null>;
       getLibraryMetadata: (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
-      previewFilenameMetadata: () => Promise<MetadataProposal[]>;
+      previewFilenameMetadata: (draft?: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>) => Promise<MetadataProposal[]>;
       applyFilenameMetadata: (selected: MetadataApplySelection[]) => Promise<MetadataApplyResult>;
       readEmbeddedMetadata: (versionId: string, requestId: string) => Promise<import('../main/embedded-metadata').EmbeddedMetadataResult>;
       cancelEmbeddedMetadata: (requestId: string) => Promise<void>;

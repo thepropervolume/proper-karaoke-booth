@@ -104,3 +104,11 @@
   }
   textarea { box-sizing: border-box; width: 100%; padding: .6rem; color: var(--text); background: var(--panel-soft); border: 1px solid var(--line); border-radius: 0; font: inherit; resize: vertical; }
 }
+
+.settings-dialog .metadata-results { display: grid; gap: .7rem; }
+.settings-dialog .metadata-results__table { overflow: auto; max-height: 22rem; }
+.settings-dialog .metadata-results table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+.settings-dialog .metadata-results :is(th, td) { border: 1px solid var(--line); padding: .35rem .5rem; overflow-wrap: anywhere; vertical-align: top; text-align: left; }
+.settings-dialog .metadata-results thead th { background: var(--panel-raised); position: sticky; top: 0; }
+.settings-dialog .metadata-results tbody th { min-width: 9rem; }
+.settings-dialog .metadata-results input[type='checkbox'] { margin: 0 .4rem 0 0; }

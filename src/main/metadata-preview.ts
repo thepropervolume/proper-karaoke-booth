@@ -5,12 +5,12 @@ import type { ShowState, Version } from '../domain';
 type PreviewMedia = (id: string) => { path: string; sourcePath?: string } | undefined;
 export type MetadataProposal = {
   id: string; filename: string; oldArtist: string; oldTitle: string; artist: string; title: string; ambiguous: boolean;
-  token: string; fields: { name: string; before: string; after: string }[];
+  token: string; changed: boolean; fields: { name: string; before: string; after: string }[];
 };
 export type MetadataApplySelection = { id: string; token: string };
 export type MetadataApplyResult = { updated: number; failedIds: string[] };
 
-function proposal(version: Version, media: PreviewMedia, templates: readonly string[], fallback: MetadataFormat) {
+function proposal(version: Version, media: PreviewMedia, templates: readonly string[], fallback: MetadataFormat, includeUnchanged = false) {
   if (version.source || version.removedFromLibrary) return null;
   const stored = media(version.id);
   const path = stored?.sourcePath ?? stored?.path;
@@ -27,7 +27,7 @@ function proposal(version: Version, media: PreviewMedia, templates: readonly str
     metadataAmbiguous: false, ...(parsed.djCode ? { djCode: parsed.djCode } : {}),
     ...(parsed.trackNumber ? { trackNumber: parsed.trackNumber } : {}),
     ...(captured.length ? { metadataFields: captured } : {}) };
-  const changes = [
+  const extracted = [
     { name: 'Artist', before: version.artist, after: next.artist },
     { name: 'Title', before: version.title, after: next.title },
     { name: 'DJ Code', before: version.djCode ?? '', after: next.djCode ?? '' },
@@ -35,19 +35,20 @@ function proposal(version: Version, media: PreviewMedia, templates: readonly str
     ...(parsed.metadataFields ?? []).map(({ name, value }) => ({
       name, before: version.metadataFields?.find(field => metadataFieldKey(field.name) === metadataFieldKey(name))?.value ?? '', after: value,
     })),
-  ].filter(field => field.before !== field.after);
-  if (!changes.length) return null;
+  ].filter(field => field.after || field.before && field.before !== field.after);
+  const changes = extracted.filter(field => field.before !== field.after);
+  if (!changes.length && !includeUnchanged) return null;
   const token = createHash('sha256').update(JSON.stringify([path, templates, fallback, version, next])).digest('hex');
   const result: MetadataProposal = { id: version.id, filename: path.split(/[\\/]/).pop() ?? '', oldArtist: version.artist,
-    oldTitle: version.title, artist: parsed.artist, title: parsed.title, ambiguous: parsed.ambiguous, token, fields: changes };
+    oldTitle: version.title, artist: parsed.artist, title: parsed.title, ambiguous: parsed.ambiguous, token, changed: changes.length > 0, fields: includeUnchanged ? extracted : changes };
   return { result, next };
 }
 
 /** Older imports have no manual-edit provenance, so every change requires explicit host review. */
 export function previewMetadata(versions: readonly Version[], media: PreviewMedia,
-  templates: readonly string[], fallback: MetadataFormat): MetadataProposal[] {
+  templates: readonly string[], fallback: MetadataFormat, includeUnchanged = false): MetadataProposal[] {
   return versions.flatMap(version => {
-    const planned = proposal(version, media, templates, fallback);
+    const planned = proposal(version, media, templates, fallback, includeUnchanged);
     return planned ? [planned.result] : [];
   });
 }

@@ -255,7 +255,7 @@ try {
   await clickMenu(['File', 'Save Session As…']);
   await untilApp(() => globalThis.workspaceQa.dialogs.some(value => value.kind === 'save' && value.title === 'Save Session As'));
   await clickMenu(['View', 'Appearance', 'Appearance Settings…']); await requireSection('appearance');
-  await preferences().locator('summary').filter({ hasText: /^Audio & Display$/ }).click();
+  await preferences().locator('summary').filter({ hasText: /^Audio & Display$/ }).click({ modifiers: ['Alt'] });
   await preferences().getByLabel('Pause Interval (seconds)').fill('3');
   await clickMenu(['View', 'Choose Accent Color', 'Pink']);
   await untilHost(async () => (await window.tpv.getSettings()).settings.accentColor === 'pink');

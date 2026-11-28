@@ -1986,9 +1986,11 @@ else {
       return media ? [media] : [];
     }), settings.metadataTemplates, settings.metadataFormat);
   });
-  ipcMain.handle('host:preview-filename-metadata', event => {
+  ipcMain.handle('host:preview-filename-metadata', (event, draft?: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>) => {
     guardHost(event.sender.id);
-    return previewMetadata(state.versions, id => store.media(id), settings.metadataTemplates, settings.metadataFormat);
+    const parsing = draft === undefined ? settings
+      : applySettingsPatch(settings, { metadataTemplates: draft.metadataTemplates, metadataFormat: draft.metadataFormat });
+    return previewMetadata(state.versions, id => store.media(id), parsing.metadataTemplates, parsing.metadataFormat, draft !== undefined);
   });
   ipcMain.handle('host:apply-filename-metadata', (event, selected: unknown) => {
     guardHost(event.sender.id);
