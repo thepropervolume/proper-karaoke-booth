@@ -76,6 +76,12 @@ test('all six owner-supplied patterns save and extract their intended fields', (
       { title: 'Popular', artist: 'Nada Surf', ...example.extra, matchedTemplate: example.template, ambiguous: false }, example.template);
 });
 
+test('the owner filename splits DJ code, track number, artist and Track Name exactly', () => {
+  const template = '${DJ Code}-${Track Number} - ${Artist} - ${Track Name}';
+  assert.deepEqual(metadataFromPath('C:\\Karaoke\\PVOL-0123 - Jank Wagoons - Soggy Fries.mp4', [template], 'artist-title'),
+    { djCode: 'PVOL', trackNumber: '0123', artist: 'Jank Wagoons', title: 'Soggy Fries', matchedTemplate: template, ambiguous: false });
+});
+
 test('repeated known fields constrain the match without overwriting the first spelling', () => {
   const repeatedArtist = '${Artist}/${artist} - ${Title}';
   assert.deepEqual(metadataFromPath('Nada Surf/NADA SURF - Popular.mp4', [repeatedArtist], 'filename'),
@@ -87,22 +93,27 @@ test('repeated known fields constrain the match without overwriting the first sp
   assert.equal(metadataFromPath('Popular - Another Song.mp4', [repeatedTitle], 'filename').matchedTemplate, null);
 });
 
-test('arbitrary unused placeholders are ignored, may repeat, and do not pollute returned metadata', () => {
+test('custom placeholders preserve values, retain the first repeated capture and allow ordinary data names', () => {
   const template = '${Genre}/${Year}/${Genre}/${__proto__}/${Artist} - ${Title}';
   assert.deepEqual(metadataFromPath('/Rock/1996/Alternative/ignored/Nada Surf - Popular.mp4', [template], 'filename'),
-    { title: 'Popular', artist: 'Nada Surf', matchedTemplate: template, ambiguous: false });
+    { title: 'Popular', artist: 'Nada Surf', metadataFields: [
+      { name: 'Genre', value: 'Rock' }, { name: 'Year', value: '1996' }, { name: '__proto__', value: 'ignored' },
+    ], matchedTemplate: template, ambiguous: false });
   const many = '${Unused}/'.repeat(40) + '${Title}';
   assert.deepEqual(validateMetadataTemplates([many]), [many]);
   assert.deepEqual(metadataFromPath('ignored/'.repeat(40) + 'Popular.mp4', [many], 'filename'),
-    { title: 'Popular', artist: '', matchedTemplate: many, ambiguous: false });
+    { title: 'Popular', artist: '', metadataFields: [{ name: 'Unused', value: 'ignored' }], matchedTemplate: many, ambiguous: false });
 });
 
-test('equivalent ignored-field splits cannot hide a later distinct metadata result', () => {
+test('different splits of custom fields require review while retaining the first valid interpretation', () => {
   const template = '${Title} - ${Artist} - ${Unused} - ${Unused}';
   assert.deepEqual(metadataFromPath('Popular - Nada Surf - A - B - C.mp4', [template], 'filename'),
-    { title: 'Popular', artist: 'Nada Surf', matchedTemplate: template, ambiguous: true });
+    { title: 'Popular', artist: 'Nada Surf', metadataFields: [{ name: 'Unused', value: 'A' }], matchedTemplate: template, ambiguous: true });
   const onlyIgnored = '${Artist}/${Title}/${Unused} - ${Unused}';
-  assert.equal(metadataFromPath('Nada Surf/Popular/A - B - C.mp4', [onlyIgnored], 'filename').ambiguous, false);
+  assert.equal(metadataFromPath('Nada Surf/Popular/A - B - C.mp4', [onlyIgnored], 'filename').ambiguous, true);
+  const allColumns = '${Brand}/${Key}/${BPM}/${Duration}/${Source}/${Date Added}/${Filename}/${Title}';
+  const result = metadataFromPath('/KaraFun/Am/120/3.30/Local/2026-11-28/Version A/Song.mp4', [allColumns], 'filename');
+  assert.deepEqual(result.metadataFields?.map(({ name }) => name), ['Brand', 'Key', 'BPM', 'Duration', 'Source', 'Date Added', 'Filename']);
 });
 
 test('many unused captures retain the bounded-search ambiguity signal', () => {

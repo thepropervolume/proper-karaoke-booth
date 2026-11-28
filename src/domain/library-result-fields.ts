@@ -1,11 +1,38 @@
+import { metadataFieldKey, validMetadataFieldName, type CapturedMetadataField } from './metadata';
+
 export const LIBRARY_RESULT_FIELDS = {
   title: 'Name / Title', artist: 'Artist', duration: 'Duration', source: 'Source',
-  code: 'DJ Code', bpm: 'BPM', key: 'Key', date: 'Date Added', filename: 'Filename',
+  code: 'DJ Code', brand: 'Brand', trackNumber: 'Track Number',
+  bpm: 'BPM', key: 'Key', date: 'Date Added', filename: 'Filename',
 } as const;
-export type LibraryResultField = keyof typeof LIBRARY_RESULT_FIELDS;
+export type BuiltInLibraryResultField = keyof typeof LIBRARY_RESULT_FIELDS;
+export type CustomLibraryResultField = `custom:${string}`;
+export type LibraryResultField = BuiltInLibraryResultField | CustomLibraryResultField;
 export type LibraryResultSort = 'import-oldest' | 'import-newest' | `${LibraryResultField}-${'asc' | 'desc'}`;
 export const DEFAULT_LIBRARY_RESULT_FIELDS: readonly LibraryResultField[] =
-  ['title', 'artist', 'duration', 'source', 'code', 'bpm', 'key', 'date'];
+  ['title', 'artist', 'duration', 'source', 'code', 'brand', 'bpm', 'key', 'date'];
+export const MAX_LIBRARY_RESULT_FIELDS = 128;
+const builtInColumnIds = Object.keys(LIBRARY_RESULT_FIELDS) as BuiltInLibraryResultField[];
+const builtInCaptureKeys = new Set(Object.values(LIBRARY_RESULT_FIELDS).map(metadataFieldKey));
+
+export type LibraryColumn = { id: LibraryResultField; label: string };
+
+export function isCustomLibraryResultField(field: LibraryResultField): field is CustomLibraryResultField {
+  return field.startsWith('custom:');
+}
+
+export function libraryColumns(versions: Iterable<{ metadataFields?: readonly CapturedMetadataField[] }>,
+  selected: readonly LibraryResultField[]): LibraryColumn[] {
+  const results = new Map<LibraryResultField, string>(builtInColumnIds.map(id => [id, LIBRARY_RESULT_FIELDS[id]]));
+  for (const version of versions) for (const field of version.metadataFields ?? []) {
+    const key = metadataFieldKey(field.name), id = `custom:${key}` as const;
+    if (!builtInCaptureKeys.has(key) && !results.has(id)) results.set(id, field.name);
+  }
+  // Preferences keep columns from previously imported tracks, including a library
+  // that was cleared or imported from an older settings snapshot.
+  for (const id of selected) if (isCustomLibraryResultField(id) && !results.has(id)) results.set(id, id.slice(7));
+  return [...results].map(([id, label]) => ({ id, label }));
+}
 
 export type LibraryResultMetadata = {
   durationSeconds?: number | null;
@@ -14,21 +41,37 @@ export type LibraryResultMetadata = {
   dateAdded?: string;
   djCatalogNumber?: string;
   filenameDjCode?: string;
+  filenameTrackNumber?: string;
 };
 
+export function libraryDuration(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  const seconds = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) :
+    /^(?:\d+:)?\d+:[0-5]\d$/.test(text) ? text.split(':').reduce((result, part) => result * 60 + Number(part), 0) : NaN;
+  return seconds > 0 && seconds <= 86400 ? seconds : undefined;
+}
+
 export function isLibraryResultField(value: unknown): value is LibraryResultField {
-  return typeof value === 'string' && Object.hasOwn(LIBRARY_RESULT_FIELDS, value);
+  if (typeof value !== 'string') return false;
+  if (Object.hasOwn(LIBRARY_RESULT_FIELDS, value)) return true;
+  const custom = value.startsWith('custom:') ? value.slice(7) : '';
+  return validMetadataFieldName(custom) && custom === metadataFieldKey(custom) && !builtInCaptureKeys.has(custom);
 }
 
 export function parseLibraryResultFields(value: unknown): LibraryResultField[] {
-  if (!Array.isArray(value) || value.length > Object.keys(LIBRARY_RESULT_FIELDS).length ||
+  if (!Array.isArray(value) || value.length > MAX_LIBRARY_RESULT_FIELDS ||
       !value.every(isLibraryResultField) || !value.includes('title') || new Set(value).size !== value.length)
     throw new Error('Invalid library result fields. Keep the title field and list each field once.');
-  return (Object.keys(LIBRARY_RESULT_FIELDS) as LibraryResultField[]).filter(field => value.includes(field));
+  return [...builtInColumnIds.filter(field => value.includes(field)),
+    // Brand is a new default next to DJ Code. Preserve older preferences that
+    // predate Brand through the settings migration, rather than forcing it here.
+    ...value.filter(isCustomLibraryResultField)];
 }
 
 export function activeLibrarySort(sort: LibraryResultSort): { field: LibraryResultField; direction: 'asc' | 'desc' } | null {
-  const [field, direction] = sort.split('-');
+  const separator = sort.lastIndexOf('-');
+  const field = sort.slice(0, separator), direction = sort.slice(separator + 1);
   return isLibraryResultField(field) && (direction === 'asc' || direction === 'desc') ? { field, direction } : null;
 }
 

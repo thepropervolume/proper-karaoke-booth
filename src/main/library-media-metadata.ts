@@ -47,10 +47,10 @@ export class LibraryMediaMetadata {
         while (cursor < media.length) {
           const item = media[cursor++];
           const details = await this.read(item);
-          // Derive the fallback from current templates, even for media imported before DJ codes were recorded.
-          const parsed = details.djCatalogNumber || !templates.length ? null : metadataFromPath(item.path, templates, format);
-          const filenameDjCode = parsed?.djCode ? [parsed.djCode, parsed.trackNumber].filter(Boolean).join('-') : undefined;
-          entries.push([item.id, filenameDjCode ? { ...details, filenameDjCode } : details]);
+          // Derive fallback fields for legacy media without modifying its stored record.
+          const parsed = templates.length ? metadataFromPath(item.sourcePath ?? item.path, templates, format) : null;
+          entries.push([item.id, { ...details, ...(parsed?.djCode ? { filenameDjCode: parsed.djCode } : {}),
+            ...(parsed?.trackNumber ? { filenameTrackNumber: parsed.trackNumber } : {}) }]);
         }
       };
       await Promise.all([readRemaining(), readRemaining()]);

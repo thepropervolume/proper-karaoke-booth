@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort } from '../../src/domain/library-result-fields';
+import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, libraryColumns } from '../../src/domain/library-result-fields';
 
 test('result headers cycle ascending, descending and off, and moving columns restarts ascending', () => {
   const ascending = cycleLibrarySort('import-oldest', 'filename');
@@ -9,6 +9,17 @@ test('result headers cycle ascending, descending and off, and moving columns res
   assert.deepEqual(activeLibrarySort(descending), { field: 'filename', direction: 'desc' });
   assert.equal(activeLibrarySort(cycleLibrarySort(descending, 'filename')), null);
   assert.equal(cycleLibrarySort(descending, 'source'), 'source-asc');
+});
+
+test('discovered custom columns persist and support hyphenated names in the sort key', () => {
+  const fields = libraryColumns([
+    { metadataFields: [{ name: 'Album-Side', value: 'B' }, { name: 'Brand', value: 'KaraFun' }] },
+    { metadataFields: [{ name: 'ALBUM-SIDE', value: 'A' }] },
+  ], ['title', 'custom:edition']);
+  assert.deepEqual(fields.filter(field => field.id.startsWith('custom:')), [
+    { id: 'custom:album-side', label: 'Album-Side' }, { id: 'custom:edition', label: 'edition' },
+  ]);
+  assert.deepEqual(activeLibrarySort(cycleLibrarySort('import-oldest', 'custom:album-side')), { field: 'custom:album-side', direction: 'asc' });
 });
 
 test('sorting compares real values naturally and keeps unknown fields at the end in either direction', () => {

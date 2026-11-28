@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { previewMetadata } from '../../src/main/metadata-preview';
+import { applyFilenameMetadata, previewMetadata } from '../../src/main/metadata-preview';
+import { createInitialState } from '../../src/domain';
 import type { Version } from '../../src/domain';
 
 test('previews existing imports with current templates and never mutates saved metadata', () => {
@@ -15,9 +16,34 @@ test('previews existing imports with current templates and never mutates saved m
   const proposals = previewMetadata(versions, id => paths[id] ? { path: paths[id] } : undefined,
     ['${DJ Code}-${Track Number} - ${Artist} - ${Title}', '${Artist}/${Artist} - ${Title}'], 'artist-title');
   assert.equal(proposals.length, 1);
-  assert.deepEqual(proposals[0], { id: 'one', filename: 'PVOL-0428 - Jimmy Eat World - A Praise Chorus.mp4',
-    oldArtist: 'PVOL-0428', oldTitle: 'Jimmy Eat World - A Praise Chorus', artist: 'Jimmy Eat World', title: 'A Praise Chorus', ambiguous: false });
+  assert.equal(proposals[0].id, 'one');
+  assert.equal(proposals[0].filename, 'PVOL-0428 - Jimmy Eat World - A Praise Chorus.mp4');
+  assert.deepEqual(proposals[0].fields, [
+    { name: 'Artist', before: 'PVOL-0428', after: 'Jimmy Eat World' },
+    { name: 'Title', before: 'Jimmy Eat World - A Praise Chorus', after: 'A Praise Chorus' },
+    { name: 'DJ Code', before: '', after: 'PVOL' }, { name: 'Track Number', before: '', after: '0428' },
+  ]);
+  assert.match(proposals[0].token, /^[a-f0-9]{64}$/);
   assert.deepEqual(versions, before);
+});
+
+test('applies custom fields even when artist/title are unchanged, and declines stale reviewed values', () => {
+  const version: Version = { id: 'one', artist: 'Jank Wagoons', title: 'Soggy Fries', rating: 'unrated' };
+  const state = { ...createInitialState('show', 'host'), versions: [version] };
+  const media = () => ({ path: 'C:/music/Indie/PVOL-0123 - Jank Wagoons - Soggy Fries.mp4' });
+  const templates = ['${Genre}/${DJ Code}-${Track Number} - ${Artist} - ${Track Name}'];
+  const [item] = previewMetadata(state.versions, media, templates, 'artist-title');
+  const selected = [{ id: item.id, token: item.token }];
+  const applied = applyFilenameMetadata(state, selected, media, templates, 'artist-title');
+  assert.deepEqual(applied.result, { updated: 1, failedIds: [] });
+  assert.deepEqual(applied.state.versions[0].metadataFields, [{ name: 'Genre', value: 'Indie' }]);
+  assert.equal(applied.state.versions[0].trackNumber, '0123');
+  assert.equal(applied.state.versions[0].djCode, 'PVOL');
+  assert.equal(applied.state.revision, state.revision + 1);
+  assert.deepEqual(applyFilenameMetadata(applied.state, selected, media, templates, 'artist-title').result, { updated: 0, failedIds: ['one'] });
+  const changed = { ...state, versions: [{ ...version, title: 'Manual edit' }] };
+  assert.equal(applyFilenameMetadata(changed, selected, media, templates, 'artist-title').state, changed);
+  assert.equal(applyFilenameMetadata(state, selected, media, ['${DJ Code}-${Track Number} - ${Artist} - ${Track Name}'], 'artist-title').state, state);
 });
 
 test('directory templates and repeated placeholders must match before proposing an edit', () => {

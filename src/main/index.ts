@@ -15,7 +15,7 @@ import { nextSingerReturnAt } from '../domain/singer-availability';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-request';
 import { metadataFromPath } from '../domain/metadata';
-import { previewMetadata } from './metadata-preview';
+import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
 import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH } from './library-media-metadata';
 import { Store, type StoredMedia } from './store';
@@ -1855,10 +1855,10 @@ else {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
     const id = randomUUID(), parsed = metadataFromPath(metadataPath, parsing.metadataTemplates, parsing.metadataFormat);
-    const { artist, title, djCode, trackNumber, matchedTemplate } = parsed;
+    const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
       actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated',
-        ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}),
+        ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, Date.now());
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
     store.save(result.state, [{ id, path, fingerprint, ...(sourcePath ? { sourcePath } : {}) }]);
@@ -1989,6 +1989,17 @@ else {
   ipcMain.handle('host:preview-filename-metadata', event => {
     guardHost(event.sender.id);
     return previewMetadata(state.versions, id => store.media(id), settings.metadataTemplates, settings.metadataFormat);
+  });
+  ipcMain.handle('host:apply-filename-metadata', (event, selected: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown) throw new Error('The application is closing.');
+    const applied = applyFilenameMetadata(state, selected, id => store.media(id), settings.metadataTemplates, settings.metadataFormat);
+    if (applied.state !== state) {
+      store.save(applied.state);
+      installShowState(applied.state);
+      try { broadcast(); } catch { /* The reviewed metadata is already durable. */ }
+    }
+    return applied.result;
   });
   ipcMain.handle('host:read-embedded-metadata', async (event, versionId: unknown, requestId: unknown): Promise<EmbeddedMetadataResult> => {
     guardHost(event.sender.id);

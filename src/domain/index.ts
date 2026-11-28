@@ -5,6 +5,7 @@ import { compileSongBlacklist, type SongBlacklistMatcher } from './song-blacklis
 import { applyPointsEvent, newPointsLedger, type PointsLedger, type PointsEvent } from './points';
 import { sameSong } from './song-identity';
 import { SINGER_ON_HOLD } from './singer-availability';
+import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
 
 /** Pure show rules. Callers authenticate actors and must persist the returned state,
  * including receipt-only updates, before acknowledging a command. */
@@ -12,7 +13,8 @@ export type Role = 'host' | 'staff' | 'singer' | 'engine';
 export type Actor = { role: Role; id: string };
 export type Rating = 'clean' | 'explicit' | 'unrated' | 'uncertain';
 export type Version = { id: string; title: string; artist: string; rating: Rating; removedFromLibrary?: true;
-  source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean; metadataTemplate?: string; isDuet?: boolean };
+  source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
+  metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean };
 export type Singer = { id: string; name: string; unavailableUntilMs?: number; archived?: boolean };
 export type Policy = { ageRestricted: boolean; includeVersionIds: string[] | null; excludeVersionIds: string[] };
 export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'completed' | 'skipped' | 'removed' | 'rejected' | 'withdrawn';
@@ -210,9 +212,10 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!v || !nonempty(v.id) || !nonempty(v.title) || typeof v.artist !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(v.rating) ||
           (v.source !== undefined && !validStreamingSource(v.source)) || (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
           (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
+          (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
           (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube'))) reject('INVALID', 'Invalid version');
       else if (state.versions.some(x => x.id === v.id)) reject('DUPLICATE', 'Version already exists');
-      else state.versions.push({ ...v });
+      else state.versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}) });
       break;
     }
     case 'editVersion': {

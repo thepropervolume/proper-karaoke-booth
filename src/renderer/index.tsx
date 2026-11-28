@@ -56,10 +56,10 @@ import { MissingSongReviewPanel } from './MissingSongReviewPanel';
 import { CommunityCatalogPanel } from './CommunityCatalogPanel';
 import { SongResults } from './SongResults';
 import { unifiedSongResults, type SongResult, type SongResultProvider } from './unified-song-results';
-import { djCodeForLibraryResult } from './library-song-code';
 import { RoomShareCard } from './RoomShareCard';
 import { HostSetupDialog } from './HostSetupDialog';
-import { LIBRARY_RESULT_FIELDS, type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
+import { libraryColumns, type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
+import type { MetadataApplyResult, MetadataApplySelection, MetadataProposal } from '../main/metadata-preview';
 import { LibrarySourceFilter } from './LibrarySourceFilter';
 import { useKaraFunSearch, useYouTubeSearch, usePartyTymeSearch } from './use-streaming-search';
 import { useLibraryCatalogSearch } from './use-library-catalog-search';
@@ -121,7 +121,8 @@ declare global {
       getLibraryFilenames: () => Promise<Record<string, string>>;
       getMissingLocalMedia: () => Promise<string[] | null>;
       getLibraryMetadata: (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
-      previewFilenameMetadata: () => Promise<import('../main/metadata-preview').MetadataProposal[]>;
+      previewFilenameMetadata: () => Promise<MetadataProposal[]>;
+      applyFilenameMetadata: (selected: MetadataApplySelection[]) => Promise<MetadataApplyResult>;
       readEmbeddedMetadata: (versionId: string, requestId: string) => Promise<import('../main/embedded-metadata').EmbeddedMetadataResult>;
       cancelEmbeddedMetadata: (requestId: string) => Promise<void>;
       backupShow: () => Promise<BackupResult>;
@@ -445,6 +446,7 @@ function App() {
 
   const blacklist = useMemo(() => compileSongBlacklist(settings), [settings.songBlacklist, settings.artistBlacklist]);
   const versions = useMemo(() => state ? visibleVersions(state).filter(version => !blacklist.isBlocked(version)) : [], [state, blacklist]);
+  const columnChoices = useMemo(() => libraryColumns(versions, settings.libraryResultFields), [versions, settings.libraryResultFields]);
   const hostVersionAllowed = (versionId: string) => !!(state && isVersionAllowed(state, versionId) && !blacklist.isBlocked(state.versions.find(version => version.id === versionId) ?? {}));
   const communityCatalogScope = JSON.stringify([settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility]);
   const sourceChoices = SOURCE_IDS.filter(provider => settings.sourceVisibility[provider]);
@@ -805,7 +807,7 @@ function App() {
           <div className="library-toolbar">
             <Tooltip text="Choose a sort, including original filename. Click a column header to cycle ascending, descending and import order."><label>Sort<select aria-label="Sort songs" value={librarySort} onChange={event => setLibrarySort(event.target.value as LibraryResultSort)}>
               <option value="import-oldest">Import order</option><option value="import-newest">Newest imported</option>
-              {Object.entries(LIBRARY_RESULT_FIELDS).map(([field, label]) => <optgroup key={field} label={label}>
+              {columnChoices.map(({ id: field, label }) => <optgroup key={field} label={label}>
                 <option value={`${field}-asc`}>{label} ↑</option><option value={`${field}-desc`}>{label} ↓</option>
               </optgroup>)}
             </select></label></Tooltip>
@@ -836,8 +838,8 @@ function App() {
             {providerSearch.failed && <Tooltip text="Some service catalogs could not be reached. Try again or check Sources."><span tabIndex={0}>Some sources unavailable ⓘ</span></Tooltip>}
           </div>
           <SongResults rows={filtered} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
-            columns={settings.libraryResultFields} filenames={libraryFilenames} readMetadata={window.tpv.getLibraryMetadata}
-            metadataRevision={JSON.stringify([filenameRefresh, settings.metadataFormat, settings.metadataTemplates])} resolveCode={djCodeForLibraryResult}
+            columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} readMetadata={window.tpv.getLibraryMetadata}
+            metadataRevision={JSON.stringify([filenameRefresh, settings.metadataFormat, settings.metadataTemplates])}
             sort={librarySort} onSort={setLibrarySort} savingColumns={savingLibraryFields} onColumnsChange={fields => void saveLibraryFields(fields)}
             emptyMessage={libraryBrowsing || revealedLibraryId ? 'No matching songs.' : 'Search for a song or choose sources to browse.'}
             onQueue={row => { if (busy || missingLocalMedia.has(row.id)) return; if (row.catalogOnly) { setNotice('Playback is not connected for this service.'); return; } setQueueVersion(row); }}

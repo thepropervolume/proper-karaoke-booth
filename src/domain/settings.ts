@@ -18,7 +18,7 @@ export function nextAccentColor(current: AccentColor): AccentColor {
 export type RotationMode = 'singer' | 'fifo';
 export type Layout = 'standard' | 'rotation' | 'library';
 export type LyricBackdrop = 'default' | 'none' | 'custom';
-export const SETTINGS_VERSION = 3;
+export const SETTINGS_VERSION = 4;
 export type PlaybackAutomationSettings = { settingsVersion: number; autoAdvance: boolean; bumperOnLaunch: boolean; bumperFadeMs: number };
 export type SingerBrandingSettings = { boothName: string; displayLogoSize: number; displayLogoPosition: LogoPosition; bannerEnabled: boolean; bannerText: string; bannerPosition: 'top' | 'bottom'; bannerExpiresAt: string; bannerOnLaunch: boolean };
 export const SOURCE_IDS = ['local', 'karaokenerds', 'youtube', 'karafun', 'partytyme', 'sunfly', 'stingray'] as const;
@@ -47,7 +47,8 @@ function validateCacheSelections(value: unknown, label: string): string[] {
 export function parseSettings(value: unknown): Settings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Settings must be a JSON object.');
   const original = value as Record<string, unknown>;
-  if (original.settingsVersion !== undefined && original.settingsVersion !== 1 && original.settingsVersion !== 2 && original.settingsVersion !== SETTINGS_VERSION)
+  if (original.settingsVersion !== undefined && original.settingsVersion !== 1 && original.settingsVersion !== 2 &&
+      original.settingsVersion !== 3 && original.settingsVersion !== SETTINGS_VERSION)
     throw new Error('Unsupported settings version. Use the settings file created by this application version.');
   // Earlier releases wrote the old opt-in default into every file. Adopt the
   // requested automatic interlude behavior once; subsequent opt-outs persist.
@@ -56,6 +57,9 @@ export function parseSettings(value: unknown): Settings {
   // Preserve custom IDs and the choice to exclude bundled music on upgrade.
   if (typeof original.autoBumperTrackId === 'string' && RETIRED_BUMPER_TRACKS.has(original.autoBumperTrackId))
     input.autoBumperTrackId = DEFAULT_BUMPER_TRACK;
+  if (original.settingsVersion !== SETTINGS_VERSION && Array.isArray(original.libraryResultFields) &&
+      original.libraryResultFields.includes('code') && !original.libraryResultFields.includes('brand'))
+    input.libraryResultFields = [...original.libraryResultFields, 'brand'];
   const unknown = Object.keys(input).filter(key => !Object.hasOwn(DEFAULT_SETTINGS, key));
   if (unknown.length) throw new Error(`Unknown settings: ${unknown.join(', ')}`);
   const merged = { ...DEFAULT_SETTINGS, ...input };

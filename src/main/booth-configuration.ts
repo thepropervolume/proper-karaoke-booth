@@ -5,6 +5,7 @@ import type { ShowState, Version } from '../domain';
 import { parseSettings, type Settings } from '../domain/settings';
 import { parseShortcuts, type Shortcuts } from '../domain/shortcuts';
 import type { StoredMedia } from './store';
+import { validCapturedMetadata } from '../domain/metadata';
 
 const FORMAT = 'karabooth-configuration-v1';
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -31,10 +32,12 @@ function parseRecording(value: unknown): LocalRecording {
       typeof version.rating !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(version.rating) ||
       version.source !== undefined || version.removedFromLibrary !== undefined || version.discoveryOrigin !== undefined ||
       !['djCode', 'trackNumber', 'metadataTemplate'].every(key => version[key] === undefined || text(version[key], 1000)) ||
+      version.metadataFields !== undefined && !validCapturedMetadata(version.metadataFields) ||
       !['metadataAmbiguous', 'isDuet'].every(key => version[key] === undefined || typeof version[key] === 'boolean'))
     throw new Error('Invalid local recording in configuration.');
-  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataAmbiguous, isDuet } = version as Version;
-  return { version: { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataAmbiguous, isDuet },
+  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet } = version as Version;
+  return { version: { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataAmbiguous, isDuet,
+    ...(metadataFields ? { metadataFields: metadataFields.map(field => ({ ...field })) } : {}) },
     media: { id, path: media.path, fingerprint: media.fingerprint, sourcePath: media.sourcePath as string | undefined } };
 }
 

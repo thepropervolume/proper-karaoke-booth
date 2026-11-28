@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readSettings, writeSettings } from '../../src/main/settings';
-import { nextAccentColor } from '../../src/domain/settings';
+import { nextAccentColor, SETTINGS_VERSION, parseSettings } from '../../src/domain/settings';
 import { DEFAULT_LIBRARY_RESULT_FIELDS } from '../../src/domain/library-result-fields';
 
 test('the installer API default seeds a new profile without enabling queue writes or overriding an existing choice', () => {
@@ -17,6 +17,15 @@ test('the installer API default seeds a new profile without enabling queue write
     writeSettings(path, { ...defaults, localControlEnabled: false });
     assert.equal(readSettings(path, true).localControlEnabled, false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('v3 settings gain Brand beside DJ Code once and keep the other choices', () => {
+  const old = parseSettings({ settingsVersion: 3, libraryResultFields: ['title', 'code', 'filename'], autoBumperTrackId: 'builtin-ambient' });
+  assert.deepEqual(old.libraryResultFields, ['title', 'code', 'brand', 'filename']);
+  assert.equal(old.autoBumperTrackId, 'builtin-ambient');
+  assert.deepEqual(parseSettings({ ...old, libraryResultFields: ['title', 'code', 'custom:my-version'] }).libraryResultFields,
+    ['title', 'code', 'custom:my-version']);
+  assert.throws(() => parseSettings({ ...old, libraryResultFields: ['title', 'custom:brand'] }), /Invalid library result fields/);
 });
 
 test('custom library columns persist while older settings get defaults', () => {
@@ -115,7 +124,7 @@ test('retired built-in tracks migrate to Zen and custom choices are preserved', 
       writeFileSync(path, JSON.stringify(input));
       const read = readSettings(path);
       assert.equal(read.autoBumperTrackId, expected);
-      assert.equal(read.settingsVersion, 3);
+      assert.equal(read.settingsVersion, SETTINGS_VERSION);
       assert.equal(read.includeBuiltInBumpers, 'includeBuiltInBumpers' in input ? input.includeBuiltInBumpers : true);
       writeSettings(path, read);
       assert.equal(readSettings(path).autoBumperTrackId, expected);

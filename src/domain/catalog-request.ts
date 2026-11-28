@@ -2,22 +2,26 @@ import { applyCommand, isVersionAllowed, type PointsHistoryContext, type ShowSta
 import type { Settings } from './settings';
 import { compileSongBlacklist } from './song-blacklist';
 
-export type CatalogRequestTrack = { youtubeId: string; title: string; artist: string; brandSlug?: string };
+export type CatalogRequestTrack = { youtubeId: string; title: string; artist: string; brandSlug?: string; brandCode?: string; brandName?: string };
 export type CatalogRequestInput = { track: CatalogRequestTrack; singerId: string | null; requestId: string };
 export type CatalogRequestResult = { ok: boolean; error?: string; versionId?: string; notice?: string };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown, empty = false): value is string => typeof value === 'string' && (empty || !!value.trim()) && value.length <= 500 && !/[\x00-\x1f\x7f]/.test(value);
 
 export function isCatalogRequestTrack(track: unknown): track is CatalogRequestTrack {
-  return record(track) && !Object.keys(track).some(key => !['youtubeId', 'title', 'artist', 'brandSlug'].includes(key)) &&
+  return record(track) && !Object.keys(track).some(key => !['youtubeId', 'title', 'artist', 'brandSlug', 'brandCode', 'brandName'].includes(key)) &&
     typeof track.youtubeId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(track.youtubeId) && text(track.title) && text(track.artist, true) &&
+    (track.brandCode === undefined || typeof track.brandCode === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(track.brandCode)) &&
+    (track.brandName === undefined || text(track.brandName) && !/[\/\\]/u.test(track.brandName)) &&
     (track.brandSlug === undefined || typeof track.brandSlug === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(track.brandSlug));
 }
 
 export function catalogRecording(track: CatalogRequestTrack, id: string, discoveryOrigin: 'karaokenerds' | 'youtube'): Version {
   return { id, title: track.title.trim(), artist: track.artist.trim(), rating: 'unrated',
     source: { provider: 'youtube', videoId: track.youtubeId, ...(track.brandSlug ? { brandSlug: track.brandSlug } : {}) },
-    ...(discoveryOrigin === 'karaokenerds' ? { discoveryOrigin } : {}) };
+    ...(discoveryOrigin === 'karaokenerds' ? { discoveryOrigin,
+      ...(track.brandCode ? { djCode: track.brandCode } : {}),
+      ...(track.brandName ? { metadataFields: [{ name: 'Brand', value: track.brandName }] } : {}) } : {}) };
 }
 
 /** Plan the library addition and request together; the authority saves once. */

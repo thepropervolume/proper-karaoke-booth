@@ -3,9 +3,9 @@ import type { CatalogRequestTrack } from './catalog-request';
 import { libraryView, type LibraryFilter, type LibrarySort } from './library-view';
 import { libraryDate } from './library-result-fields';
 
-export type LibraryCatalogTrack = { youtubeId: string | null; title: string; artist: string; brandSlug?: string; brandCode?: string; dateAdded?: string };
+export type LibraryCatalogTrack = { youtubeId: string | null; title: string; artist: string; brand?: string | null; brandSlug?: string; brandCode?: string; dateAdded?: string };
 /** A catalog-only row is a selection, never a persisted show version. */
-export type LibrarySearchVersion = Version & { catalogTrack?: CatalogRequestTrack; catalogBrandCode?: string; dateAdded?: string };
+export type LibrarySearchVersion = Version & { catalogTrack?: CatalogRequestTrack; catalogBrandCode?: string; catalogBrandName?: string; dateAdded?: string };
 const validText = (value: unknown, required = false): value is string => typeof value === 'string' && value.length <= 500 &&
   (!required || !!value.trim()) && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
 
@@ -24,6 +24,7 @@ export function unifiedLibrary(state: ShowState, query: string, filenames: Reado
   const catalogMetadata = new Map(matches.map(track => [track.youtubeId, {
     dateAdded: libraryDate(track.dateAdded),
     catalogBrandCode: typeof track.brandCode === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(track.brandCode) ? track.brandCode : undefined,
+    catalogBrandName: validText(track.brand, true) && track.brand !== track.brandSlug && track.brand !== track.brandCode ? track.brand : undefined,
   }]));
   for (const version of libraryView(allowedVersions, query, filenames, 'import-oldest', filter)) {
     const metadata = version.source?.provider === 'youtube' && catalogMetadata.get(version.source.videoId);
@@ -45,11 +46,14 @@ export function unifiedLibrary(state: ShowState, query: string, filenames: Reado
     }
     const id = `catalog:youtube:${match.youtubeId}`;
     if (state.policy.ageRestricted || state.policy.includeVersionIds !== null || state.policy.excludeVersionIds.includes(id)) continue;
+    const metadata = catalogMetadata.get(match.youtubeId);
     const track: CatalogRequestTrack = { youtubeId: match.youtubeId, title: match.title, artist: match.artist,
+      ...(metadata?.catalogBrandCode ? { brandCode: metadata.catalogBrandCode } : {}),
+      ...(metadata?.catalogBrandName ? { brandName: metadata.catalogBrandName } : {}),
       ...(typeof match.brandSlug === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(match.brandSlug) ? { brandSlug: match.brandSlug } : {}) };
     append({ id, title: track.title, artist: track.artist, rating: 'unrated',
       source: { provider: 'youtube', videoId: track.youtubeId, ...(track.brandSlug ? { brandSlug: track.brandSlug } : {}) }, catalogTrack: track,
-      ...catalogMetadata.get(track.youtubeId) });
+      ...metadata });
   }
   return libraryView(rows, '', filenames, sort, filter) as LibrarySearchVersion[];
 }

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { readContainerMetadata } from '../../src/main/library-media-metadata';
-import { djCodeForLibraryResult } from '../../src/renderer/library-song-code';
+import { brandForLibraryResult, djCodeForLibraryResult, trackNumberForLibraryResult } from '../../src/renderer/library-song-code';
 import type { SongResult } from '../../src/renderer/unified-song-results';
 
 const local: SongResult = {
@@ -11,20 +11,23 @@ const local: SongResult = {
 
 test('local DJ codes prefer CATALOGNUMBER, then currently configured filename templates, then import data', () => {
   const tags = readContainerMetadata({ format: { tags: { CatalogNumber: ' PVOL-0428 ' } } });
-  assert.equal(djCodeForLibraryResult(local, { ...tags, filenameDjCode: 'FILENAME-0428' }), 'PVOL-0428');
-  assert.equal(djCodeForLibraryResult(local, { filenameDjCode: 'PVOL-0428' }), 'PVOL-0428');
-  assert.equal(djCodeForLibraryResult(local), 'OLD-0428');
+  assert.equal(djCodeForLibraryResult(local, { ...tags, filenameDjCode: 'FILENAME-0428' }), 'PVOL');
+  assert.equal(trackNumberForLibraryResult(local, tags), '0428');
+  assert.equal(brandForLibraryResult(local, tags), 'The Proper Volume');
+  assert.equal(djCodeForLibraryResult(local, { filenameDjCode: 'PVOL-0428' }), 'PVOL');
+  assert.equal(djCodeForLibraryResult(local), 'OLD');
 });
 
-test('online codes identify the provider recording and preserve distinct KaraFun catalogs', () => {
+test('online display presents brand codes without showing provider recording IDs', () => {
   const karaFun: SongResult = { ...local, resultProvider: 'karafun', source: { provider: 'karafun', catalog: 'catalog', songId: '428' } };
-  assert.equal(djCodeForLibraryResult(karaFun), 'KFUN-428');
-  assert.equal(djCodeForLibraryResult({ ...karaFun, source: { provider: 'karafun', catalog: 'community', songId: '428' } }), 'KFUN-C-428');
+  assert.equal(djCodeForLibraryResult(karaFun), 'KV');
+  assert.equal(brandForLibraryResult(karaFun), 'KaraFun');
+  assert.equal(djCodeForLibraryResult({ ...karaFun, source: { provider: 'karafun', catalog: 'community', songId: '428' } }), 'KV');
   const videoId = 'a1b2c3d4E5f';
-  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'karaokenerds', catalogBrandCode: 'pvol', source: { provider: 'youtube', videoId } }), `PVOL-${videoId}`);
-  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'youtube', source: { provider: 'youtube', videoId } }), `YT-${videoId}`);
-  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'partytyme', source: { provider: 'partytyme', catalog: 'consumer', videoId: '428' } }), 'PT-428');
+  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'karaokenerds', catalogBrandCode: 'pvol', source: { provider: 'youtube', videoId } }), 'PVOL');
+  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'youtube', source: { provider: 'youtube', videoId } }), '');
+  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'partytyme', source: { provider: 'partytyme', catalog: 'consumer', videoId: '428' } }), 'PT');
   assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'sunfly',
     catalogOnly: { provider: 'sunfly', id: 'store:428', providerSku: 'SF-428', durationSeconds: null, language: null, webUrl: null, playbackAvailable: false, title: local.title, artist: local.artist },
-  }), 'SF-428');
+  }), 'SF');
 });

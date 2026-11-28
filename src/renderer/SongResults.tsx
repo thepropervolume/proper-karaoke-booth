@@ -1,21 +1,23 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { LIBRARY_RESULT_FIELDS, activeLibrarySort, compareLibrarySortValues, cycleLibrarySort,
+import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, isCustomLibraryResultField, libraryBpm, libraryDate,
+  libraryDuration, libraryMusicalKey, type BuiltInLibraryResultField, type LibraryColumn,
   type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
+import { capturedMetadataValue } from '../domain/metadata';
 import { RESULT_PROVIDER_COLORS, RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import { LibraryFieldPicker } from './LibraryFieldPicker';
 import { Tooltip } from './Tooltip';
 import { useLibraryResultMetadata, type LibraryMetadataReader } from './use-library-result-metadata';
+import { brandForLibraryResult, djCodeForLibraryResult, trackNumberForLibraryResult } from './library-song-code';
 
-const columnsLayout: Record<LibraryResultField, { min: number; flex?: number }> = {
+const columnsLayout: Record<BuiltInLibraryResultField, { min: number; flex?: number }> = {
   title: { min: 137, flex: 2 }, artist: { min: 105, flex: 1.45 }, duration: { min: 65 },
-  source: { min: 90, flex: 1 }, code: { min: 107, flex: 0.6 }, bpm: { min: 43 }, key: { min: 43 }, date: { min: 95 },
+  source: { min: 90, flex: 1 }, code: { min: 88 }, brand: { min: 105, flex: 0.8 }, trackNumber: { min: 105 },
+  bpm: { min: 43 }, key: { min: 43 }, date: { min: 95 },
   filename: { min: 145, flex: 1.5 },
 };
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 const optionalMetadataColumns = new Set<LibraryResultField>(['bpm', 'key']);
-const localMetadataColumns = new Set<LibraryResultField>(['code', 'duration', 'bpm', 'key', 'date']);
-type CodeResolver = (row: SongResult, metadata?: LibraryResultMetadata) => string;
-const defaultCode: CodeResolver = row => [row.djCode, row.trackNumber].filter(Boolean).join('-');
+const localMetadataColumns = new Set<LibraryResultField>(['code', 'brand', 'trackNumber', 'duration', 'bpm', 'key', 'date']);
 
 function duration(seconds: number | null | undefined): string {
   if (seconds == null) return '';
@@ -23,17 +25,20 @@ function duration(seconds: number | null | undefined): string {
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
 }
 
-function resultValue(field: LibraryResultField, row: SongResult, file: string | undefined, metadata: LibraryResultMetadata | undefined,
-  resolveCode: CodeResolver): string | number | null | undefined {
+function resultValue(field: LibraryResultField, row: SongResult, file: string | undefined, metadata: LibraryResultMetadata | undefined):
+  string | number | null | undefined {
+  if (isCustomLibraryResultField(field)) return capturedMetadataValue(row.metadataFields, field.slice(7));
   switch (field) {
     case 'title': return row.title;
     case 'artist': return row.artist;
     case 'source': return row.channelName || RESULT_PROVIDER_LABELS[row.resultProvider];
-    case 'duration': return row.durationSeconds ?? metadata?.durationSeconds;
-    case 'code': return resolveCode(row, metadata);
-    case 'bpm': return row.resultProvider === 'youtube' ? '' : row.bpm ?? metadata?.bpm;
-    case 'key': return row.resultProvider === 'youtube' ? '' : row.musicalKey ?? metadata?.musicalKey ?? '';
-    case 'date': return row.dateAdded ?? metadata?.dateAdded;
+    case 'duration': return libraryDuration(capturedMetadataValue(row.metadataFields, 'duration')) ?? row.durationSeconds ?? metadata?.durationSeconds;
+    case 'code': return djCodeForLibraryResult(row, metadata);
+    case 'brand': return brandForLibraryResult(row, metadata);
+    case 'trackNumber': return trackNumberForLibraryResult(row, metadata);
+    case 'bpm': return libraryBpm(capturedMetadataValue(row.metadataFields, 'bpm')) ?? row.bpm ?? metadata?.bpm;
+    case 'key': return libraryMusicalKey(capturedMetadataValue(row.metadataFields, 'key')) ?? row.musicalKey ?? metadata?.musicalKey;
+    case 'date': return libraryDate(capturedMetadataValue(row.metadataFields, 'date added')) ?? row.dateAdded ?? metadata?.dateAdded;
     case 'filename': return row.resultProvider === 'local' ? file ?? '' : '';
   }
 }
@@ -46,15 +51,14 @@ function cellText(field: LibraryResultField, value: string | number | null | und
 }
 
 export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
-  filenames, readMetadata, metadataRevision, missingMedia, resolveCode = defaultCode,
+  columnChoices, filenames, readMetadata, metadataRevision, missingMedia,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
   onContext(row: SongResult, x: number, y: number): void; star(row: SongResult): React.ReactNode;
   listRef: React.RefObject<HTMLDivElement | null>;
-  columns: readonly LibraryResultField[]; filenames: Readonly<Record<string, string>>;
+  columns: readonly LibraryResultField[]; columnChoices: readonly LibraryColumn[]; filenames: Readonly<Record<string, string>>;
   readMetadata: LibraryMetadataReader;
   metadataRevision: string; missingMedia?: ReadonlySet<string>;
-  resolveCode?: CodeResolver;
   sort: LibraryResultSort; onSort(value: LibraryResultSort): void;
   savingColumns: boolean; onColumnsChange(value: readonly LibraryResultField[]): void; emptyMessage: string;
 }) {
@@ -66,16 +70,17 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   const ordered = useCallback((values?: ReadonlyMap<string, LibraryResultMetadata>) => {
     if (!sortColumn) return rows;
     const { field, direction } = sortColumn;
-    const order = rows.map(row => ({ row, value: resultValue(field, row, filenames[row.id], values?.get(row.id), resolveCode) }));
+    const order = rows.map(row => ({ row, value: resultValue(field, row, filenames[row.id], values?.get(row.id)) }));
     return order.sort((a, b) => compareLibrarySortValues(a.value, b.value, direction)).map(item => item.row);
-  }, [sortColumn, rows, filenames, resolveCode]);
+  }, [sortColumn, rows, filenames]);
   const simpleOrder = useMemo(() => metadataSort ? rows : ordered(), [metadataSort, rows, ordered]);
   const metadataIds = (metadataSort ? rows : columns.some(field => localMetadataColumns.has(field))
     ? simpleOrder.slice(visibleStart, visibleStart + 32) : [])
     .filter(row => row.resultProvider === 'local' && row.persisted && Object.hasOwn(filenames, row.id)).map(row => row.id);
   const { values: metadata, loading } = useLibraryResultMetadata(metadataIds, metadataRevision, readMetadata);
   const orderedRows = useMemo(() => metadataSort ? ordered(metadata) : simpleOrder, [metadataSort, metadata, ordered, simpleOrder]);
-  const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], metadata.get(row.id), resolveCode);
+  const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], metadata.get(row.id));
+  const fieldLabels = useMemo(() => new Map(columnChoices.map(field => [field.id, field.label])), [columnChoices]);
   const openColumns = (event: React.SyntheticEvent) => {
     event.preventDefault();
     const trigger = columnsTrigger.current;
@@ -86,7 +91,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   // Keep the song and artist readable when a whole optional column is empty.
   const visibleColumns = columns.filter(field => !optionalMetadataColumns.has(field) ||
     rows.some(row => valuesFor(field, row)));
-  const layout = [...visibleColumns.map(column => columnsLayout[column]), { min: 40 }];
+  const layout = [...visibleColumns.map(column => isCustomLibraryResultField(column) ? { min: 112, flex: 0.8 } : columnsLayout[column]), { min: 40 }];
   const grid = layout.map(({ min, flex }) => flex ? `minmax(${min}px, ${flex}fr)` : `${min}px`).join(' ');
   const gridWidth = layout.reduce((width, { min }) => width + min + 8, 16);
   return <div ref={listRef} className="library-results" style={{ '--result-grid': grid, '--result-min-width': `${gridWidth}px` } as React.CSSProperties} onScroll={event => {
@@ -97,7 +102,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
       onContextMenu={openColumns}
       onKeyDown={event => { if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openColumns(event); }}>
       {visibleColumns.map(field => {
-        const name = LIBRARY_RESULT_FIELDS[field];
+        const name = fieldLabels.get(field) ?? field;
         const direction = sortColumn?.field === field ? sortColumn.direction : null;
         const status = direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'unsorted';
         const hint = direction === 'desc' ? `Clear ${name} sorting and return to import order.` :
@@ -108,7 +113,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
           <span className="song-column-label">{name}</span><span className="song-column-direction" aria-hidden="true">{direction === 'asc' ? '↑' : direction === 'desc' ? '↓' : '↕'}</span>
         </button></Tooltip>;
       })}
-      <LibraryFieldPicker value={columns} disabled={savingColumns} onChange={onColumnsChange} triggerRef={columnsTrigger} />
+      <LibraryFieldPicker value={columns} options={columnChoices} disabled={savingColumns} onChange={onColumnsChange} triggerRef={columnsTrigger} />
     </div>
     {loading && metadataSort && <p className="library-sort-status" role="status">Reading local media details for sorting…</p>}
     <div role="listbox" aria-label="Songs">

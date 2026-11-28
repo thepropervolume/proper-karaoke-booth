@@ -93,6 +93,7 @@ contextBridge.exposeInMainWorld('tpv', {
   getMissingLocalMedia: () => ipcRenderer.invoke('host:get-missing-local-media'),
   getLibraryMetadata: (ids: string[]) => ipcRenderer.invoke('host:get-library-metadata', ids),
   previewFilenameMetadata: () => ipcRenderer.invoke('host:preview-filename-metadata'),
+  applyFilenameMetadata: (selected: unknown) => ipcRenderer.invoke('host:apply-filename-metadata', selected),
   readEmbeddedMetadata: (versionId: string, requestId: string) => ipcRenderer.invoke('host:read-embedded-metadata', versionId, requestId),
   cancelEmbeddedMetadata: (requestId: string) => ipcRenderer.invoke('host:cancel-embedded-metadata', requestId),
   backupShow: () => ipcRenderer.invoke('host:backup-show'),

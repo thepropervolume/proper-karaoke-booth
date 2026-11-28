@@ -1,14 +1,50 @@
 export type MetadataFormat = 'artist-title' | 'title-artist' | 'filename';
 type Field = 'artist' | 'title' | 'djCode' | 'trackNumber';
-/** An unnamed field consumes an unused/custom placeholder without storing it. */
-type Part = { literal: string } | { field: Field | undefined };
-type Fields = Partial<Record<Field, string>>;
+type Part = { literal: string } | { field: Field | undefined; label: string };
+type Fields = Partial<Record<Field, string>> & { metadataFields?: CapturedMetadataField[] };
+
+export type CapturedMetadataField = { name: string; value: string };
+export const METADATA_TEMPLATE_FIELDS = [
+  'Artist', 'Title', 'Track Name', 'DJ Code', 'Track Number', 'Brand', 'Key', 'BPM',
+  'Duration', 'Source', 'Date Added', 'Filename',
+] as const;
+export const MAX_CAPTURED_METADATA_FIELDS = 64;
+export const MAX_FILENAME_METADATA_BATCH = 200;
+
+export function metadataFieldKey(name: string): string {
+  return name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
+}
+
+export function validMetadataFieldName(name: unknown): name is string {
+  if (typeof name !== 'string' || name.length > 512 || /[{}\/\\\x00-\x1f\x7f]/u.test(name)) return false;
+  const key = metadataFieldKey(name);
+  return !!key && key.length <= 512 && !/[{}\/\\\x00-\x1f\x7f]/u.test(key);
+}
+
+export function validCapturedMetadata(value: unknown): value is CapturedMetadataField[] {
+  if (!Array.isArray(value) || value.length > MAX_CAPTURED_METADATA_FIELDS) return false;
+  const names = new Set<string>();
+  for (const field of value) {
+    if (!field || typeof field !== 'object' || !validMetadataFieldName(field.name) ||
+        typeof field.value !== 'string' || !field.value.trim() || field.value.length > 4096 || /[\/\\\x00-\x1f\x7f]/u.test(field.value) ||
+        Object.keys(field).some(key => key !== 'name' && key !== 'value')) return false;
+    const key = metadataFieldKey(field.name);
+    if (names.has(key)) return false;
+    names.add(key);
+  }
+  return true;
+}
+
+export function capturedMetadataValue(fields: readonly CapturedMetadataField[] | undefined, field: string): string | undefined {
+  return fields?.find(item => metadataFieldKey(item.name) === field)?.value;
+}
 
 export type ParsedMetadata = {
   title: string;
   artist: string;
   djCode?: string;
   trackNumber?: string;
+  metadataFields?: CapturedMetadataField[];
   /** The first matching template wins; null indicates legacy fallback. */
   matchedTemplate: string | null;
   /** True if another parsing or a lower-priority template yields different metadata. */
@@ -28,11 +64,18 @@ export function metadataFromFilename(stem: string, format: MetadataFormat): { ti
 function fieldName(name: string): Field | undefined {
   switch (name.replace(/[\s_-]/g, '').toLowerCase()) {
     case 'artist': return 'artist';
-    case 'title': case 'track': case 'trackname': return 'title';
+    case 'name': case 'nametitle': case 'title': case 'track': case 'trackname': return 'title';
     case 'djcode': return 'djCode';
     case 'tracknumber': return 'trackNumber';
     default: return undefined;
   }
+}
+
+function captureLabel(name: string): string {
+  const key = name.replace(/[\s_-]/gu, '').toLowerCase();
+  if (key === 'initialkey' || key === 'musicalkey') return 'Key';
+  if (key === 'tempo') return 'BPM';
+  return METADATA_TEMPLATE_FIELDS.find(label => label.replace(/ /g, '').toLowerCase() === key) ?? name.trim();
 }
 
 function compileTemplate(template: string): Part[] {
@@ -58,11 +101,11 @@ function compileTemplate(template: string): Part[] {
     const close = pattern.indexOf('}', open + 1);
     if (close < 0) throw new Error('Unmatched brace in metadata template.');
     const name = pattern.slice(open + 1, close);
-    if (!name.trim() || /[{}\/\x00-\x1f\x7f]/.test(name)) throw new Error('Metadata placeholders need a nonempty name without braces, slashes or control characters.');
+    if (!validMetadataFieldName(name)) throw new Error('Metadata placeholders need a nonempty name without braces, slashes or control characters.');
     const field = fieldName(name);
     if (parts.length && 'field' in parts[parts.length - 1]) throw new Error('Metadata fields must be separated by a literal.');
     hasTitle ||= field === 'title';
-    parts.push({ field }); index = close + 1;
+    parts.push({ field, label: captureLabel(name) }); index = close + 1;
   }
   if (!hasTitle) throw new Error('Each template must include {title} or {trackName}.');
   if (template.startsWith('/') || template.endsWith('/') || template.includes('//'))
@@ -89,8 +132,6 @@ function matches(parts: Part[], input: string): { results: Fields[]; truncated: 
     if (++steps > 4096) { truncated = true; return; }
     if (partIndex === parts.length) {
       if (offset === input.length) {
-        // Different splits of ignored variables must not hide a later distinct
-        // artist/title result by exhausting the two-result ambiguity limit.
         const key = metadataKey(fields);
         if (!resultKeys.has(key)) { resultKeys.add(key); results.push(fields); }
       }
@@ -106,12 +147,21 @@ function matches(parts: Part[], input: string): { results: Fields[]; truncated: 
     let end = literal === null ? input.length : input.indexOf(literal, offset);
     while (end >= 0) {
       const captured = input.slice(offset, end).trim();
-      if (captured && !captured.includes('/') && (part.field !== 'trackNumber' || /^\d+$/.test(captured))) {
+      if (captured && captured.length <= 4096 && !/[\/\\\x00-\x1f\x7f]/u.test(captured) && (part.field !== 'trackNumber' || /^\d+$/.test(captured))) {
         const previous = part.field ? fields[part.field] : undefined;
         // Repeated known fields constrain the match rather than overwriting
         // one another. Preserve the first spelling, ignoring case differences.
-        if (previous === undefined || previous.toLocaleLowerCase('en-US') === captured.toLocaleLowerCase('en-US'))
-          visit(partIndex + 1, end, part.field && previous === undefined ? { ...fields, [part.field]: captured } : fields);
+        if (part.field) {
+          if (previous === undefined || previous.toLocaleLowerCase('en-US') === captured.toLocaleLowerCase('en-US'))
+            visit(partIndex + 1, end, previous === undefined ? { ...fields, [part.field]: captured } : fields);
+        } else {
+          // Earlier templates used arbitrary placeholders to consume segments.
+          // When repeated, keep the first value without invalidating that match.
+          const existing = fields.metadataFields ?? [];
+          const alreadyCaptured = capturedMetadataValue(existing, metadataFieldKey(part.label)) !== undefined;
+          visit(partIndex + 1, end, alreadyCaptured || existing.length >= MAX_CAPTURED_METADATA_FIELDS ? fields :
+            { ...fields, metadataFields: [...existing, { name: part.label, value: captured }] });
+        }
       }
       if (literal === null || results.length >= 2 || truncated) break;
       end = input.indexOf(literal, end + 1);
@@ -122,7 +172,8 @@ function matches(parts: Part[], input: string): { results: Fields[]; truncated: 
 }
 
 function metadataKey(fields: Fields): string {
-  return JSON.stringify([fields.title ?? '', fields.artist ?? '', fields.djCode ?? '', fields.trackNumber ?? '']);
+  const custom = fields.metadataFields?.map(field => [metadataFieldKey(field.name), field.value]).sort((a, b) => a[0].localeCompare(b[0]));
+  return JSON.stringify([fields.title ?? '', fields.artist ?? '', fields.djCode ?? '', fields.trackNumber ?? '', custom ?? []]);
 }
 
 /** Match against the path suffix; / or \\ in a source path both delimit folders.
@@ -151,5 +202,6 @@ export function metadataFromPath(path: string, templates: readonly string[], fal
   return { title: winner.fields.title!, artist: winner.fields.artist ?? '',
     ...(winner.fields.djCode ? { djCode: winner.fields.djCode } : {}),
     ...(winner.fields.trackNumber ? { trackNumber: winner.fields.trackNumber } : {}),
+    ...(winner.fields.metadataFields?.length ? { metadataFields: winner.fields.metadataFields } : {}),
     matchedTemplate: winner.template, ambiguous };
 }
