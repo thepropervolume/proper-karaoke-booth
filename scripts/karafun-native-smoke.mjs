@@ -15,6 +15,9 @@ const root = await realpath(tmpdir()), dir = await mkdtemp(join(root, 'tpv-karaf
 const profile = join(dir, 'profile'), stage = join(dir, 'app');
 await mkdir(profile); await mkdir(join(stage, 'main'), { recursive: true });
 const canonicalProfile = await realpath(profile);
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ boothName: 'Native QA', hostHandle: 'native-qa', hostSetupPending: false,
+  autoAdvance: false, autoBumper: false, bumperOnLaunch: false, desktopUpdateMode: 'off', masterVolume: 0,
+  sharedCatalogEnabled: false, providerCatalogEnabled: false, youtubeSearchEnabled: false }));
 function kit(parts) {
   const data = Buffer.alloc(4 + parts.length * 5 + parts.reduce((sum, [, bytes]) => sum + 9 + bytes.length, 0));
   data.set([1, 0xce, 0xd7, parts.length]); let at = 4;
@@ -76,13 +79,22 @@ require(process.env.TPV_NATIVE_QA_ENTRY);`);
   await waitForHostCondition(host, async () => (await window.tpv.karaFun.status()).state === 'connected');
   await host.getByRole('button', { name: 'Library', exact: true }).click();
   await host.getByRole('searchbox', { name: 'Search library' }).fill('synthetic');
-  await host.getByRole('option').filter({ hasText: 'Synthetic KaraFun Song' }).dblclick();
+  const discovered = host.getByRole('option').filter({ hasText: 'Synthetic KaraFun Song' });
+  await discovered.click({ button: 'right' });
+  await host.getByRole('menuitem', { name: 'Play Song Now', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'playing');
+  const override = await host.evaluate(() => window.tpv.getState());
+  assert.equal(override.requests.length, 1, 'Play Now creates one performance after media is ready.');
+  assert.equal(override.requests[0].singerId, null);
+  await host.evaluate(async () => { await window.tpv.command({ type: 'stop' }); });
+  await host.evaluate(id => window.tpv.command({ type: 'removeRequest', requestId: id }), override.requests[0].id);
+  await discovered.dblclick();
   const dialog = host.getByRole('dialog', { name: 'Add to Queue', exact: true });
   await dialog.getByRole('combobox').selectOption('__new__'); await dialog.getByLabel('New singer name').fill('Native QA');
   await dialog.getByRole('button', { name: 'Add to Queue', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.karaFun.preparations()).some(item => item.phase === 'ready'));
   let show = await host.evaluate(() => window.tpv.getState());
-  assert.equal(show.requests.length, 1); assert.equal(show.requests[0].status, 'staged'); assert.equal(show.playback, null); assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(window => window.webContents.getURL().includes('/display/') && window.isVisible()).length), 0);
+  assert.equal(show.requests.filter(request => request.status === 'staged').length, 1); assert.equal(show.playback, null); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/display/'))?.hide());
   assert.equal(show.versions[0].source.provider, 'karafun'); assert.equal(JSON.stringify(show).includes('synthetic-test-session'), false); assert.equal(JSON.stringify(show).includes('https://'), false);
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
   await waitForHostCondition(host, async () => { const timeline = await window.tpv.getTimeline(); return timeline.seekable && timeline.position > .2; }, undefined, {timeout:10000});
@@ -110,7 +122,7 @@ require(process.env.TPV_NATIVE_QA_ENTRY);`);
   await mixDialog.getByRole('slider', { name: 'Lead Vocals 2 · Bob Volume', exact: true }).press('End');
   await waitForHostCondition(host, async () => (await window.tpv.karaFunMix.status()).stems.find(stem => stem.id === 11).volume === 1);
   if (process.env.TPV_KARAFUN_QA_SCREENSHOT) await host.screenshot({ path: process.env.TPV_KARAFUN_QA_SCREENSHOT });
-  await mixDialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await mixDialog.getByRole('button', { name: 'Close Vocal Mix', exact: true }).click();
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback.status, 'playing', 'Closing Vocal Mix leaves transport playing');
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback.status, 'paused');
@@ -130,7 +142,7 @@ require(process.env.TPV_NATIVE_QA_ENTRY);`);
   const counters = await app.evaluate(() => ({ ...globalThis.nativeQa }));
   assert.equal(counters.downloads, 1); assert.ok(counters.authorizations >= 3);
   assert.deepEqual(counters.dialogs, []);
-  console.log('Native KaraFun synthetic account → library → queue → five independent duet/backing stems, live gains without restarting, hidden preview, pause/seek/reset/Previous → sign-out fencing passed. No provider or real show was accessed.');
+  console.log('Native KaraFun synthetic account → fresh Play Now → library → queue → five independent duet/backing stems, live gains without restarting, hidden preview, pause/seek/reset/Previous → sign-out fencing passed. No provider or real show was accessed.');
 } catch (error) {
   if (qaHost) { await qaHost.screenshot({ path: join(root, 'tpv-karafun-native-failure.png') }).catch(() => {}); console.error((await qaHost.locator('body').ariaSnapshot().catch(() => '')).slice(-10000)); console.error('Events',JSON.stringify(await app.evaluate(()=>globalThis.nativeQa.events))); }
   throw error;

@@ -1,4 +1,11 @@
+import type { Theme } from './settings';
 import { validateSessionSlug, validSessionLink, type InternetSessionStatus } from '../remote/internet-session-control';
+
+export type BoothTheme = Exclude<Theme, 'system'>;
+export function resolveBoothTheme(appearance: Theme, prefersDark: boolean): BoothTheme {
+  if (appearance !== 'system') return appearance;
+  return prefersDark ? 'night' : 'day';
+}
 
 export const HOST_ZOOM_LEVELS = [80, 90, 100, 110, 120, 130, 140] as const;
 export type HostZoom = (typeof HOST_ZOOM_LEVELS)[number];

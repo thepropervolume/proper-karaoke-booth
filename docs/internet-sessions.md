@@ -1,12 +1,12 @@
 # Internet singer sessions
 
-KaraBooth uses an outbound HTTPS connection to [the queue service](https://queue.thepropervolume.com/). The host computer runs the queue and playback. Open a room from the toolbar or from the **Remote Sessions** workspace.
+KaraBooth uses an outbound HTTPS connection to [the queue service](https://queue.thepropervolume.com/). The host computer runs the queue and playback. Open a room from the toolbar or from the **Live Queue** workspace.
 
 ## Host a session
 
-1. Select the phone and microphone icon in the toolbar. The saved host handle is the room code. To edit the code for this show, open **Remote Sessions** and use **Session address**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
-2. Wait for the toolbar icon to light up in your accent color. Continue your show on this computer.
-3. Singers can scan the QR in the lower-left corner of the singer display. Click the sidebar QR to copy its link, or use **Copy Link** in Remote Sessions. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
+1. Select the phone and microphone icon in the toolbar. The saved host handle is the room code. To edit the code for this show, open **Live Queue** and use **Session address**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
+2. Wait for the toolbar icon to glow green. Continue your show on this computer.
+3. Singers can scan the QR in the lower-left corner of the singer display. Click the sidebar QR to open its destination in your browser. Right-click it to copy the URL or QR image, hide it, or stop Live Queue. To restore a hidden QR, choose **View → Live Queue → Show QR Code Only**. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
 4. Review joined singers in the workspace. **Remove Access** revokes a current singer session. End the session if its public link has spread beyond the intended group.
 5. Choose **End Session** when finished. This closes internet guest access and keeps your library and show history.
 

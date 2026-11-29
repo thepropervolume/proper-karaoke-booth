@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MenuItemConstructorOptions } from 'electron';
-import { applicationMenu, INITIAL_WORKSPACE_MENU_CONTEXT, type ApplicationMenuAction } from '../../src/main/application-menu';
+import { applicationMenu, INITIAL_WORKSPACE_MENU_CONTEXT, liveQueueMenu, type ApplicationMenuAction } from '../../src/main/application-menu';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 
 const children = (item: MenuItemConstructorOptions) => item.submenu as MenuItemConstructorOptions[];
@@ -95,9 +95,33 @@ test('Window Panels checkboxes reflect the current workspace and dispatch each t
     assert.equal(item.checked, Object.values(visibility)[index]);
     item.click?.(null as never, null as never, null as never);
   }
+  named(submenu, 'Choose Visible Panels…').click?.(null as never, null as never, null as never);
   named(submenu, 'Reset Visible Panels').click?.(null as never, null as never, null as never);
   named(submenu, 'Save Current View…').click?.(null as never, null as never, null as never);
   assert.deepEqual(actions, [
-    ...Object.keys(visibility).map(id => ({ type: 'togglePanel', id })), 'resetVisiblePanels', 'saveWorkspaceView',
+    ...Object.keys(visibility).map(id => ({ type: 'togglePanel', id })), 'chooseVisiblePanels', 'resetVisiblePanels', 'saveWorkspaceView',
   ]);
+});
+
+test('Live Queue actions follow the current room and QR visibility', () => {
+  const actions: ApplicationMenuAction[] = [];
+  const context = { available: true, active: false, busy: false, shareable: false, showQr: true };
+  const dispatch = (action: ApplicationMenuAction) => actions.push(action);
+  const menu = applicationMenu(DEFAULT_SETTINGS, dispatch, 'win32', undefined, false, context);
+  const submenu = children(named(children(named(menu, 'View')), 'Live Queue'));
+  assert.deepEqual(submenu.map(item => item.enabled), [true, false, false, false, false]);
+  named(submenu, 'Enable Live Queue Mode').click?.(null as never, null as never, null as never);
+
+  const active = { ...context, active: true, shareable: true };
+  const qrMenu = liveQueueMenu(active, dispatch, 'qr');
+  assert.deepEqual(qrMenu.map(item => [item.label, item.enabled]), [
+    ['Disable Live Queue Mode', true], ['Copy Link To Clipboard', true], ['Hide QR Code Only', true],
+    ['Open Live Queue URL', true], ['Copy QR Code to Clipboard', true],
+  ]);
+  for (const item of qrMenu) item.click?.(null as never, null as never, null as never);
+  const hidden = liveQueueMenu({ ...active, showQr: false }, dispatch, 'view');
+  assert.equal(named(hidden, 'Show QR Code Only').enabled, true);
+  assert.equal(named(hidden, 'Copy URL To Clipboard').enabled, true);
+  assert.deepEqual(actions.map(action => typeof action === 'object' && action.type === 'liveQueue' && action.action),
+    ['toggle', 'toggle', 'copyLink', 'toggleQr', 'openLink', 'copyQr']);
 });

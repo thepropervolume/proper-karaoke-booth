@@ -1,7 +1,7 @@
 import { MobileRoomBeacon } from './mobile-room-beacon';
 // Application composition root: the host owns durable state; renderers ask for
 // actions and report playback facts. Provider credentials and media paths stay here.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, shell, type MessageBoxOptions } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, screen, shell, type MessageBoxOptions } from 'electron';
 import desktopIdentity from '../../assets/branding/desktop-identity.json';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -29,8 +29,9 @@ import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, type Shortcuts } from '../domain/s
 import { readShortcuts, writeShortcuts } from './shortcuts';
 import type { AppAction } from '../domain/app-action';
 import { DEFAULT_HOST_VISIBLE_PANELS } from '../domain/host-layout';
-import { applicationMenu, BOOTH_PRODUCT_NAME, INITIAL_WORKSPACE_MENU_CONTEXT, type ApplicationMenuAction, type WorkspaceMenuContext } from './application-menu';
-import { HOST_ZOOM_LEVELS, roomShareUrl } from '../domain/booth-workspace-settings';
+import { applicationMenu, BOOTH_PRODUCT_NAME, INITIAL_WORKSPACE_MENU_CONTEXT, liveQueueMenu, type ApplicationMenuAction, type LiveQueueAction, type WorkspaceMenuContext } from './application-menu';
+import { HOST_ZOOM_LEVELS, resolveBoothTheme, roomShareUrl } from '../domain/booth-workspace-settings';
+import { liveQueueQrBitmap } from '../domain/live-queue-qr';
 import { DiagnosticLog } from './diagnostic-log';
 import { makeConfiguration, mergeConfiguration, readConfiguration, saveConfiguration } from './booth-configuration';
 import { openDocumentationWindow } from './documentation-window';
@@ -111,14 +112,13 @@ import { youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
 import { applicationUserData } from './user-data-path';
 import { ProviderCatalogService } from './provider-catalog-service';
-import { KHostBridgeConnection } from './khost-connection';
-import { readKHostBridgeProfile } from './khost-client';
 import { isProviderCatalogId } from '../domain/provider-catalog';
 import { parseHostPolicy } from './host-policy';
 import { KaraFunAccount } from './karafun-account';
 import { KaraFunSessionVault } from './karafun-session-vault';
 import { KaraFunHost } from './karafun-host';
-import { PartyTymeAccount, partyTymeCredentials } from './partytyme-account';
+import { PartyTymeAccount } from './partytyme-account';
+import { ProviderCredentialVault, readProviderCredentials } from './provider-credentials';
 import { PartyTymeHost } from './partytyme-host';
 import { PartyTymeMediaCache, type PartyTymePrepared } from './partytyme-media';
 import { KaraFunMediaCache, type KaraFunPreparedMedia } from './karafun-media';
@@ -148,7 +148,7 @@ const libraryMediaMetadata = new LibraryMediaMetadata();
 let karaFunAccount: KaraFunAccount;
 let partyTymeAccount: PartyTymeAccount;
 let partyTymeHost: PartyTymeHost;
-let partyTymePickerOpen = false;
+const providerFilePickers = new Set<'Party Tyme' | 'KaraFun'>();
 let activePartyTyme: { generation: string; versionId: string; media: PartyTymePrepared; revision: number } | null = null;
 const mobileRoomBeacon = new MobileRoomBeacon();
 let karaFunHost: KaraFunHost;
@@ -269,8 +269,6 @@ const guestProviderCatalog: RemoteCatalogProviders = {
     return { tracks: guestCommunityTracks(result.tracks), nextCursor: result.nextCursor ?? null };
   },
 };
-const khostBridge = new KHostBridgeConnection(() => ({ ...settings, policy: state.policy }));
-let choosingKHostProfile = false;
 const singerFrames = new SingerScreenFrameHub();
 const singerScreenServer = new SingerScreenServer(singerFrames);
 // A restored checkbox must not trigger a Windows inbound firewall prompt at launch.
@@ -898,7 +896,7 @@ function publishDisplay(): void {
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singerNames([request.singerId, request.coSingerId]), volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
   display.webContents.send('display:state', { playback: current, next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, fontFamily: settings.fontFamily,
-    roomQrUrl: settings.showRoomQr ? roomShareUrl(internetQueue?.status() ?? null, settings.roomQrUrl) : null,
+    roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
 }
@@ -949,7 +947,7 @@ function commitCatalogRequest(input: unknown, discoveryOrigin: 'karaokenerds' | 
     return {...planned.result,...(notice?{notice}:{})};
 }
 
-function discoveredKjPick(input: unknown): Version {
+function discoveredLibraryVersion(input: unknown): Version {
   if (!isRecord(input)) throw new Error('Select an available search result.');
   const id = randomUUID();
   if (input.kind === 'karaokenerds' && isCatalogRequestTrack(input.track)) return catalogRecording(input.track, id, input.kind);
@@ -970,26 +968,32 @@ function discoveredKjPick(input: unknown): Version {
   throw new Error('Search again and choose an available recording.');
 }
 
-function saveDiscoveredKjPick(input: unknown) {
+function resolveDiscoveredLibraryVersion(input: unknown): { version: Version; added?: ShowState } {
   if (shuttingDown || restorePending || restoreRequest) throw new Error('Show changes are unavailable right now.');
-  const recording = discoveredKjPick(input);
-  if (!sourceIsVisible(recording, settings.sourceVisibility) || compileSongBlacklist(settings).isBlocked(recording)) throw new Error('This song is unavailable under the current settings.');
-  const key = recordingKeyFor(recording.source);
+  const version = discoveredLibraryVersion(input);
+  if (!sourceIsVisible(version, settings.sourceVisibility) || compileSongBlacklist(settings).isBlocked(version))
+    throw new Error('This song is unavailable under the current settings.');
+  const key = recordingKeyFor(version.source);
   const matches = state.versions.filter(version => key && recordingKeyFor(version.source) === key);
-  if (matches.length > 1) throw new Error('This recording has conflicting library entries. Review them before starring.');
-  const existing = matches[0];
-  if (existing) {
-    if (!isVersionAllowed(state, existing.id, settings)) throw new Error('This song is unavailable under the current show policy.');
-    store.collections.mutate({ type: 'add', playlistId: KJ_PICKS_ID, versionId: existing.id }, state.singers, state.versions);
-  } else {
-    const added = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch,
-      expectedRevision: state.revision, actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: recording } }, settings, Date.now());
-    if (!added.outcome.ok) throw new Error(added.outcome.message);
-    if (!isVersionAllowed(added.state, recording.id, settings)) throw new Error('This song is unavailable under the current show policy.');
-    store.saveDiscoveredKjPick(added.state, recording.id);
-    installShowState(added.state);
-    try { broadcast(); } catch { /* The durable save survives a closed view. */ }
+  if (matches.length > 1) throw new Error('This recording has conflicting library entries. Review them before using it.');
+  if (matches[0]) {
+    if (!isVersionAllowed(state, matches[0].id, settings)) throw new Error('This song is unavailable under the current show policy.');
+    return { version: matches[0] };
   }
+  const added = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch,
+    expectedRevision: state.revision, actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version } }, settings, Date.now());
+  if (!added.outcome.ok) throw new Error(added.outcome.message);
+  if (!isVersionAllowed(added.state, version.id, settings)) throw new Error('This song is unavailable under the current show policy.');
+  return { version, added: added.state };
+}
+
+function saveDiscoveredKjPick(input: unknown) {
+  const { version, added } = resolveDiscoveredLibraryVersion(input);
+  if (added) {
+    store.saveDiscoveredKjPick(added, version.id);
+    installShowState(added);
+    try { broadcast(); } catch { /* The durable save survives a closed view. */ }
+  } else store.collections.mutate({ type: 'add', playlistId: KJ_PICKS_ID, versionId: version.id }, state.singers, state.versions);
   return store.collections.snapshot();
 }
 
@@ -1119,6 +1123,13 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
     return;
   }
   if (action === 'toggleHostFullscreen') { if (showHostWindow()) hostFullscreen?.toggle(); return; }
+  if (typeof action === 'object' && action.type === 'liveQueue') {
+    void applyLiveQueueAction(action.action).catch(error => {
+      if (host && !host.isDestroyed()) host.webContents.send('host:show-notice',
+        error instanceof Error ? error.message : 'Could not complete the Live Queue action.', 'error');
+    });
+    return;
+  }
   if (action === 'resetVisiblePanels' || typeof action === 'object') {
     void settingsUpdates.run(() => {
       if (shuttingDown) return;
@@ -1141,9 +1152,10 @@ let workspaceMenuContext = INITIAL_WORKSPACE_MENU_CONTEXT;
 let lastMenuSignature = '';
 function refreshApplicationMenu(): void {
   const singerDisplayVisible = !!display && !display.isDestroyed() && display.isVisible();
-  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible]);
+  const liveQueue = currentLiveQueueMenu();
+  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue]);
   if (signature === lastMenuSignature) return;
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible)));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue)));
   lastMenuSignature = signature;
 }
 function publishSettings(): void {
@@ -1158,7 +1170,7 @@ function persistSearchSettings(proposed: Settings): void {
     : writeSettings(settingsPath, proposed);
   if (visibilityChanged) {
     sourceVisibilityRevision++;
-    youtubeSearch.cancel(); karaFunHost.invalidateSearch(); partyTymeHost.invalidateSearch(); khostBridge.cancelSearch();
+    youtubeSearch.cancel(); karaFunHost.invalidateSearch(); partyTymeHost.invalidateSearch();
   }
   syncBulkVideoCache();
 }
@@ -1178,7 +1190,7 @@ function activeRoomClient(): InternetQueueClient {
 function defaultRoomCode(client: InternetQueueClient): string {
   const status = client.status();
   const slug = status.suggestedSlug || status.slug;
-  if (!slug) throw new ControlError('invalid-request', 'Choose a room code in Remote Sessions.');
+  if (!slug) throw new ControlError('invalid-request', 'Choose a room code in Live Queue.');
   return slug;
 }
 async function startInternetRoom(input: unknown): Promise<void> {
@@ -1194,6 +1206,40 @@ async function toggleInternetRoom(): Promise<void> {
   if (status.state === 'starting' || status.state === 'stopping') throw new ControlError('busy', 'Wait for the current room action to finish.');
   if (client.needsShutdownWait()) await stopInternetRoom();
   else await startInternetRoom({ slug: defaultRoomCode(client) });
+}
+function currentLiveQueueUrl(): string | null {
+  return roomShareUrl(internetQueue?.status() ?? null, settings.roomQrUrl);
+}
+function currentLiveQueueMenu() {
+  const status = internetQueue?.status();
+  return { available: !shuttingDown && !!status?.available, active: status?.state === 'online' || status?.state === 'reconnecting',
+    busy: status?.state === 'starting' || status?.state === 'stopping', shareable: !shuttingDown && !!currentLiveQueueUrl(),
+    showQr: settings.showRoomQr };
+}
+async function applyLiveQueueAction(action: LiveQueueAction): Promise<void> {
+  if (action === 'toggle') { await toggleInternetRoom(); return; }
+  if (action === 'toggleQr') {
+    await settingsUpdates.run(() => {
+      const queue = currentLiveQueueMenu();
+      if (!queue.active || queue.busy || shuttingDown) return;
+      settings = writeSettings(settingsPath, { ...settings, showRoomQr: !settings.showRoomQr });
+      settingsCreated = false;
+      publishSettings();
+      publishDisplay();
+    });
+    return;
+  }
+  const url = shuttingDown ? null : currentLiveQueueUrl();
+  if (!url) throw new Error('Start Live Queue to share its URL.');
+  if (action === 'openLink') { await shell.openExternal(url); return; }
+  if (action === 'copyLink') await clipboard.writeText(url);
+  else {
+    const { width, pixels } = liveQueueQrBitmap(url, resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors));
+    const png = nativeImage.createFromBitmap(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), { width, height: width }).toPNG();
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
+  }
+  if (host && !host.isDestroyed()) host.webContents.send('host:show-notice',
+    action === 'copyLink' ? 'Live Queue URL copied.' : 'Live Queue QR code copied.', 'success');
 }
 function controlRoomAction(command: ControlRoomAction, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -1558,6 +1604,54 @@ function hostPlayNow(versionId: string): Promise<TransportResult> {
     if (!stillCurrent()) return { ok: false, error: 'Playback was cancelled.' };
     return executeHostCommand({ type: 'playNow', versionId, requestId: randomUUID(), generationId: randomUUID() }, true, null, undefined, stillCurrent);
   });
+}
+let latestLibraryPlayIntent = 0;
+async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { notice?: string; versionId?: string }> {
+  if (shuttingDown || restorePending || restoreRequest || playbackTransition || hostTransport.busy() || playbackTimeline.snapshot().seeking)
+    return { ok: false, error: 'Wait for the current show or playback action to finish.' };
+  const intent = ++latestLibraryPlayIntent;
+  try {
+    let version: Version | undefined;
+    if (shortString(input)) version = state.versions.find(item => item.id === input);
+    else {
+      const selection = resolveDiscoveredLibraryVersion(input);
+      version = selection.version;
+      if (selection.added) {
+        store.save(selection.added);
+        installShowState(selection.added);
+        try { broadcast(); } catch { /* The library recording has already been saved. */ }
+      }
+    }
+    if (!version || !isVersionAllowed(state, version.id, settings))
+      return { ok: false, error: 'The song is unavailable under the current show policy.' };
+    if (queueMediaReady(version.id) || !version.source) return hostPlayNow(version.id);
+    const source = version.source.provider;
+    let prepared: Promise<void>;
+    if (source === 'youtube') { queuedDownloads.enqueue(version.id, true); prepared = queuedDownloads.idle(); }
+    else if (source === 'karafun') { karaFunHost.retry(version.id); prepared = karaFunHost.waitForPreparation(); }
+    else if (source === 'partytyme') { partyTymeHost.retry(version.id); prepared = partyTymeHost.waitForPreparation(); }
+    else return { ok: false, error: 'Playback is not connected for this service.' };
+    // Honor a quick, explicit Play Now when the stage is idle. Delayed work or
+    // work during another performance only prepares media, so it can never cut
+    // into a singer's track or play after the host has moved on.
+    const baseline = state;
+    if (!baseline.playback) {
+      const playbackCurrent = hostTransport.capture(), visibilityRevision = sourceVisibilityRevision;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const ready = await Promise.race([prepared.then(() => true), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 3000); })])
+        .finally(() => clearTimeout(timer));
+      if (shuttingDown || restorePending || restoreRequest || state !== baseline || intent !== latestLibraryPlayIntent ||
+          !playbackCurrent() || visibilityRevision !== sourceVisibilityRevision)
+        return { ok: true, versionId: version.id, notice: 'Song saved to the library. Choose Play Song Now again to start it.' };
+      if (ready) {
+        if (queueMediaReady(version.id)) return hostPlayNow(version.id);
+        return { ok: false, versionId: version.id, error: 'This song could not be prepared. Check its source connection, then try Play Song Now again.' };
+      }
+    }
+    return { ok: true, versionId: version.id, notice: 'Preparing this song. Choose Play Song Now again when it is ready.' };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The song could not be prepared.' };
+  }
 }
 function restartCurrentTrack(): Promise<TransportResult> {
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
@@ -1998,6 +2092,11 @@ else {
   const localControlDefault = process.platform === 'win32' && app.isPackaged &&
     existsSync(join(process.resourcesPath, 'tpv-booth-local-api-default'));
   settings = readSettings(settingsPath, localControlDefault);
+  nativeTheme.on('updated', () => {
+    if (shuttingDown) return;
+    if (host && !host.isDestroyed()) host.webContents.send('host:system-dark-mode', nativeTheme.shouldUseDarkColors);
+    if (settings.appearance === 'system') publishDisplay();
+  });
   const hostSetupPending = !settings.hostHandle && (settings.hostSetupPending || settingsCreated || app.isPackaged);
   if (settings.hostSetupPending !== hostSetupPending)
     settings = writeSettings(settingsPath, { ...settings, hostSetupPending });
@@ -2045,7 +2144,10 @@ else {
   if (state.playback) state.playback.status = 'paused';
   store.save(state);
   startIntentFence.observe(state, settings, Date.now());
-  karaFunAccount = new KaraFunAccount({ sessionStore: new KaraFunSessionVault(join(app.getPath('userData'), 'karafun-session.bin')) });
+  karaFunAccount = new KaraFunAccount({
+    sessionStore: new KaraFunSessionVault(join(app.getPath('userData'), 'karafun-session.bin')),
+    credentialStore: new ProviderCredentialVault(join(app.getPath('userData'), 'karafun-credentials.bin')),
+  });
   karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(() => protectedMediaDirectory('karafun')), {
     state: () => state, settings: () => settings, media: id => store.media(id), songSeenBefore: version => store.songSeenBefore(version),
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
@@ -2056,7 +2158,10 @@ else {
     karaFunHost.accountChanged();
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-account', value);
   });
-  partyTymeAccount = new PartyTymeAccount({vault:new KaraFunSessionVault(join(app.getPath('userData'),'partytyme-session.bin'))});
+  partyTymeAccount = new PartyTymeAccount({
+    vault: new KaraFunSessionVault(join(app.getPath('userData'), 'partytyme-session.bin')),
+    credentials: new ProviderCredentialVault(join(app.getPath('userData'), 'partytyme-credentials.bin')),
+  });
   partyTymeHost = new PartyTymeHost(partyTymeAccount,new PartyTymeMediaCache(() => protectedMediaDirectory('partytyme')),{
     state:()=>state,settings:()=>settings,media:id=>store.media(id),songSeenBefore:version=>store.songSeenBefore(version),
     commit:(next,media=[])=>{if(shuttingDown)throw new Error('The application is closing.');store.save(next,media);installShowState(next);try{broadcast();}catch{}},
@@ -2115,7 +2220,7 @@ else {
     internetQueue = new InternetQueueClient({coordinator:remoteAuthority,configurationFile:join(app.getPath('userData'),'remote-queue-connection.json'),
       deviceProof: () => loadOrCreateRoomDeviceKey(join(app.getPath('userData'), 'remote-room-device.key')),
       suggestedSlug: () => settings.hostHandle,
-      publish:value=>{mobileRoomBeacon.update(value,settings.boothName,settings.mobileRoomDiscovery);if(host&&!host.isDestroyed())host.webContents.send('host:internet-state',value);publishDisplay();},onMissingRequest:publishMissingRequests,writeClipboard:value=>clipboard.writeText(value),
+      publish:value=>{refreshApplicationMenu();mobileRoomBeacon.update(value,settings.boothName,settings.mobileRoomDiscovery);if(host&&!host.isDestroyed())host.webContents.send('host:internet-state',value);publishDisplay();},onMissingRequest:publishMissingRequests,writeClipboard:value=>clipboard.writeText(value),
       screenFrame: () => { const frame = singerFrames.current; if (!frame) return null; const image = nativeImage.createFromBuffer(frame.jpeg); if (image.isEmpty()) return null;
         const width = Math.min(960, frame.width); return image.resize({ width, quality: 'good' }).toJPEG(55); },
       fetch:(url,init)=>fetch(url,{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),'X-TPV-Room-Discovery':settings.mobileRoomDiscovery?'yes':'no'}})});
@@ -2178,6 +2283,14 @@ else {
     if (typeof id === 'string' && id.length === 36) mediaReview.cancel(id);
   });
   ipcMain.handle('host:get-library-filenames', event => { guardHost(event.sender.id); return store.mediaFilenames(); });
+  ipcMain.handle('host:get-library-media-entries', event => {
+    guardHost(event.sender.id);
+    const locations = new Map(store.libraryMediaLocations().map(row => [row.id, row.sourcePath ?? row.path]));
+    return state.versions.filter(version => !version.source && !version.removedFromLibrary).map(({ id }) => {
+      const path = locations.get(id);
+      return { id, filename: path ? basename(path) : '', folder: path && isAbsolute(path) ? dirname(path) : '' };
+    });
+  });
   ipcMain.handle('host:remove-local-media', (event, input: unknown) => {
     guardHost(event.sender.id);
     if (!isRecord(input)) return { ok: false, error: 'Choose a local file or folder.' };
@@ -2261,19 +2374,32 @@ else {
   ipcMain.handle('host:singer-screen-copy', (event, url: unknown) => { guardHost(event.sender.id); if (typeof url !== 'string' || !singerScreenStatus().urls.includes(url)) throw new Error('Choose a current singer-screen address.'); clipboard.writeText(url); });
   ipcMain.handle('host:karafun-status', event => { guardHost(event.sender.id); return karaFunAccount.status(); });
   ipcMain.handle('host:partytyme-status',event=>{guardHost(event.sender.id);return partyTymeAccount.status();});
-  ipcMain.handle('host:partytyme-connect',async event=>{
-    guardHost(event.sender.id);if(shuttingDown||partyTymePickerOpen)throw new Error('Party Tyme connection is busy.');partyTymePickerOpen=true;
-    let status: ReturnType<typeof partyTymeAccount.status>;
-    try{
-      const options:Electron.OpenDialogOptions={title:'Choose Party Tyme consumer credentials',properties:['openFile'],filters:[{name:'Private credentials',extensions:['json','txt','*']}]};
-      const selection=host?await dialog.showOpenDialog(host,options):await dialog.showOpenDialog(options);
-      if(selection.canceled||!selection.filePaths[0]||shuttingDown)return partyTymeAccount.status();
-      const file=await open(selection.filePaths[0],'r');let raw:string;
-      try{const info=await file.stat();if(!info.isFile()||info.size<1||info.size>16384)throw new Error('Choose a supported credentials file.');const bytes=Buffer.alloc(16385);const result=await file.read(bytes,0,bytes.length,0);if(result.bytesRead!==info.size)throw new Error('The credentials file changed. Retry.');raw=bytes.subarray(0,result.bytesRead).toString('utf8');}finally{await file.close();}
-      status = await partyTymeAccount.connect(partyTymeCredentials(raw));
-    }catch(error){throw new Error(error instanceof Error&&error.name==='PartyTymeError'?error.message:'The private Party Tyme credentials file could not be opened.');}finally{partyTymePickerOpen=false;}
+  async function chooseProviderCredentials(provider: 'Party Tyme' | 'KaraFun') {
+    if (shuttingDown || providerFilePickers.has(provider)) throw new Error('Another connection is already being opened.');
+    providerFilePickers.add(provider);
+    try {
+      const options: Electron.OpenDialogOptions = {
+        title: provider === 'Party Tyme' ? 'Choose Party Tyme consumer credentials' : 'Choose KaraFun credentials',
+        properties: ['openFile'], filters: [{ name: 'Private credentials', extensions: ['txt', 'json'] }, { name: 'All files', extensions: ['*'] }],
+      };
+      const selection = host ? await dialog.showOpenDialog(host, options) : await dialog.showOpenDialog(options);
+      if (selection.canceled || !selection.filePaths[0] || shuttingDown) return;
+      const credentials = await readProviderCredentials(selection.filePaths[0]);
+      return shuttingDown ? undefined : credentials;
+    } finally { providerFilePickers.delete(provider); }
+  }
+  ipcMain.handle('host:partytyme-connect', async event => {
+    guardHost(event.sender.id);
+    const credentials = await chooseProviderCredentials('Party Tyme');
+    if (!credentials) return partyTymeAccount.status();
+    const status = await partyTymeAccount.connect(credentials);
     if (status.state === 'connected') await enableConnectedSearch('partytyme');
     return status;
+  });
+  ipcMain.handle('host:partytyme-retry-sign-in', event => {
+    guardHost(event.sender.id);
+    if (shuttingDown) throw new Error('The application is closing.');
+    return partyTymeAccount.restore();
   });
   ipcMain.handle('host:partytyme-disconnect',event=>{guardHost(event.sender.id);return partyTymeAccount.disconnect();});
   ipcMain.handle('host:partytyme-search',async(event,query:unknown)=>{guardHost(event.sender.id); const revision=sourceVisibilityRevision; if(!settings.sourceVisibility.partytyme)return {status:'ok',songs:[]}; const result=await partyTymeHost.search(query); return revision===sourceVisibilityRevision && settings.sourceVisibility.partytyme ? result : {status:'ok',songs:[]};});
@@ -2289,6 +2415,14 @@ else {
     guardHost(event.sender.id);
     if (shuttingDown) throw new Error('The application is closing.');
     const status = await karaFunAccount.connect(host ?? undefined);
+    if (status.state === 'connected') await enableConnectedSearch('karafun');
+    return status;
+  });
+  ipcMain.handle('host:karafun-connect-file', async event => {
+    guardHost(event.sender.id);
+    const credentials = await chooseProviderCredentials('KaraFun');
+    if (!credentials) return karaFunAccount.status();
+    const status = await karaFunAccount.connect(host ?? undefined, undefined, credentials);
     if (status.state === 'connected') await enableConnectedSearch('karafun');
     return status;
   });
@@ -2513,41 +2647,6 @@ else {
     return { ok: true };
   });
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
-  ipcMain.handle('host:khost-status', event => { guardHost(event.sender.id); return khostBridge.status(); });
-  ipcMain.handle('host:khost-search', (event, query: unknown) => { guardHost(event.sender.id); return shuttingDown || !settings.sourceVisibility.karafun ? { status: 'unavailable' } : khostBridge.search(query); });
-  ipcMain.handle('host:khost-search-cancel', event => { guardHost(event.sender.id); khostBridge.cancelSearch(); });
-  ipcMain.handle('host:khost-handoff', (event, value: unknown) => { guardHost(event.sender.id); return shuttingDown || !settings.sourceVisibility.karafun ? { status: 'unavailable' } : khostBridge.handoff(value); });
-  ipcMain.handle('host:khost-handoff-status', (event, value: unknown) => { guardHost(event.sender.id); return khostBridge.handoffStatus(value); });
-  ipcMain.handle('host:khost-handoff-acknowledge', async (event, value: unknown) => {
-    guardHost(event.sender.id);
-    if (!khostBridge.acknowledgeHandoff(value)) throw new Error('Wait for the handoff request to return before clearing its warning.');
-    return khostBridge.status();
-  });
-  ipcMain.handle('host:khost-choose-profile', async event => {
-    guardHost(event.sender.id);
-    if (!host || shuttingDown || choosingKHostProfile) return khostBridge.status();
-    choosingKHostProfile = true;
-    try {
-      const chosen = await dialog.showOpenDialog(host, { title: 'Choose Private TPV KHost Bridge Connection',
-        properties: ['openFile'], filters: [{ name: 'Private Bridge JSON', extensions: ['json'] }] });
-      if (!chosen.canceled && chosen.filePaths[0] && !shuttingDown) {
-        await readKHostBridgeProfile(chosen.filePaths[0]);
-        await settingsUpdates.run(() => {
-          settings = writeSettings(settingsPath, { ...settings, khostBridgeConfigFile: chosen.filePaths[0] });
-          khostBridge.invalidate(); settingsCreated = false; publishSettings();
-        });
-      }
-      return khostBridge.status();
-    } finally { choosingKHostProfile = false; }
-  });
-  ipcMain.handle('host:khost-clear-profile', async event => {
-    guardHost(event.sender.id);
-    await settingsUpdates.run(() => {
-      settings = writeSettings(settingsPath, { ...settings, khostBridgeConfigFile: '' });
-      khostBridge.invalidate(); settingsCreated = false; publishSettings();
-    });
-    return khostBridge.status();
-  });
   ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(); });
   ipcMain.handle('host:provider-catalog-search', (event, query: unknown) => { guardHost(event.sender.id); return providerCatalog.search(query); });
   ipcMain.handle('host:provider-catalog-open', async (event, input: unknown) => {
@@ -2596,7 +2695,7 @@ else {
     if (defaultRequested && !existsSync(requested)) return sharedCatalog.publicStatus(!settings.sharedCatalogConfigFile);
     return sharedCatalog.status(requested, requested === catalogConfigFile());
   });
-  ipcMain.handle('host:get-settings', event => { guardHost(event.sender.id); return { settings, path: settingsPath, created: settingsCreated }; });
+  ipcMain.handle('host:get-settings', event => { guardHost(event.sender.id); return { settings, path: settingsPath, created: settingsCreated, systemPrefersDark: nativeTheme.shouldUseDarkColors }; });
   ipcMain.handle('host:media-tool-status', async (event, channel: unknown) => {
     guardHost(event.sender.id);
     if (!isYtDlpChannel(channel)) throw new Error('Invalid yt-dlp release channel.');
@@ -2697,13 +2796,19 @@ else {
   ipcMain.handle('host:internet-stop', async event => { guardHost(event.sender.id); await stopInternetRoom(); });
   ipcMain.handle('host:internet-screen-start', async event=>{guardHost(event.sender.id);if(shuttingDown||!internetQueue)throw new Error('Internet sessions are unavailable.');await internetQueue.startScreen();});
   ipcMain.handle('host:internet-screen-stop', async event=>{guardHost(event.sender.id);await internetQueue?.stopScreen();});
-  ipcMain.handle('host:internet-screen-copy', event=>{guardHost(event.sender.id);if(!internetQueue)throw new Error('Internet sessions are unavailable.');internetQueue.copyScreenLink();});
-  ipcMain.handle('host:internet-copy', event=>{guardHost(event.sender.id);internetQueue?.copyLink();});
-  ipcMain.handle('host:internet-copy-share', event => {
+  ipcMain.handle('host:internet-screen-copy', event=>{guardHost(event.sender.id);if(!internetQueue)throw new Error('Internet sessions are unavailable.');return internetQueue.copyScreenLink();});
+  ipcMain.handle('host:internet-copy', event=>{guardHost(event.sender.id);return internetQueue?.copyLink();});
+  ipcMain.handle('host:internet-open-share', async event => {
     guardHost(event.sender.id);
-    const url = roomShareUrl(internetQueue?.status() ?? null, settings.roomQrUrl);
-    if (!url) throw new Error('Start an internet room to share its link.');
-    clipboard.writeText(url);
+    await applyLiveQueueAction('openLink');
+  });
+  ipcMain.handle('host:internet-share-menu', (event, source: unknown) => {
+    guardHost(event.sender.id);
+    if (source !== 'mouse' && source !== 'keyboard') throw new Error('Invalid Live Queue menu source.');
+    const context = currentLiveQueueMenu();
+    if (!host || !context.shareable || !context.showQr) return;
+    Menu.buildFromTemplate(liveQueueMenu(context, dispatchApplicationMenuAction, 'qr'))
+      .popup({ window: host, sourceType: source });
   });
   ipcMain.handle('host:internet-revoke', (event,id:unknown)=>{guardHost(event.sender.id);if(typeof id!=='string'||id.length>500)throw new Error('Choose a singer.');internetQueue?.revokeGuest(id);});
   ipcMain.handle('host:remote-choose-certificate', event => { guardHost(event.sender.id); return remoteHost.select('certificate'); });
@@ -2740,7 +2845,6 @@ else {
       try {
         if (changingOutput) { await bumper?.setOutputAvailable(false); pauseForOutputLoss(); }
         const ratingProfileChanged = settings.ratingProfileConfigFile !== proposed.ratingProfileConfigFile;
-        const khostSettingsChanged = (['khostBridgeConfigFile', 'songBlacklist', 'artistBlacklist'] as const).some(key => JSON.stringify(settings[key]) !== JSON.stringify(proposed[key]));
         const youtubeSettingsChanged = (['youtubeSearchEnabled', 'youtubeSearchMode', 'youtubeApprovedChannels', 'youtubeBlockedChannels', 'songBlacklist', 'artistBlacklist', 'ytDlpExecutable', 'ytDlpChannel'] as const).some(key => JSON.stringify(settings[key]) !== JSON.stringify(proposed[key]));
         const desktopUpdateModeChanged = settings.desktopUpdateMode !== proposed.desktopUpdateMode;
         const completedSetup = settings.hostSetupPending && !proposed.hostSetupPending;
@@ -2751,7 +2855,6 @@ else {
           desktopUpdates?.setMode(settings.desktopUpdateMode);
           if (settings.desktopUpdateMode === 'download' || settings.desktopUpdateMode === 'install') void desktopUpdates?.check();
         }
-        if (khostSettingsChanged) khostBridge.invalidate();
         if (ratingProfileChanged) { activeRatings = null; activeRatingPath = ''; }
         const activeBumper = bumper?.getState();
         if (activeBumper && activeBumper.status !== 'stopped' &&
@@ -2824,7 +2927,7 @@ else {
   ipcMain.handle('host:play-pause', event => { guardHost(event.sender.id); return hostPlayPause(); });
   ipcMain.handle('host:play-song-now', (event, versionId: unknown) => {
     guardHost(event.sender.id);
-    return shortString(versionId) ? hostPlayNow(versionId) : { ok: false, error: 'Choose a song in the library.' };
+    return hostPlayLibrarySong(versionId);
   });
   ipcMain.handle('host:restart-track', event => { guardHost(event.sender.id); return restartCurrentTrack(); });
   ipcMain.handle('host:get-bumpers', event => { guardHost(event.sender.id); return bumperInfo(); });

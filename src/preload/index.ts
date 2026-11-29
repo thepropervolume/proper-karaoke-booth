@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('tpv', {
   partyTyme: {
     status: () => ipcRenderer.invoke('host:partytyme-status'),
     signIn: () => ipcRenderer.invoke('host:partytyme-connect'),
+    retrySavedSignIn: () => ipcRenderer.invoke('host:partytyme-retry-sign-in'),
     signOut: () => ipcRenderer.invoke('host:partytyme-disconnect'),
     search: (query: string) => ipcRenderer.invoke('host:partytyme-search', query),
     request: (input: unknown) => ipcRenderer.invoke('host:partytyme-request', input),
@@ -24,6 +25,7 @@ contextBridge.exposeInMainWorld('tpv', {
   karaFun: {
     status: () => ipcRenderer.invoke('host:karafun-status'),
     signIn: () => ipcRenderer.invoke('host:karafun-connect'),
+    signInWithCredentials: () => ipcRenderer.invoke('host:karafun-connect-file'),
     retrySavedSignIn: () => ipcRenderer.invoke('host:karafun-retry-sign-in'),
     signOut: () => ipcRenderer.invoke('host:karafun-disconnect'),
     search: (query: string) => ipcRenderer.invoke('host:karafun-search', query),
@@ -45,6 +47,11 @@ contextBridge.exposeInMainWorld('tpv', {
     const listener = (_event: unknown, action: unknown) => callback(action);
     ipcRenderer.on('host:app-action', listener);
     return () => ipcRenderer.removeListener('host:app-action', listener);
+  },
+  onSystemDarkMode: (callback: (prefersDark: boolean) => void) => {
+    const listener = (_event: unknown, prefersDark: boolean) => callback(prefersDark);
+    ipcRenderer.on('host:system-dark-mode', listener);
+    return () => ipcRenderer.removeListener('host:system-dark-mode', listener);
   },
   onSettings: (callback: (value: unknown) => void) => {
     const listener = (_event: unknown, value: unknown) => callback(value);
@@ -72,16 +79,6 @@ contextBridge.exposeInMainWorld('tpv', {
     importSubscriptions: () => ipcRenderer.invoke('host:youtube-subscriptions-import'),
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
-  khostBridge: {
-    status: () => ipcRenderer.invoke('host:khost-status'),
-    chooseProfile: () => ipcRenderer.invoke('host:khost-choose-profile'),
-    clearProfile: () => ipcRenderer.invoke('host:khost-clear-profile'),
-    search: (query: string) => ipcRenderer.invoke('host:khost-search', query),
-    cancelSearch: () => ipcRenderer.invoke('host:khost-search-cancel'),
-    handoff: (value: unknown) => ipcRenderer.invoke('host:khost-handoff', value),
-    handoffStatus: (requestId: string) => ipcRenderer.invoke('host:khost-handoff-status', requestId),
-    acknowledgeHandoff: (requestId: string) => ipcRenderer.invoke('host:khost-handoff-acknowledge', requestId),
-  },
   getTimeline: () => ipcRenderer.invoke('host:get-timeline'),
   seek: (input: unknown) => ipcRenderer.invoke('host:seek', input),
   onTimeline: (callback: (value: unknown) => void) => {
@@ -90,6 +87,7 @@ contextBridge.exposeInMainWorld('tpv', {
     return () => ipcRenderer.removeListener('host:timeline', listener);
   },
   getLibraryFilenames: () => ipcRenderer.invoke('host:get-library-filenames'),
+  getLibraryMediaEntries: () => ipcRenderer.invoke('host:get-library-media-entries'),
   getMissingLocalMedia: () => ipcRenderer.invoke('host:get-missing-local-media'),
   getLibraryMetadata: (ids: string[]) => ipcRenderer.invoke('host:get-library-metadata', ids),
   previewFilenameMetadata: (draft?: unknown) => ipcRenderer.invoke('host:preview-filename-metadata', draft),
@@ -151,7 +149,7 @@ contextBridge.exposeInMainWorld('tpv', {
     ipcRenderer.on('host:show-notice', listener);
     return () => ipcRenderer.removeListener('host:show-notice', listener);
   },
-  playSongNow: (versionId: string) => ipcRenderer.invoke('host:play-song-now', versionId),
+  playSongNow: (selection: string | import('../domain/collections').KjDiscoverySelection) => ipcRenderer.invoke('host:play-song-now', selection),
   restartTrack: () => ipcRenderer.invoke('host:restart-track'),
   saveSettings: (settings: unknown) => ipcRenderer.invoke('host:save-settings', settings),
   mediaToolStatus: (channel: unknown) => ipcRenderer.invoke('host:media-tool-status', channel),
@@ -203,7 +201,8 @@ contextBridge.exposeInMainWorld('tpv', {
     chooseConnectionFile: () => ipcRenderer.invoke('host:internet-choose-connection'),
     stop:()=>ipcRenderer.invoke('host:internet-stop'),
     copyLink:()=>ipcRenderer.invoke('host:internet-copy'),
-    copyShareLink: () => ipcRenderer.invoke('host:internet-copy-share'),
+    openShareLink: () => ipcRenderer.invoke('host:internet-open-share'),
+    openShareMenu: (source: 'mouse' | 'keyboard') => ipcRenderer.invoke('host:internet-share-menu', source),
     revokeGuest:(id:string)=>ipcRenderer.invoke('host:internet-revoke',id),
     subscribe:(callback:(value:unknown)=>void)=>{const listener=(_event:unknown,value:unknown)=>callback(value);ipcRenderer.on('host:internet-state',listener);return()=>ipcRenderer.removeListener('host:internet-state',listener);},
   },

@@ -2,7 +2,7 @@
 
 Ordinary Song Library search uses the shared catalog when enabled. A new installation can use the public, read-only service at `https://apps.thepropervolume.com` without a private connection file or a bundled API key. Searches read the shared database snapshot; they do not call the upstream Karaoke Nerds feed. Linode III runs the upstream updater with a minimum 24-hour interval between attempts. The status route reports the latest recorded attempt and success. On 29 November 2026 at 14:00 UTC, it reported a successful refresh, revision 7 and 64,574 searchable recordings. [Public catalog status](https://apps.thepropervolume.com/v1/catalog/public/status)
 
-The public service routes are `GET /v1/catalog/public/status` and `GET /v1/catalog/public/tracks`. Private configured hosts retain the authenticated `/v1/catalog/status` and `/v1/catalog/tracks` routes. Both use the same bounded JSON contract and exact case-sensitive YouTube recording identity. Public requests contain no authorization header, browser cookies, provider keys, database password, or local media path. Server rate limits apply.
+The public service routes are `GET /v1/catalog/public/status` and `GET /v1/catalog/public/tracks`. Private configured hosts retain the authenticated `/v1/catalog/status` and `/v1/catalog/tracks` routes. Both use the same bounded JSON contract and exact case-sensitive YouTube recording identity. A result can include the verified creator display name and the date the track was added to Karaoke Nerds. The catalog addition date is separate from the video upload date. Public requests contain no authorization header, browser cookies, provider keys, database password, or local media path. Server rate limits apply.
 
 ## Linux setup and recovery
 

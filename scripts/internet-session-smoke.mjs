@@ -55,8 +55,12 @@ await writeFile(bootstrap, `const { app, clipboard, session } = require('electro
 const fs = require('node:fs');
 const http = require('node:http');
 let copied = '';
+let copiedImage = null;
 clipboard.writeText = value => { copied = value; };
 clipboard.readText = () => copied;
+clipboard.write = async items => { copiedImage = await items[0].getType('image/png'); };
+clipboard.has = async type => type === 'image/png' && copiedImage?.size > 0;
+clipboard.read = async () => copiedImage ? [{ getType: async () => copiedImage }] : [];
 app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_details, done) => done({ cancel: true })));
 globalThis.fetch = (input, options) => {
   const url = new URL(String(input));
@@ -89,13 +93,13 @@ try {
   assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).state, 'stopped'); assert.equal(relayDb.prepare('SELECT COUNT(*) AS count FROM relay_leases').get().count, 0);
   await host.evaluate(() => window.tpv.importFiles('files'));
   await waitForHostCondition(host, async () => (await window.tpv.getState()).versions.length === 1);
-  const roomToggle = host.getByRole('button', { name: 'Toggle Remote Room', exact: true });
+  const roomToggle = host.getByRole('button', { name: 'Toggle Live Queue', exact: true });
   if (managed) {
     await roomToggle.click();
     await waitForHostCondition(host, () => document.querySelector('.room-toggle')?.getAttribute('aria-pressed') === 'true');
-    await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
+    await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
   } else {
-    await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
+    await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
     await host.getByLabel('Session address').fill(slug);
     await host.getByRole('button', { name: 'Start Session', exact: true }).click();
   }
@@ -105,23 +109,114 @@ try {
   const link = await host.getByLabel('Singer link').inputValue(); assert.equal(link, `${publicOrigin}/${slug}`);
   await host.getByRole('button', { name: 'Copy Link', exact: true }).click();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), link);
-  const qr = host.getByRole('button', { name: 'Copy room link', exact: true });
-  await qr.locator('img[src^="data:image/png"]').waitFor();
+  const qr = host.getByRole('button', { name: 'Open Live Queue URL', exact: true });
+  await qr.locator('img[src^="data:image/svg+xml"]').waitFor();
   assert.equal(await qr.textContent(), '');
   const idleDisplay = app.windows().find(page => page.url().replaceAll('\\', '/').includes('/display/index.html'));
   assert.ok(idleDisplay, 'The singer renderer is available.');
-  const audienceQr = idleDisplay.locator('#singer-room-qr:not([hidden]) img[src^="data:image/png"]');
+  const audienceQr = idleDisplay.locator('#singer-room-qr:not([hidden]) img[src^="data:image/svg+xml"]');
   await audienceQr.waitFor();
+  await app.evaluate(({ Menu, shell }) => {
+    shell.openExternal = async url => { globalThis.tpvLastOpenedExternal = url; };
+    Menu.prototype.popup = function () { globalThis.tpvLastQrMenu = this.items; };
+  });
+  const openedUrl = () => app.evaluate(() => globalThis.tpvLastOpenedExternal);
+  const contextAction = label => app.evaluate((_electron, label) => {
+    const item = globalThis.tpvLastQrMenu.find(item => item.label === label);
+    if (!item?.enabled) throw new Error('QR menu item is unavailable.');
+    item.click();
+  }, label);
+  const nativeAction = (path) => app.evaluate(({ Menu }, path) => {
+    let items = Menu.getApplicationMenu().items, item;
+    for (const label of path) {
+      item = items.find(candidate => candidate.label === label);
+      items = item?.submenu?.items ?? [];
+    }
+    if (!item?.enabled) throw new Error('Native menu item is unavailable.');
+    item.click();
+  }, path);
   await qr.click();
-  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), link);
+  assert.equal(await openedUrl(), link);
   const custom = 'https://example.test/open-mic';
   await host.evaluate(roomQrUrl => window.tpv.saveSettings({ roomQrUrl }), custom);
   await qr.click();
+  assert.equal(await openedUrl(), custom);
+  await qr.click({ button: 'right' });
+  assert.deepEqual(await app.evaluate(() => globalThis.tpvLastQrMenu.map(item => item.label)), [
+    'Disable Live Queue Mode', 'Copy Link To Clipboard', 'Hide QR Code Only', 'Open Live Queue URL', 'Copy QR Code to Clipboard',
+  ]);
+  await contextAction('Copy Link To Clipboard');
+  await host.getByText('Live Queue URL copied.', { exact: true }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), custom);
-  await host.evaluate(() => window.tpv.saveSettings({ showRoomQr: false }));
+  await contextAction('Copy QR Code to Clipboard');
+  await host.getByText('Live Queue QR code copied.', { exact: true }).waitFor();
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.has('image/png')), true);
+  const expectedColor = (selector, root, ink) => root.waitForFunction(({ selector, ink }) => {
+    const src = document.querySelector(selector)?.getAttribute('src') ?? '';
+    return decodeURIComponent(src).includes('fill="' + ink + '"');
+  }, { selector, ink });
+  const assertTheme = async ink => {
+    await expectedColor('.room-share-card img', host, ink);
+    await expectedColor('#singer-room-qr img', idleDisplay, ink);
+  };
+  await host.evaluate(() => window.tpv.saveSettings({ appearance: 'day' }));
+  await assertTheme('#131457');
+  assert.equal(await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark'; return nativeTheme.shouldUseDarkColors; }), true);
+  await host.evaluate(() => window.tpv.saveSettings({ appearance: 'system' }));
+  await assertTheme('#090E18');
+  assert.equal(await host.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 14, 24)');
+  await contextAction('Copy QR Code to Clipboard');
+  await host.getByText('Live Queue QR code copied.', { exact: true }).waitFor();
+  assert.equal(await app.evaluate(async ({ clipboard, nativeImage }) => {
+    const [item] = await clipboard.read();
+    const png = await item.getType('image/png');
+    const pixels = nativeImage.createFromBuffer(Buffer.from(await png.arrayBuffer())).toBitmap();
+    return pixels.includes(Buffer.from([24, 14, 9, 255]));
+  }), true);
+  await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light'; });
+  await assertTheme('#131457');
+  await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'system'; });
+  const existingSize = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/index.html')).getContentSize());
+  const setSize = size => app.evaluate(({ BrowserWindow }, [width, height]) =>
+    BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/index.html'))
+      .setContentSize(width, height), size);
+  for (const size of [[1060, 740], [1060, 620], [810, 740]]) {
+    await setSize(size);
+    await host.waitForFunction(([width, height]) => innerWidth === width && innerHeight === height, size);
+    const coordinates = await host.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const side = box('.sidebar'), qr = box('.room-share-card img'), workspace = box('.sidebar__workspace'), right = box('.sidebar__host');
+      const center = (a, b) => (a + b) / 2;
+      const targetY = innerWidth > 850 ? center(workspace.bottom, right.top) : center(workspace.top, workspace.bottom);
+      return { x: center(qr.left, qr.right), y: center(qr.top, qr.bottom), targetX: center(side.left, side.right), targetY };
+    });
+    assert.ok(Math.abs(coordinates.x - coordinates.targetX) <= 1 && Math.abs(coordinates.y - coordinates.targetY) <= 1,
+      `Sidebar QR wasn't centered at ${size.join(' × ')}: ${JSON.stringify(coordinates)}`);
+  }
+  await setSize(existingSize);
+  await contextAction('Hide QR Code Only');
   await qr.waitFor({ state: 'detached' });
   await audienceQr.waitFor({ state: 'detached' });
-  await host.evaluate(() => window.tpv.saveSettings({ roomQrUrl: '', showRoomQr: true }));
+  assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).state, 'online');
+  await nativeAction(['View', 'Live Queue', 'Show QR Code Only']);
+  await qr.waitFor();
+  await audienceQr.waitFor();
+  await host.evaluate(() => window.tpv.saveSettings({ roomQrUrl: '' }));
+
+  await nativeAction(['Window', 'Panels', 'Choose Visible Panels…']);
+  const panelsDialog = host.getByRole('dialog', { name: 'Choose Visible Panels' });
+  await panelsDialog.getByLabel('Navigation Sidebar').click();
+  await waitForHostCondition(host, async () => !(await window.tpv.getSettings()).settings.hostVisiblePanels.navigation);
+  await panelsDialog.getByLabel('Preview Container').click();
+  await waitForHostCondition(host, async () => !(await window.tpv.getSettings()).settings.hostVisiblePanels.preview);
+  await panelsDialog.getByRole('button', { name: 'Reset Visible Panels' }).click();
+  await waitForHostCondition(host, async () => Object.values((await window.tpv.getSettings()).settings.hostVisiblePanels).every(Boolean));
+  assert.equal(await panelsDialog.getByLabel('Navigation Sidebar').isChecked(), true);
+  assert.equal(await panelsDialog.getByLabel('Preview Container').isChecked(), true);
+  await panelsDialog.getByRole('button', { name: 'Done' }).click();
+  await panelsDialog.waitFor({ state: 'detached' });
   const chrome = process.env.TPV_QA_CHROME ?? (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined);
   if (!testWebKit && !chrome) throw new Error('Set TPV_QA_CHROME to a Chromium executable.');
   browser = testWebKit ? await webkit.launch({ headless: true }) : await chromium.launch({ executablePath: chrome, headless: true });
@@ -219,7 +314,7 @@ try {
   await mobile.getByRole('button', { name: `Now Playing: ${version.title}`, exact: true }).click();
   const display = app.windows().find(page => /\/display\/index\.html$/.test(page.url()));
   assert.ok(display, 'Expected the actual desktop singer renderer.');
-  const playingQr = display.locator('#singer-room-qr:not([hidden]) img[src^="data:image/png"]');
+  const playingQr = display.locator('#singer-room-qr:not([hidden]) img[src^="data:image/svg+xml"]');
   await playingQr.waitFor();
   assert.equal(await playingQr.evaluate(image => {
     const bounds = image.getBoundingClientRect();
@@ -246,7 +341,7 @@ try {
   await audienceQr.waitFor({ state: 'detached' });
   await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
   await singer.getByText('This session ended or changed. Check with the host before joining again.', { exact: true }).waitFor();
-  await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
+  await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
   await host.getByRole('button', { name: 'Start Session', exact: true }).click();
   await host.getByLabel('Singer link').waitFor(); assert.equal(relayStore.lookup(slug)?.active, true);
   await browser.close(); browser = undefined;
@@ -254,7 +349,7 @@ try {
   if (managed) {
     app = await electron.launch({ executablePath, args: [bootstrap, `--user-data-dir=${canonicalProfile}`, '--mute-audio'], cwd: repo, env, timeout: 30000 });
     host = await waitForHostWindow(app);
-    const relaunchedToggle = host.getByRole('button', { name: 'Toggle Remote Room', exact: true });
+    const relaunchedToggle = host.getByRole('button', { name: 'Toggle Live Queue', exact: true });
     await relaunchedToggle.click();
     await waitForHostCondition(host, () => document.querySelector('.room-toggle')?.getAttribute('aria-pressed') === 'true');
     assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).joinUrl, link);

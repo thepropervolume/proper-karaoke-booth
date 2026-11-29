@@ -11,7 +11,7 @@ const text = (v: unknown, max: number): v is string => typeof v === 'string' && 
 const instant = (v: unknown): v is number | null => v === null || Number.isSafeInteger(v) && (v as number) >= 0;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export type SharedCatalogMetadata = { revision: string | null; lastSuccess: number | null; lastAttempt: number | null };
-export type SharedCatalogTrack = { artist: string; title: string; brandSlug: string; brandCode?: string; youtubeId: string; uploadDate: string | null; publicationDate?: string };
+export type SharedCatalogTrack = { artist: string; title: string; brandSlug: string; brandCode?: string; brandName?: string; dateAdded?: string; youtubeId: string; uploadDate: string | null; publicationDate?: string };
 export type SharedCatalogQuery = { query: string; artist?: string; brandSlug?: string; cursor?: string | null; limit?: number };
 type Page = SharedCatalogMetadata & { items: SharedCatalogTrack[]; nextCursor: string | null };
 type ServiceStatus = SharedCatalogMetadata & { recordCount: number; searchableCount: number };
@@ -41,8 +41,10 @@ function page(value: unknown, limit = 100): Page | null {
   for (const item of value.items) {
     if (!record(item) || !text(item.artist, 500) || !text(item.title, 500) || typeof item.brandSlug !== 'string' ||
         (item.brandSlug !== '' && (!text(item.brandSlug, 200) || item.brandSlug === '.' || item.brandSlug === '..' || /[\/\\?#%]/.test(item.brandSlug))) ||
-        (item.brandCode !== undefined && !text(item.brandCode, 200)) || typeof item.youtubeId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(item.youtubeId) || !date(item.uploadDate) || (item.publicationDate !== undefined && (!item.publicationDate || !date(item.publicationDate)))) return null;
-    items.push({ artist: item.artist, title: item.title, brandSlug: item.brandSlug, ...(item.brandCode !== undefined ? { brandCode: item.brandCode } : {}), youtubeId: item.youtubeId, uploadDate: item.uploadDate, ...(item.publicationDate ? { publicationDate: item.publicationDate } : {}) });
+        (item.brandCode !== undefined && !text(item.brandCode, 200)) || (item.brandName !== undefined && !text(item.brandName, 200)) ||
+        (item.dateAdded !== undefined && (!item.dateAdded || !date(item.dateAdded))) || typeof item.youtubeId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(item.youtubeId) || !date(item.uploadDate) || (item.publicationDate !== undefined && (!item.publicationDate || !date(item.publicationDate)))) return null;
+    items.push({ artist: item.artist, title: item.title, brandSlug: item.brandSlug, ...(item.brandCode !== undefined ? { brandCode: item.brandCode } : {}), youtubeId: item.youtubeId, uploadDate: item.uploadDate,
+      ...(item.brandName ? { brandName: item.brandName } : {}), ...(item.dateAdded ? { dateAdded: item.dateAdded } : {}), ...(item.publicationDate ? { publicationDate: item.publicationDate } : {}) });
   }
   return { ...meta, items, nextCursor: value.nextCursor };
 }

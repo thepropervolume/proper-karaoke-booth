@@ -7,6 +7,7 @@ import { RESULT_PROVIDER_COLORS, RESULT_PROVIDER_LABELS, type SongResult } from 
 import { LibraryFieldPicker } from './LibraryFieldPicker';
 import { Tooltip } from './Tooltip';
 import { useLibraryResultMetadata, type LibraryMetadataReader } from './use-library-result-metadata';
+import { brandBrowse, type LibraryBrowse } from './library-browse';
 import { brandForLibraryResult, djCodeForLibraryResult, trackNumberForLibraryResult } from './library-song-code';
 
 const columnsLayout: Record<BuiltInLibraryResultField, { min: number; flex?: number }> = {
@@ -51,11 +52,12 @@ function cellText(field: LibraryResultField, value: string | number | null | und
 }
 
 export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
-  columnChoices, filenames, readMetadata, metadataRevision, missingMedia, onBrowseArtist,
+  columnChoices, filenames, readMetadata, metadataRevision, missingMedia, onBrowseArtist, onBrowseBrand,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
   onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
   onBrowseArtist(artist: string): void;
+  onBrowseBrand(browse: Extract<LibraryBrowse, { kind: 'brand' }>): void;
   star(row: SongResult): React.ReactNode;
   listRef: React.RefObject<HTMLDivElement | null>;
   columns: readonly LibraryResultField[]; columnChoices: readonly LibraryColumn[]; filenames: Readonly<Record<string, string>>;
@@ -138,6 +140,12 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
         if (field === 'artist' && value.trim()) return <button type="button" className="song-option__artist song-option__cell" key={field} data-field={field}
           title={'Browse songs by ' + value} aria-label={'Browse songs by ' + value} onClick={event => { event.stopPropagation(); onBrowseArtist(value); }}
           onDoubleClick={event => event.stopPropagation()}>{value}</button>;
+        if ((field === 'code' || field === 'brand') && value) {
+          const browse = brandBrowse(row, metadata.get(row.id));
+          if (browse) return <button type="button" className="song-option__artist song-option__cell" key={field} data-field={field}
+            title={`Browse songs from ${value}`} aria-label={`Browse songs from ${value}`}
+            onClick={event => { event.stopPropagation(); onBrowseBrand(browse); }} onDoubleClick={event => event.stopPropagation()}>{value}</button>;
+        }
         if (field === 'source' && row.catalogOnly) return <Tooltip key={field} text="Catalog search only. Playback is not connected for this service."><span className="song-option__cell">{value} · Catalog</span></Tooltip>;
         return <span className="song-option__cell" data-field={field} key={field} title={value || undefined}>{value}</span>;
       })}

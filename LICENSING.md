@@ -6,7 +6,7 @@ The Proper Volume licenses its original Karaoke Booth source code, build scripts
 
 The MPL grant includes the interface changes in the `opencode-audit` branch and the parts adapted into Booth.
 
-Existing third-party and contributor notices retain their terms. Preserve the notices for dependencies and bundled fonts, the Gradle wrapper, and the optional KHost integration. See the [dependency notices](docs/dependency-notices.md) and [KHost bridge guide](docs/khost-bridge.md).
+Existing third-party and contributor notices retain their terms. Preserve the notices for dependencies, bundled fonts, and the Gradle wrapper. The notices for the retired KHost bridge are preserved with its archived source. [Dependency notices](docs/dependency-notices.md) · [KHost archive](docs/khost-bridge.md)
 
 TPV names, logos, icons, and branded artwork, including the [original microphone logo reference](design/branding/2026-11-13-microphone-play/owner-reference.jpg), are covered by the separate [branding terms](TRADEMARKS.md).
 

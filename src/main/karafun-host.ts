@@ -65,6 +65,7 @@ export class KaraFunHost {
     if (this.ports.state().versions.find(version => version.id === id)?.source?.provider !== 'karafun') throw new Error('Choose a KaraFun recording.');
     this.queue.enqueue(id, true);
   }
+  waitForPreparation(): Promise<void> { return this.queue.idle(); }
   async search(input: unknown): Promise<KaraFunSearchReply> {
     this.searchAbort?.abort(); this.receipts = null;
     if (this.closed || this.account.status().state !== 'connected') return { status: 'disconnected', songs: [] };

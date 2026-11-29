@@ -89,6 +89,9 @@ export class PartyTymeHost {
             throw new Error('Choose a Party Tyme recording.');
         this.queue.enqueue(id, true);
     }
+    waitForPreparation(): Promise<void> {
+        return this.queue.idle();
+    }
     async search(input: unknown): Promise<PartyTymeSearchReply> {
         this.searchAbort?.abort();
         this.receipt = null;

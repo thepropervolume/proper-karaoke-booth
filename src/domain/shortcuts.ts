@@ -6,7 +6,7 @@ export const SHORTCUT_ACTIONS = [
   { id: 'keybindings', label: 'Open Keyboard Shortcuts', group: 'Application', scope: 'application' },
   { id: 'backupShow', label: 'Back Up Show', group: 'Application', scope: 'application' },
   { id: 'restoreShow', label: 'Restore Show Backup', group: 'Application', scope: 'application' },
-  { id: 'toggleRemoteRoom', label: 'Toggle Remote Room', group: 'Application', scope: 'host' },
+  { id: 'toggleRemoteRoom', label: 'Toggle Live Queue', group: 'Application', scope: 'host' },
   { id: 'toggleHostFullscreen', label: 'Toggle Host Full Screen', group: 'Application', scope: 'host' },
   { id: 'playPause', label: 'Play/Pause', group: 'Playback', scope: 'application' },
   { id: 'previous', label: 'Restart Current Song', group: 'Playback', scope: 'application' },

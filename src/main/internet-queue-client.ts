@@ -225,7 +225,7 @@ export type InternetQueueClientOptions = {
   publish?: (value: InternetSessionStatus) => void;
   suggestedSlug?: () => string;
   onMissingRequest?: () => void;
-  writeClipboard?: (value: string) => void;
+  writeClipboard?: (value: string) => void | Promise<void>;
   fetch?: Fetcher;
   /** Deterministic bounded delays for integration tests; normal operation uses 1–15 seconds. */
   reconnectDelayMs?: number;
@@ -307,10 +307,10 @@ export class InternetQueueClient {
       catch (error) { if (attempt) throw error; }
     }
   }
-  copyScreenLink(): void {
+  copyScreenLink(): void | Promise<void> {
     const link = this.status().screenUrl;
     if (!link || !this.options.writeClipboard) throw new Error('The singer-screen link is unavailable.');
-    this.options.writeClipboard(link);
+    return this.options.writeClipboard(link);
   }
   private changed(): void { try { this.options.publish?.(this.status()); } catch {} }
   private closeScope(): boolean {
@@ -492,9 +492,9 @@ export class InternetQueueClient {
       }
     }
   }
-  copyLink(): void {
+  copyLink(): void | Promise<void> {
     if (this.state !== 'online' || !this.currentRoom || !this.options.writeClipboard) throw new Error('The singer link is unavailable.');
-    this.options.writeClipboard(this.currentRoom.publicUrl);
+    return this.options.writeClipboard(this.currentRoom.publicUrl);
   }
   revokeGuest(singerId: unknown): void {
     if (this.state !== 'online' || !this.scope || typeof singerId !== 'string' || !UUID.test(singerId)) throw new Error('Singer access is unavailable.');

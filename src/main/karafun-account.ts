@@ -4,6 +4,7 @@ import type { KaraFunAccountStatus, KaraFunSong } from '../domain/karafun';
 import { libraryBpm, libraryDate, libraryMusicalKey } from '../domain/library-result-fields';
 import type { KaraFunSource } from '../domain/streaming-source';
 import { karaFunElements, karaFunEnvelopeOk, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
+import { type ProviderCredentials, type ProviderCredentialStore } from './provider-credentials';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from './karafun-session-vault';
 
 /** Private account material is never an IPC DTO, show-state field or cache sidecar. */
@@ -36,9 +37,10 @@ export class KaraFunAccount {
   private persistence: KaraFunAccountStatus['persistence'] = 'memory-only';
   constructor(private readonly dependencies: {
     onChange?: (value: KaraFunAccountStatus) => void;
-    authenticate?: (parent?: BrowserWindow, signal?: AbortSignal) => Promise<KaraFunAccountSession>;
+    authenticate?: (parent?: BrowserWindow, signal?: AbortSignal, credentials?: ProviderCredentials) => Promise<KaraFunAccountSession>;
     fetch?: typeof fetch; clock?: () => number; timeoutMs?: number;
     sessionStore?: KaraFunSessionStore;
+    credentialStore?: ProviderCredentialStore;
   } = {}) {}
   status(): KaraFunAccountStatus { return { ...this.current }; }
   revision(): number { return this.current.revision; }
@@ -53,7 +55,7 @@ export class KaraFunAccount {
   async disconnect(): Promise<KaraFunAccountStatus> {
     this.controller?.abort(); this.controller = null; this.signingIn = null;
     // Enqueue forgetting before any new connection can save its own session.
-    const clearing = this.dependencies.sessionStore?.clear().then(() => true, () => false);
+    const clearing = Promise.all([this.dependencies.sessionStore?.clear(), this.dependencies.credentialStore?.clear()]).then(() => true, () => false);
     this.persistence = 'memory-only'; this.publish('disconnected'); await this.forget();
     if (await clearing === false) this.publish('disconnected', 'Signed out for this launch. Saved sign-in could not be removed.');
     return this.status();
@@ -108,7 +110,7 @@ export class KaraFunAccount {
     })();
     this.signingIn = task; void task.finally(() => { if (this.signingIn === task) this.signingIn = null; }); return task;
   }
-  connect(parent?: BrowserWindow, signal?: AbortSignal): Promise<KaraFunAccountStatus> {
+  connect(parent?: BrowserWindow, signal?: AbortSignal, selectedCredentials?: ProviderCredentials): Promise<KaraFunAccountStatus> {
     if (this.current.state === 'connected') return Promise.resolve(this.status());
     if (this.signingIn) return this.signingIn;
     const controller = new AbortController(); this.controller = controller;
@@ -118,10 +120,17 @@ export class KaraFunAccount {
     const task = (async () => {
       let material: KaraFunAccountSession | null = null;
       let savedScope: string | null = null;
+      let savedCredentialScope: string | null = null;
       try {
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
-        const authenticate = this.dependencies.authenticate ?? (async (parent, signal) => (await import('./karafun-account-auth')).authenticateKaraFunAccount(parent, signal));
-        material = await authenticate(parent, combined);
+        let credentials = selectedCredentials;
+        if (!credentials && this.dependencies.credentialStore) {
+          try { credentials = await this.dependencies.credentialStore.load(combined) ?? undefined; } catch {}
+        }
+        if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
+        const authenticate = this.dependencies.authenticate ?? (async (parent, signal, credentials) =>
+          (await import('./karafun-account-auth')).authenticateKaraFunAccount(parent, signal, { credentials }));
+        material = await authenticate(parent, combined, credentials);
         if (!material || !/^[A-Za-z0-9._~-]{1,4096}$/.test(material.sessionKey) || material.clientId !== undefined && !/^\d{1,5}$/.test(material.clientId)) throw failure('invalid-response');
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         const response = await this.read('session/info', material.clientId ? { client: material.clientId } : {}, material.sessionKey, combined);
@@ -141,14 +150,22 @@ export class KaraFunAccount {
           replacedPrevious = await this.dependencies.sessionStore.clear().then(() => true, () => false);
         }
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
+        let credentialsSaved = false;
+        if (selectedCredentials && this.dependencies.credentialStore) {
+          try { credentialsSaved = await this.dependencies.credentialStore.save({ ...selectedCredentials, accountScope: scope }, combined); } catch {}
+          if (credentialsSaved) savedCredentialScope = scope;
+          if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
+        }
         this.material = material; material = null; this.scope = scope; this.persistence = remembered ? 'os-protected' : 'memory-only';
-        this.publish('connected', this.dependencies.sessionStore && !remembered
-          ? replacedPrevious ? 'Signed in for this launch. Secure storage is unavailable.' : 'Signed in for this launch. A previous saved sign-in could not be replaced.'
-          : undefined);
+        this.publish('connected', selectedCredentials && !credentialsSaved ? 'Signed in. The selected credentials could not be remembered securely.' :
+          this.dependencies.sessionStore && !remembered
+            ? replacedPrevious ? 'Signed in for this launch. Secure storage is unavailable.' : 'Signed in for this launch. A previous saved sign-in could not be replaced.'
+            : undefined);
         return this.status();
       } catch (error) {
         try { await material?.dispose?.(); } catch {}
         if (savedScope) try { await this.dependencies.sessionStore?.clear(savedScope); } catch {}
+        if (savedCredentialScope) try { await this.dependencies.credentialStore?.clear(savedCredentialScope); } catch {}
         if (revision === this.revision()) {
           const message = error instanceof KaraFunAccountError ? error.message : combined.aborted ? messages.cancelled : messages.unavailable;
           this.publish('disconnected', message, retrySaved);

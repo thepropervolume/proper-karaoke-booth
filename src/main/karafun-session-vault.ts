@@ -53,11 +53,11 @@ async function systemCipher(): Promise<KaraFunVaultCipher> {
   };
 }
 
-/** Only accepted session material is stored, using OS-provided encryption.
- * Passwords, browser cookies, account labels and provider media URLs are absent. */
-export class KaraFunSessionVault implements KaraFunSessionStore {
+/** Serializes validated records into an OS-encrypted, owner-only, atomic file. */
+export class ProtectedProviderVault<T extends { accountScope: string }> {
   private tail: Promise<unknown> = Promise.resolve();
-  constructor(private readonly file: string, private readonly dependencies: { cipher?: () => Promise<KaraFunVaultCipher> } = {}) {}
+  constructor(private readonly file: string, private readonly parseRecord: (value: unknown) => T,
+    private readonly dependencies: { cipher?: () => Promise<KaraFunVaultCipher> } = {}) {}
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const task = this.tail.then(operation, operation); this.tail = task.catch(() => {}); return task;
   }
@@ -82,24 +82,24 @@ export class KaraFunSessionVault implements KaraFunSessionStore {
       throw error instanceof KaraFunSessionVaultError ? error : invalid();
     } finally { await handle?.close().catch(() => {}); }
   }
-  private async decoded(bytes: Buffer, cipher: KaraFunVaultCipher): Promise<KaraFunRememberedSession> {
+  private async decoded(bytes: Buffer, cipher: KaraFunVaultCipher): Promise<T> {
     try {
       const plain = await cipher.decrypt(bytes.subarray(magic.length));
       if (plain.isTemporarilyUnavailable) throw new KaraFunSessionVaultError('unavailable');
-      if (typeof plain.result !== 'string' || Buffer.byteLength(plain.result) > 8192) throw invalid();
-      return parse(JSON.parse(plain.result));
+      if (typeof plain.result !== 'string' || Buffer.byteLength(plain.result) > 24 * 1024) throw invalid();
+      return this.parseRecord(JSON.parse(plain.result));
     } catch (error) { throw error instanceof KaraFunSessionVaultError ? error : invalid(); }
   }
-  load(signal?: AbortSignal): Promise<KaraFunRememberedSession | null> {
+  load(signal?: AbortSignal): Promise<T | null> {
     return this.enqueue(async () => {
       checkSignal(signal); const saved = await this.read(); if (!saved) return null;
       const cipher = await this.cipher(), record = await this.decoded(saved.bytes, cipher); checkSignal(signal);
       return record;
     });
   }
-  save(value: KaraFunRememberedSession, signal?: AbortSignal): Promise<boolean> {
+  save(value: T, signal?: AbortSignal): Promise<boolean> {
     return this.enqueue(async () => {
-      checkSignal(signal); const record = parse({ ...value, version: 1 });
+      checkSignal(signal); const record = this.parseRecord({ ...value, version: 1 });
       let cipher: KaraFunVaultCipher;
       try { cipher = await this.cipher(); } catch { return false; }
       const encrypted = await cipher.encrypt(JSON.stringify({ version: 1, ...record })).catch(() => { throw new KaraFunSessionVaultError('unavailable'); });
@@ -144,5 +144,12 @@ export class KaraFunSessionVault implements KaraFunSessionStore {
       const current = await lstat(this.file); if (!same(saved.identity, current) || current.isSymbolicLink()) throw new KaraFunSessionVaultError('changed');
       await unlink(this.file);
     });
+  }
+}
+
+/** Only accepted session material is stored here. Keep passwords and cookies out of the session record. */
+export class KaraFunSessionVault extends ProtectedProviderVault<KaraFunRememberedSession> implements KaraFunSessionStore {
+  constructor(file: string, dependencies: { cipher?: () => Promise<KaraFunVaultCipher> } = {}) {
+    super(file, parse, dependencies);
   }
 }

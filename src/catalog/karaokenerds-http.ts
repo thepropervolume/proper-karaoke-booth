@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export type CatalogSearch = { query: string; artist: string; brandSlug: string; cursor: string | null; limit: number };
-export type CatalogTrack = { artist: string; title: string; brandSlug: string; youtubeId: string; uploadDate: string | null; brandCode?: string; publicationDate?: string };
+export type CatalogTrack = { artist: string; title: string; brandSlug: string; youtubeId: string; uploadDate: string | null; brandCode?: string; brandName?: string; dateAdded?: string; publicationDate?: string };
 export type CatalogMetadata = { revision: string; lastAttempt: number | null; lastSuccess: number | null };
 export type CatalogStatus = CatalogMetadata & { recordCount: number; searchableCount: number };
 export type CatalogSearchResult = { items: readonly CatalogTrack[]; nextCursor: string | null; metadata?: CatalogMetadata };
@@ -55,10 +55,12 @@ function projectTrack(input: CatalogTrack): CatalogTrack {
   if (!input || !plain(input.artist, 500) || !plain(input.title, 500) || !(input.brandSlug === '' || slug(input.brandSlug)) ||
       typeof input.youtubeId !== 'string' || !VIDEO.test(input.youtubeId) || !validDate(input.uploadDate) ||
       (input.brandCode !== undefined && !plain(input.brandCode, 200)) ||
+      (input.brandName !== undefined && !plain(input.brandName, 200)) || (input.dateAdded !== undefined && (!input.dateAdded || !validDate(input.dateAdded))) ||
       (input.publicationDate !== undefined && (!input.publicationDate || !validDate(input.publicationDate)))) throw new Error('Invalid catalog result.');
   // Return only explicitly approved fields, even if the database row contains secrets or paths.
   return { artist: input.artist, title: input.title, brandSlug: input.brandSlug, youtubeId: input.youtubeId, uploadDate: input.uploadDate,
     ...(input.brandCode === undefined ? {} : { brandCode: input.brandCode }),
+    ...(input.brandName ? { brandName: input.brandName } : {}), ...(input.dateAdded ? { dateAdded: input.dateAdded } : {}),
     ...(input.publicationDate ? { publicationDate: input.publicationDate } : {}) };
 }
 function projectMetadata(input: CatalogMetadata): CatalogMetadata {

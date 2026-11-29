@@ -1,6 +1,6 @@
 # Opt-in LAN room provider foundation
 
-`createLanHostProvider` is the main-process adapter for the experimental opt-in remote room. Constructing it alone neither opens the guest authority nor listens on the network; the host must explicitly open a room. Internet Remote Sessions use a separate deployed authenticated relay at `queue.thepropervolume.com`, sharing this host authority with separate access scopes; this LAN adapter itself provides no internet listener. The room is not production-ready or a promise that singers can connect.
+`createLanHostProvider` is the main-process adapter for the experimental opt-in remote room. Constructing it alone neither opens the guest authority nor listens on the network; the host must explicitly open a room. Hosted Live Queue rooms use a separate deployed authenticated relay at `queue.thepropervolume.com`, sharing this host authority with separate access scopes; this LAN adapter itself provides no internet listener. The room is not production-ready or a promise that singers can connect.
 
 Only trusted main-process code may construct the provider. It supplies the existing `Store`, the settings getter, a synchronous callback that installs each committed guest update into host state, a native file-picker callback, and the prebuilt allowlisted singer static handler. The provider exposes opaque handles and basenames for picker results; selected certificate and private-key paths and bytes stay in the main process. The UI must never supply executable paths, key contents, or arbitrary file paths to the adapter.
 

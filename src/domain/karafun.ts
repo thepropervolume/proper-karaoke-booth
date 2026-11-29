@@ -17,6 +17,7 @@ export type KaraFunPreparation = { versionId: string; phase: 'authorizing' | 'do
 export type KaraFunBridge = {
   status(): Promise<KaraFunAccountStatus>;
   signIn(): Promise<KaraFunAccountStatus>;
+  signInWithCredentials(): Promise<KaraFunAccountStatus>;
   retrySavedSignIn(): Promise<KaraFunAccountStatus>;
   signOut(): Promise<KaraFunAccountStatus>;
   search(query: string): Promise<KaraFunSearchReply>;

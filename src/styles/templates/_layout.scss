@@ -30,7 +30,8 @@
   .topbar__identity { flex: 1; }
   .topbar__actions { order: 3; width: 100%; justify-content: flex-end; }
   .sidebar { display: flex; flex-direction: row; gap: 4px; padding: 6px 12px; overflow-x: auto; }
-  .sidebar__host { display: flex; margin-top: 0; padding-top: 0; gap: 4px; }
+  .sidebar__workspace, .sidebar__host { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .sidebar__host { margin-top: 0; padding-top: 0; }
   .sidebar .eyebrow { display: none; }
   .nav-item { width: auto; min-height: 38px; white-space: nowrap; }
   .nav-item.active { box-shadow: inset 0 -3px 0 var(--accent); }
