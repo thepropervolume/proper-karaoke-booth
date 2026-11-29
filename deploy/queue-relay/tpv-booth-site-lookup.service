@@ -1,0 +1,36 @@
+[Unit]
+Description=KaraBooth fixed website account lookup
+After=network-online.target
+ConditionPathExists=/etc/tpv-queue-relay/booth-site-lookup.token
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=tpv-booth-site-lookup
+Group=tpv-booth-site-lookup
+UMask=0077
+LoadCredential=lookup.token:/etc/tpv-queue-relay/booth-site-lookup.token
+EnvironmentFile=/etc/tpv-queue-relay/booth-site-lookup.env
+ExecStart=/usr/bin/python3 -I /opt/tpv-queue-relay/booth-site-lookup.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitNOFILE=32
+TasksMax=4
+MemoryMax=64M
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
