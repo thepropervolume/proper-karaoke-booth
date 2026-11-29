@@ -23,6 +23,24 @@ npm start
 
 Run checks with `npm test`. Install yt-dlp for YouTube downloads, FFmpeg for CD+G and LRC conversion, and FFprobe for LRC conversion and embedded MP4 metadata preview.
 
+## Screenshots
+
+Screenshots use a demo show with fictional songs and singers.
+
+### Host workspace
+
+![KaraBooth host workspace with the song library, singer rotation, singer preview, and playback controls](docs/screenshots/host-workspace.png)
+
+### Singer display
+
+![Separate singer display showing song lyrics, the current singer, and who is coming up](docs/screenshots/singer-display.png)
+
+### Mobile singer companion
+
+| Song search | Live queue |
+| --- | --- |
+| <img src="docs/screenshots/mobile-search.png" width="320" alt="Mobile song search with catalog filters, results, and a Now Playing bar"> | <img src="docs/screenshots/mobile-queue.png" width="320" alt="Mobile queue with the current performance, upcoming singers, and the guest’s request"> |
+
 ## Documentation
 
 - [Documentation index](docs/help.md). The desktop app opens the same guides from **Help → Documentation**.
