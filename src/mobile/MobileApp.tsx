@@ -33,6 +33,7 @@ export function MobileApp() {
   const [showAccount, setShowAccount] = useState(!!link);
   const [linkUsed, setLinkUsed] = useState(false);
   const [session, setSession] = useState<SignedInAccount | null>(null);
+  const [accountDashboardRequest, setAccountDashboardRequest] = useState(0);
 
   useEffect(() => {
     const token = knownSessionToken();
@@ -71,9 +72,10 @@ export function MobileApp() {
     exitAccount();
   }
 
-  function signedIn(next: SignedInAccount) {
+  function signedIn(next: SignedInAccount, intent?: 'registered') {
     rememberSessionToken(next.token);
     setSession(next);
+    if (intent === 'registered') setAccountDashboardRequest(current => current + 1);
     enter();
   }
 
@@ -86,7 +88,8 @@ export function MobileApp() {
 
   return <>
     {entered && <div className="intro-hidden" hidden={showAccount} inert={showAccount}>
-      <SingerWorkspace accountSession={session} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut} />
+      <SingerWorkspace accountSession={session} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut}
+        accountDashboardRequest={accountDashboardRequest} />
     </div>}
     {showAccount
       ? <AccountAccess key={linkUsed ? undefined : link} initialLink={linkUsed ? undefined : link} onBack={exitAccount} onGuest={enter} onSignedIn={signedIn} />

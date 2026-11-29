@@ -40,6 +40,7 @@ type Screen = Tab | 'playing';
 const titles: Record<Screen, string> = { library: 'Search', room: 'Rooms', queue: 'Queue', playlists: 'Playlists', profile: 'Account', playing: 'Now Playing' };
 type WorkspaceProps = {
   accountSession?: SignedInAccount | null;
+  accountDashboardRequest?: number;
   onSignIn?: () => void;
   onSignOut?: () => void | Promise<void>;
   kioskRoom?: string;
@@ -134,7 +135,7 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
   return { pages, more, retry: () => setRetry(value => value + 1) };
 }
 
-export function SingerWorkspace({ accountSession, onSignIn, onSignOut, kioskRoom, onKioskDone }: WorkspaceProps = {}) {
+export function SingerWorkspace({ accountSession, accountDashboardRequest, onSignIn, onSignOut, kioskRoom, onKioskDone }: WorkspaceProps = {}) {
   const account = accountSession?.account;
   const store = useSingerProfile();
   const [tab, setTab] = useState<Screen>('room');
@@ -175,6 +176,9 @@ export function SingerWorkspace({ accountSession, onSignIn, onSignOut, kioskRoom
   const connectName = name ?? (store.profile.displayName || account?.name || '');
   const browse = useBrowseResults(sources, query.trim(), !joined);
 
+  useEffect(() => {
+    if (accountDashboardRequest) setTab('profile');
+  }, [accountDashboardRequest]);
   useEffect(() => { document.documentElement.dataset.mobileTheme = theme; }, [theme]);
   useEffect(() => { workspace.current?.scrollTo(0, 0); }, [tab, playlist]);
   useEffect(() => {
@@ -575,7 +579,7 @@ export function SingerWorkspace({ accountSession, onSignIn, onSignOut, kioskRoom
           <SingerNotificationSettings controller={notifications} />
           <SingerLiveActivitySetting controller={lockScreen} />
         </details>
-        <ListLink icon={personCircleOutline} title="Display Name" subtitle="Shown to hosts"
+        <ListLink icon={personCircleOutline} title="Singer Name" subtitle="Shown to hosts"
           onClick={() => openSheet({ kind: 'name' }, connectName)} disabled={!store.ready} />
         <details><summary><IonIcon icon={sunnyOutline} aria-hidden="true" /> Appearance</summary>
           <label>Theme<select value={theme} onChange={event => {
@@ -602,7 +606,7 @@ export function SingerWorkspace({ accountSession, onSignIn, onSignOut, kioskRoom
     </footer>}
 
     {sheet && <SingerSheet title={sheet.kind === 'song' ? sheet.song.title : sheet.kind === 'join' ? 'Join Room'
-      : sheet.kind === 'playlist' ? 'New Playlist' : 'Display Name'} dismiss={dismissSheet} busy={connecting || saving}>
+      : sheet.kind === 'playlist' ? 'New Playlist' : 'Singer Name'} dismiss={dismissSheet} busy={connecting || saving}>
       {sheet.kind === 'song' ? <>
         <p>{[sheet.song.artist, sheet.song.source ? sourceNames[sheet.song.source] : 'Host Library'].filter(Boolean).join(' · ')}</p>
         {joined && room && guest && guest.songs.some(song => song.id === sheet.song.id) ?
@@ -624,7 +628,7 @@ export function SingerWorkspace({ accountSession, onSignIn, onSignOut, kioskRoom
         else void saveSheet();
       }}>
         {sheet.kind === 'join' && <p className="mobile-quiet">{sheet.label}</p>}
-        <label>{sheet.kind === 'playlist' ? 'Playlist name' : sheet.kind === 'join' ? 'Singer name' : 'Display name'}
+        <label>{sheet.kind === 'playlist' ? 'Playlist name' : 'Singer name'}
           <input value={sheetValue} maxLength={100} autoComplete={sheet.kind === 'playlist' || kiosk ? 'off' : 'nickname'} required
             disabled={connecting || saving || (sheet.kind === 'join' && guest?.joinUncertain)}
             onChange={event => setSheetValue(event.currentTarget.value)} />

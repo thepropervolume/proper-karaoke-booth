@@ -29,7 +29,7 @@ export function Welcome({ onGuest, onSignIn }: { onGuest: () => void; onSignIn: 
 export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   onBack: () => void;
   onGuest: () => void;
-  onSignedIn: (session: SignedInAccount) => void;
+  onSignedIn: (session: SignedInAccount, intent?: 'registered') => void;
   initialLink?: string;
 }) {
   const [email, setEmail] = useState('');
@@ -41,6 +41,8 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   const [link, setLink] = useState(initialLink ?? '');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const nextField = useRef<HTMLInputElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const running = useRef(false);
   const mounted = useRef(true);
   const openedLink = useRef(false);
@@ -49,6 +51,11 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (linkPassword || !linkMode && (step === 'existing' || step === 'new')) nextField.current?.focus();
+    else if (linkSent) headingRef.current?.focus();
+  }, [step, linkMode, linkPassword, linkSent]);
 
   async function complete(action: () => Promise<void>, failure: string) {
     if (running.current) return;
@@ -66,7 +73,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   async function finishLink(token: string, password?: string) {
     try {
       const session = await redeemAccountLink(token, password);
-      if (mounted.current) onSignedIn(session);
+      if (mounted.current) onSignedIn(session, linkPassword === 'verify' ? 'registered' : undefined);
     } catch (error) {
       if (!mounted.current) return;
       if (error instanceof MobileHttpError && (error.code === 'PASSWORD_REQUIRED' || error.code === 'VERIFY_PASSWORD_REQUIRED')) {
@@ -87,17 +94,19 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialLink]);
 
+  async function routeEmail(address: string) {
+    const next = await lookupAccount(address);
+    if (!mounted.current) return;
+    if (next === 'setup-password') {
+      await requestAccountLink(address, 'reset');
+      if (mounted.current) showEmailSent('reset');
+    } else setStep(next);
+  }
+
   function checkEmail() {
-    const address = email.trim();
     void complete(async () => {
-      try {
-        const next = await lookupAccount(address);
-        if (!mounted.current) return;
-        if (next === 'setup-password') {
-          await requestAccountLink(address, 'reset');
-          if (mounted.current) showEmailSent('reset');
-        } else setStep(next);
-      } catch (error) {
+      try { await routeEmail(email.trim()); }
+      catch (error) {
         if (mounted.current) setStep('error');
         throw error;
       }
@@ -132,7 +141,13 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
       const name = String(form.get('name') ?? '').trim();
       if (!name) { setMessage('Enter the name you sing under.'); return; }
       void complete(async () => {
-        await createAccount(email.trim(), name, password);
+        try {
+          await createAccount(email.trim(), name, password);
+        } catch (error) {
+          if (!(error instanceof MobileHttpError) || error.code !== 'EMAIL_REGISTERED') throw error;
+          await routeEmail(email.trim());
+          return;
+        }
         if (!mounted.current) return;
         showEmailSent('confirm');
       }, 'Couldn’t create your account. Try again.');
@@ -149,9 +164,13 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
 
   const heading = linkMode ? linkPassword === 'reset' ? 'Set Your Password' : linkPassword === 'verify' ? 'Confirm Your Account' :
     linkSent ? 'Check Your Email' : initialLink ? 'Opening Sign-in Link' : 'Use an Email Link' : step === 'new' ? 'Create Account' : 'Sign In';
+  const enteredEmail = step === 'existing' || step === 'new';
   return <main className="intro-shell intro-auth" aria-labelledby="auth-heading">
     <IonButton shape="round" className="intro-back" type="button" aria-label="Back" disabled={busy} onClick={() => {
-      if (!linkMode) onBack();
+      if (!linkMode) {
+        if (enteredEmail) { setStep('input'); setMessage(''); }
+        else onBack();
+      }
       else {
         setLinkMode(false);
         setLinkSent(null);
@@ -161,10 +180,10 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
         setMessage('');
       }
     }}><IonIcon icon={chevronBackOutline} aria-hidden="true" /></IonButton>
-    <h1 id="auth-heading">{heading}</h1>
+    <h1 ref={headingRef} tabIndex={-1} id="auth-heading">{heading}</h1>
     <p>{linkMode ? linkPassword === 'reset' ? 'Choose a new password for your Booth account.' :
       linkPassword === 'verify' ? 'Enter the password you chose to finish creating your Booth account.' :
-      linkSent ? `I sent a ${linkSent === 'confirm' ? 'confirmation' : linkSent === 'reset' ? 'password setup' : 'sign-in'} link to ${email.trim()}. Open that email and tap the link to continue.` :
+      linkSent ? `We sent a ${linkSent === 'confirm' ? 'verification' : linkSent === 'reset' ? 'password setup' : 'sign-in'} link to ${email.trim()}. Open that email and tap the link to continue.` :
       initialLink ? 'Checking the link from your Booth email.' : 'Paste the complete link from your Booth email.' :
       step === 'new' ? 'Choose the name you sing under and a password.' :
       step === 'existing' ? 'Welcome back. Enter your password to continue.' : 'Use the email address for your Booth account.'}</p>
@@ -172,22 +191,23 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
       {linkMode ? <>
         {pasteLink && !linkPassword && <label>Link from your Booth email<input type="url" name="link" value={link} required maxLength={512} spellCheck={false}
           autoCapitalize="none" autoComplete="off" onChange={event => setLink(event.target.value)} /></label>}
-        {linkPassword && <label>{linkPassword === 'reset' ? 'New password' : 'Your Booth password'}<input type="password" name="password" required minLength={12} maxLength={128} autoComplete={linkPassword === 'reset' ? 'new-password' : 'current-password'} /></label>}
+        {linkPassword && <label>{linkPassword === 'reset' ? 'New password' : 'Your Booth password'}<input ref={nextField} type="password" name="password" required minLength={12} maxLength={128} autoComplete={linkPassword === 'reset' ? 'new-password' : 'current-password'} /></label>}
         {(linkPassword || pasteLink) && <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>{linkPassword === 'reset' ? 'Set New Password' : 'Continue'}</IonButton>}
       </> : <>
         <label>Email address<input name="email" value={email} type="email" inputMode="email"
-          autoComplete="email" autoCapitalize="none" placeholder="you@example.com" maxLength={254} required disabled={busy}
+          autoComplete={enteredEmail ? 'username' : 'email'} autoCapitalize="none" placeholder="you@example.com" maxLength={254} required disabled={busy}
           onChange={event => { setEmail(event.target.value); setStep('input'); setMessage(''); }} /></label>
         {(step === 'input' || step === 'error') && <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>{step === 'error' ? 'Try Again' : 'Continue'}</IonButton>}
-        {(step === 'new' || step === 'existing') && <>
-          {step === 'new' && <label>Singer name<input name="name" maxLength={60} autoComplete="nickname" required /></label>}
-          <label>{step === 'new' ? 'Create a password' : 'Password'}<input key={step} name="password" type="password" required
+        {enteredEmail && <>
+          {step === 'new' && <label>Singer name<input ref={nextField} name="name" maxLength={60} autoComplete="nickname" required /></label>}
+          <label>{step === 'new' ? 'Create a password' : 'Password'}<input ref={step === 'existing' ? nextField : undefined} key={step} name="password" type="password" required
             minLength={step === 'new' ? 12 : undefined} maxLength={128}
             placeholder={step === 'new' ? 'At least 12 characters' : undefined}
             autoComplete={step === 'new' ? 'new-password' : 'current-password'} /></label>
           <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>{step === 'new' ? 'Create Account' : 'Sign In'}</IonButton>
         </>}
       </>}
+      {message && <p className="intro-status" role="status">{message}</p>}
     </form>
     <div className="intro-actions">
       {!linkMode && step === 'existing' && <>
@@ -196,12 +216,9 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
           <IonIcon icon={mailOutline} aria-hidden="true" /> Email me a sign-in link
         </IonButton>
       </>}
-      {!linkMode && <IonButton fill="clear" shape="round" className="intro-link" type="button" disabled={busy}
-        onClick={() => { setMessage(''); setLinkMode(true); setPasteLink(true); }}>I Already Have a Booth Email</IonButton>}
       {linkSent && !pasteLink && <IonButton fill="clear" shape="round" className="intro-link" type="button" disabled={busy}
         onClick={() => setPasteLink(true)}>Paste the Link Instead</IonButton>}
       <IonButton fill="clear" shape="round" className="intro-link" type="button" disabled={busy} onClick={onGuest}>Continue as Guest</IonButton>
     </div>
-    {message && <p className="intro-status" role="status">{message}</p>}
   </main>;
 }

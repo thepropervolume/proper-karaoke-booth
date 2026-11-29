@@ -129,15 +129,30 @@ try {
     const observed: { email: string } = route.request().postDataJSON();
     if (++checksForEmail === 1) { await route.fulfill({ status: 503, json: { error: 'ACCOUNT_UNAVAILABLE' } }); return; }
     if (checksForEmail === 2) await new Promise<void>(resolve => { retryLookup = resolve; lookupStarted(); });
+    if (observed.email === 'new@example.test') { await route.fulfill({ json: { registered: false } }); return; }
     await route.fulfill({ json: { registered: true, ...(observed.email.startsWith('legacy@') ? { passwordSet: false } : {}) } });
   });
   await login.route('**/v1/mobile/account/link', async route => {
     assert.deepEqual(route.request().postDataJSON(), { email: 'legacy@example.test', purpose: 'reset' });
     await route.fulfill({ status: 202, json: { ok: true } });
   });
+  const accountFixture = { email: 'new@example.test', name: 'Test Singer' };
+  const enrollmentPassword = 'fixture-only long password';
+  await login.route('**/v1/mobile/account/register', async route => {
+    assert.deepEqual(route.request().postDataJSON(), { ...accountFixture, password: enrollmentPassword });
+    await route.fulfill({ status: 202, json: { pending: true } });
+  });
   await login.route('**/v1/mobile/account/link/redeem', async route => {
-    assert.deepEqual(route.request().postDataJSON(), { token: 'z'.repeat(43) });
-    await route.fulfill({ status: 400, json: { error: 'PASSWORD_REQUIRED' } });
+    const payload = route.request().postDataJSON();
+    if (payload.token === 'z'.repeat(43)) {
+      assert.deepEqual(payload, { token: 'z'.repeat(43) });
+      await route.fulfill({ status: 400, json: { error: 'PASSWORD_REQUIRED' } });
+      return;
+    }
+    assert.equal(payload.token, 'p'.repeat(43));
+    if (!payload.password) { await route.fulfill({ status: 400, json: { error: 'VERIFY_PASSWORD_REQUIRED' } }); return; }
+    assert.equal(payload.password, enrollmentPassword);
+    await route.fulfill({ json: { token: 's'.repeat(43), account: accountFixture } });
   });
   const authButton = (name: string) => login.getByRole('button', { name, exact: true });
   await login.goto(origin + '/app/');
@@ -154,15 +169,37 @@ try {
   }
   finally { retryLookup?.(); }
   await login.getByLabel('Password', { exact: true }).waitFor();
+  assert.equal(await authButton('I Already Have a Booth Email').count(), 0);
+  assert.equal(await login.getByLabel('Password', { exact: true }).evaluate(input => input === document.activeElement), true);
   await email.fill('legacy@example.test');
   await authButton('Continue').click();
-  await login.getByText(/I sent a password setup link to legacy@example\.test/).waitFor();
+  await login.getByText(/We sent a password setup link to legacy@example\.test/).waitFor();
   assert.equal(await login.getByLabel('Link from your Booth email', { exact: true }).count(), 0);
   await login.goto(origin + '/app/#accountLink=' + 'z'.repeat(43));
   await login.getByLabel('New password', { exact: true }).waitFor();
   assert.equal(new URL(login.url()).hash, '');
+  await login.goto(origin + '/app/');
+  await authButton('Sign In / Create Account').click();
+  await email.fill(accountFixture.email);
+  await authButton('Continue').click();
+  await login.getByRole('heading', { name: 'Create Account', exact: true }).waitFor();
+  await login.getByLabel('Singer name', { exact: true }).fill(accountFixture.name);
+  await login.getByLabel('Create a password', { exact: true }).fill(enrollmentPassword);
+  await authButton('Create Account').click();
+  await login.getByText(/We sent a verification link to new@example\.test/).waitFor();
+  assert.equal(await authButton('I Already Have a Booth Email').count(), 0);
+  await login.goto(origin + '/app/#accountLink=' + 'p'.repeat(43));
+  await login.getByLabel('Your Booth password', { exact: true }).fill(enrollmentPassword);
+  await authButton('Continue').click();
+  await login.getByRole('heading', { name: 'Account', exact: true }).waitFor();
+  await login.getByText(accountFixture.name, { exact: true }).waitFor();
+  assert.equal(new URL(login.url()).hash, '');
+  await login.evaluate(() => {
+    localStorage.removeItem('tpv-mobile-account-session');
+    localStorage.removeItem('tpv-mobile-welcome-complete');
+  });
   await login.close();
-  checks.push('Account lookup occurs on submit, keeps retry visible, prompts for existing passwords, and explains how to open a first-password email.');
+  checks.push('Email-first onboarding keeps retry visible, routes to an existing password or first-password email, and opens Account after registration.');
   const singer = await context.newPage();
   singer.on('pageerror', error => errors.push(error.message));
   const landing = await fetch(testOrigin + '/', { redirect: 'manual' });
@@ -210,8 +247,8 @@ try {
   checks.push('Disconnected Karaoke Nerds search pages, and results save without playback or a queue action.');
   await tab('Account');
   assert.equal(await singer.locator('.mobile-version').innerText(), version);
-  await singer.getByRole('button', { name: /Display Name/ }).click();
-  await singer.getByRole('textbox', { name: 'Display name', exact: true }).fill('Alex');
+  await singer.getByRole('button', { name: /Singer Name/ }).click();
+  await singer.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Alex');
   await exactButton('Save').click();
   await singer.getByText('Alex', { exact: true }).waitFor();
   await singer.getByText('Browse Sources', { exact: true }).click();
