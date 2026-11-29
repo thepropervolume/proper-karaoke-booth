@@ -271,7 +271,7 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
     <footer class="release-footer">
       ${versionPage ? '<a href="../">Latest release</a>' : `<a href="${root}">Permanent link to this version</a>`}
       <a href="${repository}" target="_blank" rel="noopener noreferrer">KaraBooth on GitHub</a>
-      <a href="https://github.com/thepropervolume/proper-karaoke-studio" target="_blank" rel="noopener noreferrer">Karaoke Studio on GitHub</a>
+      <a href="https://github.com/thepropervolume/proper-karaoke-studio" target="_blank" rel="noopener noreferrer">KaraStudio on GitHub</a>
       <a href="${repository}/commit/${manifest.sourceCommit}">Source commit <code>${manifest.sourceCommit.slice(0, 7)}</code></a>
     </footer>
   </main>
