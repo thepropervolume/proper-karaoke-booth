@@ -1,3 +1,5 @@
-.room-toggle { display: inline-flex; min-height: 36px; align-items: center; gap: .35rem; white-space: nowrap; }
-.room-toggle svg { inline-size: 19px; block-size: 19px; flex: none; }
-.room-toggle[aria-pressed='true'] { color: var(--success); border-color: var(--success); background: var(--success-soft); }
+button.icon-button.room-toggle[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
+import type { CatalogBrowseFilter } from '../domain/catalog-browse';
 import { SharedCatalogClient, type SharedCatalogQuery } from './shared-catalog-client';
 import type { LocalCatalogResult } from './karaokenerds-local-browser';
 import { libraryDate } from '../domain/library-result-fields';
@@ -104,19 +105,20 @@ export class SharedCatalogConnection {
       return this.current(connection) ? result : { status: 'unavailable' } as const;
     };
   }
-  async publicSearch(query: unknown, cursor?: unknown, signal?: AbortSignal): Promise<LocalCatalogResult> {
-    if (typeof query !== 'string' || query.trim().length < 2 || query.length > 200 || /[\x00-\x1f\x7f]/.test(query)) throw new Error('Enter at least two characters, up to 200.');
+  async publicSearch(query: unknown, cursor?: unknown, signal?: AbortSignal, browse?: CatalogBrowseFilter): Promise<LocalCatalogResult> {
+    if (typeof query !== 'string' || query.trim().length < (browse ? 1 : 2) || query.length > 200 || /[\x00-\x1f\x7f]/.test(query)) throw new Error('Enter at least two characters, up to 200.');
     if (cursor !== undefined && cursor !== null && typeof cursor !== 'string') return {status:'invalid-request',tracks:[],limited:false,lastSuccess:null};
     try {
-      return await this.searchPage(this.connectPublic(), query.trim(), cursor, signal);
+      return await this.searchPage(this.connectPublic(), query.trim(), cursor, signal, browse);
     } catch { return {status:'unavailable',tracks:[],limited:false,lastSuccess:null}; }
   }
-  private async searchPage(connection: ActiveConnection, query: string, cursor: string | null | undefined, signal?: AbortSignal): Promise<LocalCatalogResult> {
+  private async searchPage(connection: ActiveConnection, query: string, cursor: string | null | undefined, signal?: AbortSignal, browse?: CatalogBrowseFilter): Promise<LocalCatalogResult> {
     // The provider cursor is scoped to a query and catalog revision. Add a
     // local scope as well so a new connection can't append to old results.
     const prefix = connection.cursorScope + '_';
     if (cursor != null && !cursor.startsWith(prefix)) return {status:'invalid-request',tracks:[],limited:false,lastSuccess:null};
-    const result = await connection.client.search({query,cursor:cursor?.slice(prefix.length),limit:50},signal);
+    const fields = browse ? 'artist' in browse ? { artist: browse.artist } : { brandSlug: browse.brand } : {};
+    const result = await connection.client.search({ query: browse ? '' : query, ...fields, cursor: cursor?.slice(prefix.length), limit: 50 }, signal);
     if (!this.current(connection)) return {status:'unavailable',tracks:[],limited:false,lastSuccess:null};
     if (result.status !== 'ready') return {status:result.status,tracks:[],limited:false,lastSuccess:null};
     return {status:'ready',tracks:result.items.map(item => ({id:item.youtubeId,artist:item.artist,title:item.title,
@@ -140,13 +142,13 @@ export class SharedCatalogConnection {
         fetchedAt:result.fetchedAt,stale:result.stale,recordCount:result.recordCount,searchableCount:result.searchableCount,revision:result.revision,cachePersisted:result.cachePersisted};
     } catch (error) { return {status:error instanceof SupersededConnection ? 'unavailable' : 'configuration-error'}; }
   }
-  async search(path: string, query: unknown, cursor?: unknown, signal?: AbortSignal): Promise<LocalCatalogResult> {
-    if (typeof query !== 'string' || query.trim().length < 2 || query.length > 200 || /[\x00-\x1f\x7f]/.test(query)) throw new Error('Enter at least two characters, up to 200.');
+  async search(path: string, query: unknown, cursor?: unknown, signal?: AbortSignal, browse?: CatalogBrowseFilter): Promise<LocalCatalogResult> {
+    if (typeof query !== 'string' || query.trim().length < (browse ? 1 : 2) || query.length > 200 || /[\x00-\x1f\x7f]/.test(query)) throw new Error('Enter at least two characters, up to 200.');
     if (cursor !== undefined && cursor !== null && typeof cursor !== 'string') return {status:'invalid-request',tracks:[],limited:false,lastSuccess:null};
     try {
       const connection = await this.connect(path);
       if (!this.current(connection)) return {status:'unavailable',tracks:[],limited:false,lastSuccess:null};
-      return await this.searchPage(connection, query.trim(), cursor, signal);
+      return await this.searchPage(connection, query.trim(), cursor, signal, browse);
     } catch (error) { return {status:error instanceof SupersededConnection ? 'unavailable' : 'configuration-error',tracks:[],limited:false,lastSuccess:null}; }
   }
 }

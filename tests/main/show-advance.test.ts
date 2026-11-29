@@ -46,3 +46,17 @@ test('failed media stops automatic advancement without silently consuming a turn
   automation.arm(); await f.advance(0); await f.advance(10000);
   assert.deepEqual(errors, ['Relink the missing song.']); assert.equal(f.state.requestId, 'next'); assert.equal(automation.isArmed(), false); automation.close();
 });
+
+test('an expected preparation delay is reported as informational', async () => {
+  const f = fixture();
+  f.state.notBeforeMs = 0;
+  const notices: unknown[] = [];
+  const automation = new ShowAdvance(() => f.state, async () => ({ ok: false, preparing: true, error: 'Preparing audio.' }),
+    (message, preparing) => notices.push({ message, preparing }), f.clock);
+  automation.arm();
+  await f.advance(0);
+  assert.deepEqual(notices, [{ message: 'Preparing audio.', preparing: true }]);
+  assert.equal(automation.isArmed(), false);
+  assert.equal(f.state.requestId, 'next');
+  automation.close();
+});

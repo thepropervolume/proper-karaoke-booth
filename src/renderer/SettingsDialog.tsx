@@ -16,10 +16,11 @@ import { SettingsHelp } from './SettingsHelp';
 import { Tooltip } from './Tooltip';
 import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
+import { CacheUsageSettings } from './CacheUsageSettings';
 import { DesktopUpdateSettings } from './DesktopUpdateSettings';
 import { SearchSourceCheckboxes } from './SourceToggles';
 import { searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
-import { DEFAULT_HOST_PANEL_SIZES } from '../domain/host-layout';
+import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, findHostWorkspaceView, isHostLayout, selectHostWorkspaceView } from '../domain/host-layout';
 import type { Shortcuts } from '../domain/shortcuts';
 import type { SettingsSection } from '../domain/app-action';
 import { PreferenceCategory, type PreferenceTopic } from './PreferenceCategory';
@@ -64,7 +65,12 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
   useEffect(() => { baseline.current!.appearance = value.appearance; setDraft(current => ({ ...current, appearance: value.appearance })); }, [value.appearance]);
   useEffect(() => { baseline.current!.accentColor = value.accentColor; setDraft(current => ({ ...current, accentColor: value.accentColor })); }, [value.accentColor]);
   useEffect(() => { baseline.current!.fontFamily = value.fontFamily; setDraft(current => ({ ...current, fontFamily: value.fontFamily })); }, [value.fontFamily]);
-  useEffect(() => { baseline.current!.layout = value.layout; setDraft(current => ({ ...current, layout: value.layout })); }, [value.layout]);
+  useEffect(() => {
+    const layout = { layout: value.layout, hostWorkspaceViewName: value.hostWorkspaceViewName, hostPreviewPosition: value.hostPreviewPosition,
+      hostVisiblePanels: value.hostVisiblePanels, hostPanelSizes: value.hostPanelSizes };
+    Object.assign(baseline.current!, layout);
+    setDraft(current => ({ ...current, ...layout }));
+  }, [value.layout, value.hostWorkspaceViewName, value.hostPreviewPosition, JSON.stringify(value.hostVisiblePanels), JSON.stringify(value.hostPanelSizes)]);
   useEffect(() => { dialog.current?.showModal(); return () => dialog.current?.close(); }, []);
   useEffect(() => {
     if (initialSection === 'general') return;
@@ -93,6 +99,11 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
     try { await window.tpv.revealConfigFile(kind); }
     catch (reason) { setError(`Could not show the file: ${reason instanceof Error ? reason.message : String(reason)}`); }
   };
+  const savedView = findHostWorkspaceView(draft.hostWorkspaceViews, draft.hostWorkspaceViewName);
+  const viewModified = savedView && (savedView.layout !== draft.layout || savedView.hostPreviewPosition !== draft.hostPreviewPosition ||
+    JSON.stringify(savedView.hostVisiblePanels) !== JSON.stringify(draft.hostVisiblePanels) ||
+    JSON.stringify(savedView.hostPanelSizes) !== JSON.stringify(draft.hostPanelSizes));
+  const workspaceSelection = savedView ? viewModified ? 'modified' : 'saved:' + savedView.name : draft.layout;
   const groups: { id: string; title: string; topics: PreferenceTopic[] }[] = [
     { id: 'appearance', title: 'Appearance', topics: [
         { keywords: 'day night theme follow system workspace layout wider singer rotation wide library font accent color colour reset panel sizes singer preview position', controls: <>
@@ -111,20 +122,30 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
               </select></label>
               <SettingsHelp label="Font help" text="Applies to the host workspace, singer-screen text and live lyrics. Lyrics already drawn into a video keep their original style." />
             </div>
-            <label>Workspace layout<select aria-label="Workspace layout" value={draft.layout} onChange={event => {
-              const layout = event.target.value as Settings['layout'];
-              setDraft({ ...draft, layout, hostPanelSizes: layout === 'rotation' ? { ...draft.hostPanelSizes, queue: Math.max(360, Math.min(1000, Math.round(window.innerWidth * .4))) } : layout === 'standard' ? { ...draft.hostPanelSizes, queue: DEFAULT_HOST_PANEL_SIZES.queue } : draft.hostPanelSizes });
-            }}>
-              <option value="standard">Standard</option><option value="rotation">Wider singer rotation</option><option value="library">Wide song library</option>
-            </select></label>
+            <div className="settings-inline-help">
+              <label>Workspace layout<select aria-label="Workspace layout" value={workspaceSelection} onChange={event => {
+                const selected = event.currentTarget.value;
+                const saved = draft.hostWorkspaceViews.find(view => 'saved:' + view.name === selected);
+                if (saved) setDraft(current => ({ ...current, ...selectHostWorkspaceView(saved) }));
+                else if (isHostLayout(selected)) setDraft(current => ({ ...current, ...builtInHostView(selected, current.hostPanelSizes, window.innerWidth) }));
+              }}>
+                {viewModified && <option value="modified" disabled>Modified workspace</option>}
+                <option value="standard">Standard</option><option value="rotation">Wider singer rotation</option><option value="library">Wide song library</option>
+                {draft.hostWorkspaceViews.length > 0 && <optgroup label="Saved views">
+                  {draft.hostWorkspaceViews.map(view => <option key={view.name} value={'saved:' + view.name}>{view.name}</option>)}
+                </optgroup>}
+              </select></label>
+              <SettingsHelp label="Workspace layout help" text="Save a named view with Window → Panels → Save Current View to reuse its panel visibility, sizes and preview position." />
+            </div>
             <label>Singer Preview Position<select aria-label="Singer Preview Position" value={draft.hostPreviewPosition} onChange={event => setDraft({ ...draft, hostPreviewPosition: event.target.value as Settings['hostPreviewPosition'] })}>
-              <option value="above">Above Host Queue</option><option value="below">Below Host Queue</option><option value="hidden">Hidden</option>
+              <option value="above">Above Host Queue</option><option value="below">Below Host Queue</option>
             </select></label>
             <div className="settings-inline-help"><button type="button" onClick={() => setDraft({ ...draft, hostPanelSizes: { ...DEFAULT_HOST_PANEL_SIZES } })}>Reset Panel Sizes</button><SettingsHelp label="Panel resizing help" text="Drag separators to resize panels. Arrow keys move a focused separator; Shift moves farther. Double-click to reset." /></div>
           </> }
     ] },
     { id: 'library', title: 'Library & Sources', topics: [
-        { title: 'Caching & Filesystem', keywords: 'video downloads directory cache folder ffmpeg yt-dlp executable brands artists automatic caching', controls: <>
+        { title: 'Caching & Filesystem', keywords: 'video downloads directory cache folder disk usage space video count ffmpeg yt-dlp executable brands artists automatic caching', controls: <>
+          <CacheUsageSettings readUsage={window.tpv.youtubeDownloads.cacheUsage} />
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.retainRemoteMedia}
               onChange={event => setDraft({ ...draft, retainRemoteMedia: event.target.checked })} /> Keep downloaded tracks between sessions</label>
               <SettingsHelp label="Remote media caching help" text="Controls retention for new YouTube, Karaoke Nerds, KaraFun and Party Tyme downloads. Turn it off to prepare tracks in a temporary folder for this run. Commercial playback still requires current provider access." /></div>

@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { parseCommunityCatalog } from '../catalog/karaokenerds';
 import { youtubeVideoId } from '../catalog/karaokenerds-brand-map';
+import { browseKey, type CatalogBrowseFilter } from '../domain/catalog-browse';
+import { karaokeBrand } from '../domain/karaoke-brand';
 import { libraryDate } from '../domain/library-result-fields';
 
 export type LocalCatalogTrack = { id: number | string; artist: string; title: string; brand: string | null; brandSlug?: string; brandCode?: string; youtubeId: string | null; dateAdded?: string };
@@ -10,7 +12,7 @@ export type LocalCatalogResult =
   | { status: 'ready'; tracks: LocalCatalogTrack[]; limited: boolean; nextCursor?: string | null; lastSuccess: number | null; source?: 'shared' | 'offline-cache'; fetchedAt?: number; stale?: boolean; revision?: string | null; cachePersisted?: boolean }
   | { status: 'missing' | 'unavailable' | 'uninitialized' | 'unauthorized' | 'forbidden' | 'configuration-error' | 'rate-limited' | 'timed-out' | 'invalid-request' | 'invalid-response'; tracks: []; limited: false; lastSuccess: null };
 
-type Entry = { track: LocalCatalogTrack; search: string };
+type Entry = { track: LocalCatalogTrack; search: string; upstreamBrand: string };
 const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().trim();
 const PAGE_SIZE = 50;
 const LOCAL_CURSOR = /^local_([a-f0-9]{64})_([1-9]\d{0,6})$/;
@@ -28,10 +30,10 @@ export class LocalCommunityBrowser {
 
   close(): void { this.db?.close(); this.db = null; this.identity = ''; this.dataVersion = -1; this.entries = []; this.snapshotDigest = ''; }
 
-  search(value: unknown, cursor?: unknown): LocalCatalogResult {
+  search(value: unknown, cursor?: unknown, browse?: CatalogBrowseFilter): LocalCatalogResult {
     if (typeof value !== 'string' || value.length > 200 || /[\x00-\x1f\x7f]/u.test(value)) throw new Error('Invalid catalog search.');
     const query = normalize(value);
-    if (query.length < 2) throw new Error('Enter at least two characters to search.');
+    if (query.length < (browse ? 1 : 2)) throw new Error('Enter at least two characters to search.');
     const empty = (status: 'missing' | 'unavailable' | 'uninitialized' | 'invalid-request'): LocalCatalogResult => ({ status, tracks: [], limited: false, lastSuccess: null });
     const continuation = typeof cursor === 'string' ? LOCAL_CURSOR.exec(cursor) : null;
     if (cursor != null && !continuation) return empty('invalid-request');
@@ -61,15 +63,15 @@ export class LocalCommunityBrowser {
             const dateAdded = libraryDate(item.Created);
             const track = { id: item.Id, artist: item.Artist, title: item.Title, brand: brands.get(item.Brand) ?? null, ...(slugs.has(item.Brand) ? {brandSlug: slugs.get(item.Brand)!} : {}), youtubeId: youtubeVideoId(item.Watch),
               ...(dateAdded ? { dateAdded } : {}) };
-            return { track, search: normalize(`${track.artist} ${track.title} ${track.brand ?? ''}`) };
+            return { track, upstreamBrand: item.Brand, search: normalize(`${track.artist} ${track.title} ${track.brand ?? ''}`) };
           });
           this.snapshotDigest = createHash('sha256').update(row.snapshot).update(JSON.stringify(mappings)).digest('hex');
           this.lastSuccess = typeof row.last_success === 'number' && Number.isSafeInteger(row.last_success) && row.last_success >= 0 ? row.last_success : null;
           db.exec('COMMIT'); this.dataVersion = version;
         } catch (error) { try { db.exec('ROLLBACK'); } catch { /* Connection is already unusable. */ } throw error; }
       }
-      const terms = query.split(/\s+/u);
-      const pageKey = createHash('sha256').update(JSON.stringify([this.snapshotDigest, terms])).digest('hex');
+      const terms = browse ? [] : query.split(/\s+/u);
+      const pageKey = createHash('sha256').update(JSON.stringify([this.snapshotDigest, terms, browse])).digest('hex');
       if (continuation && continuation[1] !== pageKey) return empty('invalid-request');
       const offset = continuation ? Number(continuation[2]) : 0;
       const matches: LocalCatalogTrack[] = [];
@@ -77,6 +79,8 @@ export class LocalCommunityBrowser {
       let skipped = 0;
       for (const entry of this.entries) {
         if (!terms.every(term => entry.search.includes(term))) continue;
+        if (browse && ('artist' in browse ? browseKey(entry.track.artist) !== browseKey(browse.artist) :
+          ![entry.upstreamBrand, entry.track.brandSlug, karaokeBrand(entry.track.brand)?.code].some(brand => !!brand && browseKey(brand) === browseKey(browse.brand)))) continue;
         const videoId = entry.track.youtubeId;
         if (videoId) {
           if (seenVideos.has(videoId)) continue;

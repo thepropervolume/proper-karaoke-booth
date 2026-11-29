@@ -34,6 +34,10 @@ export class Collections {
     return { playlists: playlists.map(p => ({ ...p })), items: items.map(i => ({ ...i })), history: history.map(h => ({ ...h })) };
   }
 
+  containsRecording(versionId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM playlist_items WHERE version_id = ? LIMIT 1').get(versionId);
+  }
+
   playlistForTransfer(id: string): { name: string; versionIds: string[] } | null {
     const playlist = this.db.prepare('SELECT name FROM playlists WHERE id = ?').get(id) as { name: string } | undefined;
     if (!playlist) return null;

@@ -4,9 +4,9 @@ KaraBooth uses an outbound HTTPS connection to [the queue service](https://queue
 
 ## Host a session
 
-1. Choose **Remote Room** in the toolbar. The saved host handle is the room code. To edit the code for this show, open **Remote Sessions** and use **Session address**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
-2. Wait for **Room Live**. Continue your show on this computer.
-3. Share the QR shown by KaraBooth, click it to copy the link, or use **Copy Link** in Remote Sessions. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
+1. Select the phone and microphone icon in the toolbar. The saved host handle is the room code. To edit the code for this show, open **Remote Sessions** and use **Session address**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
+2. Wait for the toolbar icon to light up in your accent color. Continue your show on this computer.
+3. Singers can scan the QR in the lower-left corner of the singer display. Click the sidebar QR to copy its link, or use **Copy Link** in Remote Sessions. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
 4. Review joined singers in the workspace. **Remove Access** revokes a current singer session. End the session if its public link has spread beyond the intended group.
 5. Choose **End Session** when finished. This closes internet guest access and keeps your library and show history.
 
@@ -28,7 +28,7 @@ The relay handles only a fixed, bounded set of singer operations. There is no ar
 
 ## Developer verification
 
-Run `npm run build` and `npm run build:mobile`, then run `node --import tsx scripts/internet-session-smoke.mjs . <synthetic-mp4>` with a synthetic MP4 at least 30 seconds long. Set `TPV_QA_AUTOMATIC_ROOM=yes` to start without a connection file, toggle the room from the toolbar and verify the same device can reuse its room code after relaunch. The rehearsal runs the mobile web app in Chromium, opens an internet room in Electron and confirms that a mobile clap reaches the desktop singer screen during a performance. It also checks credits and points. The browsers and the loopback relay use disposable profiles, generated credentials and an in-memory lease store. The fixture intercepts public relay URLs.
+Run `npm run build` and `npm run build:mobile`, then run `node --import tsx scripts/internet-session-smoke.mjs . <synthetic-mp4>` with a synthetic MP4 at least 30 seconds long. Set `TPV_QA_AUTOMATIC_ROOM=yes` to start without a connection file, toggle the room from the toolbar and verify the same device can reuse its room code after relaunch. The rehearsal runs the mobile web app in Chromium, opens an internet room in Electron and confirms that a mobile clap reaches the desktop singer screen during a performance. It also checks credits and points. The browsers and the loopback relay use disposable profiles, generated credentials and an in-memory lease store. The fixture intercepts public relay URLs and preserves the browser’s real Origin. Set `TPV_QA_BROWSER=webkit` with Playwright WebKit installed to check Safari-compatible networking.
 
 The Windows rehearsal passed Start/custom address/Copy/End, browser joining and requests, withdrawal, availability, missing-song requests, no autoplay, ended-generation rejection and app shutdown. This does not establish public-network or production-database operation. Focused tests also cover private-file permissions, malformed success responses, uncertain delivery, original receipt recovery and independent local-network access; the POSIX filesystem-permission test requires Linux or macOS and is skipped on Windows.
 

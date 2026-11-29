@@ -14,6 +14,11 @@ export class DisplayFullscreen {
 
   set(value: boolean): void { if (!this.closed) { this.desired = value; this.apply(); } }
   toggle(): void { if (!this.closed) this.set(!this.desired); }
+  exit(): boolean {
+    if (this.closed || !this.actual && !this.desired) return false;
+    this.set(false);
+    return true;
+  }
   changed(value: boolean): void {
     if (this.closed) return;
     const wasTransitioning = this.transitioning;

@@ -1,3 +1,5 @@
+import type { TransportResult } from './host-transport';
+
 export type ShowAdvanceSnapshot = {
   enabled: boolean; playing: boolean; requestId: string | null;
   notBeforeMs: number; ready: boolean; error?: string;
@@ -18,8 +20,8 @@ export class ShowAdvance {
   private timer: Timer | null = null;
   private starting = false;
   constructor(private readonly snapshot: () => ShowAdvanceSnapshot,
-    private readonly start: (requestId: string, stillCurrent: () => boolean) => Promise<{ ok: boolean; error?: string }>,
-    private readonly report: (message: string) => void = () => {}, private readonly time: ShowAdvanceClock = clock) {}
+    private readonly start: (requestId: string, stillCurrent: () => boolean) => Promise<TransportResult>,
+    private readonly report: (message: string, preparing?: true) => void = () => {}, private readonly time: ShowAdvanceClock = clock) {}
 
   arm(): void { this.cancel(); if (this.closed || !this.snapshot().enabled) return; this.armed = true; this.changed(); }
   cancel(): void { this.armed = false; this.revision++; this.timer?.cancel(); this.timer = null; }
@@ -53,7 +55,7 @@ export class ShowAdvance {
       const result = await this.start(requestId, current);
       if (revision !== this.revision || this.closed) return;
       this.cancel();
-      if (!result.ok) this.report(result.error || 'The next song could not start. Check it and press Play.');
+      if (!result.ok) this.report(result.error || 'The next song could not start. Check it and press Play.', result.preparing);
     } catch {
       if (revision === this.revision && !this.closed) { this.cancel(); this.report('The next song could not start. Check it and press Play.'); }
     } finally { this.starting = false; if (this.armed) this.changed(); }

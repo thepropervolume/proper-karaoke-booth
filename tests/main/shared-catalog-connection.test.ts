@@ -279,3 +279,20 @@ test('an active path change supersedes in-flight replies even when the replaceme
   assert.equal((await connection.search(pathB,'Song')).status,'configuration-error');
   oldResponse.resolve(json(searchPage));assert.equal((await oldSearch).status,'unavailable');
 }));
+
+test('artist and brand browsing populate exact catalog fields across pages', async () => fixture(async root => {
+  const requests: URLSearchParams[] = [];
+  const connection = new SharedCatalogConnection(join(root,'browse.json'), undefined, undefined, cacheFile =>
+    new SharedCatalogClient({ baseUrl, public: true, cacheFile, fetch: async input => {
+      const query = new URL(String(input)).searchParams;
+      requests.push(query);
+      return json({ ...searchPage, nextCursor: query.has('cursor') ? null : 'page2' });
+    } }));
+  const artist = await connection.publicSearch('A', undefined, undefined, { artist: 'A' });
+  assert.equal(artist.status, 'ready');
+  assert.ok(artist.nextCursor);
+  assert.equal((await connection.publicSearch('A', artist.nextCursor, undefined, { artist: 'A' })).status, 'ready');
+  assert.equal((await connection.publicSearch('The Proper Volume', undefined, undefined, { brand: 'PVOL' })).status, 'ready');
+  assert.deepEqual(requests.map(query => [query.get('q'), query.get('artist'), query.get('brand'), query.get('cursor')]),
+    [['', 'A', null, null], ['', 'A', null, 'page2'], ['', null, 'PVOL', null]]);
+}));

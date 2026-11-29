@@ -94,3 +94,18 @@
   .search-workspace .library-results { min-height: 60px; }
   .search-workspace .library-toolbar label { min-width: 0; flex: 1; }
 }
+.song-option .song-option__artist {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 23px;
+  padding: 1px 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  text-align: start;
+  color: var(--accent);
+  font: inherit;
+}
+.song-option .song-option__artist:hover { background: transparent; text-decoration: underline; }
+.library-results { scroll-padding-block-start: 32px; }
+.library-browse-filter { color: var(--text); font-weight: 700; overflow-wrap: anywhere; }

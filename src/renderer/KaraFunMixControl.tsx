@@ -4,7 +4,10 @@ import { Tooltip } from './Tooltip';
 import '../styles/karafun-mix.scss';
 
 export function KaraFunMixControl({ bridge, generation }: { bridge: KaraFunMixBridge; generation: string | null }) {
-  const [status, setStatus] = useState<KaraFunMixStatus | null>(null), [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<KaraFunMixStatus | null>(null);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let alive = true, published = false;
     const unsubscribe = bridge.subscribe(value => { published = true; if (alive) setStatus(value); });
@@ -12,19 +15,55 @@ export function KaraFunMixControl({ bridge, generation }: { bridge: KaraFunMixBr
     return () => { alive = false; unsubscribe(); };
   }, [bridge]);
   const current = status?.generation === generation ? status : null;
-  useEffect(() => { setOpen(false); }, [generation, current?.generation]);
+
+  function position() {
+    const anchor = trigger.current?.getBoundingClientRect();
+    if (!anchor || !panel.current) return;
+    const width = Math.min(340, window.innerWidth - 16);
+    const left = Math.min(window.innerWidth - width - 8, Math.max(8, anchor.left));
+    const above = anchor.top;
+    const below = window.innerHeight - anchor.bottom;
+    const opensUp = above >= 240 || above >= below;
+    Object.assign(panel.current.style, {
+      width: width + 'px',
+      left: left + 'px',
+      top: opensUp ? 'auto' : (anchor.bottom + 6) + 'px',
+      bottom: opensUp ? (window.innerHeight - anchor.top + 6) + 'px' : 'auto',
+      maxHeight: Math.max(48, (opensUp ? above : below) - 14) + 'px',
+    });
+  }
+
+  useEffect(() => {
+    const reposition = () => { if (panel.current?.matches(':popover-open')) position(); };
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
+    };
+  }, []);
+
+  function close() {
+    panel.current?.hidePopover();
+    trigger.current?.focus();
+  }
+
   return <>
-    <Tooltip text={current ? 'Adjust this recording’s available vocal and instrumental channels' : 'Vocal Mix is available during native KaraFun playback'}>
-      <button type="button" disabled={!current} onClick={() => setOpen(true)}>Vocal Mix</button>
+    <Tooltip text={current ? 'Adjust vocal and instrumental levels for this song' : 'Vocal Mix is available during KaraFun playback'}>
+      <button ref={trigger} type="button" disabled={!current} popoverTarget={id} onClick={position}>Vocal Mix</button>
     </Tooltip>
-    {open && current && <KaraFunMixDialog key={current.generation} status={current} bridge={bridge} onClose={() => setOpen(false)} />}
+    {current && <div key={current.generation} id={id} ref={panel} popover="auto" className="karafun-mix-popover" role="dialog" aria-labelledby={id + '-title'}>
+      <KaraFunMixChannels status={current} bridge={bridge} titleId={id + '-title'} onClose={close} />
+    </div>}
   </>;
 }
 
-export function KaraFunMixDialog({ status, bridge, onClose }: { status: KaraFunMixStatus; bridge: KaraFunMixBridge; onClose(): void }) {
-  const id = useId(), dialog = useRef<HTMLDialogElement>(null), sequence = useRef(0), pending = useRef(false);
+function KaraFunMixChannels({ status, bridge, titleId, onClose }: {
+  status: KaraFunMixStatus; bridge: KaraFunMixBridge; titleId: string; onClose(): void;
+}) {
+  const sequence = useRef(0), pending = useRef(false);
   const [draft, setDraft] = useState(status), [error, setError] = useState('');
-  useEffect(() => { dialog.current?.showModal(); return () => { ++sequence.current; dialog.current?.close(); }; }, []);
+  useEffect(() => () => { ++sequence.current; }, []);
   useEffect(() => { if (!pending.current) setDraft(status); }, [status]);
   const update = async (command: KaraFunMixCommand) => {
     const intent = ++sequence.current; pending.current = true; setError('');
@@ -37,20 +76,21 @@ export function KaraFunMixDialog({ status, bridge, onClose }: { status: KaraFunM
       if (sequence.current === intent) { setDraft(status); setError(reason instanceof Error ? reason.message : 'Could not adjust this channel. Reopen Vocal Mix.'); }
     } finally { if (sequence.current === intent) pending.current = false; }
   };
-  return <dialog ref={dialog} className="settings-dialog karafun-mix-dialog" aria-labelledby={`${id}-title`}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    <div className="settings-dialog__header"><h2 id={`${id}-title`}>Vocal Mix</h2><button type="button" aria-label="Close Vocal Mix" onClick={onClose}>✕</button></div>
-    <p className="muted">This song only. Lead vocals start muted.</p>
-    <div className="karafun-mix-dialog__channels">{KARAFUN_STEM_ROLES.filter(role => draft.stems.some(stem => stem.role === role)).map(role => <fieldset key={role}>
-      <legend>{KARAFUN_ROLE_LABELS[role]}</legend>
-      {draft.stems.filter(stem => stem.role === role).map(stem => <label className="karafun-mix-channel" key={stem.id}>
-        <span>{stem.label}</span><input type="range" min="0" max="100" step="1" value={Math.round(stem.volume * 100)}
-          aria-label={`${stem.label} Volume`} aria-valuetext={`${Math.round(stem.volume * 100)}%`}
-          onChange={event => void update({ generation: draft.generation, stemId: stem.id, volume: Number(event.target.value) / 100 })} />
-        <output>{Math.round(stem.volume * 100)}%</output>
-      </label>)}
-    </fieldset>)}</div>
+  return <>
+    <header><h2 id={titleId}>Vocal Mix</h2><button type="button" className="karafun-mix-close" aria-label="Close Vocal Mix" onClick={onClose}>×</button></header>
+    <div className="karafun-mix-channels">{KARAFUN_STEM_ROLES.filter(role => draft.stems.some(stem => stem.role === role)).map(role => {
+      const stems = draft.stems.filter(stem => stem.role === role);
+      return <div role="group" aria-label={KARAFUN_ROLE_LABELS[role]} key={role}>
+        {stems.length > 1 && <strong>{KARAFUN_ROLE_LABELS[role]}</strong>}
+        {stems.map(stem => <label className="karafun-mix-channel" key={stem.id}>
+          <span>{stem.label}</span><input type="range" min="0" max="100" step="1" value={Math.round(stem.volume * 100)}
+            aria-label={stem.label + ' Volume'} aria-valuetext={Math.round(stem.volume * 100) + '%'}
+            onChange={event => void update({ generation: draft.generation, stemId: stem.id, volume: Number(event.target.value) / 100 })} />
+          <output>{Math.round(stem.volume * 100)}%</output>
+        </label>)}
+      </div>;
+    })}</div>
     {error && <p role="alert">{error}</p>}
-    <div className="settings-actions"><button type="button" onClick={() => void update({ generation: draft.generation, reset: true })}>Reset This Song</button><button type="button" className="primary" onClick={onClose}>Done</button></div>
-  </dialog>;
+    <footer><button type="button" onClick={() => void update({ generation: draft.generation, reset: true })}>Reset This Song</button></footer>
+  </>;
 }

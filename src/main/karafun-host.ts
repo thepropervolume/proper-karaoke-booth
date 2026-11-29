@@ -6,6 +6,7 @@ import type { Settings } from '../domain/settings';
 import type { KaraFunPreparation, KaraFunSearchReply, KaraFunSong } from '../domain/karafun';
 import type { KaraFunSource } from '../domain/streaming-source';
 import type { KaraFunAccount } from './karafun-account';
+import { PlaybackPreparationPending } from './host-transport';
 import { KaraFunMediaCache, KaraFunMediaError, type KaraFunPreparedMedia } from './karafun-media';
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import type { StoredMedia } from './store';
@@ -156,7 +157,7 @@ export class KaraFunHost {
       try { return await this.prepare(id, true); }
       catch (error) {
         if (!(error instanceof KaraFunMediaError) || error.code !== 'cache-miss') throw error;
-        this.retry(id); throw new Error('Preparing this KaraFun song. Follow progress in Sources, then press Play when ready.');
+        this.retry(id); throw new PlaybackPreparationPending('Preparing KaraFun audio. Press Play when it’s ready.');
       }
     }
     const abort = new AbortController(); this.operations.add(abort);
@@ -164,7 +165,7 @@ export class KaraFunHost {
       const descriptor = await this.account.requestMedia(source, abort.signal);
       if (!this.valid(id, source, revision, scope) || descriptor.revision !== revision || descriptor.accountScope !== scope) throw new Error('The KaraFun account changed. Sign in and retry.');
       if (descriptor.md5.toLowerCase() !== prepared.md5 || descriptor.expectedBytes !== null && descriptor.expectedBytes !== prepared.bytes) {
-        this.prepared.delete(id); this.retry(id); throw new Error('This recording changed. It is being prepared again; press Play when ready.');
+        this.prepared.delete(id); this.retry(id); throw new PlaybackPreparationPending('The KaraFun recording changed and is being prepared again.');
       }
       return prepared;
     } finally { this.operations.delete(abort); }

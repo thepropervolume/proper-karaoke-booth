@@ -1,5 +1,5 @@
 import { DEFAULT_LIBRARY_RESULT_FIELDS, parseLibraryResultFields, type LibraryResultField } from './library-result-fields';
-import { DEFAULT_HOST_LAYOUT, parseHostLayout, type HostLayoutSettings } from './host-layout';
+import { DEFAULT_HOST_LAYOUT, isHostLayout, parseHostLayout, type HostLayoutSettings, type Layout } from './host-layout';
 import { PROVIDER_CATALOG_IDS, type ProviderCatalogId } from './provider-catalog';
 import { parseArtistBlacklist, parseSongBlacklist, type BlacklistedSong } from './song-blacklist';
 import { parseYouTubeChannels, type YouTubeSearchMode } from './youtube-search';
@@ -16,7 +16,7 @@ export function nextAccentColor(current: AccentColor): AccentColor {
   return ACCENT_COLORS[(ACCENT_COLORS.indexOf(current) + 1) % ACCENT_COLORS.length];
 }
 export type RotationMode = 'singer' | 'fifo';
-export type Layout = 'standard' | 'rotation' | 'library';
+export type { Layout } from './host-layout';
 export type LyricBackdrop = 'default' | 'none' | 'custom';
 export const SETTINGS_VERSION = 4;
 export type PlaybackAutomationSettings = { settingsVersion: number; autoAdvance: boolean; bumperOnLaunch: boolean; bumperFadeMs: number };
@@ -76,7 +76,7 @@ export function parseSettings(value: unknown): Settings {
   if (!ACCENT_COLORS.includes(merged.accentColor as AccentColor)) throw new Error('Invalid accent color: choose blue, pink or purple.');
   if (!isAppearanceFont(merged.fontFamily)) throw new Error('Invalid font: choose Booth Default, System Sans, Serif, or Monospace.');
   if (typeof merged.includeBuiltInBumpers !== 'boolean' || typeof merged.autoBumper !== 'boolean' || typeof merged.autoBumperTrackId !== 'string' || !merged.autoBumperTrackId.trim() || merged.autoBumperTrackId.length > 128 || /[\x00-\x1f\x7f]/.test(merged.autoBumperTrackId)) throw new Error('Invalid automatic bumper settings.');
-  if (!['system', 'night', 'day'].includes(merged.appearance as string) || typeof merged.autoApprove !== 'boolean' || !['singer', 'fifo'].includes(merged.rotationMode as string) || !Number.isInteger(merged.maxFutureRequestsPerSinger) || (merged.maxFutureRequestsPerSinger as number) < 0 || (merged.maxFutureRequestsPerSinger as number) > 50 || !['standard', 'rotation', 'library'].includes(merged.layout as string) || !['artist-title', 'title-artist', 'filename'].includes(merged.metadataFormat as string) || typeof merged.masterVolume !== 'number' || !Number.isFinite(merged.masterVolume) || merged.masterVolume < 0 || merged.masterVolume > 1 || typeof merged.audioOutputId !== 'string' || merged.audioOutputId.length > 1024 || typeof merged.showNextSingers !== 'boolean' || typeof merged.showDisplayLogo !== 'boolean' || typeof merged.singerDisplayFullscreen !== 'boolean' || !Number.isInteger(merged.pauseIntervalSeconds) || (merged.pauseIntervalSeconds as number) < 0 || (merged.pauseIntervalSeconds as number) > 300)
+  if (!['system', 'night', 'day'].includes(merged.appearance as string) || typeof merged.autoApprove !== 'boolean' || !['singer', 'fifo'].includes(merged.rotationMode as string) || !Number.isInteger(merged.maxFutureRequestsPerSinger) || (merged.maxFutureRequestsPerSinger as number) < 0 || (merged.maxFutureRequestsPerSinger as number) > 50 || !isHostLayout(merged.layout) || !['artist-title', 'title-artist', 'filename'].includes(merged.metadataFormat as string) || typeof merged.masterVolume !== 'number' || !Number.isFinite(merged.masterVolume) || merged.masterVolume < 0 || merged.masterVolume > 1 || typeof merged.audioOutputId !== 'string' || merged.audioOutputId.length > 1024 || typeof merged.showNextSingers !== 'boolean' || typeof merged.showDisplayLogo !== 'boolean' || typeof merged.singerDisplayFullscreen !== 'boolean' || !Number.isInteger(merged.pauseIntervalSeconds) || (merged.pauseIntervalSeconds as number) < 0 || (merged.pauseIntervalSeconds as number) > 300)
     throw new Error('Invalid settings: check appearance, queue, library, audio and singer display options.');
   if (typeof merged.sharedCatalogEnabled !== 'boolean' || typeof merged.sharedCatalogConfigFile !== 'string' || merged.sharedCatalogConfigFile.length > 4096 || /[\x00-\x1f\x7f]/.test(merged.sharedCatalogConfigFile) ||
       (merged.sharedCatalogConfigFile !== '' && !/^(?:\/|[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(merged.sharedCatalogConfigFile))) throw new Error('Invalid shared catalog settings: choose an absolute private configuration path.');

@@ -22,6 +22,9 @@ test('searches the existing local snapshot without creating a database or contac
     assert.equal(result.status, 'ready');
     if (result.status !== 'ready') throw new Error('Unexpected status');
     assert.deepEqual(result.tracks, [{ id: 1, artist: 'Nada Surf', title: 'Popular', brand: 'The Proper Volume', youtubeId: 'abcdefghijk' }]);
+    assert.deepEqual(browser.search('Artist', undefined, { artist: 'Nada Surf' }).tracks.map(track => track.id), [1, 2]);
+    assert.deepEqual(browser.search('Nada Surf', undefined, { artist: 'Nada' }).tracks, []);
+    assert.deepEqual(browser.search('The Proper Volume', undefined, { brand: 'PVOL' }).tracks.map(track => track.id), [1]);
     const unknown = browser.search('alternate');
     assert.equal(unknown.status, 'ready');
     if (unknown.status !== 'ready') throw new Error('Unexpected status');

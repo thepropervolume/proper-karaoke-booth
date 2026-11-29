@@ -88,6 +88,46 @@ try {
   await click(['View', 'Font', 'Serif']);
   await waitForHostCondition(host, async () => (await window.tpv.getSettings()).settings.fontFamily === 'serif');
 
+  phase = 'panels and saved workspace views';
+  const panels = ['Window', 'Panels'];
+  const panel = (label) => click([...panels, label]);
+  const navigation = host.getByRole('navigation', { name: 'Workspace' });
+  const library = host.locator('.main-panel');
+  const queue = host.locator('.rotation');
+  const preview = host.getByRole('region', { name: 'Singer preview', exact: true });
+  const playback = host.locator('footer[aria-label="Playback controls"]');
+  await panel('Navigation Sidebar');
+  await navigation.waitFor({ state: 'hidden' });
+  await panel('Library Explorer');
+  await library.waitFor({ state: 'hidden' });
+  await panel('Song Queue');
+  await queue.waitFor({ state: 'hidden' });
+  await preview.waitFor();
+  assert.equal(await host.locator('.preview-separator').count(), 0);
+  await panel('Preview Container');
+  await preview.waitFor({ state: 'hidden' });
+  await panel('Playback Controls');
+  await playback.waitFor({ state: 'hidden' });
+  await panel('Save Current View…');
+  const views = host.getByRole('dialog', { name: 'Save Current View', exact: true });
+  await views.getByLabel('View name').fill('Simple rehearsal');
+  await views.getByRole('button', { name: 'Save View', exact: true }).click();
+  await views.waitFor({ state: 'hidden' });
+
+  await panel('Reset Visible Panels');
+  for (const region of [navigation, library, queue, preview, playback]) await region.waitFor();
+  await host.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await preferences.getByLabel('Workspace layout', { exact: true }).selectOption({ label: 'Simple rehearsal' });
+  await preferences.getByRole('button', { name: 'Save preferences', exact: true }).click();
+  await preferences.waitFor({ state: 'hidden' });
+  for (const region of [navigation, library, queue, preview, playback]) await region.waitFor({ state: 'hidden' });
+  assert.equal(await host.evaluate(async () => (await window.tpv.getSettings()).settings.hostWorkspaceViewName), 'Simple rehearsal');
+  await click(['Edit', 'Find Song']);
+  await navigation.waitFor(); await library.waitFor();
+  await waitForHostCondition(host, () => document.activeElement?.getAttribute('aria-label') === 'Search library');
+  await panel('Reset Visible Panels');
+  for (const region of [queue, preview, playback]) await region.waitFor();
+
   phase = 'host and singer fullscreen';
   await click(['Window', 'Toggle Singer Display Full Screen'], false);
   await click(['Window', 'Open Singer Display']);
@@ -143,7 +183,22 @@ try {
   await click(['Help', "What's New"]);
   assert.deepEqual(await app.evaluate(() => globalThis.menuQa.external), ['https://release.thepropervolume.com/booth/latest/RELEASE_NOTES.md']);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
-  console.log('Native File, Edit, font, separate host/singer fullscreen, F11, offline Help, About and What’s New passed.');
+  phase = 'saved view after a restart';
+  await host.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await preferences.getByLabel('Workspace layout', { exact: true }).selectOption({ label: 'Simple rehearsal' });
+  await preferences.getByRole('button', { name: 'Save preferences', exact: true }).click();
+  await preferences.waitFor({ state: 'hidden' });
+  await app.close();
+  app = await electron.launch({ executablePath: require('electron'), args, cwd: repo, env });
+  const restarted = await waitForHostWindow(app);
+  await waitForHostCondition(restarted, async () => {
+    const settings = (await window.tpv.getSettings()).settings;
+    return settings.hostWorkspaceViewName === 'Simple rehearsal' && Object.values(settings.hostVisiblePanels).every(visible => !visible);
+  });
+  await restarted.locator('.app[data-sidebar-hidden][data-library-hidden][data-right-hidden]').waitFor();
+  assert.equal(await restarted.locator('.transport').count(), 0);
+  assert.equal((await restarted.evaluate(() => window.tpv.getState())).playback, null);
+  console.log('Native File, Edit, font, panel toggles, saved views across launch, separate host/singer fullscreen, F11, offline Help, About and What’s New passed.');
 } catch (error) {
   const child = app?.process();
   console.error(`Menu rehearsal failed during ${phase}. Electron exit status: ${child?.exitCode ?? child?.signalCode ?? 'unavailable'}.`);

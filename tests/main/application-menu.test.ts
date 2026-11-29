@@ -82,3 +82,22 @@ test('macOS keeps app-menu Preferences and puts native Quit there once', () => {
   named(children(named(menu, 'Help')), 'About').click?.(null as never, null as never, null as never);
   assert.deepEqual(actions, ['about', 'about']);
 });
+
+test('Window Panels checkboxes reflect the current workspace and dispatch each toggle', () => {
+  const actions: ApplicationMenuAction[] = [];
+  const visibility = { navigation: false, library: true, queue: false, preview: true, playback: false };
+  const menu = applicationMenu({ ...DEFAULT_SETTINGS, hostVisiblePanels: visibility }, action => actions.push(action));
+  const submenu = children(named(children(named(menu, 'Window')), 'Panels'));
+  const labels = ['Navigation Sidebar', 'Library Explorer', 'Song Queue', 'Preview Container', 'Playback Controls'];
+  for (const [index, label] of labels.entries()) {
+    const item = named(submenu, label);
+    assert.equal(item.type, 'checkbox');
+    assert.equal(item.checked, Object.values(visibility)[index]);
+    item.click?.(null as never, null as never, null as never);
+  }
+  named(submenu, 'Reset Visible Panels').click?.(null as never, null as never, null as never);
+  named(submenu, 'Save Current View…').click?.(null as never, null as never, null as never);
+  assert.deepEqual(actions, [
+    ...Object.keys(visibility).map(id => ({ type: 'togglePanel', id })), 'resetVisiblePanels', 'saveWorkspaceView',
+  ]);
+});

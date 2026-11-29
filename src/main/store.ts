@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { normalize } from 'node:path';
 import { isMissingSongStatus, type MissingSongRequest, type MissingSongReview, type MissingSongStatus } from '../domain/missing-request';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import type { PlaylistDestination } from '../domain/playlist-transfer';
@@ -20,6 +21,11 @@ export interface StoredMedia {
   sourcePath?: string;
 }
 
+export function mediaPathKey(path: string): string {
+  const key = normalize(path);
+  return process.platform === 'win32' || process.platform === 'darwin' ? key.normalize('NFC').toLowerCase() : key;
+}
+
 /** One synchronous SQLite transaction commits state and any imported media together. */
 export class Store<T> {
   private db: DatabaseSync;
@@ -37,6 +43,7 @@ export class Store<T> {
     this.db = typeof filename === 'string' ? new DatabaseSync(filename) : filename;
     try {
       if (typeof filename === 'string') migrateShowSchema(this.db);
+      this.db.function('tpv_media_path_key', { deterministic: true }, path => typeof path === 'string' ? mediaPathKey(path) : null);
       // WAL keeps reads responsive; FULL asks SQLite to durably commit before
       // we acknowledge a show edit. Media bytes remain separate from this DB.
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
@@ -201,6 +208,13 @@ export class Store<T> {
     return (this.db.prepare('SELECT source_path AS path FROM library_media_origins WHERE version_id = ?').get(id) as { path: string } | undefined)?.path;
   }
 
+  mediaReferences(path: string): string[] {
+    const normalized = mediaPathKey(path);
+    const matches = this.db.prepare(`SELECT id FROM media WHERE tpv_media_path_key(path) = ?
+      UNION SELECT version_id AS id FROM library_media_origins WHERE tpv_media_path_key(source_path) = ?`);
+    return (matches.all(normalized, normalized) as { id: string }[]).map(row => row.id);
+  }
+
   /** Build a private lookup for portable recording matches without reading stored paths. */
   mediaFingerprints(): Map<string, string> {
     const rows = this.db.prepare('SELECT id, fingerprint FROM media').all() as Pick<StoredMedia, 'id' | 'fingerprint'>[];
@@ -246,6 +260,15 @@ export class Store<T> {
     this.assertAuthority();
     const result = this.db.prepare('UPDATE media SET path = ? WHERE id = ? AND path = ? AND fingerprint = ?')
       .run(replacementPath, expected.id, expected.path, expected.fingerprint);
+    return result.changes === 1;
+  }
+
+  /** Remove the exact retired cache link while keeping the recording and its metadata. */
+  detachCachedMedia(expected: StoredMedia): boolean {
+    this.assertAuthority();
+    const result = this.db.prepare(`DELETE FROM media WHERE id = ? AND path = ? AND fingerprint = ?
+      AND NOT EXISTS (SELECT 1 FROM library_media_origins WHERE version_id = media.id)`)
+      .run(expected.id, expected.path, expected.fingerprint);
     return result.changes === 1;
   }
 

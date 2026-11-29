@@ -1,67 +1,135 @@
 import React, { useEffect, useState } from 'react';
 import type { BulkCacheStatus } from '../main/karaokenerds-desktop-cache';
 import type { YouTubeDownloadProgress } from '../main/youtube-download';
-export type YouTubeDownloadStatus = { job: YouTubeDownloadProgress | null; preparing: boolean; bulk?: BulkCacheStatus | null; bulkAvailable?: boolean; cachedVersionIds: string[]; readyVersionIds?: string[];
-  queue?: {pendingVersionIds:string[];waitingVideos?:{versionId:string;title:string}[];activeVersionId:string|null;failures:{versionId:string;message:string;title?:string}[];blocked:boolean} };
-export type YouTubeDownloadBridge = { status(): Promise<YouTubeDownloadStatus>; start(versionId: string): Promise<YouTubeDownloadProgress | null>; cancel(id: string): Promise<boolean>; startBulk(): Promise<boolean>; stopBulk(): Promise<boolean> };
-export function YouTubeDownloadsPanel({ bridge, onCached, onStatus }: { bridge: YouTubeDownloadBridge; onCached: (ids: string[]) => void; onStatus?: (value: YouTubeDownloadStatus | null) => void }) {
+import type { CacheUsage } from '../domain/media-cache';
+import { HostNotice } from './HostNotice';
+
+export type YouTubeDownloadStatus = {
+  job: YouTubeDownloadProgress | null;
+  preparing: boolean;
+  bulk?: BulkCacheStatus | null;
+  bulkAvailable?: boolean;
+  cachedVersionIds: string[];
+  readyVersionIds?: string[];
+  cleanupReview?: { id: string; message: string } | null;
+  queue?: {
+    pendingVersionIds: string[];
+    waitingVideos?: { versionId: string; title: string }[];
+    activeVersionId: string | null;
+    failures: { versionId: string; message: string; title?: string }[];
+    blocked: boolean;
+  };
+};
+export type YouTubeDownloadBridge = {
+  status(): Promise<YouTubeDownloadStatus>;
+  start(versionId: string): Promise<YouTubeDownloadProgress | null>;
+  cancel(id: string): Promise<boolean>;
+  startBulk(): Promise<boolean>;
+  stopBulk(): Promise<boolean>;
+  viewCleanupDirectory(id: string): Promise<void>;
+  cacheUsage(): Promise<CacheUsage>;
+};
+
+export function YouTubeDownloadsPanel({ bridge, onCached, onStatus }: {
+  bridge: YouTubeDownloadBridge;
+  onCached(ids: string[]): void;
+  onStatus?(value: YouTubeDownloadStatus | null): void;
+}) {
   const [state, setState] = useState<YouTubeDownloadStatus | null>(null);
-  const [error, setError] = useState('');
+  const [requestError, setRequestError] = useState('');
+  const [offline, setOffline] = useState(false);
   const [dismissed, setDismissed] = useState('');
   const [dismissedBulk, setDismissedBulk] = useState(0);
+  const [dismissedCleanup, setDismissedCleanup] = useState('');
+  const [dismissedFailure, setDismissedFailure] = useState('');
   useEffect(() => {
     let alive = true, pending = false, cached = '';
     const refresh = async () => {
-      if (pending) return; pending = true;
+      if (pending) return;
+      pending = true;
       try {
         const value = await bridge.status();
-        if (alive) {
-          setState(value);
-          onStatus?.(value);
-          setError('');
-          const key = JSON.stringify(value.cachedVersionIds);
-          if (cached !== key) { cached = key; onCached(value.cachedVersionIds); }
-        }
-      } catch { if (alive) { setError('Video download status is unavailable.'); onStatus?.(null); } }
-      finally { pending = false; }
+        if (!alive) return;
+        setState(value);
+        onStatus?.(value);
+        setOffline(false);
+        const key = JSON.stringify(value.cachedVersionIds);
+        if (cached !== key) { cached = key; onCached(value.cachedVersionIds); }
+      } catch {
+        if (alive) { setOffline(true); onStatus?.(null); }
+      } finally { pending = false; }
     };
-    void refresh(); const timer = setInterval(() => void refresh(), 500);
+    void refresh();
+    const timer = setInterval(() => void refresh(), 500);
     return () => { alive = false; clearInterval(timer); };
   }, [bridge, onCached, onStatus]);
+
+  function act(work: () => Promise<unknown>, message: string) {
+    setRequestError('');
+    void work().catch(() => setRequestError(message));
+  }
+
   const job = state?.job;
-  const active = !!job && ['preparing', 'downloading', 'verifying', 'cancelling'].includes(job.phase);
+  const jobVisible = job && job.id !== dismissed;
+  const jobActive = job && ['preparing', 'downloading', 'verifying', 'cancelling'].includes(job.phase);
   const bulk = state?.bulk?.id === dismissedBulk ? null : state?.bulk;
   const bulkActive = bulk && ['planning', 'caching', 'stopping'].includes(bulk.phase);
-  if (!bulk && !error && !state?.preparing && !state?.queue?.pendingVersionIds.length && !state?.queue?.failures.length && (!job || job.id === dismissed)) return null;
-  return <section className="import-panel" aria-label="Video download progress">
-    {bulk && <div>
-      <h3>Karaoke Nerds Cache</h3>
-      <p role={bulk.phase === 'failed' ? 'alert' : 'status'}>{bulk.message}</p>
-      {!!bulk.selected && <p>{bulk.processed} of {bulk.selected} checked · {bulk.saved} saved · {bulk.reused} already on your drive</p>}
-      {!!(bulk.failed || bulk.skipped || bulk.unresolved) && <p>{bulk.failed} failed · {bulk.skipped} skipped · {bulk.unresolved} undecided without upload dates</p>}
-      {bulkActive ? <button type="button" disabled={bulk.phase === 'stopping'} onClick={() => {
-        void bridge.stopBulk().catch(() => setError('Could not stop the cache batch.'));
-      }}>Stop batch</button> : <>
-        {state?.bulkAvailable && <button type="button" onClick={() => {
-          void bridge.startBulk().then(started => { if (!started) setError('Enable automatic caching in Preferences to run this batch.'); })
-            .catch(() => setError('Could not restart the cache batch.'));
-        }}>Run again</button>}
-        <button type="button" onClick={() => setDismissedBulk(bulk.id)}>Dismiss batch</button>
+  const queue = state?.queue;
+  const latestFailures = queue?.failures.slice(-5) ?? [];
+  const failureKey = JSON.stringify(latestFailures);
+  const failures = dismissedFailure === failureKey ? [] : latestFailures;
+  const cleanup = state?.cleanupReview?.id === dismissedCleanup ? null : state?.cleanupReview;
+  const waiting = queue?.pendingVersionIds.length ?? 0;
+  const showJob = state?.preparing || waiting > 0 || jobVisible && (job?.phase !== 'failed' || !latestFailures.length);
+
+  return <>
+    {bulk && <HostNotice title="Karaoke Nerds Cache" tone={bulk.phase === 'failed' ? 'error' : 'info'} message={bulk.message}
+      onDismiss={bulkActive ? undefined : () => setDismissedBulk(bulk.id)}>
+      {!!bulk.selected && <p>{bulk.processed} of {bulk.selected} checked · {bulk.saved} saved · {bulk.reused} reused</p>}
+      {!!(bulk.failed || bulk.skipped || bulk.unresolved) && <p>{bulk.failed} failed · {bulk.skipped} skipped · {bulk.unresolved} without dates</p>}
+      <div className="host-notice__actions">
+        {bulkActive
+          ? <button type="button" disabled={bulk.phase === 'stopping'} onClick={() => act(() => bridge.stopBulk(), 'Could not stop the cache batch.')}>Stop batch</button>
+          : state?.bulkAvailable && <button type="button" onClick={() => act(async () => {
+            if (!await bridge.startBulk()) setRequestError('Enable automatic caching in Preferences to run this batch.');
+          }, 'Could not restart the cache batch.')}>Run again</button>}
+      </div>
+    </HostNotice>}
+    {showJob && <HostNotice title={state?.preparing || jobActive ? 'Preparing Video' : 'Video Downloads'}
+      tone={jobVisible && job?.phase === 'failed' && !latestFailures.length ? 'error' : 'info'}
+      message={state?.preparing ? 'Preparing yt-dlp…' : jobVisible && !(job?.phase === 'failed' && latestFailures.length) ? job?.message : undefined}
+      onDismiss={jobVisible && !jobActive ? () => setDismissed(job.id) : undefined}>
+      {jobActive && job && <>
+        <progress aria-label="Video download" value={job.percent ?? undefined} max={100} />
+        <div className="host-notice__actions"><button type="button" disabled={job.phase === 'cancelling'}
+          onClick={() => act(() => bridge.cancel(job.id), 'Could not cancel the video download.')}>Cancel download</button></div>
       </>}
-    </div>}
-    {(state?.preparing || state?.queue?.pendingVersionIds.length || state?.queue?.failures.length || job && job.id !== dismissed) ? <h3>{active || state?.preparing ? 'Downloading Video to Your Drive' : job?.phase === 'completed' ? 'Video Saved' : 'Video Download'}</h3> : null}
-    {state?.preparing && <p role="status">Preparing yt-dlp…</p>}
-    {!!state?.queue?.pendingVersionIds.length && <p role="status">{state.queue.pendingVersionIds.length} video{state.queue.pendingVersionIds.length===1?'':'s'} waiting to download. Downloads run one at a time.</p>}
-    {!!state?.queue?.waitingVideos?.length && <ul>{state.queue.waitingVideos.slice(0,5).map(video=><li key={video.versionId}>{video.title} <button type="button" aria-label={`Cancel waiting download for ${video.title}`} onClick={()=>{void bridge.cancel(video.versionId).catch(()=>setError('The waiting download could not be cancelled.'));}}>Cancel waiting download</button></li>)}</ul>}
-    {state?.queue?.failures.slice(-5).map(failure=><p key={failure.versionId} role="alert">{failure.title || 'Video'}: {failure.message} <button type="button" disabled={state.queue?.blocked} onClick={()=>{void bridge.start(failure.versionId).catch(()=>setError('The video could not be retried.'));}}>Retry download</button></p>)}
-    {job && job.id !== dismissed && <p role={job.phase === 'failed' ? 'alert' : 'status'}>{job.message || job.phase}</p>}
-    {active && <>
-      {job.percent === null ? <progress aria-label="Video download" /> : <progress aria-label="Video download" value={job.percent} max="100" />}
-      <button type="button" disabled={job.phase === 'cancelling'} onClick={() => { void bridge.cancel(job.id).catch(() => setError('Could not cancel the video download.')); }}>Cancel video download</button>
-      <p className="muted">Saved videos stay on your drive. Playback starts only when you press Play.</p>
-    </>}
-    {job?.cleanupNeeded && <p role="alert">Temporary download files need review. They were preserved to avoid unsafe cleanup.</p>}
-    {!active && job && job.id !== dismissed && <button type="button" onClick={() => setDismissed(job.id)}>Dismiss</button>}
-    {error && <p role="alert">{error}</p>}
-  </section>;
+      {waiting > 0 && <details>
+        <summary>{waiting} video{waiting === 1 ? '' : 's'} waiting</summary>
+        <ul>{queue?.waitingVideos?.slice(0, 5).map(video => <li key={video.versionId}>{video.title}
+          <div className="host-notice__actions"><button className="link" type="button" aria-label={'Cancel download for ' + video.title}
+            onClick={() => act(() => bridge.cancel(video.versionId), 'Could not cancel the waiting download.')}>Cancel download</button></div>
+        </li>)}</ul>
+      </details>}
+    </HostNotice>}
+    {failures.length > 0 && <HostNotice title="Video Download Failed" tone="error"
+      message={failures.length === 1 ? (failures[0].title || 'Video') + ' · ' + failures[0].message : failures.length + ' recent downloads could not finish.'}
+      onDismiss={() => setDismissedFailure(failureKey)}>
+      {failures.length === 1 ? <div className="host-notice__actions"><button type="button" className="link" disabled={queue?.blocked}
+        onClick={() => act(() => bridge.start(failures[0].versionId), 'Could not retry the download.')}>Retry download</button></div> :
+        <details><summary>View failed downloads</summary><ul>{failures.map(failure => <li key={failure.versionId}>
+          {failure.title || 'Video'} · {failure.message}
+          <div className="host-notice__actions"><button type="button" className="link" disabled={queue?.blocked}
+            aria-label={'Retry download for ' + (failure.title || 'video')}
+            onClick={() => act(() => bridge.start(failure.versionId), 'Could not retry the download.')}>Retry download</button></div>
+        </li>)}</ul></details>}
+    </HostNotice>}
+    {cleanup && <HostNotice title="Review Temporary Download Files" message={cleanup.message} tone="warning"
+      onDismiss={() => setDismissedCleanup(cleanup.id)}>
+      <div className="host-notice__actions"><button type="button" className="link"
+        onClick={() => act(() => bridge.viewCleanupDirectory(cleanup.id), 'Could not open the download folder.')}>View Cache Directory</button></div>
+    </HostNotice>}
+    {requestError && <HostNotice tone="error" message={requestError} onDismiss={() => setRequestError('')} />}
+    {offline && <HostNotice tone="warning" message="Video download status is temporarily unavailable." onDismiss={() => setOffline(false)} />}
+  </>;
 }

@@ -51,10 +51,12 @@ function cellText(field: LibraryResultField, value: string | number | null | und
 }
 
 export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
-  columnChoices, filenames, readMetadata, metadataRevision, missingMedia,
+  columnChoices, filenames, readMetadata, metadataRevision, missingMedia, onBrowseArtist,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
-  onContext(row: SongResult, x: number, y: number): void; star(row: SongResult): React.ReactNode;
+  onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
+  onBrowseArtist(artist: string): void;
+  star(row: SongResult): React.ReactNode;
   listRef: React.RefObject<HTMLDivElement | null>;
   columns: readonly LibraryResultField[]; columnChoices: readonly LibraryColumn[]; filenames: Readonly<Record<string, string>>;
   readMetadata: LibraryMetadataReader;
@@ -122,17 +124,20 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
       return <div key={row.id} className={`track-row song-option ${row.id === selected ? 'selected' : ''}`} data-provider={row.resultProvider} data-missing={missing || undefined}
       style={{ '--provider-color': RESULT_PROVIDER_COLORS[row.resultProvider] } as React.CSSProperties} role="option" aria-selected={row.id === selected} tabIndex={0}
       onClick={() => onSelect(row.id)} onDoubleClick={() => { onSelect(row.id); if (!missing) onQueue(row); }}
-      onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY); }}
+      onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY, metadata.get(row.id)); }}
       onKeyDown={event => {
         if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter') { event.preventDefault(); if (!missing) onQueue(row); }
-        else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom); }
+        else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, metadata.get(row.id)); }
         else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); listRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus(); onSelect(orderedRows[next]?.id || ''); }
       }}>
       {visibleColumns.map(field => {
         const value = cellText(field, valuesFor(field, row));
         if (field === 'title') return <span className="song-option__title" key={field}><strong title={value}>{value}</strong>
           {missing && <span className="song-option__notice">File missing</span>}</span>;
+        if (field === 'artist' && value.trim()) return <button type="button" className="song-option__artist song-option__cell" key={field} data-field={field}
+          title={'Browse songs by ' + value} aria-label={'Browse songs by ' + value} onClick={event => { event.stopPropagation(); onBrowseArtist(value); }}
+          onDoubleClick={event => event.stopPropagation()}>{value}</button>;
         if (field === 'source' && row.catalogOnly) return <Tooltip key={field} text="Catalog search only. Playback is not connected for this service."><span className="song-option__cell">{value} · Catalog</span></Tooltip>;
         return <span className="song-option__cell" data-field={field} key={field} title={value || undefined}>{value}</span>;
       })}

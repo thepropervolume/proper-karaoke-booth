@@ -27,7 +27,8 @@ const mobileTypes = { html: 'text/html', js: 'text/javascript', css: 'text/css',
 const { createSingerStaticHandler } = await import(pathToFileURL(join(repo, 'src/main/remote-static.ts')).href);
 const staticHandler = createSingerStaticHandler(join(repo, 'dist/ui'));
 const requireFromRepo = createRequire(join(repo, 'package.json'));
-const { _electron: electron, chromium } = requireFromRepo('playwright-core'), executablePath = requireFromRepo('electron');
+const { _electron: electron, chromium, webkit } = requireFromRepo('playwright-core'), executablePath = requireFromRepo('electron');
+const testWebKit = process.env.TPV_QA_BROWSER === 'webkit';
 const publicOrigin = 'https://queue.thepropervolume.com', ownerToken = randomBytes(32).toString('base64url');
 const managed = process.env.TPV_QA_AUTOMATIC_ROOM === 'yes';
 const slug = `qa-${randomBytes(5).toString('hex')}`;
@@ -91,7 +92,7 @@ try {
   const roomToggle = host.getByRole('button', { name: 'Toggle Remote Room', exact: true });
   if (managed) {
     await roomToggle.click();
-    await roomToggle.getByText('Room Live', { exact: true }).waitFor();
+    await waitForHostCondition(host, () => document.querySelector('.room-toggle')?.getAttribute('aria-pressed') === 'true');
     await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
   } else {
     await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
@@ -99,11 +100,14 @@ try {
     await host.getByRole('button', { name: 'Start Session', exact: true }).click();
   }
   await host.getByText('Session online. Share the singer link to invite your guests.', { exact: true }).waitFor();
+  assert.equal(await roomToggle.textContent(), '');
+  assert.equal(await roomToggle.getAttribute('aria-pressed'), 'true');
   const link = await host.getByLabel('Singer link').inputValue(); assert.equal(link, `${publicOrigin}/${slug}`);
   await host.getByRole('button', { name: 'Copy Link', exact: true }).click();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), link);
-  const qr = host.getByRole('button', { name: 'Copy public room link', exact: true });
+  const qr = host.getByRole('button', { name: 'Copy room link', exact: true });
   await qr.locator('img[src^="data:image/png"]').waitFor();
+  assert.equal(await qr.textContent(), '');
   const idleDisplay = app.windows().find(page => page.url().replaceAll('\\', '/').includes('/display/index.html'));
   assert.ok(idleDisplay, 'The singer renderer is available.');
   const audienceQr = idleDisplay.locator('#singer-room-qr:not([hidden]) img[src^="data:image/png"]');
@@ -119,12 +123,15 @@ try {
   await audienceQr.waitFor({ state: 'detached' });
   await host.evaluate(() => window.tpv.saveSettings({ roomQrUrl: '', showRoomQr: true }));
   const chrome = process.env.TPV_QA_CHROME ?? (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : undefined);
-  if (!chrome) throw new Error('Set TPV_QA_CHROME to a Chromium executable.');
-  browser = await chromium.launch({ executablePath: chrome, headless: true });
+  if (!testWebKit && !chrome) throw new Error('Set TPV_QA_CHROME to a Chromium executable.');
+  browser = testWebKit ? await webkit.launch({ headless: true }) : await chromium.launch({ executablePath: chrome, headless: true });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  let probingLegacyOrigin = false;
   await context.route('**/*', async route => {
-    assert.notEqual(route.request().headers().authorization, `Bearer ${ownerToken}`);
-    const url = new URL(route.request().url());
+    const request = route.request();
+    const headers = await request.allHeaders();
+    assert.notEqual(headers.authorization, `Bearer ${ownerToken}`);
+    const url = new URL(request.url());
     if (url.origin !== publicOrigin) { await route.abort(); return; }
     if (url.pathname.startsWith('/app/')) {
       const asset = resolve(mobileRoot, url.pathname === '/app/' ? 'index.html' : url.pathname.slice(5));
@@ -135,10 +142,27 @@ try {
       } catch { await route.fulfill({ status: 404 }); }
       return;
     }
-    const local = await route.fetch({ url: loopback + url.pathname + url.search, headers: { ...route.request().headers(), host: new URL(publicOrigin).host, origin: publicOrigin }, maxRedirects: 0 });
+    if (request.method() === 'POST' && url.pathname.startsWith('/v1/')) {
+      // Keep the browser's Origin intact, so regressions such as WebKit's null Origin reach the real relay guard.
+      assert.equal(headers.origin, probingLegacyOrigin && url.pathname.endsWith('/guest/admission') ? 'null' : publicOrigin);
+      assert.ok(!headers.referer || headers.referer === publicOrigin + '/', 'The room page URL must not be sent in the referrer.');
+    }
+    const local = await route.fetch({ url: loopback + url.pathname + url.search, headers: { ...headers, host: new URL(publicOrigin).host }, maxRedirects: 0 });
     await route.fulfill({ response: local });
   });
   const singer = await context.newPage(); await singer.goto(link, { waitUntil: 'domcontentloaded' });
+  if (testWebKit) {
+    probingLegacyOrigin = true;
+    const legacy = await singer.evaluate(async code => {
+      const room = await (await fetch('/v1/relay/lookup/' + code)).json();
+      const response = await fetch('/v1/relay/rooms/' + room.roomId + '/' + room.generation + '/guest/admission', {
+        method: 'POST', mode: 'same-origin', referrerPolicy: 'no-referrer', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      return { status: response.status, code: (await response.json()).error };
+    }, slug);
+    probingLegacyOrigin = false;
+    assert.deepEqual(legacy, { status: 403, code: 'ORIGIN_DENIED' }, 'Reproduce the old WebKit admission failure before exercising the fixed page.');
+  }
   await singer.getByLabel('Your name').fill('Internet QA Singer'); await singer.getByRole('button', { name: 'Join the show', exact: true }).click();
   await singer.getByText('Hello, Internet QA Singer!', { exact: true }).waitFor();
   await singer.getByRole('button', { name: 'Request', exact: true }).click(); await singer.getByText('Queued', { exact: true }).waitFor();
@@ -195,6 +219,12 @@ try {
   await mobile.getByRole('button', { name: `Now Playing: ${version.title}`, exact: true }).click();
   const display = app.windows().find(page => /\/display\/index\.html$/.test(page.url()));
   assert.ok(display, 'Expected the actual desktop singer renderer.');
+  const playingQr = display.locator('#singer-room-qr:not([hidden]) img[src^="data:image/png"]');
+  await playingQr.waitFor();
+  assert.equal(await playingQr.evaluate(image => {
+    const bounds = image.getBoundingClientRect();
+    return bounds.left < window.innerWidth / 4 && bounds.top > window.innerHeight * .6 && bounds.bottom < window.innerHeight;
+  }), true, 'The live room QR stays in the lower-left corner during playback.');
   const badge = display.locator('#applause-overlay .applause-badge');
   assert.equal(await badge.count(), 0);
   await mobile.getByRole('button', { name: 'Applaud (3)', exact: true }).click();
@@ -213,6 +243,7 @@ try {
   else await host.getByRole('button', { name: 'End Session', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).state === 'stopped');
   assert.equal(relayStore.lookup(slug)?.active, false);
+  await audienceQr.waitFor({ state: 'detached' });
   await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
   await singer.getByText('This session ended or changed. Check with the host before joining again.', { exact: true }).waitFor();
   await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click();
@@ -225,7 +256,7 @@ try {
     host = await waitForHostWindow(app);
     const relaunchedToggle = host.getByRole('button', { name: 'Toggle Remote Room', exact: true });
     await relaunchedToggle.click();
-    await relaunchedToggle.getByText('Room Live', { exact: true }).waitFor();
+    await waitForHostCondition(host, () => document.querySelector('.room-toggle')?.getAttribute('aria-pressed') === 'true');
     assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).joinUrl, link);
     await app.close(); app = undefined;
     assert.equal(relayStore.lookup(slug)?.active, false, 'relaunched application must also close its room');

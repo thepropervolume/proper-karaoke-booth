@@ -1,4 +1,6 @@
-export type TransportResult = { ok: boolean; error?: string };
+export type TransportResult = { ok: boolean; error?: string; preparing?: true };
+
+export class PlaybackPreparationPending extends Error {}
 export type TransportAction = 'playPause' | 'restart' | 'playNow';
 
 /** Identical clicks share one operation; a different intent cannot race an

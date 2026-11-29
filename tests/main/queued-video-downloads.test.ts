@@ -18,10 +18,26 @@ test('ordinary failures retain retry diagnostics and permit other videos without
  queue.reconcile(['a','b']);await queue.idle();queue.reconcile(['a','b']);await queue.idle();assert.deepEqual(calls,['a','b']);
  assert.equal(queue.snapshot().failures[0].versionId,'a');queue.enqueue('a',true);await queue.idle();assert.deepEqual(calls,['a','b','a']);
 });
-test('uncertain cleanup halts the queue and shutdown never starts waiting work',async()=>{
- const calls:string[]=[];const queue=new QueuedVideoDownloads(async id=>{calls.push(id);return finished(id,true);});
- queue.reconcile(['a','b']);await queue.idle();assert.deepEqual(calls,['a']);assert.equal(queue.snapshot().blocked,true);
- assert.throws(()=>queue.enqueue('b',true),/temporary files/);await queue.shutdown();assert.deepEqual(queue.snapshot().pendingVersionIds,[]);
+test('a preserved staging folder leaves other downloads and explicit retry available',async()=>{
+ const calls:string[]=[];const queue=new QueuedVideoDownloads(async id=>{calls.push(id);return finished(id,id==='a'&&calls.length===1);});
+ queue.reconcile(['a','b']);await queue.idle();assert.deepEqual(calls,['a','b']);assert.equal(queue.snapshot().blocked,false);
+ assert.deepEqual(queue.snapshot().failures.map(failure=>failure.versionId),['a']);
+ queue.enqueue('a',true);await queue.idle();assert.deepEqual(calls,['a','b','a']);
+ await queue.shutdown();assert.deepEqual(queue.snapshot().pendingVersionIds,[]);
+});
+
+test('retiring a cached video allows it to download on its next request in the same launch', async () => {
+  const calls: string[] = [];
+  const queue = new QueuedVideoDownloads(async id => { calls.push(id); return finished(id); });
+  assert.equal((await queue.enqueueBackground('cached', new AbortController().signal))?.phase, 'completed');
+  await queue.idle();
+  queue.reconcile(['cached']);
+  await queue.idle();
+  assert.deepEqual(calls, ['cached']);
+  queue.forgetRetiredCache('cached');
+  queue.reconcile(['cached']);
+  await queue.idle();
+  assert.deepEqual(calls, ['cached', 'cached']);
 });
 
 test('bulk cache waits behind show picks and deduplicates a copy promoted to the show queue', async () => {

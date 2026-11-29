@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, writeFile, mkdir, realpath, rm, rename, symlink, lstat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, mkdir, realpath, rm, rename, symlink, lstat, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { YouTubeDownloads, YouTubeDownloadRunError, runYouTubeDownload, type DownloadedYouTubeAsset, type YouTubeDownloadRunner } from '../../src/main/youtube-download';
+import { DownloadCleanupReviews } from '../../src/main/download-cleanup-review';
 
 const input = { versionId: 'v1', videoId: 'M7lc1UVf-VE', title: 'Song', artist: 'Artist', brandSlug: 'TheProperVolume' };
 const movie = Buffer.concat([Buffer.from([0,0,0,24]), Buffer.from('ftypisom0000synthetic-test-video')]);
@@ -62,7 +63,10 @@ test('invalid output and identity mismatch do not commit or expose private child
   for (const kind of ['bad-output', 'wrong-identity', 'raw-error'] as const) {
     let commit = false;
     const job = new YouTubeDownloads(join(root, kind), executable, () => { commit = true; }, { run: async (_exe, _args, options) => {
-      if (kind === 'raw-error') throw Error('private signed URL https://secret.test/token=secret');
+      if (kind === 'raw-error') {
+        await writeFile(join(options.cwd, 'video.mp4.part'), movie);
+        throw Error('private signed URL https://secret.test/token=secret');
+      }
       options.onLine(`TPV_ID:${kind === 'wrong-identity' ? 'abcdefghijk' : input.videoId}`);
       await writeFile(join(options.cwd, 'video.mp4'), kind === 'bad-output' ? 'not video' : movie);
     } });
@@ -113,6 +117,67 @@ test('replaced staging junction is never followed for cleanup', async () => fixt
   } });
   job.start(input); const result = await job.wait(); assert.equal(result?.phase, 'failed'); assert.equal(result.cleanupNeeded, true);
   assert.equal(await readFile(join(victim, 'preserve.txt'), 'utf8'), 'original');
+}));
+
+test('a retained temporary folder stays reviewable after relaunch without accepting arbitrary paths', async () => fixture(async root => {
+  const reviewPath = join(root, 'review.json');
+  const notices = new DownloadCleanupReviews(reviewPath);
+  let stage = '';
+  const job = new YouTubeDownloads(root, executable, () => assert.fail('Unverified bytes cannot be published'), {
+    onCleanupReview: review => notices.record(review),
+    run: async (_exe, _args, options) => {
+      stage = options.cwd;
+      await writeFile(join(stage, 'video.mp4.part'), movie);
+      throw new YouTubeDownloadRunError(false);
+    }
+  });
+  const { id } = job.start(input);
+  assert.equal((await job.wait())?.cleanupNeeded, true);
+  const reopened = new DownloadCleanupReviews(reviewPath);
+  assert.match(reopened.snapshot()?.message ?? '', /all helpers stopped/);
+  await assert.rejects(reopened.view(root, async () => assert.fail('Unrecognized notice')), /no longer current/);
+  await reopened.view(id, async path => { assert.equal(path, stage); return ''; });
+  await rename(stage, stage + '-moved');
+  const replacement = join(root, 'replacement');
+  await mkdir(replacement);
+  await symlink(replacement, stage, process.platform === 'win32' ? 'junction' : 'dir');
+  await reopened.view(id, async path => { assert.equal(path, dirname(stage)); return ''; });
+  assert.deepEqual(await readFile(join(stage + '-moved', 'video.mp4.part')), movie);
+}));
+
+test('an empty staging directory from a failed worker needs no manual file review', async () => fixture(async root => {
+  const job = new YouTubeDownloads(root, executable, () => assert.fail('No asset to publish'), {
+    run: async () => { throw new YouTubeDownloadRunError(false); },
+    onCleanupReview: () => assert.fail('There are no leftover files'),
+  });
+  job.start(input);
+  const result = await job.wait();
+  assert.equal(result?.phase, 'failed');
+  assert.equal(result?.cleanupNeeded, false);
+  assert.deepEqual(await readdir(dirname(expectedFile(root))), []);
+}));
+
+test('manual removal clears the persisted notice only while the original parent is available', async () => fixture(async root => {
+  const reviewPath = join(root, 'review.json'), notices = new DownloadCleanupReviews(reviewPath);
+  let stage = '';
+  const job = new YouTubeDownloads(root, executable, () => assert.fail(), {
+    onCleanupReview: review => notices.record(review),
+    run: async (_exe, _args, options) => {
+      stage = options.cwd;
+      await writeFile(join(stage, 'video.mp4.part'), movie);
+      throw new YouTubeDownloadRunError(false);
+    }
+  });
+  job.start(input);
+  await job.wait();
+  await rm(join(stage, 'video.mp4.part'));
+  await rmdir(stage);
+  const relaunched = new DownloadCleanupReviews(reviewPath);
+  relaunched.snapshot();
+  for (let index = 0; index < 40 && relaunched.snapshot(); index++)
+    await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(relaunched.snapshot(), null);
+  assert.equal(new DownloadCleanupReviews(reviewPath).snapshot(), null);
 }));
 
 test('invalid IDs/configuration are rejected before invoking yt-dlp and standalone path is safe', async () => fixture(async root => {

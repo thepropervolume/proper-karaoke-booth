@@ -91,6 +91,27 @@ test('conditional relink updates only the matched row and preserves fingerprint 
   } finally { store.close(); }
 });
 
+test('retiring a cache detaches only the expected record and preserves the show and imported origins', () => {
+  const store = new Store<{ revision: number }>(':memory:');
+  try {
+    const path = process.platform === 'win32' ? 'C:\\Cache\\Béyoncé\\song.mp4' : '/cache/Béyoncé/song.mp4';
+    const alias = process.platform === 'win32' ? 'c:/CACHE/BE\u0301YONCE\u0301/song.mp4' : path;
+    const cached = { id: 'remote', path, fingerprint: 'remote-fingerprint' };
+    const local = { id: 'import', path: '/managed/7/song.mp4', fingerprint: 'local-fingerprint', sourcePath: alias };
+    store.save({ revision: 3 }, [cached, local]);
+    assert.deepEqual(store.mediaReferences(path).sort(), ['import', 'remote']);
+    assert.equal(store.detachCachedMedia({ ...cached, fingerprint: 'stale' }), false);
+    assert.equal(store.detachCachedMedia(local), false);
+    assert.equal(store.detachCachedMedia(cached), true);
+    assert.equal(store.media(cached.id), undefined);
+    assert.equal(store.media(local.id)?.path, local.path);
+    assert.equal(store.mediaSourcePath(local.id), alias);
+    assert.deepEqual(store.load(), { revision: 3 });
+    store.save({ revision: 4 }, [cached]);
+    assert.deepEqual({ ...store.media(cached.id) }, cached);
+  } finally { store.close(); }
+});
+
 test('confirmed replacement checks duplicate and stale records without changing either file on disk', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'tpv-replace-tested-'));
   const store = new Store<{ revision: number }>(':memory:');

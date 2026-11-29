@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rmdir, unlink, link, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DownloadCleanupReview } from './download-cleanup-review';
 import { hashImportFile } from './import-hash';
 import { findFfmpegTool } from './media-tool-paths';
 import { managedYtDlpOptions, ytDlpEnvironment } from './youtube-tools';
@@ -93,11 +95,28 @@ async function cleanupStage(stage: Directory, parents: Directory[]): Promise<voi
   await verifyDirectories([...parents, stage]);
   const parent = parents.at(-1)!.path;
   if (dirname(stage.path) !== parent || !basename(stage.path).startsWith('.tpv-youtube-') || relative(parents[0].path, stage.path).startsWith(`..${sep}`)) throw new DownloadFailure('Unsafe cleanup directory.');
-  for (const entry of await readdir(stage.path, { withFileTypes: true })) {
-    if (entry.isDirectory()) throw new DownloadFailure('Unexpected staging directory.');
-    await verifyDirectories([...parents, stage]); await unlink(join(stage.path, entry.name));
+  const entries = await readdir(stage.path, { withFileTypes: true });
+  if (entries.some(entry => !entry.isFile() || !/^(?:ownership\.json|video\.[a-zA-Z0-9_.-]+)$/.test(entry.name)))
+    throw new DownloadFailure('Unexpected staging file.');
+  for (const entry of entries) {
+    await verifyDirectories([...parents, stage]);
+    await unlink(join(stage.path, entry.name));
   }
   await verifyDirectories([...parents, stage]); await rmdir(stage.path);
+}
+
+function transientCleanupError(error: unknown): boolean {
+  return ['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException)?.code ?? '');
+}
+
+async function finishStage(stage: Directory, parents: Directory[]): Promise<void> {
+  // Antivirus and sync clients on Windows can briefly lock a completed file.
+  // Each retry revalidates the directory and all remaining entries.
+  for (const wait of [0, 80, 180, 350, 750]) {
+    if (wait) await delay(wait);
+    try { await cleanupStage(stage, parents); return; }
+    catch (error) { if (!transientCleanupError(error) || wait === 750) throw error; }
+  }
 }
 
 /** Wait for descendant termination before declaring failed/cancelled staging removable. */
@@ -159,7 +178,8 @@ export class YouTubeDownloads {
   private completion: Promise<YouTubeDownloadProgress | null> | null = null;
   constructor(private readonly baseDirectory: string, private readonly executable: string,
     private readonly commit: (asset: DownloadedYouTubeAsset) => void,
-    private readonly options: { run?: YouTubeDownloadRunner; timeoutMs?: number; nodeExecutable?: string } = {}) {
+    private readonly options: { run?: YouTubeDownloadRunner; timeoutMs?: number; nodeExecutable?: string;
+      onCleanupReview?(review: DownloadCleanupReview): void } = {}) {
     if (!isAbsolute(baseDirectory) || !isAbsolute(executable)) throw new DownloadFailure('Choose absolute video-cache and yt-dlp paths.');
     if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 30 * 60 * 1000)) throw new DownloadFailure('Invalid download timeout.');
   }
@@ -241,9 +261,28 @@ export class YouTubeDownloads {
         error instanceof DownloadFailure ? error.message : 'Video download failed. Check the destination and available disk space, then retry.';
     } finally {
       clearTimeout(timeout);
-      if (stage && cleanupSafe) { try { await cleanupStage(stage, parents); } catch { progress.cleanupNeeded = true; } }
-      else if (stage) progress.cleanupNeeded = true;
-      if (progress.cleanupNeeded) progress.message += ' Temporary files were preserved because cleanup needs attention.';
+      if (stage) {
+        let reason: DownloadCleanupReview['reason'] | null = cleanupSafe ? null : 'worker';
+        if (cleanupSafe) {
+          try { await finishStage(stage, parents); }
+          catch (error) { reason = transientCleanupError(error) ? 'busy' : 'changed'; }
+        } else {
+          // Removing an empty, unchanged directory cannot remove worker data.
+          // A new write racing with rmdir causes it to fail and leaves the path alone.
+          try { await verifyDirectories([...parents, stage]); await rmdir(stage.path); reason = null; }
+          catch { /* Unconfirmed workers keep their remaining files. */ }
+        }
+        if (reason) {
+          const parent = parents.at(-1)!;
+          progress.cleanupNeeded = true;
+          // A retained worker can only write to its unique staging directory.
+          // A later attempt takes a new directory and cannot publish those bytes.
+          try {
+            this.options.onCleanupReview?.({ id: progress.id, folder: stage.path, parent: parent.path,
+              parentDev: parent.dev, parentIno: parent.ino, dev: stage.dev, ino: stage.ino, reason });
+          } catch { /* A notice cannot change the download outcome. */ }
+        }
+      }
       this.controller = null;
     }
     return this.snapshot();

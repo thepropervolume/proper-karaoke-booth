@@ -37,13 +37,13 @@ export class LibraryCatalogSearch {
   private disposed = false;
   private state: LibraryCatalogSearchState = { query: '', phase: 'idle', result: null };
   constructor(private readonly search: SearchLibraryCatalog,
-    private readonly publish: (state: LibraryCatalogSearchState) => void, private readonly clock: Scheduler = scheduler) {}
+    private readonly publish: (state: LibraryCatalogSearchState) => void, private readonly clock: Scheduler = scheduler, private readonly minimumLength = 2) {}
   private setState(state: LibraryCatalogSearchState): void { this.state = state; this.publish(state); }
   update(value: string, enabled = true): void {
     if (this.disposed) return;
     const generation = ++this.generation, query = value.trim();
     if (this.timer !== null) { this.clock.cancel(this.timer); this.timer = null; }
-    if (!enabled || query.length < 2 || query.length > 200 || /[\x00-\x1f\x7f]/u.test(query)) {
+    if (!enabled || query.length < this.minimumLength || query.length > 200 || /[\x00-\x1f\x7f]/u.test(query)) {
       this.setState({ query, phase: 'idle', result: null }); return;
     }
     this.setState({ query, phase: 'waiting', result: null });

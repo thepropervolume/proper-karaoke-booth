@@ -15,7 +15,8 @@ export function djCodeForLibraryResult(row: SongResult, metadata?: LibraryResult
   if (row.resultProvider === 'local') return diskCode(row, metadata)?.code ??
     karaokeBrand(capturedMetadataValue(row.metadataFields, 'brand'))?.code ?? '';
   if (row.resultProvider === 'karaokenerds') return karaokeTrackCode(row.catalogBrandCode ?? row.djCode)?.code ??
-    karaokeBrand(row.source?.provider === 'youtube' ? row.source.brandSlug : undefined)?.code ?? '';
+    karaokeBrand(row.source?.provider === 'youtube' ? row.source.brandSlug : undefined)?.code ??
+    karaokeBrand(row.catalogBrandName)?.code ?? '';
   return providerCodes[row.resultProvider] ?? karaokeBrand(row.channelName)?.code ?? '';
 }
 

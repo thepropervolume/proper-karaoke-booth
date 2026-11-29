@@ -14,10 +14,9 @@ export class QueuedVideoDownloads {
   private running: string | null = null;
   private processing: Promise<void> | null = null;
   private closed = false;
-  private blocked = false;
   private background: BackgroundDownload | null = null;
   constructor(private readonly acquire: (versionId:string) => Promise<YouTubeDownloadProgress | null>, private readonly changed: () => void = () => {}) {}
-  snapshot() { return {pendingVersionIds:[...this.pending],activeVersionId:this.running,failures:[...this.failures].map(([versionId,message])=>({versionId,message})),blocked:this.blocked}; }
+  snapshot() { return {pendingVersionIds:[...this.pending],activeVersionId:this.running,failures:[...this.failures].map(([versionId,message])=>({versionId,message})),blocked:false}; }
   private publish() { try { this.changed(); } catch {} }
   reconcile(ids: readonly string[]): void {
     if (this.closed) return;
@@ -28,13 +27,12 @@ export class QueuedVideoDownloads {
   }
   enqueue(id: string, retry = false): void {
     if (this.closed) throw new Error('Video downloads are closing.');
-    if (this.blocked) throw new Error('Automatic downloads are paused because temporary files need review.');
     if (retry && id !== this.running) {this.attempted.delete(id);this.failures.delete(id);}
     this.manual.add(id);this.add(id);this.pump();this.publish();
   }
   /** A single batch job yields to show requests and interactive downloads. */
   enqueueBackground(versionId: string, signal: AbortSignal): Promise<YouTubeDownloadProgress | null> {
-    if (this.closed || this.blocked || signal.aborted || this.background) return Promise.resolve(null);
+    if (this.closed || signal.aborted || this.background) return Promise.resolve(null);
     if (this.attempted.has(versionId) && this.running !== versionId) {
       // A new batch may retry a prior failure. Honor explicit host cancellation.
       if (!this.failures.delete(versionId)) return Promise.resolve(null);
@@ -61,24 +59,28 @@ export class QueuedVideoDownloads {
     if (this.background?.versionId === id) this.background.finish(null);
     this.publish();return true;
   }
+  /** Explicit cache removal makes the same recording eligible for a fresh request. */
+  forgetRetiredCache(id: string): void {
+    if (id === this.running) return;
+    this.attempted.delete(id);
+    this.failures.delete(id);
+  }
   private pump(): void {
-    if (this.processing || this.closed || this.blocked || (!this.pending.length && !this.background)) return;
+    if (this.processing || this.closed || (!this.pending.length && !this.background)) return;
     this.processing = this.run().finally(()=>{this.processing=null;this.pump();});
   }
   private async run(): Promise<void> {
-    while (!this.closed && !this.blocked && (this.pending.length || this.background)) {
+    while (!this.closed && (this.pending.length || this.background)) {
       const id=this.pending.shift() ?? this.background!.versionId;this.manual.delete(id);this.running=id;this.attempted.add(id);this.publish();
       let result: YouTubeDownloadProgress | null = null;
       try {
         result=await this.acquire(id);
         if(result?.phase==='failed')this.failures.set(id,result.message);
-        if(result?.cleanupNeeded){this.blocked=true;this.failures.set(id,'Temporary download files need review before more videos can be downloaded.');}
       } catch(error) {this.failures.set(id,error instanceof Error ? error.message : 'The video could not be downloaded.');}
       finally {
         while (this.failures.size > 100) this.failures.delete(this.failures.keys().next().value!);
         this.running = null;
         if (this.background?.versionId === id) this.background.finish(result);
-        else if (this.blocked) this.background?.finish(null);
         this.publish();
       }
     }

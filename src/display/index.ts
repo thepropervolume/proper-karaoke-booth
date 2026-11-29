@@ -38,11 +38,17 @@ function updateRoomQr(url: string | null): void {
 }
 const caption = document.querySelector<HTMLElement>('#caption')!;
 const next = document.querySelector<HTMLElement>('#next')!;
+const banner = document.querySelector<HTMLElement>('#booth-banner');
+// A reduced-motion banner can wrap, so use its rendered height to separate the lower overlays.
+const bannerSizeObserver = banner && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+  document.body.style.setProperty('--singer-banner-height', `${banner.offsetHeight}px`);
+}) : null;
+if (banner && bannerSizeObserver) bannerSizeObserver.observe(banner);
 const branding = createSingerDisplayBranding({ root: document.documentElement,
   names: document.querySelectorAll<HTMLElement>('[data-booth-name]'), logos: document.querySelectorAll<HTMLImageElement>('#idle-logo, #header-logo, #corner-logo'),
-  banner: document.querySelector<HTMLElement>('#booth-banner'), bannerText: document.querySelector<HTMLElement>('#booth-banner-text'),
+  banner, bannerText: document.querySelector<HTMLElement>('#booth-banner-text'),
 });
-window.addEventListener('beforeunload', () => branding.dispose());
+window.addEventListener('beforeunload', () => { bannerSizeObserver?.disconnect(); branding.dispose(); });
 const lyrics = document.querySelector<HTMLCanvasElement>('#karafun-lyrics');
 const backdrop = document.querySelector<HTMLVideoElement>('#karafun-backdrop');
 let current: PlaybackState | null = null;
@@ -260,7 +266,7 @@ window.tpvDisplay.subscribe(async (view) => {
     document.documentElement.style.setProperty('--booth-font-family', fontFamily ?? '');
   }
   const state = view.playback;
-  updateRoomQr(state ? null : view.roomQrUrl ?? null);
+  updateRoomQr(view.roomQrUrl ?? null);
   document.body.classList.toggle('idle', !state);
   document.body.classList.toggle('native-karafun', isNative(state));
   next.textContent = view.next.length ? `Coming up: ${view.next.join(' · ')}` : '';

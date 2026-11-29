@@ -12,6 +12,22 @@ test('fullscreen requests wait for completion and honor the latest requested sta
   controller.close(); controller.changed(true); controller.toggle(); assert.deepEqual(calls, [true, false, true]);
 });
 
+test('Escape requests exit and leaves a windowed singer shortcut available', () => {
+  const calls: boolean[] = [];
+  const controller = new DisplayFullscreen(value => calls.push(value), () => false, () => {});
+  assert.equal(controller.exit(), false);
+  controller.set(true);
+  assert.equal(controller.exit(), true);
+  controller.changed(true);
+  assert.deepEqual(calls, [true, false]);
+  controller.changed(false);
+  assert.equal(controller.exit(), false);
+  controller.changed(true);
+  assert.equal(controller.exit(), true);
+  assert.deepEqual(calls, [true, false, false]);
+  controller.close();
+});
+
 test('a rejected startup fullscreen warns but keeps the control usable', () => {
   const calls: boolean[] = []; let fail = true, warnings = 0;
   const controller = new DisplayFullscreen(value => { if (fail) { fail = false; throw Error('denied'); } calls.push(value); }, () => false, () => { warnings++; });

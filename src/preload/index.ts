@@ -116,7 +116,8 @@ contextBridge.exposeInMainWorld('tpv', {
   reviewMedia: (id: string) => ipcRenderer.invoke('host:review-media', id),
   cancelMediaReview: (id: string) => ipcRenderer.invoke('host:cancel-media-review', id),
   getSettings: () => ipcRenderer.invoke('host:get-settings'),
-  searchCommunityCatalog: (query: string, cursor?: string) => ipcRenderer.invoke('host:karaokenerds-search', query, cursor),
+  searchCommunityCatalog: (query: string, cursor?: string, filter?: import('../domain/catalog-browse').CatalogBrowseFilter) =>
+    ipcRenderer.invoke('host:karaokenerds-search', query, cursor, filter),
   getProviderCatalogStatus: () => ipcRenderer.invoke('host:provider-catalog-status'),
   searchProviderCatalog: (query: string) => ipcRenderer.invoke('host:provider-catalog-search', query),
   chooseProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-choose-profile', provider),
@@ -131,6 +132,8 @@ contextBridge.exposeInMainWorld('tpv', {
   requestCatalogTrack: (input: unknown) => ipcRenderer.invoke('host:request-catalog-track', input),
   youtubeDownloads: {
     status: () => ipcRenderer.invoke('host:youtube-download-status'),
+    viewCleanupDirectory: (id: string) => ipcRenderer.invoke('host:youtube-download-view-cleanup', id),
+    cacheUsage: () => ipcRenderer.invoke('host:video-cache-usage') as Promise<import('../domain/media-cache').CacheUsage>,
     start: (versionId: string) => ipcRenderer.invoke('host:youtube-download', versionId),
     cancel: (id: string) => ipcRenderer.invoke('host:youtube-download-cancel', id),
     startBulk: () => ipcRenderer.invoke('host:karaokenerds-cache-start'),
@@ -143,6 +146,11 @@ contextBridge.exposeInMainWorld('tpv', {
   saveShortcuts: (value: unknown) => ipcRenderer.invoke('host:save-shortcuts', value),
   editShortcutsFile: () => ipcRenderer.invoke('host:edit-shortcuts-file'),
   playPause: () => ipcRenderer.invoke('host:play-pause'),
+  onShowNotice: (callback: (message: string, tone: 'info' | 'error') => void) => {
+    const listener = (_event: unknown, message: string, tone: 'info' | 'error') => callback(message, tone);
+    ipcRenderer.on('host:show-notice', listener);
+    return () => ipcRenderer.removeListener('host:show-notice', listener);
+  },
   playSongNow: (versionId: string) => ipcRenderer.invoke('host:play-song-now', versionId),
   restartTrack: () => ipcRenderer.invoke('host:restart-track'),
   saveSettings: (settings: unknown) => ipcRenderer.invoke('host:save-settings', settings),

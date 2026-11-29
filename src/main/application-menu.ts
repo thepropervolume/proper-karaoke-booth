@@ -3,10 +3,11 @@ import type { AppAction } from '../domain/app-action';
 import { APPEARANCE_FONTS } from '../domain/appearance-font';
 import { ACCENT_COLORS, type Settings } from '../domain/settings';
 import { KARAOKE_PAIR_IMPORT_LABEL } from '../domain/shortcuts';
+import { HOST_PANELS, type HostPanelId } from '../domain/host-layout';
 
 export const BOOTH_PRODUCT_NAME = 'The Proper Volume Karaoke Booth';
 export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'whatsNew' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
-  'importConfiguration' | 'exportConfiguration';
+  'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId };
 
 export type WorkspaceMenuContext = {
   busy: boolean;
@@ -22,7 +23,7 @@ export const INITIAL_WORKSPACE_MENU_CONTEXT: WorkspaceMenuContext = {
   busy: false, modal: false, videoImportBlocked: false, canPlay: false, canStop: false, performanceActive: false, canSeek: false,
 };
 
-export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout'>,
+export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout' | 'hostVisiblePanels'>,
   dispatch: (action: ApplicationMenuAction) => void, platform = process.platform,
   context = INITIAL_WORKSPACE_MENU_CONTEXT, singerDisplayVisible = false): MenuItemConstructorOptions[] {
   const fileEnabled = !context.busy && !context.modal;
@@ -86,6 +87,14 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { role: 'minimize' }, { role: 'close' }, { type: 'separator' },
     { label: 'Show Host Window', click: () => dispatch('showHostWindow') },
     { label: 'Toggle Host Full Screen', click: () => dispatch('toggleHostFullscreen') },
+    { label: 'Panels', enabled: fileEnabled, submenu: [
+      ...HOST_PANELS.map(({ id, label }) => ({
+        label, type: 'checkbox' as const, checked: settings.hostVisiblePanels[id], click: () => dispatch({ type: 'togglePanel', id }),
+      })),
+      { type: 'separator' },
+      { label: 'Reset Visible Panels', click: () => dispatch('resetVisiblePanels') },
+      { label: 'Save Current View…', click: () => dispatch('saveWorkspaceView') },
+    ] },
     { type: 'separator' },
     { label: 'Open Singer Display', enabled: fileEnabled, click: () => dispatch('singerDisplay') },
     { label: 'Toggle Singer Display Full Screen', enabled: fileEnabled && singerDisplayVisible, click: () => dispatch('toggleFullscreen') },

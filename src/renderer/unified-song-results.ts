@@ -34,6 +34,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   partyTyme?: PartyTymeSearchReply | null; partyTymeConnected?: boolean;
   sourceVisibility?: Partial<Record<SongResultProvider, boolean>>;
   sourceFilters?: readonly SongResultProvider[];
+  matches?: (row: SongResult) => boolean;
   catalogs?: readonly ProviderCatalogSearchResult[] | null; karaFunConnected: boolean; sort: LibrarySort;
 }): SongResult[] {
   const rows: SongResult[] = [], seen = new Set<string>();
@@ -41,6 +42,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   // must not hide an otherwise eligible YouTube recording of the same song.
   const append = (row: SongResult) => {
     if (input.sourceVisibility?.[row.resultProvider] === false || input.sourceFilters?.length && !input.sourceFilters.includes(row.resultProvider)) return;
+    if (input.matches && !input.matches(row)) return;
     const key = row.catalogOnly ? `catalog:${row.catalogOnly.provider}:${row.catalogOnly.id}` : identity(row);
     if (!seen.has(key)) { seen.add(key); rows.push(row); }
   };

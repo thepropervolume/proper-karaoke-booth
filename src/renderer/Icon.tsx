@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type IconName = 'search' | 'display' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'close' | 'check' | 'warning' | 'info' | 'applause';
+export type IconName = 'search' | 'display' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'check' | 'warning' | 'info' | 'applause';
 
 /** Decorative icons: the containing control supplies an accessible name. */
 export function Icon({ name }: { name: IconName }) {
@@ -25,6 +25,7 @@ export function Icon({ name }: { name: IconName }) {
     singers: <><rect x="9" y="2.5" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" /></>,
     applause: <><path d="M8 13 5.2 9.7a1.1 1.1 0 0 1 1.7-1.4l3.2 3.5-2.7-5a1 1 0 0 1 1.8-1l2.9 4.8-1.3-5.1a1 1 0 0 1 2-.5l1.4 5 0-3.9a1 1 0 0 1 2 0v7.7l1.5-1.4a1.1 1.1 0 0 1 1.6 1.5l-3.3 4.3c-.8 1-2 1.6-3.3 1.6h-1.1c-1.6 0-3.1-.8-3.9-2.2L5 14.3a1 1 0 0 1 1.7-1.1L8 14.7" /><path d="m4 4-1-1M4 7H2M19 4l1-1M20 7h2" /></>,
     remote: <><circle cx="12" cy="12" r="2" /><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9 9 0 0 0 0 13M18.5 5.5a9 9 0 0 1 0 13" /></>,
+    'remote-room': <><path d="M15 6V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2M7 19h3" /><path d="m11 15 3.9-3.9a2.2 2.2 0 1 1 3.1 3.1l-3.9 3.9zM15 11l3 3" /></>,
     close: <path d="m6 6 12 12M18 6 6 18" />,
     check: <path d="m4.5 12.5 5 5 10-11" />,
     warning: <><path d="M12 3 2.5 20h19z" /><path d="M12 9v5M12 17.2v.1" /></>,
