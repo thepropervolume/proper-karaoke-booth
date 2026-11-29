@@ -25,15 +25,25 @@ Run checks with `npm test`. Install yt-dlp for YouTube downloads, FFmpeg for CD+
 
 ## Screenshots
 
-Screenshots use a demo show with fictional songs and singers.
+The Midnight Sessions demo uses fictional songs, singers, and catalog results.
 
-### Host workspace
+### Host workspace · dark mode
 
-![KaraBooth host workspace with the song library, singer rotation, singer preview, and playback controls](docs/screenshots/host-workspace.png)
+Search Filesystem, Karaoke Nerds, Party Tyme, and KaraFun together while managing the singer rotation.
+
+![Dark host workspace with one result list showing Filesystem, Karaoke Nerds, Party Tyme, and KaraFun, alongside a singer preview and live rotation](docs/screenshots/host-workspace.png)
 
 ### Singer display
 
-![Separate singer display showing song lyrics, the current singer, and who is coming up](docs/screenshots/singer-display.png)
+An imported demo track with all-caps lyrics, the scrolling show banner, and a QR code that opens the public website. [The Proper Volume](https://thepropervolume.com/)
+
+![Singer display showing all-caps demo lyrics, the current and upcoming singers, a QR code in the lower left, and a banner along the bottom](docs/screenshots/singer-display.png)
+
+### Preferences · light mode
+
+Search Preferences to find the remote queueing controls and choose where the QR code goes.
+
+![Light-mode Preferences showing the Remote Queueing section and the custom QR destination set to thepropervolume.com](docs/screenshots/workspace-preferences.png)
 
 ### Mobile singer companion
 
