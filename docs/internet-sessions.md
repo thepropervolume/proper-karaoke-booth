@@ -34,4 +34,6 @@ The Windows rehearsal passed Start/custom address/Copy/End, browser joining and 
 
 ## Live verification
 
+On 29 November 2026, the updated browser assets passed over public HTTPS. WebKit joined by direct link, queued a synthetic recording on the installed Debian 13 WSL host, then joined the same session by code in the mobile web app. The CLI closed the test room. The isolated relay rehearsal also confirmed that the previous request policy sent `Origin: null` in WebKit and received HTTP 403. The fixed request sends the site origin while keeping the full invitation URL out of the referrer. A physical iPhone rehearsal is still pending.
+
 A packaged Windows 0.3.0 host and a separate Chromium singer exercised the real HTTPS/MySQL service: custom slug, copy link, join, request, withdrawal, availability, missing-song review, End and app-shutdown fencing. Deliberate response loss recovered the original committed request without duplication. Physical phone and venue-network checks remain. The host and singer used disposable data and synthetic media; the real show was untouched.
