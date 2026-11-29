@@ -133,10 +133,16 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
             <SettingsHelp label="Cache folder help" text="Without a custom folder, Karaoke Nerds and YouTube use The Proper Volume Karaoke in Videos. Commercial services use account-specific folders inside the app profile. Setting a folder applies to new downloads; existing files stay where they are." />
             <MediaToolSettings channel={draft.ytDlpChannel} customExecutable={draft.ytDlpExecutable} changeChannel={ytDlpChannel => setDraft(current => ({ ...current, ytDlpChannel }))} />
             <label>Custom yt-dlp executable<input type="text" value={draft.ytDlpExecutable} onChange={event => setDraft({ ...draft, ytDlpExecutable: event.target.value })} placeholder="Leave blank to use the managed build" /></label>
-            <label className="settings-check"><input type="checkbox" checked={draft.karaokeNerdsAutoCache} onChange={event => setDraft({ ...draft, karaokeNerdsAutoCache: event.target.checked })} /> Plan automatic caching when available</label>
-            <label>Brands to cache (1-per-line)<textarea rows={3} value={cacheBrands} onChange={event => setCacheBrands(event.target.value)} /></label>
-            <label>Artists to cache (1-per-line)<textarea rows={3} value={cacheArtists} onChange={event => setCacheArtists(event.target.value)} /></label>
-            <SettingsHelp label="Automatic video caching help" text="These preferences are saved to settings.json under karaokeNerdsBrands and karaokeNerdsArtists. Automatic bulk downloads are planned. Tracks queued during a show download individually." />
+            <div className="settings-inline-help">
+              <label className="settings-check"><input type="checkbox" checked={draft.karaokeNerdsAutoCache} disabled={!draft.retainRemoteMedia} onChange={event => setDraft({ ...draft, karaokeNerdsAutoCache: event.target.checked })} /> Automatically cache selected Karaoke Nerds brands and artists</label>
+              <SettingsHelp label="Automatic video caching help" text="Enable downloaded-track retention first. The batch begins after saving or launching. Queued songs take priority. View progress or stop the batch in Sources." />
+            </div>
+            <div className="settings-inline-help"><label htmlFor="kn-cache-brands">Brands to cache (1-per-line)</label>
+              <SettingsHelp label="Brands to cache help" text="Use a full brand name, catalog code, or Karaoke Nerds page slug. KaraBooth caches eligible recordings for each matching brand." /></div>
+            <textarea id="kn-cache-brands" rows={3} value={cacheBrands} onChange={event => setCacheBrands(event.target.value)} />
+            <div className="settings-inline-help"><label htmlFor="kn-cache-artists">Artists to cache (1-per-line)</label>
+              <SettingsHelp label="Artists to cache help" text="Use the full catalog artist name. KaraBooth selects the newest known recording of each song, using its upload date when the catalog has no publication date." /></div>
+            <textarea id="kn-cache-artists" rows={3} value={cacheArtists} onChange={event => setCacheArtists(event.target.value)} />
           </> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
           <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
