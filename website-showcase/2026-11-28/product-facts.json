@@ -1,0 +1,74 @@
+{
+  "verifiedAt": "2026-11-28T21:26:48.430322-05:00",
+  "purpose": "Factual handoff for website staging/showcase and article review; production publication requires owner approval.",
+  "productionChanged": false,
+  "products": [
+    {
+      "name": "The Proper Volume Karaoke Booth",
+      "shortName": "KaraBooth",
+      "description": "A desktop workspace for running karaoke: discover songs, manage singers and requests, organize playlists and ratings, and control a separate singer display with host preview and bumper music.",
+      "version": "0.10.24",
+      "platforms": [
+        "Windows",
+        "Linux",
+        "macOS"
+      ],
+      "downloadUrl": "https://release.thepropervolume.com/booth/",
+      "repoUrl": "https://github.com/thepropervolume/proper-karaoke-booth",
+      "commit": "73f26707b3d9a0237c58c06de3e84fd64fbad521",
+      "manifestUrl": "https://release.thepropervolume.com/booth/latest/release-manifest.json",
+      "iconUrl": "https://release.thepropervolume.com/assets/karaoke-booth.png",
+      "status": "Development preview",
+      "caveats": [
+        "GitHub Releases newest listed version0.8.0 is older than official portal.",
+        "Windows/Linux unsigned; macOS ad hoc signed and not notarized.",
+        "KaraFun/Party Tyme consumer playback remains experimental; account/subscription/content/commercial permissions are separate.",
+        "Android debugAPK/unsignedAAB and iOS simulator ZIP are development artifacts; iOS ZIP is not an iPhone installer."
+      ]
+    },
+    {
+      "name": "The Proper Volume Karaoke Studio",
+      "shortName": "Karaoke Studio",
+      "description": "A desktop workspace for making karaoke: mix stems, edit and synchronize lyrics, style a preview, and export MP4 video, lyric files or reusable TPV kits.",
+      "version": "0.12.4",
+      "platforms": [
+        "Windows",
+        "Linux"
+      ],
+      "macOSFallbackVersion": "0.8.0",
+      "downloadUrl": "https://release.thepropervolume.com/studio/",
+      "repoUrl": "https://github.com/thepropervolume/proper-karaoke-studio",
+      "commit": "022f09a4c44285b6f38b809e3f98085ea12f3b9c",
+      "manifestUrl": "https://release.thepropervolume.com/studio/v0.12.4/release-manifest.json",
+      "iconUrl": "https://release.thepropervolume.com/assets/karaoke-studio.png",
+      "fullNativeIconUrl": "https://raw.githubusercontent.com/thepropervolume/proper-karaoke-studio/022f09a4c44285b6f38b809e3f98085ea12f3b9c/assets/branding/app.png",
+      "status": "Development preview",
+      "caveats": [
+        "Current macOS download is0.8.0 fallback, not0.12.4.",
+        "README0.11.6 heading is stale; package/spec/published release confirm0.12.4.",
+        "Unsigned preview; some alignment/separation/recording/CDG workflows require optional tools or configured services."
+      ]
+    }
+  ],
+  "licensing": {
+    "software": "MPL2.0; both public repositories",
+    "branding": "TPV branding/artwork has separate reserved terms; do not imply software license grants trademark rights."
+  },
+  "community": {
+    "credit": "Created by The Proper Volume, a contributor to the Global Karaoke Community, with thanks to independent karaoke makers and Karaoke Nerds.",
+    "primaryUrl": "https://www.karaokenerds.com/Community/",
+    "tpvCatalogUrl": "https://www.karaokenerds.com/Brand/TheProperVolume/Date",
+    "tpvSelfDescriptionUrl": "https://www.linkedin.com/company/thepropervolume",
+    "avoid": [
+      "Unverified live track/creator counts",
+      "Implied formal GKC endorsement",
+      "Blanket licensing/rights to third-party tracks"
+    ]
+  },
+  "additionalLinks": {
+    "singerMobileWeb": "https://queue.thepropervolume.com/app/",
+    "sharedCoreLibrary": "https://github.com/thepropervolume/proper-karaoke-core"
+  },
+  "recommendedLayout": "Two app cards: Make a track (Studio), Run the show (KaraBooth); smaller Join from your phone link; community credit and public source/download buttons.",
+  "screenshotPolicy": "Use only genuine version-verified app captures. Planning PDF/Word graphics contain future/planned layouts and are not current screenshots. Existing0.6 captures are historical."
+}

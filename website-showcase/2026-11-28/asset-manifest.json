@@ -1,0 +1,96 @@
+{
+  "capturedAt": "2026-11-28T21:31:20.376945-05:00",
+  "status": "For website staging review; publishing the production website requires owner approval.",
+  "productionChanged": false,
+  "captureMethod": "Genuine published Linux AppRun packages in muted, disposable, offline profiles. Root/Xvfb capture flags are test-only. No raster edits, real projects, real accounts, private paths or production data are shown.",
+  "versions": {
+    "KaraBooth": "0.10.24",
+    "Karaoke Studio": "0.12.4"
+  },
+  "sourceArtifacts": [
+    {
+      "product": "KaraBooth",
+      "url": "https://release.thepropervolume.com/booth/v0.10.24/Proper-Karaoke-Booth-0.10.24-linux-x86_64.AppImage",
+      "sha256": "c68bcc3c503ba213dca4b33a00daa277236c6cc0b4fd08e75d4978cbb09bea9f",
+      "sourceCommit": "73f26707b3d9a0237c58c06de3e84fd64fbad521"
+    },
+    {
+      "product": "Karaoke Studio",
+      "url": "https://release.thepropervolume.com/studio/v0.12.4/tpv-karaoke-studio-0.12.4-linux-x64.AppImage",
+      "sha256": "432d3c228bc6d0272b3895cd270290d0215ed9d44f1228df929069e797a075da",
+      "sourceCommit": "022f09a4c44285b6f38b809e3f98085ea12f3b9c"
+    }
+  ],
+  "assets": [
+    {
+      "path": "karabooth-0.10.24-night-empty.png",
+      "sha256": "3465f35b640789fbd2a2becfa35fabdd870f95939a616eba7cabf4a2c942fa19",
+      "gitBlobSha": "d932ade389dfa7edd1345864864320317656c560",
+      "bytes": 108617,
+      "width": 1600,
+      "height": 1000,
+      "caption": "KaraBooth 0.10.24 \u2014 actual Linux host workspace in Night appearance, using a fictional private demo workspace; library empty and playback stopped."
+    },
+    {
+      "path": "karabooth-0.10.24-day-empty.png",
+      "sha256": "a9f84b0636a71bb8980e80981c7201d07e89babcb00bbf873d27411d23ec2ca4",
+      "gitBlobSha": "7f4d12ef8cd843fa18b335c4484ae2b4a922b68f",
+      "bytes": 108522,
+      "width": 1600,
+      "height": 1000,
+      "caption": "KaraBooth 0.10.24 \u2014 the same fictional private Linux workspace in Day appearance; library empty and playback stopped."
+    },
+    {
+      "path": "studio-0.12.4-workspace-empty.png",
+      "sha256": "69821affff82b46370860f70f476a14d648ce50aadd2d341cbd6e4202c6882e7",
+      "gitBlobSha": "5f6cbfa524053fb891295c4826e68f31b07fa3be",
+      "bytes": 68263,
+      "width": 1440,
+      "height": 1000,
+      "caption": "Karaoke Studio 0.12.4 \u2014 a fresh Linux workspace ready for audio stems and lyrics; no imported media or real project."
+    },
+    {
+      "path": "studio-0.12.4-lyrics-demo.png",
+      "sha256": "8bbf4dd73d12911cdecb0ff34921b0039832004292a3fe89747989715eb419a8",
+      "gitBlobSha": "c57f0690b0e6a546973a1adfce7506c0b1235265",
+      "bytes": 82658,
+      "width": 1440,
+      "height": 1000,
+      "caption": "Karaoke Studio 0.12.4 \u2014 the lyric cue sheet with a fictional demo project and original sample text; no real audio, models or account used."
+    },
+    {
+      "path": "karaoke-booth.png",
+      "sha256": "184c18ee488f1481f39f545bcfd747c09116674b2ac1609bca70044068f24f2e",
+      "gitBlobSha": "93f558880840196af8457fa6bea9ee6304851196",
+      "bytes": 90151,
+      "width": 1024,
+      "height": 1024,
+      "caption": "Official KaraBooth app icon."
+    },
+    {
+      "path": "karaoke-studio.png",
+      "sha256": "74597ce1c389373212bede8672f69abaddf30a8e275f011687f7f337d6f1a69c",
+      "gitBlobSha": "de3076f1825719d01a1fd276eb1d3f52f550f9e8",
+      "bytes": 37190,
+      "width": 512,
+      "height": 512,
+      "caption": "Official The Proper Volume Karaoke Studio app icon."
+    },
+    {
+      "path": "karabooth-0.10.24-night-demo-library.png",
+      "sha256": "fe2c7418a91055dd5be16081294bd796cf4a9b63815108672d63115b81542704",
+      "gitBlobSha": "837ddb9eb834a244f567d866ad383656f990284e",
+      "bytes": 125627,
+      "width": 1600,
+      "height": 1000,
+      "caption": "KaraBooth 0.10.24 \u2014 actual Linux desktop app with three fictional demo-library titles/artists and synthetic silent clips; playback stopped, queue empty."
+    }
+  ],
+  "recommendedInitialImages": [
+    "karabooth-0.10.24-night-empty.png",
+    "studio-0.12.4-workspace-empty.png"
+  ],
+  "optionalEditorDetail": "studio-0.12.4-lyrics-demo.png",
+  "credit": "TPV branding/artwork remains reserved under the repositories\u2019 separate branding terms.",
+  "optionalBoothLibraryDemo": "karabooth-0.10.24-night-demo-library.png"
+}
