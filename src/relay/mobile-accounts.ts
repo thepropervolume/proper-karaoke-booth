@@ -113,9 +113,10 @@ export class MobileAccounts {
     }
     if (action === 'site/redeem') {
       if (!this.site || !this.store.redeemSite) return fault(503, 'ACCOUNT_UNAVAILABLE');
-      if (!sameKeys(input, 'code,verifier')) return fault(400, 'INVALID_LINK');
+      if (!sameKeys(input, 'code,verifier') && !sameKeys(input, 'code,expectedEmail,verifier')) return fault(400, 'INVALID_LINK');
       const identity = this.site.verify(input.code, input.verifier, now);
       if (!identity || canonicalEmail(identity.email) !== identity.email) return fault(400, 'INVALID_LINK');
+      if ('expectedEmail' in input && canonicalEmail(input.expectedEmail) !== identity.email) return fault(409, 'ACCOUNT_MISMATCH');
       const session = issueSession(now);
       const account = await this.store.redeemSite(identity, session.record, now);
       return account ? reply(200, { token: session.token, account: profile(account) }) : fault(400, 'INVALID_LINK');

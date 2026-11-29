@@ -6,7 +6,7 @@ Booth for iPhone, Android, and the [mobile web app](https://queue.thepropervolum
 
 Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse, save tracks, and join rooms with a singer name. The queue website opens directly to **Rooms**. You can sign in from **Account** and keep the playlists on this device.
 
-Enter your email address and choose **Continue**. When website sign-in is enabled, an existing or new Proper Volume account continues through the public website. After verification, Karaoke Booth opens **Account** in the browser. Installed mobile apps offer **Open in Browser** for this flow.
+Enter your email address and choose **Continue**. When website sign-in is enabled, an existing or new Proper Volume account continues through the public website. After verification, Karaoke Booth opens **Account** in the browser. If the browser used a different saved email, choose **Switch Website Account** and try again. Installed mobile apps offer **Open in Browser** for this flow.
 
 If you have an older Booth password, the app can still ask for it. Booth sends a setup link if an older account needs its first password. Open the email and tap the link. If you are still on the **Check Your Email** screen, **Paste the Link Instead** lets you use the full link. **Email me a sign-in link** and **Forgot password?** are available for older Booth accounts. Playlists live on this device. Use **Account → Singing Profile** to update your photo, pronouns or bio when the profile service is available.
 

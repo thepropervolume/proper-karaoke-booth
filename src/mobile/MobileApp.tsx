@@ -63,6 +63,8 @@ export function MobileApp() {
       }
       const next = takeAccountLink();
       if (!next) return;
+      setSiteReturn(undefined);
+      setSiteLaunch(false);
       setLink(next);
       setLinkUsed(false);
       setShowAccount(true);

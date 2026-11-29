@@ -181,7 +181,8 @@ try {
   await login.getByLabel('New password', { exact: true }).waitFor();
   assert.equal(new URL(login.url()).hash, '');
   let websiteLaunches = 0, websiteRedeems = 0, websiteChallenge: string | null = null;
-  const websiteCode = 'eyJmaXh0dXJlIjp0cnVlfQ.' + 'x'.repeat(43);
+  const websiteCode = Buffer.from(JSON.stringify({ email: 'website@example.test' })).toString('base64url') + '.' + 'x'.repeat(43);
+  const differentWebsiteCode = Buffer.from(JSON.stringify({ email: 'different@example.test' })).toString('base64url') + '.' + 'x'.repeat(43);
   await login.route(/^https:\/\/thepropervolume\.com\/account\/karabooth\/\?/, async route => {
     const params = new URL(route.request().url()).searchParams;
     websiteChallenge = params.get('challenge');
@@ -189,15 +190,16 @@ try {
     assert.match(websiteChallenge ?? '', /^[A-Za-z0-9_-]{43}$/);
     assert.match(state ?? '', /^[A-Za-z0-9_-]{43}$/);
     assert.equal(params.has('email'), false);
-    assert.equal(params.get('new'), ++websiteLaunches === 1 ? '1' : null);
-    const callback = origin + '/app/?account=1#site_code=' + websiteCode + '&state=' + state;
+    assert.equal(params.get('new'), ++websiteLaunches === 2 ? null : '1');
+    const callback = origin + '/app/?account=1#site_code=' + (websiteLaunches === 3 ? differentWebsiteCode : websiteCode) + '&state=' + state;
     await route.fulfill({ contentType: 'text/html', body: '<!doctype html><script>location.replace(' + JSON.stringify(callback) + ')</script>' });
   });
   await login.route('**/v1/mobile/account/site/redeem', async route => {
-    const { code, verifier } = route.request().postDataJSON();
+    const { code, verifier, expectedEmail } = route.request().postDataJSON();
     websiteRedeems++;
     assert.equal(code, websiteCode);
     assert.equal(createHash('sha256').update(verifier).digest('base64url'), websiteChallenge);
+    assert.equal(expectedEmail, websiteRedeems === 1 ? 'website@example.test' : undefined);
     await route.fulfill({ json: { token: 't'.repeat(43), account: { email: 'website@example.test', name: 'Website Singer' } } });
   });
   await login.goto(origin + '/app/?account=1');
@@ -214,6 +216,13 @@ try {
   assert.equal(websiteLaunches, 2);
   assert.equal(websiteRedeems, 2);
   assert.equal(new URL(login.url()).search, '');
+  await login.goto(origin + '/app/?account=1');
+  await email.fill('website@example.test');
+  await authButton('Continue').click();
+  const switchAccount = login.getByRole('link', { name: 'Switch Website Account', exact: true });
+  await switchAccount.waitFor();
+  assert.equal(await switchAccount.getAttribute('href'), 'https://thepropervolume.com/account/karabooth/switch/');
+  assert.equal(websiteRedeems, 2, 'A different account must not be submitted to the relay.');
   await login.goto(origin + '/app/?account=1#site_code=' + websiteCode + '&state=' + 'y'.repeat(43));
   await login.getByText(/This website sign-in attempt expired/).waitFor();
   assert.equal(websiteRedeems, 2);
@@ -244,7 +253,7 @@ try {
   });
   await login.close();
   checks.push('Email-first onboarding keeps retry visible, routes to an existing password or first-password email, and opens Account after registration.');
-  checks.push('Website onboarding and the website dashboard bridge use PKCE, remove proof from the address bar, and reject a callback with no matching state.');
+  checks.push('Website onboarding and the dashboard bridge use PKCE, clear proof from the address bar, and reject mismatched email or state.');
   const singer = await context.newPage();
   singer.on('pageerror', error => errors.push(error.message));
   const landing = await fetch(testOrigin + '/', { redirect: 'manual' });

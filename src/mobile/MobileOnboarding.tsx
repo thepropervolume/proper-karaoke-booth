@@ -6,7 +6,7 @@ import {
   accountError, accountLinkToken, createAccount, lookupAccount, redeemAccountLink, requestAccountLink,
   redeemWebsiteAccount, signIn, type SignedInAccount,
 } from './account';
-import { openWebsiteBrowser, requiresWebsiteBrowser, startWebsiteSignIn, type WebsiteAccountReturn } from './website-sign-in';
+import { openWebsiteBrowser, requiresWebsiteBrowser, startWebsiteSignIn, WEBSITE_ACCOUNT_SWITCH, type WebsiteAccountReturn } from './website-sign-in';
 import './onboarding.css';
 
 const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png', import.meta.url).href;
@@ -45,11 +45,13 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink, siteRe
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [websiteBrowser, setWebsiteBrowser] = useState(false);
+  const [websiteMismatch, setWebsiteMismatch] = useState(false);
   const nextField = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const running = useRef(false);
   const mounted = useRef(true);
   const openedLink = useRef(false);
+  const handledWebsiteReturn = useRef<WebsiteAccountReturn | undefined>(undefined);
 
   useEffect(() => {
     mounted.current = true;
@@ -66,8 +68,13 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink, siteRe
     running.current = true;
     setBusy(true);
     setMessage('');
+    setWebsiteMismatch(false);
     try { await action(); }
-    catch (error) { if (mounted.current) setMessage(accountError(error, failure)); }
+    catch (error) {
+      if (!mounted.current) return;
+      setWebsiteMismatch(error instanceof MobileHttpError && error.code === 'ACCOUNT_MISMATCH');
+      setMessage(accountError(error, failure));
+    }
     finally {
       running.current = false;
       if (mounted.current) setBusy(false);
@@ -90,19 +97,25 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink, siteRe
   }
 
   useEffect(() => {
-    if (siteReturn || siteLaunch) {
-      if (openedLink.current) return;
-      openedLink.current = true;
-      if (siteReturn && 'error' in siteReturn) {
-        setMessage('This website sign-in attempt expired. Enter your email to start again.');
-      } else if (siteReturn) {
+    if (siteReturn) {
+      if (handledWebsiteReturn.current === siteReturn) return;
+      handledWebsiteReturn.current = siteReturn;
+      if ('error' in siteReturn) {
+        setWebsiteMismatch(siteReturn.error === 'mismatch');
+        setMessage(siteReturn.error === 'mismatch' ? 'The website used a different email. Switch accounts and try again.' :
+          'This website sign-in attempt expired. Enter your email to start again.');
+      } else {
         void complete(async () => {
-          const session = await redeemWebsiteAccount(siteReturn.code, siteReturn.verifier);
+          const session = await redeemWebsiteAccount(siteReturn.code, siteReturn.verifier, siteReturn.expectedEmail);
           if (mounted.current) onSignedIn(session, 'registered');
         }, 'Couldn’t finish website sign-in. Enter your email to try again.');
-      } else {
-        void complete(() => startWebsiteSignIn(), 'Couldn’t open website sign-in. Enter your email to try again.');
       }
+      return;
+    }
+    if (siteLaunch) {
+      if (openedLink.current) return;
+      openedLink.current = true;
+      void complete(() => startWebsiteSignIn(), 'Couldn’t open website sign-in. Enter your email to try again.');
       return;
     }
     const token = accountLinkToken(initialLink ?? '');
@@ -118,7 +131,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink, siteRe
     if (!mounted.current) return;
     if (next.method === 'website') {
       if (requiresWebsiteBrowser()) setWebsiteBrowser(true);
-      else await startWebsiteSignIn(!next.registered);
+      else await startWebsiteSignIn(!next.registered, address);
     } else if (next.method === 'setup-password') {
       await requestAccountLink(address, 'reset');
       if (mounted.current) showEmailSent('reset');
@@ -222,7 +235,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink, siteRe
       </> : <>
         <label>Email address<input name="email" value={email} type="email" inputMode="email"
           autoComplete={enteredEmail ? 'username' : 'email'} autoCapitalize="none" placeholder="you@example.com" maxLength={254} required disabled={busy}
-          onChange={event => { setEmail(event.target.value); setStep('input'); setMessage(''); }} /></label>
+          onChange={event => { setEmail(event.target.value); setStep('input'); setMessage(''); setWebsiteMismatch(false); }} /></label>
         {(step === 'input' || step === 'error') && <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>{step === 'error' ? 'Try Again' : 'Continue'}</IonButton>}
         {enteredEmail && <>
           {step === 'new' && <label>Singer name<input ref={nextField} name="name" maxLength={60} autoComplete="nickname" required /></label>}
@@ -236,6 +249,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink, siteRe
       {message && <p className="intro-status" role="status">{message}</p>}
     </form>
     <div className="intro-actions">
+      {websiteMismatch && <IonButton className="intro-link" fill="clear" href={WEBSITE_ACCOUNT_SWITCH}>Switch Website Account</IonButton>}
       {!websiteBrowser && !linkMode && step === 'existing' && <>
         <IonButton fill="clear" shape="round" className="intro-link" type="button" disabled={busy} onClick={() => sendLink('reset')}>Forgot password?</IonButton>
         <IonButton shape="round" className="intro-secondary" type="button" disabled={busy} onClick={() => sendLink('signin')}>

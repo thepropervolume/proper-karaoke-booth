@@ -109,6 +109,9 @@ test('a website assertion requires its issuer, audience, PKCE verifier and a fre
     assert.equal((await call(signed(bad))).status, 400);
   assert.equal(spent.size, 0);
   const code = signed();
+  assert.deepEqual(await service.handle('site/redeem', 'POST', { code, verifier, expectedEmail: 'different@example.test' },
+    undefined, 'loopback', () => true), { status: 409, body: { error: 'ACCOUNT_MISMATCH' } });
+  assert.equal(spent.size, 0, 'A different account cannot claim a profile or consume this proof.');
   const result = await call(code);
   assert.equal(result.status, 200);
   const { token, account } = result.body as { token: string; account: unknown };

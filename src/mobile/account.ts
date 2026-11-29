@@ -64,8 +64,8 @@ export async function lookupAccount(email: string): Promise<AccountRoute> {
   return { method: !answer.registered ? 'new' : answer.passwordSet === false ? 'setup-password' : 'existing' };
 }
 
-export async function redeemWebsiteAccount(code: string, verifier: string): Promise<SignedInAccount> {
-  return parseSession(await mobileJson(root + 'site/redeem', { code, verifier }));
+export async function redeemWebsiteAccount(code: string, verifier: string, expectedEmail?: string): Promise<SignedInAccount> {
+  return parseSession(await mobileJson(root + 'site/redeem', { code, verifier, expectedEmail }));
 }
 
 export async function signIn(email: string, password: string): Promise<SignedInAccount> {
@@ -96,6 +96,7 @@ export async function redeemAccountLink(token: string, password?: string): Promi
 
 export function accountError(error: unknown, fallback: string): string {
   if (!(error instanceof MobileHttpError)) return fallback;
+  if (error.code === 'ACCOUNT_MISMATCH') return 'The website used a different email. Switch accounts on the website and try again.';
   if (error.status === 429) return 'Too many attempts. Wait a moment and try again.';
   if (error.status === 503 || error.status === 404 && error.code !== 'ACCOUNT_NOT_FOUND') return 'Accounts are unavailable. You can still continue as a guest.';
   if (error.status === 401) return 'Those sign-in details didn’t match. Check them and try again.';
