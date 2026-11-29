@@ -50,14 +50,14 @@ export function PartyTymePanel({ bridge, status, versions }: {
     }, [bridge]);
     if (!bridge)
         return null;
-    const connect = async () => {
+    const connect = async (retry: boolean) => {
         setBusy(true);
         setError('');
         try {
-            await bridge.signIn();
+            await (retry ? bridge.retrySavedSignIn() : bridge.signIn());
         }
         catch {
-            setError('Could not connect. Choose a valid private credentials file and retry.');
+            setError(retry ? 'Could not check your saved sign-in. Try again.' : 'Choose a readable private credentials file containing one username:password line.');
         }
         finally {
             setBusy(false);
@@ -66,9 +66,11 @@ export function PartyTymePanel({ bridge, status, versions }: {
     return <section className="provider-catalog" aria-label="Party Tyme account"><h2>Party Tyme</h2>
     <p>Connect your consumer Karaoke Premium account to search and queue songs.</p>
     <p role="status"><strong>{status.state === 'connected' ? status.premium ? 'Signed In · Premium' : 'Signed In · Premium Required' : status.state === 'connecting' ? 'Connecting…' : status.state === 'expired' ? 'Sign-In Expired' : 'Not Signed In'}</strong>{status.message ? ` · ${status.message}` : ''}</p>
-    <button type="button" disabled={busy || status.state === 'connecting'} onClick={() => void connect()}>{status.state === 'connected' ? 'Reconnect Party Tyme…' : 'Connect Party Tyme…'}</button>{' '}
-    {status.state === 'connected' && <button type="button" disabled={busy} onClick={() => void bridge.signOut().catch(() => setError('Could not finish signing out.'))}>Sign Out</button>}
-    <p className="muted">Consumer Premium account <Tooltip text="Choose a private credentials file containing username:password, or JSON with username/email and password. Only Party Tyme receives the login; the password is not copied into the saved session. Pro accounts use a separate service."><button type="button" aria-label="Party Tyme connection help">?</button></Tooltip></p>
+    <Tooltip text="Choose a private text file with one username:password line for your Party Tyme consumer Premium account. A JSON file with username or email and password also works. KaraBooth remembers the verified credentials only when your operating system can encrypt them.">
+      <button type="button" disabled={busy || status.state === 'connecting'} onClick={() => void connect(false)}>{status.state === 'connected' ? 'Reconnect Party Tyme…' : 'Connect Party Tyme…'}</button>
+    </Tooltip>{' '}
+    {status.state !== 'connected' && status.retrySavedSignIn && <button type="button" disabled={busy || status.state === 'connecting'} onClick={() => void connect(true)}>Retry Saved Sign-In</button>}{' '}
+    {(status.state === 'connected' || status.state === 'expired' || status.retrySavedSignIn) && <button type="button" disabled={busy || status.state === 'connecting'} onClick={() => void bridge.signOut().catch(() => setError('Could not finish signing out.'))}>Sign Out</button>}
     {status.state === 'connected' && <p className="muted">{status.persistence === 'os-protected' ? 'Sign-in is remembered securely on this computer.' : 'Sign-in lasts until the app closes; secure storage is unavailable.'}</p>}
     {error && <p role="alert">{error}</p>}
     {preparations.length > 0 && <div><h3>Song Preparation</h3>{preparations.map(item => <div key={item.versionId}><strong>{versions.find(v => v.id === item.versionId)?.title || 'Party Tyme Recording'}</strong>{' · '}{item.phase === 'ready' ? 'Ready to Play' : item.phase === 'failed' ? 'Preparation Failed' : item.phase === 'authorizing' ? 'Checking Account' : 'Preparing Video'}

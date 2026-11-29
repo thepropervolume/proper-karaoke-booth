@@ -2,6 +2,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { createPool, type PoolOptions } from 'mysql2/promise';
+import { planMissingBrandNames } from '../src/catalog/karaokenerds-public-client';
 import { fetchCommunity, validateCommunityUrl } from '../src/catalog/karaokenerds';
 import { initializeMySqlCatalog, MySqlCommunityCatalogStore, parseCatalogRefreshGate } from '../src/catalog/karaokenerds-mysql';
 
@@ -29,7 +30,7 @@ function mysqlConfig(): PoolOptions {
 
 async function main(): Promise<void> {
   const operation = process.argv[2];
-  if (process.argv.length !== 3 || !['initialize', 'import', 'seed-readonly', 'status', 'refresh', 'recover-refresh'].includes(operation)) throw new Error('Invalid operation.');
+  if (process.argv.length !== 3 || !['initialize', 'import', 'seed-readonly', 'status', 'refresh', 'recover-refresh', 'plan-brand-names', 'apply-brand-names'].includes(operation)) throw new Error('Invalid operation.');
   if (operation === 'seed-readonly' && process.env.TPV_KN_REFRESH_DISABLED !== 'yes') throw new Error('Read-only snapshot seeding requires disabled refresh.');
   const pool = createPool(mysqlConfig());
   try {
@@ -47,6 +48,31 @@ async function main(): Promise<void> {
         const exported = JSON.parse(privateFile('TPV_KN_SQLITE_EXPORT_FILE', 128 * 1024 * 1024)) as unknown;
         await store.importCatalog(exported);
         console.log(JSON.stringify({ status: 'imported' }));
+      } else if (operation === 'plan-brand-names') {
+        const snapshot = await store.searchSnapshot();
+        const plan = await planMissingBrandNames(snapshot.catalog, snapshot.brandMappings);
+        console.log(JSON.stringify({ version: 1, revision: snapshot.revision, ...plan }));
+      } else if (operation === 'apply-brand-names') {
+        const plan = JSON.parse(privateFile('TPV_KN_BRAND_MAPPING_FILE', 256 * 1024)) as Record<string, unknown>;
+        const snapshot = await store.searchSnapshot();
+        if (plan.version !== 1 || plan.revision !== snapshot.revision || !Array.isArray(plan.mappings) || plan.mappings.length > 250)
+          throw new Error('Invalid or stale catalog brand plan.');
+        const codes = new Map<string, number>();
+        for (const track of snapshot.catalog.Items) codes.set(track.Brand, (codes.get(track.Brand) ?? 0) + 1);
+        const slugs = new Set(snapshot.brandMappings.map(item => item.slug.toLowerCase()));
+        const seen = new Set(snapshot.brandMappings.map(item => item.upstreamBrand.toLowerCase()));
+        for (const mapping of plan.mappings) {
+          if (!mapping || typeof mapping.slug !== 'string' || typeof mapping.name !== 'string' || typeof mapping.upstreamBrand !== 'string' ||
+              !mapping.slug || mapping.slug.length > 200 || /[\/\\?#%\x00-\x1f\x7f]/.test(mapping.slug) || ['.', '..'].includes(mapping.slug) ||
+              !mapping.name.trim() || mapping.name.length > 200 || /[<>\x00-\x1f\x7f]/.test(mapping.name) ||
+              !codes.has(mapping.upstreamBrand) || !Number.isSafeInteger(mapping.matchedVideos) || mapping.matchedVideos < 1 ||
+              (mapping.matchedVideos === 1 && (mapping.unmatchedVideos !== 0 || codes.get(mapping.upstreamBrand) !== 1)) ||
+              slugs.has(mapping.slug.toLowerCase()) || seen.has(mapping.upstreamBrand.toLowerCase()))
+            throw new Error('Invalid or conflicting catalog brand mapping.');
+          slugs.add(mapping.slug.toLowerCase()); seen.add(mapping.upstreamBrand.toLowerCase());
+        }
+        await store.saveBrandNames(plan.mappings, snapshot.revision);
+        console.log(JSON.stringify({ status: 'brand-names-saved', count: plan.mappings.length }));
       } else if (operation === 'status') {
         const data = await store.read();
         console.log(JSON.stringify({ status: data ? 'available' : 'not-initialized', records: data?.Items.length ?? 0, ...await store.status() }));

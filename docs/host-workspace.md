@@ -4,11 +4,11 @@
 
 The Signature Band startup splash uses your saved Day or Night appearance, or follows your system. Hover or focus the question mark to read about KaraBooth's license. Press **Escape** to dismiss the help or quit while the app is loading. The website link opens The Proper Volume in your browser. The splash closes when the workspace is ready.
 
-On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code. Change the handle in **Preferences → Queue & Rooms → Remote Queueing**.
+On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code. Change the handle in **Preferences → Queue & Rooms → Live Queue**.
 
-Select the phone and microphone icon in the toolbar to open your remote room with its saved code. The icon uses your accent color while the room is live. Select it again to close the room. To choose a different code, use **Remote Sessions → Start Session**. Share the public join link using **Copy Link** or the sidebar QR code. Singers can still queue from their phones over mobile data when they have the link.
+Select the phone and microphone icon in the toolbar to open your remote room with its saved code. The icon glows green while Live Queue is active. Select it again to close the room. To choose a different code, use **Live Queue → Start Session**. Share the public join link using **Copy Link** or **View → Live Queue → Copy URL To Clipboard**. Singers can still queue from their phones over mobile data when they have the link.
 
-While the room is online, the sidebar and the bottom-left corner of the singer display show a QR code, including during songs. Clicking the sidebar code copies its public destination. Press **Escape** while the fullscreen singer window has focus to return it to windowed mode. In **Remote Queueing**, hide the QR code or set a custom destination. Leave it blank to use the active room’s join link.
+While the room is online, a QR code is centered between the sidebar’s menu groups and shown at the bottom left of the singer display. Day uses TPV dark purple and Night uses the host window color, both on cream. Click the sidebar code to open its destination in your browser. Right-click it for sharing and visibility controls. Press **Escape** while the fullscreen singer window has focus to return it to windowed mode. Use **View → Live Queue** to show or hide the QR without stopping the queue. Set a custom destination in Preferences. Leave it blank to use the active room’s join link.
 
 **View → Zoom In**, **Zoom Out** and **Reset Zoom** adjust the host interface and save its zoom. The singer screen retains its own layout.
 
@@ -16,7 +16,7 @@ Use **File → Save Session As…** and **Load Session…** for complete show sn
 
 Find the rotating local `karabooth.log` in **Preferences → Configuration Files**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 
-Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
+Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. Use **Window → Panels → Choose Visible Panels…** to change several panels without reopening the editor. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
 
 ## App Updates
 
@@ -66,9 +66,9 @@ Set **Preferences → Queue & Rooms → Queue Management → Automatically play 
 
 Click an artist in the results or right-click a song and choose **From the Same Artist**. Choose **From the Same Brand** to browse matching versions in the library and Karaoke Nerds when a creator identifier is available. Source switches and show policy still apply.
 
-**DJ Code** shows the prefix only. For imported media, Booth checks the local `CATALOGNUMBER` tag with FFprobe, then the filename template and saved import details. **Brand** shows the recognized name beside it. For example, `PVOL-0123` shows `PVOL` and **The Proper Volume**, while `KV` shows **KaraFun**. Enable the optional **Track Number** column to see a local release number such as `0123`. Karaoke Nerds results use the creator prefix when the catalog supplies one. See the [brand catalog](karaoke-brands.md).
+**DJ Code** shows the prefix only. For imported media, Booth checks the local `CATALOGNUMBER` tag with FFprobe, then the filename template and saved import details. **Brand** shows the recognized name beside it. For example, `PVOL-0123` shows `PVOL` and **The Proper Volume**, while `KV` shows **KaraFun**. Enable the optional **Track Number** column to see a local release number such as `0123`. Karaoke Nerds results show the creator prefix, verified brand name and the date the track was added to Karaoke Nerds when available. Click **DJ Code** or **Brand** to browse those recordings. [Brand catalog](karaoke-brands.md)
 
-The search-results area is the main workspace, with larger readable song rows and brief status text. A global search field above Workspace in the sidebar remains available from Library, Playlists, Sources and host-only areas. Ctrl/Cmd+F or the assigned search shortcut returns to Library and focuses it. The search box has one visible outer focus ring; the input does not draw a second inner glow. Details belong in immediate (?) tooltips rather than long repeated instructions. Host notices appear at the bottom left. Short informational notices clear after eight seconds, and errors remain available until dismissed. Download progress and recovery actions each have their own line.
+Use the X icon to reset the search and filters. BPM and Key are optional columns. The search-results area is the main workspace, with larger readable song rows and brief status text. A global search field above Workspace in the sidebar remains available from Library, Playlists, Sources and host-only areas. Ctrl/Cmd+F or the assigned search shortcut returns to Library and focuses it. The search box has one visible outer focus ring; the input does not draw a second inner glow. Details belong in immediate (?) tooltips rather than long repeated instructions. Host notices appear at the bottom left. Short informational notices clear after eight seconds, and errors remain available until dismissed. Download progress and recovery actions each have their own line.
 
 See [installation](installation.md) for available packages and [release acceptance](release-acceptance.md) for platform and hardware checks.
 
@@ -108,9 +108,9 @@ Open **Preferences → Library & Sources → YouTube Search** and choose **Trust
 
 ## LAN Singer Screens
 
-For the mobile app, **Preferences → Remote Queueing → Suggest my active internet room to nearby mobile singers** defaults on. It advertises only a live room's public join address on trusted private interfaces and allows same-internet-connection suggestions. A singer still chooses to join; discovery grants no host controls. Disable it to use manual room links only. See [mobile modes](mobile-app.md).
+For the mobile app, **Preferences → Queue & Rooms → Live Queue → Suggest my active internet room to nearby mobile singers** defaults on. It advertises only a live room's public join address on trusted private interfaces and allows same-internet-connection suggestions. A singer still chooses to join; discovery grants no host controls. Disable it to use manual room links only. See [mobile modes](mobile-app.md).
 
-Open **Remote Sessions → LAN Singer Screens** and select **Start Singer-Screen Sharing**. On Windows, start sharing again after each launch. **Preferences → Audio & Display → Singer Display** retains your preference and port, which defaults to 4051. Copy a displayed Private-network address to each venue browser. This is a silent visual mirror, separate from singer requests. Windows verifies each adapter's Private classification before opening its address, and rechecks trust every 30 seconds. See [LAN setup and limits](singer-screen-sharing.md).
+Open **Live Queue → LAN Singer Screens** and select **Start Singer-Screen Sharing**. On Windows, start sharing again after each launch. **Preferences → Audio & Display → Singer Display** retains your preference and port, which defaults to 4051. Copy a displayed Private-network address to each venue browser. This is a silent visual mirror, separate from singer requests. Windows verifies each adapter's Private classification before opening its address, and rechecks trust every 30 seconds. See [LAN setup and limits](singer-screen-sharing.md).
 
 ## Native KaraFun in 0.7.0
 
@@ -128,17 +128,17 @@ Changes apply immediately without restarting the track, including with the singe
 
 ## Navigation and Menus
 
-The larger sidebar links put **Library**, **Playlists** and **Sources** first. **Requests**, **Singers** and **Remote Sessions** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
+The larger sidebar links put **Library**, **Playlists** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
 
 Choose **Import Songs** beside the Song Library heading, then choose files or a folder. Booth detects MP4 videos, CD+G and LRC pairs, and ZIPs containing one MP3/CDG pair. Folder imports scan subfolders. An explicitly selected audio file needs matching lyrics. CD+G and LRC conversion requires FFmpeg, and LRC also uses FFprobe. The **File** menu and keyboard shortcuts still offer direct entry points. **File → Save Session As…** saves the show database. Back up song media and preferences separately.
 
-Right-click a local song and select **Remove from Library**. To remove the indexed songs under a location, use **Remove Folder** and confirm the song count. **Review Missing Files** also lets you remove a missing song or its saved parent folder. Booth keeps all source files and performance history. Removed songs no longer appear in playlists, and Booth asks you to finish or remove any queued or active requests before removing their media entries.
+Right-click a local song and select **Remove from Library**. Use **Manage library files and folders** in the Song Library toolbar to review indexed songs or folders, import more media, and remove entries. Confirm the song count before removing a folder. **Review Missing Files** also lets you remove a missing song or its saved parent folder. Booth keeps all source files and performance history. Removed songs no longer appear in playlists, and Booth asks you to finish or remove any queued or active requests before removing their media entries.
 
 New CD+G and LRC conversions retain their original source folder and filename so that folder removal and filename sorting include them. Remove an older converted song from its individual row if it was imported before Booth recorded its original location.
 
 To restore a show, stop playback, finish any active import or relink, and choose **File → Load Session…**. Review the backup counts before confirming. Booth saves the current show under `show-restore-backups` in app data, ends remote sessions, and restarts silently. A restored performance stays paused until you press Play.
 
-After moving media or restoring a show, open **Song Library → Review Missing Files**. Search the affected songs, then use **Relink File** to choose the original or an identical copy. Choose **Check Again** after reconnecting a drive. The review shows filenames without folder paths and checks saved locations for local songs that the current show permits.
+After moving media or restoring a show, use **Review Missing Files** when the library scan finds unavailable media. Search the affected songs, then use **Relink File** to choose the original or an identical copy. Choose **Check Again** after reconnecting a drive. The review shows filenames without folder paths and checks saved locations for local songs that the current show permits.
 
 Under **Singers**, open a singer’s **Actions** menu and choose **Hold until returned** to let the queue continue while they are away. Their existing requests and any current performance stay in place. Only the host can choose **Return now** after an indefinite hold.
 

@@ -5,9 +5,9 @@ import { parseCommunityCatalog } from '../catalog/karaokenerds';
 import { youtubeVideoId } from '../catalog/karaokenerds-brand-map';
 import { browseKey, type CatalogBrowseFilter } from '../domain/catalog-browse';
 import { karaokeBrand } from '../domain/karaoke-brand';
-import { libraryDate } from '../domain/library-result-fields';
+import { karaokeNerdsAddedDay } from '../catalog/karaokenerds-date';
 
-export type LocalCatalogTrack = { id: number | string; artist: string; title: string; brand: string | null; brandSlug?: string; brandCode?: string; youtubeId: string | null; dateAdded?: string };
+export type LocalCatalogTrack = { id: number | string; artist: string; title: string; brand: string | null; brandSlug?: string; brandCode?: string; brandName?: string; youtubeId: string | null; dateAdded?: string };
 export type LocalCatalogResult =
   | { status: 'ready'; tracks: LocalCatalogTrack[]; limited: boolean; nextCursor?: string | null; lastSuccess: number | null; source?: 'shared' | 'offline-cache'; fetchedAt?: number; stale?: boolean; revision?: string | null; cachePersisted?: boolean }
   | { status: 'missing' | 'unavailable' | 'uninitialized' | 'unauthorized' | 'forbidden' | 'configuration-error' | 'rate-limited' | 'timed-out' | 'invalid-request' | 'invalid-response'; tracks: []; limited: false; lastSuccess: null };
@@ -60,9 +60,9 @@ export class LocalCommunityBrowser {
           const brands = new Map(mappings.map(item => [item.upstream_brand, item.display_name]));
           const slugs = new Map(mappings.filter(item => item.slug && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(item.slug)).map(item => [item.upstream_brand, item.slug!]));
           this.entries = catalog.Items.map(item => {
-            const dateAdded = libraryDate(item.Created);
+            const dateAdded = karaokeNerdsAddedDay(item.Created), brandName = brands.get(item.Brand);
             const track = { id: item.Id, artist: item.Artist, title: item.Title, brand: brands.get(item.Brand) ?? null, ...(slugs.has(item.Brand) ? {brandSlug: slugs.get(item.Brand)!} : {}), youtubeId: youtubeVideoId(item.Watch),
-              ...(dateAdded ? { dateAdded } : {}) };
+              brandCode: item.Brand, ...(brandName ? { brandName } : {}), ...(dateAdded ? { dateAdded } : {}) };
             return { track, upstreamBrand: item.Brand, search: normalize(`${track.artist} ${track.title} ${track.brand ?? ''}`) };
           });
           this.snapshotDigest = createHash('sha256').update(row.snapshot).update(JSON.stringify(mappings)).digest('hex');

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { resolveSelectedBrand } from '../../src/catalog/karaokenerds-public-client';
+import { planMissingBrandNames, resolveSelectedBrand } from '../../src/catalog/karaokenerds-public-client';
 
 const directory = '<table><thead><tr><th>Brand</th><th>Tracks</th></tr></thead><tbody><tr><td>The Proper Volume</td><td><a href="/Brand/TheProperVolume/">1 Track</a></td></tr></tbody></table>';
 const tracks = '<table><thead><tr><th>Artist</th><th>Title</th><th>Date</th></tr></thead><tbody><tr><td>Artist</td><td>Song</td><td>Date</td><td><a href="https://www.youtube.com/watch?v=abcDEF_123-">Watch Online</a></td></tr></tbody></table>';
@@ -28,4 +28,20 @@ test('unknown slugs and malformed pages cannot trigger arbitrary requests or fab
   const absent = await resolveSelectedBrand('TheProperVolume', { Items: [] }, async (url) => new Response(String(url).endsWith('/Community') ? directory : tracks));
   assert.equal(absent.mapping.status, 'unresolved');
   assert.deepEqual(absent.matchedVideoIds, []);
+});
+
+test('plans only corroborated, unambiguous names from public pages without changing per-video mappings', async () => {
+  const list = directory.replace('</tbody>', '<tr><td>Other</td><td><a href="/Brand/Other/">1 Track</a></td></tr></tbody>');
+  const rows = tracks.replace('</tbody>', '<tr><td>Artist</td><td>Another</td><td>Date</td><td><a href="https://youtu.be/abcdefghijk">Watch Online</a></td></tr></tbody>');
+  const data = { Items: [...catalog.Items, { ...catalog.Items[0], Id: 1, Watch: 'https://youtu.be/abcdefghijk' }] };
+  let waits = 0;
+  const wait = async () => { waits++; };
+  const planned = await planMissingBrandNames(data, [], async input => new Response(String(input).endsWith('/Community') ? list :
+    String(input).endsWith('/TheProperVolume/') ? rows : tracks), wait);
+  assert.deepEqual(planned.mappings.map(row => [row.upstreamBrand, row.name]), [['PVOL', 'The Proper Volume']]);
+  assert.equal(planned.unresolvedCodes, 0);
+  assert.equal(waits, 2);
+  const ambiguous = await planMissingBrandNames(data, [], async input => new Response(String(input).endsWith('/Community') ? list : rows), wait);
+  assert.deepEqual(ambiguous.mappings, []);
+  assert.equal(ambiguous.unresolvedCodes, 1);
 });

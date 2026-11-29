@@ -90,8 +90,15 @@
   .app > .host-queue-panel, .app[data-library-hidden] > .host-queue-panel { grid-column: 1; grid-row: 4; }
   .app > .transport { grid-column: 1; grid-row: 5; }
   .app > .sidebar-separator, .app > .queue-separator { display: none; }
-  .room-share-card { margin: 0; }
-  .room-share-card__button img { width: 68px; }
+  .sidebar:has(.room-share-card) {
+    display: grid;
+    grid-template: 'search search search' auto 'workspace qr host' auto / minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+  }
+  .sidebar:has(.room-share-card) .global-search { grid-area: search; }
+  .sidebar:has(.room-share-card) .sidebar__workspace { grid-area: workspace; }
+  .sidebar:has(.room-share-card) .sidebar__host { grid-area: host; justify-content: flex-end; }
+  .room-share-card { grid-area: qr; width: 68px; margin: 0 6px; }
   .singer-preview { padding: 6px 10px; }
   .singer-preview > small { display: none; }
 }

@@ -41,8 +41,8 @@ export function InternetSessionPanel({ bridge }: { bridge: InternetSessionBridge
   const canStart = !!status?.available && status.state === 'stopped';
   const active = !!status && !['stopped', 'failed'].includes(status.state);
   const shareable = status?.state === 'online' && validSessionLink(status.joinUrl, status.slug);
-  return <section className="remote-host-panel" aria-label="Internet singer session">
-    <h2>Remote Room</h2>
+  return <section className="remote-host-panel" aria-label="Live Queue">
+    <h2>Live Queue</h2>
     <p>Let singers browse your songs and send requests from their phones. Keep KaraBooth open and online.</p>
     <p role="status" aria-live="polite">{message || status?.message || 'Loading internet session…'}</p>
     <label>Session address<input value={slug} onChange={event => { editedRef.current = true; setSlug(event.target.value); }}

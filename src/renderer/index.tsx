@@ -11,8 +11,9 @@ import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availabili
 import { DEFAULT_SETTINGS, SOURCE_IDS, nextAccentColor, type Settings } from '../domain/settings';
 import { appearanceFontStack } from '../domain/appearance-font';
 import type { LibraryFilter, LibrarySort } from '../domain/library-view';
-import type { LibraryMediaRemoval, MediaReviewResult } from '../domain/media-review';
+import type { LibraryMediaEntry, LibraryMediaRemoval, MediaReviewResult } from '../domain/media-review';
 import type { PlaylistApplyResult, PlaylistDestination, PlaylistExportResult, PlaylistPreviewResult } from '../domain/playlist-transfer';
+import { LibraryMediaManager } from './LibraryMediaManager';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { unifiedLibrary, type LibrarySearchVersion } from '../domain/unified-library';
 import type { CatalogRequestTrack } from '../domain/catalog-request';
@@ -36,6 +37,7 @@ import { AddToPlaylistDialog } from './AddToPlaylistDialog';
 import { SongRequestDialog } from './SongRequestDialog';
 import { QueueEditDialog } from './QueueEditDialog';
 import { WorkspaceViewDialog } from './WorkspaceViewDialog';
+import { HostPanelsDialog } from './HostPanelsDialog';
 import { SingerAvailabilityControl } from './SingerAvailabilityControl';
 import { Tooltip } from './Tooltip';
 import { SettingsDialog } from './SettingsDialog';
@@ -59,6 +61,7 @@ import { CommunityCatalogPanel } from './CommunityCatalogPanel';
 import { SongResults } from './SongResults';
 import { unifiedSongResults, type SongResult, type SongResultProvider } from './unified-song-results';
 import { RoomShareCard } from './RoomShareCard';
+import { resolveBoothTheme } from '../domain/booth-workspace-settings';
 import { RoomToggleButton } from './RoomToggleButton';
 import { HostSetupDialog } from './HostSetupDialog';
 import { libraryColumns, type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
@@ -78,7 +81,6 @@ import { SourceToggles } from './SourceToggles';
 import { searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
 import type { PartyTymeBridge } from '../domain/partytyme';
 
-import type { KHostBridgeApi } from '../domain/khost-bridge';
 import { useProviderCatalogSearch } from './use-provider-catalog-search';
 import type { ProviderCatalogId, ProviderCatalogSearchResult, ProviderCatalogStatus } from '../domain/provider-catalog';
 import { requestWithSinger } from './request-singer';
@@ -116,6 +118,7 @@ declare global {
       showControlCli: () => Promise<void>;
       onAppAction: (callback: (action: AppAction) => void) => () => void;
       onSettings: (callback: (value: Settings) => void) => () => void;
+      onSystemDarkMode: (callback: (prefersDark: boolean) => void) => () => void;
       onShortcuts: (callback: (value: Shortcuts) => void) => () => void;
       chooseSharedCatalogConfiguration: () => Promise<string | null>;
       getSharedCatalogStatus: (file?: string) => Promise<CatalogConnectionStatus>;
@@ -124,6 +127,7 @@ declare global {
       onTimeline: (callback: (value: PlaybackTimelineState) => void) => () => void;
       seek: (input: PlaybackSeek) => Promise<PlaybackSeekResult>;
       getLibraryFilenames: () => Promise<Record<string, string>>;
+      getLibraryMediaEntries: () => Promise<LibraryMediaEntry[]>;
       getMissingLocalMedia: () => Promise<string[] | null>;
       getLibraryMetadata: (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
       previewFilenameMetadata: (draft?: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>) => Promise<MetadataProposal[]>;
@@ -144,7 +148,7 @@ declare global {
       historyExportStatus: () => Promise<{ cleanupNeeded: boolean; published: boolean }>;
       retryHistoryExportCleanup: () => Promise<HistoryExportResult>;
       mutateCollections: (action: CollectionsAction) => Promise<CollectionsSnapshot>;
-      getSettings: () => Promise<{ settings: Settings; path: string; created: boolean }>;
+      getSettings: () => Promise<{ settings: Settings; path: string; created: boolean; systemPrefersDark: boolean }>;
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
       getProviderCatalogStatus: () => Promise<ProviderCatalogStatus[]>;
       searchProviderCatalog: (query: string) => Promise<ProviderCatalogSearchResult[]>;
@@ -157,7 +161,6 @@ declare global {
       karaFun: KaraFunBridge;
       partyTyme: PartyTymeBridge;
       karaFunMix: KaraFunMixBridge;
-      khostBridge: KHostBridgeApi;
       chooseRatingProfile: () => Promise<string | null>;
       ratingProfileStatus: (file?: string) => Promise<SongRatingsLookup>;
       requestCatalogTrack: (input: { track: CatalogRequestTrack; singerId: string | null; requestId: string }) => Promise<Result & { versionId?: string; notice?: string }>;
@@ -168,7 +171,7 @@ declare global {
       editShortcutsFile: () => Promise<void>;
       playPause: () => Promise<Result>;
       onShowNotice: (callback: (message: string, tone: 'info' | 'error') => void) => () => void;
-      playSongNow: (versionId: string) => Promise<Result>;
+      playSongNow: (selection: string | KjDiscoverySelection) => Promise<Result & { versionId?: string }>;
       installControlCli: () => Promise<{ ok: boolean; command?: string; message: string; files?: string[] }>;
       applause?: { trigger: () => Promise<Result> };
       restartTrack: () => Promise<Result>;
@@ -244,7 +247,7 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const songList = useRef<HTMLDivElement>(null);
   const [searchFocusRequest, setSearchFocusRequest] = useState(0);
-  const focusSearch = () => { pendingPreferences.current = null; setEditingRequest(null); setQueueMenu(null); setSettingsOpen(false); setWorkspaceViewOpen(false); setEditingVersion(null); setQueueVersion(null); setPlaylistVersion(null); setContextMenu(null); navigateWorkspace('library', true); setSearchFocusRequest(value => value + 1); };
+  const focusSearch = () => { pendingPreferences.current = null; setEditingRequest(null); setQueueMenu(null); setSettingsOpen(false); setWorkspaceViewOpen(false); setHostPanelsOpen(false); setEditingVersion(null); setQueueVersion(null); setPlaylistVersion(null); setMediaManagerOpen(false); setContextMenu(null); navigateWorkspace('library', true); setSearchFocusRequest(value => value + 1); };
   const [selectedVersionId, setSelectedVersionId] = useState('');
   const [cachedVideoIds, setCachedVideoIds] = useState<string[]>([]);
   const [downloadStatus, setDownloadStatus] = useState<YouTubeDownloadStatus | null>(null);
@@ -289,8 +292,11 @@ function App() {
   const [importPickerBusy, setImportPickerBusy] = useState(false);
   const [relinkBusy, setRelinkBusy] = useState(false);
   const [mediaReviewOpen, setMediaReviewOpen] = useState(false);
+  const [mediaManagerOpen, setMediaManagerOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [prefersDark, setPrefersDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [workspaceViewOpen, setWorkspaceViewOpen] = useState(false);
+  const [hostPanelsOpen, setHostPanelsOpen] = useState(false);
   const { hostVisiblePanels } = settings;
   const hasRightPanels = hostVisiblePanels.queue || hostVisiblePanels.preview;
   const navigateWorkspace = (screen: Screen, revealSidebar = false) => {
@@ -336,12 +342,13 @@ function App() {
     pendingPreferences.current = null;
     setEditingRequest(null); setEditingVersion(null); setQueueVersion(null); setPlaylistVersion(null); setQueueMenu(null); setContextMenu(null);
     setWorkspaceViewOpen(false);
+    setHostPanelsOpen(false);
     setSettingsSection(section); setSettingsFocusRequest(value => value + 1); setSettingsOpen(true);
   };
   useEffect(() => { if (!busy && pendingPreferences.current) openPreferences(pendingPreferences.current); }, [busy]);
   const [editingVersion, setEditingVersion] = useState<Version | null>(null);
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [search, librarySort, libraryFilter]);
-  const modalOpen = !!(hostSetup || settingsOpen || workspaceViewOpen || queueVersion || editingRequest || editingVersion || playlistVersion || mediaReviewOpen);
+  const modalOpen = !!(hostSetup || settingsOpen || workspaceViewOpen || hostPanelsOpen || queueVersion || editingRequest || editingVersion || playlistVersion || mediaReviewOpen || mediaManagerOpen);
 
   useEffect(() => {
     let deadline = state?.nextStartAtMs ?? 0;
@@ -381,19 +388,19 @@ function App() {
 
   const versionCount = state?.versions.length;
   useEffect(() => {
-    if (screen !== 'library' || versionCount === undefined) return;
+    if (screen !== 'library' || versionCount === undefined || !settings.sourceVisibility.local) return;
     let active = true, checking = false;
     const refresh = () => {
       if (checking) return;
       checking = true;
       void window.tpv.getMissingLocalMedia().then(ids => {
-        if (active && ids) setMissingLocalMedia(new Set(ids));
+        if (active && ids) setMissingLocalMedia(current => current.size === ids.length && ids.every(id => current.has(id)) ? current : new Set(ids));
       }).catch(() => {}).finally(() => { checking = false; });
     };
     refresh();
     const timer = window.setInterval(refresh, 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [screen, versionCount, filenameRefresh]);
+  }, [screen, versionCount, filenameRefresh, settings.sourceVisibility.local]);
 
   useEffect(() => {
     let alive = true;
@@ -404,31 +411,28 @@ function App() {
   }, []);
 
   useEffect(() => {
-    let alive = true;
+    let alive = true, receivedSystemTheme = false;
+    const unsubscribe = window.tpv.onSystemDarkMode(value => { receivedSystemTheme = true; setPrefersDark(value); });
     void window.tpv.getSettings().then(async result => {
       let loaded = result.settings;
       const previousTheme = localStorage.getItem('tpv-theme');
       if (result.created && (previousTheme === 'day' || previousTheme === 'night'))
         loaded = await window.tpv.saveSettings({ appearance: previousTheme });
       if (alive) {
+        if (!receivedSystemTheme) setPrefersDark(result.systemPrefersDark);
         setSettings(loaded); setSettingsPath(result.path);
         setHostSetup(loaded.hostSetupPending && !loaded.hostHandle);
       }
     }).catch(error => { if (alive) setNotice(`Could not load preferences: ${String(error)}`, 'error'); });
-    return () => { alive = false; };
+    return () => { alive = false; unsubscribe(); };
   }, []);
 
   useEffect(() => {
     document.documentElement.style.zoom = String(settings.hostZoom / 100);
   }, [settings.hostZoom]);
 
-  useEffect(() => {
-    const preference = window.matchMedia('(prefers-color-scheme: light)');
-    const update = () => { document.documentElement.dataset.theme = settings.appearance === 'system' ? (preference.matches ? 'day' : 'night') : settings.appearance; };
-    update();
-    preference.addEventListener('change', update);
-    return () => preference.removeEventListener('change', update);
-  }, [settings.appearance]);
+  const theme = resolveBoothTheme(settings.appearance, prefersDark);
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
   useEffect(() => { document.documentElement.dataset.accent = settings.accentColor; }, [settings.accentColor]);
   useEffect(() => {
@@ -480,7 +484,8 @@ function App() {
   const sourceFilterKey = sourceFilters.join(',');
   const offersSource = (provider: SongResultProvider) => settings.sourceVisibility[provider] && (!sourceFilters.length || sourceFilters.includes(provider));
   const libraryBrowsing = Boolean(libraryBrowse || search.trim() || sourceFilters.length);
-  const searchQuery = libraryBrowse?.kind === 'brand' ? '' : search;
+  // Community browse pages an exact brand. Other services retain their current search and receipts.
+  const catalogQuery = libraryBrowse?.kind === 'brand' ? libraryBrowse.brand ?? '' : search;
   const metadataRevision = JSON.stringify([filenameRefresh, settings.metadataFormat, settings.metadataTemplates]);
   const brandIds = libraryBrowse?.kind === 'brand' && offersSource('local')
     ? versions.filter(version => !version.source && Object.hasOwn(libraryFilenames, version.id)).map(version => version.id) : [];
@@ -489,20 +494,20 @@ function App() {
     window.tpv.searchCommunityCatalog(query, cursor, catalogBrowseFilter(libraryBrowse)), [libraryBrowse]);
   const importSort: LibrarySort = librarySort === 'import-newest' ? 'import-newest' : 'import-oldest';
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey, libraryBrowse]);
-  const catalogSearch = useLibraryCatalogSearch(search, screen === 'library' && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
-    communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, libraryBrowse?.kind === 'artist');
+  const catalogSearch = useLibraryCatalogSearch(catalogQuery, screen === 'library' && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
+    communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, !!libraryBrowse);
   const providerCatalogScope = JSON.stringify([providerCatalogRevision, settings.providerCatalogEnabled, settings.showUnavailableSources, settings.providerCatalogProfiles, state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymeAccount.state, partyTymeAccount.revision]);
-  const providerSearch = useProviderCatalogSearch(searchQuery, settings.providerCatalogEnabled && settings.showUnavailableSources && screen === 'library' && libraryFilter === 'all'
+  const providerSearch = useProviderCatalogSearch(search, settings.providerCatalogEnabled && settings.showUnavailableSources && screen === 'library' && libraryFilter === 'all'
     && (offersSource('partytyme') || offersSource('sunfly') || offersSource('stingray')), providerCatalogScope, window.tpv.searchProviderCatalog);
   const libraryRows = useMemo(() => {
     if (!state) return [];
     if (!libraryBrowsing) return versions.filter(version => version.id === revealedLibraryId);
-    return unifiedLibrary(state, libraryBrowse ? '' : search, libraryFilenames, importSort, libraryFilter,
+    return unifiedLibrary(state, libraryBrowse?.kind === 'artist' ? '' : search, libraryFilenames, importSort, libraryFilter,
       catalogSearch.result?.status === 'ready' ? catalogSearch.result.tracks : [], versions).filter(version => !blacklist.isBlocked(version));
   }, [state, versions, search, libraryFilenames, importSort, libraryFilter, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse]);
-  const karaFunSearch = useKaraFunSearch(window.tpv.karaFun, karaFunAccount, searchQuery, settings.sourceVisibility.karafun && offersSource('karafun') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
-  const partyTymeSearch = usePartyTymeSearch(window.tpv.partyTyme, partyTymeAccount, searchQuery, settings.sourceVisibility.partytyme && offersSource('partytyme') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
-  const youtubeSearch = useYouTubeSearch(window.tpv.youtubeSearch, searchQuery, settings.sourceVisibility.youtube && offersSource('youtube') && settings.youtubeSearchEnabled && screen === 'library' && libraryFilter === 'all' && !state?.policy.ageRestricted && state?.policy.includeVersionIds === null,
+  const karaFunSearch = useKaraFunSearch(window.tpv.karaFun, karaFunAccount, search, settings.sourceVisibility.karafun && offersSource('karafun') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
+  const partyTymeSearch = usePartyTymeSearch(window.tpv.partyTyme, partyTymeAccount, search, settings.sourceVisibility.partytyme && offersSource('partytyme') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
+  const youtubeSearch = useYouTubeSearch(window.tpv.youtubeSearch, search, settings.sourceVisibility.youtube && offersSource('youtube') && settings.youtubeSearchEnabled && screen === 'library' && libraryFilter === 'all' && !state?.policy.ageRestricted && state?.policy.includeVersionIds === null,
     JSON.stringify([providerCatalogScope, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]));
   const filtered = useMemo(() => unifiedSongResults(libraryRows, new Set(state?.versions.map(row => row.id)), {
     karaFun: karaFunSearch.result, partyTyme:partyTymeSearch.result, partyTymeConnected:partyTymeAccount.state==='connected', youtube: youtubeSearch.result, catalogs: providerSearch.results, karaFunConnected: karaFunAccount.state === 'connected', sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters,
@@ -511,7 +516,7 @@ function App() {
 
   function browseLibrary(browse: LibraryBrowse) {
     setLibraryBrowse(browse);
-    setSearch(browse.label);
+    if (browse.kind === 'artist') setSearch(browse.label);
     setSelectedVersionId('');
     setRevealedLibraryId('');
     setContextMenu(null);
@@ -605,12 +610,15 @@ function App() {
       default: return { ok: false, error: 'Show restore could not start. Check app data permissions and available space, then try again.' };
     }
   });
-  const beginImport = async (kind: 'files' | 'folder' | 'choose') => {
-    if (importPickerBusy || importActive) return;
+  const beginImport = async (kind: 'files' | 'folder' | 'choose'): Promise<Result> => {
+    if (importPickerBusy || importActive) return { ok: false, error: 'Wait for the current import to finish.' };
     setImportPickerBusy(true); setNotice('');
-    try { await window.tpv.importFiles(kind); }
-    catch (error) { setNotice(error instanceof Error ? error.message : String(error), 'error'); }
-    finally { setImportPickerBusy(false); }
+    try { return { ok: true, cancelled: !await window.tpv.importFiles(kind) }; }
+    catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not open the import picker.';
+      setNotice(message, 'error');
+      return { ok: false, error: message };
+    } finally { setImportPickerBusy(false); }
   };
   const relinkSong = async (id: string): Promise<Result> => {
     if (relinkBusy) return { ok: false, error: 'Finish the current file operation first.' };
@@ -661,11 +669,15 @@ function App() {
     try { setCollections(await window.tpv.mutateCollections(action)); setNotice(''); return true; }
     catch (error) { setNotice(error instanceof Error ? error.message : String(error), 'error'); return false; }
   };
-  const starButton = (row: SongResult) => {
-    const selection: KjDiscoverySelection | undefined = row.karaFunReceipt ? { kind: 'karafun', ...row.karaFunReceipt } :
+  const discoverySelection = (row: SongResult): KjDiscoverySelection | undefined =>
+    row.karaFunReceipt ? { kind: 'karafun', ...row.karaFunReceipt } :
       row.partyTymeReceipt ? { kind: 'partytyme', ...row.partyTymeReceipt } :
       row.youtubeSearchReceipt ? { kind: 'youtube', ...row.youtubeSearchReceipt } :
       row.catalogTrack ? { kind: 'karaokenerds', track: row.catalogTrack } : undefined;
+  const contextPlayback = contextMenu && !contextMenu.version.catalogOnly &&
+    (contextMenu.version.persisted ? contextMenu.version.id : discoverySelection(contextMenu.version));
+  const starButton = (row: SongResult) => {
+    const selection = discoverySelection(row);
     if (row.catalogOnly || !row.persisted && !selection) return null;
     const starred = kjPicks.has(row.id);
     const label = starred ? `Remove ${row.title} from KJ Picks` : `Star ${row.title} in KJ Picks`;
@@ -764,7 +776,7 @@ function App() {
   };
   actionHandler.current = action => {
     if (action === 'toggleHostFullscreen') { void window.tpv.toggleHostFullscreen().catch(() => {}); return; }
-    if (mediaReviewOpen && action !== 'stop') return;
+    if (mediaReviewOpen && action !== 'stop' || mediaManagerOpen && action !== 'stop' && action !== 'search') return;
     if (action === 'search') { focusSearch(); return; }
     if (action === 'checkDesktopUpdate') {
       openPreferences('updates');
@@ -783,9 +795,10 @@ function App() {
       return;
     }
     if (action === 'stop') { void command({ type: 'stop' }); return; }
-    if (busy || settingsOpen || workspaceViewOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
+    if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
     switch (action) {
       case 'saveWorkspaceView': setWorkspaceViewOpen(true); break;
+      case 'chooseVisiblePanels': setHostPanelsOpen(true); break;
       case 'playPause': void playPause(); break;
       case 'toggleRemoteRoom': void toggleRemoteRoom(); break;
       case 'previous': void run(() => window.tpv.restartTrack()); break;
@@ -837,17 +850,19 @@ function App() {
         <Tooltip text={`Search (${shortcuts.search.map(formatShortcut).join(', ')})`}><button className="icon-button" aria-label="Open library search" onClick={focusSearch}><Icon name="search" /></button></Tooltip>
         <Tooltip text={shortcutHint('Singer Display', 'singerDisplay')}><button className="icon-button" aria-label="Singer display" onClick={() => void run(() => window.tpv.openDisplay())}><Icon name="display" /></button></Tooltip>
         <Tooltip text={shortcutHint('Toggle singer display fullscreen', 'toggleFullscreen')}><button className="icon-button" aria-label="Toggle singer display fullscreen" onClick={() => void run(() => window.tpv.toggleDisplayFullscreen())}><Icon name="fullscreen" /></button></Tooltip>
-        <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Remote Room', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
+        <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Live Queue', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
         <Tooltip text={shortcutHint('Preferences', 'preferences')}><button className="icon-button" aria-label="Preferences" onClick={() => openPreferences()} disabled={!settingsPath || accentSaving}><Icon name="settings" /></button></Tooltip>
       </div>
     </header>
     {hostVisiblePanels.navigation && <nav className="sidebar" aria-label="Workspace">
       <div className="global-search"><div className="search-field"><Icon name="search" /><input ref={searchInput} type="search" aria-label="Search library" placeholder="Search songs" value={search} onChange={event => { setSearch(event.target.value); setLibraryBrowse(null); setRevealedLibraryId(''); navigateWorkspace('library'); }} /></div></div>
-      <div className="eyebrow">Workspace</div>
-      {([['library', 'Library', 'library'], ['playlists', 'Playlists', 'playlist'], ['sources', 'Sources', 'globe']] as const).map(([id, label, icon]) =>
-        <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
-      <RoomShareCard bridge={window.tpv.internetSessions} override={settings.roomQrUrl} enabled={settings.showRoomQr} onCopyResult={setNotice} />
-      <div className="sidebar__host"><div className="eyebrow">Host Workspace</div>{([['requests', 'Requests', 'inbox'], ['singers', 'Singers', 'singers'], ['remote', 'Remote Sessions', 'remote']] as const).map(([id, label, icon]) => <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span>{id === 'requests' && pending.length > 0 && <span className="nav-item__count" aria-hidden="true">{pending.length}</span>}</button>)}</div>
+      <div className="sidebar__workspace">
+        <div className="eyebrow">Workspace</div>
+        {([['library', 'Library', 'library'], ['playlists', 'Playlists', 'playlist'], ['sources', 'Sources', 'globe']] as const).map(([id, label, icon]) =>
+          <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
+      </div>
+      <RoomShareCard bridge={window.tpv.internetSessions} override={settings.roomQrUrl} enabled={settings.showRoomQr} theme={theme} onError={setNotice} />
+      <div className="sidebar__host"><div className="eyebrow">Host Workspace</div>{([['requests', 'Requests', 'inbox'], ['singers', 'Singers', 'singers'], ['remote', 'Live Queue', 'remote']] as const).map(([id, label, icon]) => <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span>{id === 'requests' && pending.length > 0 && <span className="nav-item__count" aria-hidden="true">{pending.length}</span>}</button>)}</div>
     </nav>}
     {hostVisiblePanels.navigation && (hostVisiblePanels.library || hasRightPanels) && <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />}
     <main hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}>
@@ -858,31 +873,31 @@ function App() {
       <CdgImportPanel bridge={window.tpv.cdg} showStart={false} />
       {!state ? <p className="empty">Loading your show…</p> : <>
         {screen === 'library' && <>
-          <div className="page-heading">
-            <div>
-              <h2>Song Library <Tooltip text="Double-click or press Enter to choose a singer and queue. Right-click for more actions."><button type="button" className="help-button" aria-label="Song library help">?</button></Tooltip></h2>
+          <div className="page-heading library-heading">
+            <h2>Song Library <Tooltip text="Double-click or press Enter to choose a singer and queue. Right-click for more actions."><button type="button" className="help-button" aria-label="Song library help">?</button></Tooltip></h2>
+            <div className="page-heading__actions">
+              <Tooltip text="Import Songs"><button type="button" className="icon-button" aria-label="Import Songs" disabled={busy || importActive || importPickerBusy} onClick={() => void beginImport('choose')}><Icon name="import" /></button></Tooltip>
+              <Tooltip text="Manage files and folders in your library."><button type="button" className="icon-button" aria-label="Manage library files and folders" disabled={busy || relinkBusy || importPickerBusy} onClick={() => setMediaManagerOpen(true)}><Icon name="manage-files" /></button></Tooltip>
             </div>
-          <div className="library-toolbar">
-            <Tooltip text="Choose a sort, including original filename. Click a column header to cycle ascending, descending and import order."><label>Sort<select aria-label="Sort songs" value={librarySort} onChange={event => setLibrarySort(event.target.value as LibraryResultSort)}>
-              <option value="import-oldest">Import order</option><option value="import-newest">Newest imported</option>
-              {columnChoices.map(({ id: field, label }) => <optgroup key={field} label={label}>
-                <option value={`${field}-asc`}>{label} ↑</option><option value={`${field}-desc`}>{label} ↓</option>
-              </optgroup>)}
-            </select></label></Tooltip>
-            <Tooltip text="Narrow results by metadata review status or content rating."><label>Filter<select aria-label="Filter songs" value={libraryFilter} onChange={event => setLibraryFilter(event.target.value as LibraryFilter)}>
-              <option value="all">All songs</option><option value="review">Needs metadata review</option><option value="missing-artist">Missing artist</option><option value="clean">Clean</option><option value="explicit">Explicit</option><option value="unrated">Unrated</option><option value="uncertain">Uncertain rating</option>
-            </select></label></Tooltip>
-          </div>
-            <div className="page-heading__actions"><Tooltip text="Import Songs"><button className="icon-button" aria-label="Import Songs" disabled={busy || importActive || importPickerBusy} onClick={() => void beginImport('choose')}><Icon name="file" /></button></Tooltip></div>
           </div>
           <div className="library-meta">
             <span role="status" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'result' : 'results'}</span>
             {libraryBrowse && <span className="library-browse-filter">{libraryBrowse.kind === 'artist' ? 'Artist' : 'Brand'} · {libraryBrowse.label}</span>}
-            <LibrarySourceFilter choices={sourceChoices} selected={sourceFilters} busy={savingLibrarySources} onChange={selected => void saveLibrarySources(selected)} />
-            {(libraryBrowsing || revealedLibraryId || libraryFilter !== 'all') && <button type="button" className="link" disabled={savingLibrarySources}
-              onClick={() => { setSearch(''); setLibraryBrowse(null); setRevealedLibraryId(''); setLibraryFilter('all'); if (sourceFilters.length) void saveLibrarySources([]); }}>Clear search and filters</button>}
-            {settings.sourceVisibility.local && <Tooltip text="Find imported songs whose files were moved or became unavailable, and relink them."><button type="button" className="link" disabled={busy || relinkBusy} onClick={() => setMediaReviewOpen(true)}>Review Missing Files</button></Tooltip>}
-            {settings.sourceVisibility.local && <button type="button" className="link" disabled={busy || relinkBusy} onClick={() => void removeLibraryMedia({ kind: 'folder' })}>Remove Folder…</button>}
+            <div className="library-toolbar">
+              <Tooltip text="Choose a sort, including original filename. Click a column header to cycle ascending, descending and import order."><label>Sort<select aria-label="Sort songs" value={librarySort} onChange={event => setLibrarySort(event.target.value as LibraryResultSort)}>
+                <option value="import-oldest">Import order</option><option value="import-newest">Newest imported</option>
+                {columnChoices.map(({ id: field, label }) => <optgroup key={field} label={label}>
+                  <option value={`${field}-asc`}>{label} ↑</option><option value={`${field}-desc`}>{label} ↓</option>
+                </optgroup>)}
+              </select></label></Tooltip>
+              <Tooltip text="Narrow results by metadata review status or content rating."><label>Filter<select aria-label="Filter songs" value={libraryFilter} onChange={event => setLibraryFilter(event.target.value as LibraryFilter)}>
+                <option value="all">All songs</option><option value="review">Needs metadata review</option><option value="missing-artist">Missing artist</option><option value="clean">Clean</option><option value="explicit">Explicit</option><option value="unrated">Unrated</option><option value="uncertain">Uncertain rating</option>
+              </select></label></Tooltip>
+              <LibrarySourceFilter choices={sourceChoices} selected={sourceFilters} busy={savingLibrarySources} onChange={selected => void saveLibrarySources(selected)} />
+              {(libraryBrowsing || revealedLibraryId || libraryFilter !== 'all' || librarySort !== 'import-oldest') && <Tooltip text="Reset search, filters and sort."><button type="button" className="icon-button library-reset" aria-label="Reset search, filters and sort" disabled={savingLibrarySources}
+                onClick={() => { setSearch(''); setLibraryBrowse(null); setRevealedLibraryId(''); setLibraryFilter('all'); setLibrarySort('import-oldest'); if (sourceFilters.length) void saveLibrarySources([]); }}><Icon name="close" /></button></Tooltip>}
+            </div>
+            {settings.sourceVisibility.local && missingLocalMedia.size > 0 && <Tooltip text="Find imported songs whose files were moved or became unavailable, and relink them."><button type="button" className="link" disabled={busy || relinkBusy} onClick={() => setMediaReviewOpen(true)}>Review Missing Files</button></Tooltip>}
           </div>
           <div className="search-service-status" role="status">
             {(catalogSearch.phase === 'searching' || providerSearch.phase === 'searching' || karaFunSearch.loading || partyTymeSearch.loading || youtubeSearch.loading || browseMetadata.loading) && <span>Searching…</span>}
@@ -903,6 +918,7 @@ function App() {
             emptyMessage={libraryBrowsing || revealedLibraryId ? 'No matching songs.' : 'Search for a song or choose sources to browse.'}
             onQueue={row => { if (busy || missingLocalMedia.has(row.id)) return; if (row.catalogOnly) { setNotice('Playback is not connected for this service.'); return; } setQueueVersion(row); }}
             onBrowseArtist={label => browseLibrary({ kind: 'artist', label })}
+            onBrowseBrand={browseLibrary}
             onContext={(version, x, y, metadata) => setContextMenu({ version, browse: brandBrowse(version, metadata),
               x: Math.max(0, Math.min(x, window.innerWidth - 240)), y: Math.max(0, Math.min(y, window.innerHeight - 410)) })}
             star={starButton} />
@@ -1033,6 +1049,8 @@ function App() {
       setNotice('Queued request updated.', 'success');
     }} />}
     {hostSetup && <HostSetupDialog settings={settings} save={async patch => { setSettings(await window.tpv.saveSettings(patch)); setHostSetup(false); }} />}
+    {hostPanelsOpen && <HostPanelsDialog visible={hostVisiblePanels} onClose={() => setHostPanelsOpen(false)}
+      onSave={async hostVisiblePanels => setSettings(await window.tpv.saveSettings({ hostVisiblePanels }))} />}
     {workspaceViewOpen && <WorkspaceViewDialog views={settings.hostWorkspaceViews} selectedName={settings.hostWorkspaceViewName}
       onClose={() => setWorkspaceViewOpen(false)} onSave={async name => setSettings(await window.tpv.saveSettings(
         saveHostWorkspaceView(settings.hostWorkspaceViews, name, { layout: settings.layout, hostVisiblePanels,
@@ -1044,7 +1062,15 @@ function App() {
     }} />}
     {contextMenu && <div className="song-menu" role="menu" style={{ left: contextMenu.x, top: contextMenu.y, maxHeight: `calc(100vh - ${contextMenu.y + 8}px)` }}>
       <button role="menuitem" disabled={busy || !!contextMenu.version.catalogOnly || missingLocalMedia.has(contextMenu.version.id)} onClick={() => { setQueueVersion(contextMenu.version); setContextMenu(null); }}>Add to Queue</button>
-      <button role="menuitem" disabled={busy || transportBusy || !contextMenu.version.persisted || missingLocalMedia.has(contextMenu.version.id)} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void run(() => window.tpv.playSongNow(id)); }}>Play Song Now</button>
+      <button role="menuitem" disabled={busy || transportBusy || !contextPlayback || missingLocalMedia.has(contextMenu.version.id)} onClick={() => {
+        if (!contextPlayback) return;
+        setContextMenu(null);
+        void run(async () => {
+          const result = await window.tpv.playSongNow(contextPlayback);
+          if (result.versionId) setSelectedVersionId(result.versionId);
+          return result;
+        });
+      }}>Play Song Now</button>
       <button role="menuitem" disabled={busy || !contextMenu.version.persisted} onClick={() => { setPlaylistVersion(contextMenu.version); setContextMenu(null); }}>Add to Playlist</button>
       <button role="menuitem" disabled={!contextMenu.version.artist.trim()} onClick={() => browseLibrary({ kind: 'artist', label: contextMenu.version.artist })}>From the Same Artist</button>
       <button role="menuitem" disabled={!contextMenu.browse && contextMenu.version.resultProvider !== 'local'} onClick={() => {
@@ -1093,6 +1119,8 @@ function App() {
       <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus} />
       {notice && <HostNotice tone={noticeTone} message={notice} onDismiss={dismissNotice} />}
     </div>
+    {mediaManagerOpen && state && <LibraryMediaManager bridge={window.tpv} versions={state.versions} refresh={filenameRefresh}
+      importing={importActive || importPickerBusy} fileOperation={relinkBusy} onAdd={beginImport} onRemove={removeLibraryMedia} onClose={() => setMediaManagerOpen(false)} />}
     {mediaReviewOpen && <MediaReviewDialog bridge={window.tpv} versions={versions} onRelink={relinkSong} onRemove={removeLibraryMedia} onClose={() => setMediaReviewOpen(false)} />}
   </div>;
 }

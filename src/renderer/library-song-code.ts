@@ -24,8 +24,9 @@ export function brandForLibraryResult(row: SongResult, metadata?: LibraryResultM
   const explicit = capturedMetadataValue(row.metadataFields, 'brand');
   if (explicit) return karaokeBrand(explicit)?.name ?? explicit;
   const known = karaokeBrand(djCodeForLibraryResult(row, metadata));
+  if (row.resultProvider === 'karaokenerds' && row.catalogBrandName) return row.catalogBrandName;
   if (known) return known.name;
-  return row.resultProvider === 'karaokenerds' ? row.catalogBrandName ?? '' : '';
+  return row.resultProvider === 'karaokenerds' && row.source?.provider === 'youtube' ? row.source.brandSlug ?? '' : '';
 }
 
 export function trackNumberForLibraryResult(row: SongResult, metadata?: LibraryResultMetadata): string {

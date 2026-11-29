@@ -10,7 +10,7 @@ export type CustomLibraryResultField = `custom:${string}`;
 export type LibraryResultField = BuiltInLibraryResultField | CustomLibraryResultField;
 export type LibraryResultSort = 'import-oldest' | 'import-newest' | `${LibraryResultField}-${'asc' | 'desc'}`;
 export const DEFAULT_LIBRARY_RESULT_FIELDS: readonly LibraryResultField[] =
-  ['title', 'artist', 'duration', 'source', 'code', 'brand', 'bpm', 'key', 'date'];
+  ['title', 'artist', 'duration', 'source', 'code', 'brand', 'date'];
 export const MAX_LIBRARY_RESULT_FIELDS = 128;
 const builtInColumnIds = Object.keys(LIBRARY_RESULT_FIELDS) as BuiltInLibraryResultField[];
 const builtInCaptureKeys = new Set(Object.values(LIBRARY_RESULT_FIELDS).map(metadataFieldKey));

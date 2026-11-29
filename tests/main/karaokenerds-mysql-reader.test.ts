@@ -27,6 +27,21 @@ test('returns safe mapped and unmapped records in deterministic snapshot-paginat
   assert.equal(third.nextCursor, null);
 });
 
+test('projects a verified brand name by code without authorizing a video slug, and uses the catalog addition date', async () => {
+  const data = snapshot();
+  data.brandMappings = [{ slug: 'BrandA', upstreamBrand: 'A', name: 'Friendly Brand' }, { slug: 'BrandB', upstreamBrand: 'B' }];
+  data.catalog.Items = [
+    { ...entry('Artist', 'Track', 'A', 'abcdefghij1'), Created: '/Date(1738540800000)/' },
+    { ...entry('Artist', 'Other', 'A', 'abcdefghij6'), Created: '2025-02-31' },
+  ];
+  const reader = createMySqlCatalogReader({ async searchSnapshot() { return data; } });
+  const rows = (await reader.search({ ...request, brandSlug: 'A', limit: 10 })).items;
+  assert.deepEqual(rows.map(({ brandSlug, brandName, dateAdded }) => ({ brandSlug, brandName, dateAdded })), [
+    { brandSlug: '', brandName: 'Friendly Brand', dateAdded: undefined },
+    { brandSlug: 'BrandA', brandName: 'Friendly Brand', dateAdded: '2025-02-03' },
+  ]);
+});
+
 test('reports freshness and raw/searchable counts from one coherent snapshot', async () => {
   let calls = 0;
   const reader = createMySqlCatalogReader({ async searchSnapshot() { calls++; return snapshot(); } });

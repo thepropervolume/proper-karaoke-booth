@@ -16,10 +16,10 @@ export function RoomToggleButton({ bridge, hint, onToggle }: {
   }, [bridge]);
   const live = room?.state === 'online' || room?.state === 'reconnecting';
   const busy = room?.state === 'starting' || room?.state === 'stopping';
-  const status = room?.state === 'starting' ? 'Opening room.' : room?.state === 'stopping' ? 'Closing room.' :
-    room?.state === 'reconnecting' ? 'Reconnecting room.' : live ? 'Room is live.' : 'Room is closed.';
+  const status = room?.state === 'starting' ? 'Starting Live Queue.' : room?.state === 'stopping' ? 'Stopping Live Queue.' :
+    room?.state === 'reconnecting' ? 'Reconnecting Live Queue.' : live ? 'Live Queue is active.' : 'Live Queue is off.';
   return <Tooltip text={`${hint}. ${status}`}>
-    <button type="button" className="icon-button room-toggle" aria-label="Toggle Remote Room" aria-pressed={live}
+    <button type="button" className="icon-button room-toggle" aria-label="Toggle Live Queue" aria-pressed={live}
       aria-busy={busy} disabled={!room?.available || busy || !bridge.toggle} onClick={onToggle}>
       <Icon name="remote-room" />
     </button>

@@ -83,7 +83,7 @@ try {
   await song.getByRole('button', { name: /Your local rating: 7 out of 10 hearts/ }).waitFor();
 
   dialog = await prefs(); await dialog.getByLabel('Singer Preview Position', { exact: true }).selectOption('above'); await save(dialog);
-  await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click(); await host.getByRole('region', { name: 'LAN singer screens', exact: true }).waitFor();
+  await host.getByRole('button', { name: 'Live Queue', exact: true }).click(); await host.getByRole('region', { name: 'LAN singer screens', exact: true }).waitFor();
   await host.getByRole('button', { name: 'Library', exact: true }).click();
   if (screenshots) { await mkdir(screenshots, { recursive: true }); await host.screenshot({ path: join(screenshots, 'host-panels-day.png') }); }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1040, 700)); await fit();

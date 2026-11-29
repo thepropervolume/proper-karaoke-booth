@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ProtectedProviderCredentials, ProviderCredentialStore } from '../../src/main/provider-credentials';
 import { KaraFunAccount, KaraFunAccountError } from '../../src/main/karafun-account';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from '../../src/main/karafun-session-vault';
 const envelope = (body = '<session/>') => new Response('<response status="ok">' + body + '</response>');
@@ -120,4 +121,39 @@ test('a live expired remembered session is removed and revoked without disturbin
   const account = new KaraFunAccount({ sessionStore: vault.port, fetch: async () => { if (first) { first = false; return envelope(); } return new Response(null, { status: 401 }); } });
   await account.restore(); await assert.rejects(account.search('Popular'), error => error instanceof KaraFunAccountError && error.code === 'expired');
   assert.equal(account.status().state, 'expired'); assert.equal(account.accountScope(), null); assert.equal(vault.current(), null);
+});
+
+test('KaraFun remembers opt-in credentials only after sign-in and offers them to the official window after expiry', async () => {
+  let saved: ProtectedProviderCredentials | null = null, expired = false, browserCalls = 0;
+  const credentials = { username: 'fixture', password: 'test:password' };
+  const credentialStore: ProviderCredentialStore = {
+    load: async () => saved,
+    save: async value => { saved = value; return true; },
+    clear: async scope => { if (!scope || saved?.accountScope === scope) saved = null; },
+  };
+  const vault = store();
+  const deps = {
+    sessionStore: vault.port, credentialStore,
+    fetch: async () => expired ? new Response(null, { status: 401 }) : envelope(),
+    authenticate: async (_parent: unknown, _signal: unknown, value?: { username: string; password: string }) => {
+      browserCalls++;
+      assert.deepEqual({ username: value?.username, password: value?.password }, credentials);
+      if (browserCalls === 1) assert.equal(saved, null);
+      return { sessionKey: 'new-fixture-session' };
+    },
+  };
+  const first = new KaraFunAccount(deps);
+  assert.equal((await first.connect(undefined, undefined, credentials)).state, 'connected');
+  assert.deepEqual(await credentialStore.load(), { ...credentials, accountScope: first.accountScope() });
+  assert.doesNotMatch(JSON.stringify(first.status()), /fixture|test:password/);
+  await first.close();
+  expired = true;
+  const second = new KaraFunAccount(deps);
+  assert.equal((await second.restore()).state, 'expired');
+  assert.equal(browserCalls, 1, 'Startup still does not open a password login window');
+  expired = false;
+  assert.equal((await second.connect()).state, 'connected');
+  assert.equal(browserCalls, 2);
+  await second.disconnect();
+  assert.equal(await credentialStore.load(), null);
 });

@@ -69,7 +69,7 @@ require(process.env.TPV_QA_ENTRY);
   assert.equal(settings.singerScreenEnabled, true, 'The saved preference must be kept.');
   assert.equal(await reachable(port), false, 'Saving an unrelated preference must not open a listener.');
 
-  await host.getByRole('button', { name: 'Remote Sessions', exact: true }).click({ timeout: 10_000 });
+  await host.getByRole('button', { name: 'Live Queue', exact: true }).click({ timeout: 10_000 });
   await host.locator('summary').filter({ hasText: 'LAN Singer Screens' }).click({ timeout: 10_000 });
   await host.getByRole('button', { name: 'Start Singer-Screen Sharing', exact: true }).click({ timeout: 10_000 });
   const stop = host.getByRole('button', { name: 'Stop Singer-Screen Sharing', exact: true });

@@ -7,7 +7,7 @@ html,body{width:100%;height:100%;max-height:100vh;margin:0;overflow:hidden;backg
 body{--overlay-left:clamp(.5rem,2vw,1.25rem);--room-qr-size:clamp(40px,min(13vw,24vh),144px);--room-qr-bottom:clamp(.5rem,2vh,1rem)}
 body:has(#booth-banner:not([hidden])[data-position=bottom]){--corner-logo-bottom:var(--singer-banner-height,3.5rem);--room-qr-bottom:calc(var(--singer-banner-height,3.5rem) + .5rem)}
 #singer-room-qr{position:absolute;bottom:var(--room-qr-bottom);left:var(--overlay-left);z-index:2;pointer-events:none}
-#singer-room-qr img{display:block;width:var(--room-qr-size);height:auto;background:#fff}
+#singer-room-qr img{display:block;width:var(--room-qr-size);height:auto}
 body:has(#singer-room-qr:not([hidden])) footer{padding-inline:calc(var(--overlay-left) + var(--room-qr-size) + .5rem)}
 #corner-logo{display:none;position:absolute;z-index:2;width:var(--display-logo-size,50vw);max-height:54vh;object-fit:contain;pointer-events:none}
 html[data-logo-position]:not([data-logo-position=classic]) #corner-logo:not([hidden]){display:block}

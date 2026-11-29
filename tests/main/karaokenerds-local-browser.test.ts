@@ -12,16 +12,16 @@ test('searches the existing local snapshot without creating a database or contac
   const dir = mkdtempSync(join(tmpdir(), 'tpv-local-catalog-'));
   const path = join(dir, 'catalog.sqlite');
   const browser = new LocalCommunityBrowser(path);
+  assert.equal(browser.search('nada').status, 'missing');
+  const db = new DatabaseSync(path);
   try {
-    assert.equal(browser.search('nada').status, 'missing');
-    const db = new DatabaseSync(path);
     db.exec('CREATE TABLE community_catalog (id INTEGER PRIMARY KEY, snapshot TEXT, last_success INTEGER); CREATE TABLE community_brand_mappings (upstream_brand TEXT, display_name TEXT)');
-    db.prepare('INSERT INTO community_catalog VALUES (1, ?, ?)').run(JSON.stringify({ Items: [item(1), { ...item(2, 'Alternate'), Brand: 'unknown', Watch: 'https://example.com/not-a-video' }] }), 123);
+    db.prepare('INSERT INTO community_catalog VALUES (1, ?, ?)').run(JSON.stringify({ Items: [{ ...item(1), Created: '/Date(1738540800000)/' }, { ...item(2, 'Alternate'), Brand: 'unknown', Watch: 'https://example.com/not-a-video' }] }), 123);
     db.prepare('INSERT INTO community_brand_mappings VALUES (?, ?)').run('internal-42', 'The Proper Volume');
     const result = browser.search('NADA popular');
     assert.equal(result.status, 'ready');
     if (result.status !== 'ready') throw new Error('Unexpected status');
-    assert.deepEqual(result.tracks, [{ id: 1, artist: 'Nada Surf', title: 'Popular', brand: 'The Proper Volume', youtubeId: 'abcdefghijk' }]);
+    assert.deepEqual(result.tracks, [{ id: 1, artist: 'Nada Surf', title: 'Popular', brand: 'The Proper Volume', brandName: 'The Proper Volume', brandCode: 'internal-42', dateAdded: '2025-02-03', youtubeId: 'abcdefghijk' }]);
     assert.deepEqual(browser.search('Artist', undefined, { artist: 'Nada Surf' }).tracks.map(track => track.id), [1, 2]);
     assert.deepEqual(browser.search('Nada Surf', undefined, { artist: 'Nada' }).tracks, []);
     assert.deepEqual(browser.search('The Proper Volume', undefined, { brand: 'PVOL' }).tracks.map(track => track.id), [1]);
@@ -42,8 +42,7 @@ test('searches the existing local snapshot without creating a database or contac
     assert.equal(mapped.status, 'ready');
     if (mapped.status === 'ready') assert.equal(mapped.tracks[0].brandSlug, 'TheProperVolume');
     assert.throws(() => browser.search('x'), /at least two characters/);
-    db.close();
-  } finally { browser.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { db.close(); browser.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('limits results and reports unusable databases without exposing paths', () => {

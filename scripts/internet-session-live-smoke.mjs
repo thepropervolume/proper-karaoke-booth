@@ -30,7 +30,7 @@ try{
  assert.equal((await host.evaluate(()=>window.tpv.getState())).versions.length,0);
  await host.evaluate(()=>window.tpv.importFiles('files'));
  await waitForHostCondition(host,async()=>(await window.tpv.getState()).versions.length===1);
- await host.getByRole('button',{name:'Remote Sessions',exact:true}).click();
+ await host.getByRole('button',{name:'Live Queue',exact:true}).click();
  await host.getByLabel('Session address').fill(slug);await host.getByRole('button',{name:'Start Session',exact:true}).click();
  await host.getByText('Session online. Share the singer link to invite your guests.',{exact:true}).waitFor({timeout:25000});
  link=await host.getByLabel('Singer link').inputValue();assert.equal(link,`https://queue.thepropervolume.com/${slug}`);

@@ -186,3 +186,10 @@ then enable the timer. Test coordination/cooldown with synthetic upstream data
 first. Do not manually run a real refresh merely to test deployment. Deleting
 the gate and stopping/disabling the timer immediately prevents scheduled work;
 stop any already-running refresh separately before recovery or migration.
+
+
+## Enrich community brand names
+
+Build the catalog operator from the same source as the reader. With the scoped reader profile, run `plan-brand-names` and capture its JSON in a private file. It uses the stored snapshot and public community brand pages. Review missing and conflicting codes before applying a plan.
+
+Save a database backup. With the scoped writer profile, set `TPV_KN_BRAND_MAPPING_FILE` to the absolute path of the reviewed plan and run `apply-brand-names`. It checks the catalog revision and adds the names in one transaction. It leaves existing mappings and per-video cache paths in place. Verify the new revision, `brandName`, and `dateAdded` through the public read endpoint. The daily authenticated feed refresh uses its existing schedule.

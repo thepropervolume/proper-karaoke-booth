@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { KaraFunRememberedSession, KaraFunSessionStore } from '../../src/main/karafun-session-vault';
+import type { ProtectedProviderCredentials, ProviderCredentialStore } from '../../src/main/provider-credentials';
 import { PartyTymeAccount, PartyTymeError, PARTY_TYME_API, PARTY_TYME_SITE, partyTymeCredentials, partyTymeProgressive, partyTymeSongs } from '../../src/main/partytyme-account';
 const token = 'PRIVATE_SESSION_TOKEN', clientToken = 'PUBLIC_SITE_CONFIGURATION';
 const html = `<script data-drupal-selector="drupal-settings-json">${JSON.stringify({ codesbasePublic: { options: { api: PARTY_TYME_API, version: '12.0', cs_auth_token: clientToken } } })}</script>`;
@@ -160,4 +162,97 @@ test('only a supported provider literal can produce a progressive source without
     assert.deepEqual(partyTymeCredentials('{"email":"a@example.test","password":"p"}'), { username: 'a@example.test', password: 'p' });
     assert.throws(() => partyTymeCredentials('user only'));
     assert.equal(partyTymeSongs({ objects: [{ ...video, short_description: 'Unknown' }] })[0].artist, '');
+});
+
+function remembered<T extends { accountScope: string }>(value: T | null = null) {
+    const store = {
+        load: async () => value,
+        save: async (next: T) => { value = next; return true; },
+        clear: async (scope?: string) => { if (!scope || value?.accountScope === scope) value = null; }
+    };
+    return { store, get: () => value };
+}
+
+test('a new installation restores an accepted session and renews an expired token with the encrypted password', async () => {
+    let expired = false;
+    const f = fixture({ expired: () => { const result = expired; expired = false; return result; } });
+    const tokens = remembered<KaraFunRememberedSession>(), passwords = remembered<ProtectedProviderCredentials>();
+    const deps = { fetch: f.fetcher, vault: tokens.store satisfies KaraFunSessionStore, credentials: passwords.store satisfies ProviderCredentialStore };
+    const first = new PartyTymeAccount(deps);
+    await first.connect({ username: 'fixture', password: 'pass:word' });
+    const scope = first.accountScope();
+    assert.equal(passwords.get()?.accountScope, scope);
+    assert.doesNotMatch(Buffer.from(tokens.get()!.sessionKey, 'base64url').toString(), /pass:word/);
+    first.close();
+
+    const second = new PartyTymeAccount(deps);
+    await second.restore();
+    assert.equal(second.accountScope(), scope);
+    assert.equal(f.calls.filter(call => call.url.endsWith('/authenticate')).length, 1);
+    second.close();
+
+    expired = true;
+    const third = new PartyTymeAccount(deps);
+    const status = await third.restore();
+    assert.equal(third.accountScope(), scope);
+    assert.equal(status.state, 'connected');
+    assert.equal(f.calls.filter(call => call.url.endsWith('/authenticate')).length, 2);
+    assert.doesNotMatch(JSON.stringify(status), /pass:word|fixture|PRIVATE/);
+    await third.disconnect();
+    assert.equal(tokens.get(), null);
+    assert.equal(passwords.get(), null);
+});
+
+test('a transient gateway denial keeps both protected records and avoids a password login', async () => {
+    const f = fixture();
+    const tokens = remembered<KaraFunRememberedSession>(), passwords = remembered<ProtectedProviderCredentials>();
+    let gatewayFailure = false;
+    const fetch: typeof globalThis.fetch = (url, init) =>
+        gatewayFailure && String(url).endsWith('/getconfiguration') ? Promise.resolve(new Response(null, { status: 403 })) : f.fetcher(url, init);
+    const deps = { fetch, vault: tokens.store, credentials: passwords.store };
+    const first = new PartyTymeAccount(deps);
+    await first.connect({ username: 'fixture', password: 'pass:word' });
+    const priorToken = tokens.get(), priorCredentials = passwords.get();
+    assert.ok(priorToken && priorCredentials);
+    first.close();
+
+    gatewayFailure = true;
+    const second = new PartyTymeAccount(deps);
+    const status = await second.restore();
+    assert.equal(status.state, 'disconnected');
+    assert.equal(status.retrySavedSignIn, true);
+    assert.deepEqual(tokens.get(), priorToken);
+    assert.deepEqual(passwords.get(), priorCredentials);
+    gatewayFailure = false;
+    assert.equal((await second.restore()).state, 'connected');
+    assert.equal(f.calls.filter(call => call.url.endsWith('/authenticate')).length, 1);
+});
+
+test('the provider refusing the saved password clears it without repeated auth attempts', async () => {
+    const f = fixture();
+    const tokens = remembered<KaraFunRememberedSession>(), passwords = remembered<ProtectedProviderCredentials>();
+    let expired = false, refused = 0;
+    const fetch: typeof globalThis.fetch = (url, init) => {
+        if (expired && String(url).endsWith('/authenticate')) {
+            refused++;
+            return Promise.resolve(new Response(null, { status: 401 }));
+        }
+        if (expired && String(url).endsWith('/getconfiguration')) return Promise.resolve(new Response(null, { status: 401 }));
+        return f.fetcher(url, init);
+    };
+    const deps = { fetch, vault: tokens.store, credentials: passwords.store };
+    const first = new PartyTymeAccount(deps);
+    await first.connect({ username: 'fixture', password: 'pass:word' });
+    first.close();
+
+    expired = true;
+    const second = new PartyTymeAccount(deps);
+    const disconnected = await second.restore();
+    assert.equal(disconnected.state, 'disconnected');
+    assert.match(disconnected.message!, /did not accept/);
+    assert.equal(tokens.get(), null);
+    assert.equal(passwords.get(), null);
+    assert.equal(refused, 1);
+    assert.equal((await new PartyTymeAccount(deps).restore()).state, 'disconnected');
+    assert.equal(refused, 1);
 });

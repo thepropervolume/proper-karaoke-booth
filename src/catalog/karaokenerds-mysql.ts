@@ -230,6 +230,19 @@ export class MySqlCommunityCatalogStore {
     return rows.map(row => ({ slug: row.slug, name: row.name, upstreamBrand: row.upstreamBrand, observedAt: millis(row.observedAt)! }));
   }
 
+  /** Publish reviewed display-name mappings without creating per-video directory mappings. */
+  async saveBrandNames(mappings: readonly { slug: string; name: string; upstreamBrand: string }[], revision: string): Promise<void> {
+    if (!mappings.length) return;
+    await mutate(this.pool, async connection => {
+      const [rows] = await connection.query<(RowDataPacket & { revision: string })[]>(
+        'SELECT CAST(revision AS CHAR) AS revision FROM tpv_kn_state WHERE id = 1');
+      if (rows[0]?.revision !== revision) throw new Error('Catalog changed; review a new brand plan.');
+      for (const mapping of mappings) await connection.execute(
+        'INSERT INTO tpv_kn_brands (slug, display_name, upstream_brand, observed_at) VALUES (?,?,?,?)',
+        [mapping.slug, mapping.name, mapping.upstreamBrand, Date.now()]);
+    });
+  }
+
   /** Save a verified mapping atomically with its matched YouTube IDs. */
   async saveBrandMapping(mapping: { slug: string; name: string; upstreamBrand: string }, observedAt = Date.now(), videoIds: readonly string[] = []): Promise<void> {
     if (!mapping.slug.trim() || mapping.slug.length > 200 || mapping.slug === '.' || mapping.slug === '..' || /[\/\\\x00-\x1f\x7f?#]/.test(mapping.slug) ||

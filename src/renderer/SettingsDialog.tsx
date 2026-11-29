@@ -212,9 +212,9 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
               <input id="future-requests-limit" type="number" min="0" max="50" step="1" required value={draft.maxFutureRequestsPerSinger} onChange={event => setDraft({ ...draft, maxFutureRequestsPerSinger: event.target.valueAsNumber })} />
             </div>
           </> },
-        { title: 'Remote Queueing', keywords: 'internet room discover nearby mobile private local network guest LAN TLS certificates invitation access', controls: <>
+        { title: 'Live Queue', keywords: 'remote queueing internet room discover nearby mobile private local network guest LAN TLS certificates invitation access', controls: <>
           <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
-          <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show room QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
+          <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show Live Queue QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
           <div className="settings-field">
             <div className="settings-control-help"><label htmlFor="room-qr-destination">Custom QR destination</label>
               <SettingsHelp label="Custom QR destination help" text="Leave this blank to open the active room. Use an address that singers can access." /></div>
@@ -222,7 +222,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
           </div>
           <div className="settings-control-help">
             <label className="settings-check"><input type="checkbox" checked={draft.mobileRoomDiscovery} onChange={event => setDraft({ ...draft, mobileRoomDiscovery: event.target.checked })} /> Suggest my active internet room to nearby mobile singers</label>
-            <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Remote Room button in the toolbar to start or stop accepting requests." />
+            <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Live Queue button in the toolbar to start or stop accepting requests." />
           </div>
           </> }
     ] },
@@ -248,7 +248,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
         { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay', controls: <>
           <div className="settings-control-help">
             <label className="settings-check"><input type="checkbox" checked={draft.singerScreenEnabled} onChange={event => setDraft({ ...draft, singerScreenEnabled: event.target.checked })} /> Share the singer screen with browsers on the local network</label>
-            <SettingsHelp label="Singer screen sharing help" text="Shares a read-only visual screen in the browser. Sound stays with the host. On Windows, start sharing in Remote Sessions after each launch." />
+            <SettingsHelp label="Singer screen sharing help" text="Shares a read-only visual screen in the browser. Sound stays with the host. On Windows, start sharing in Live Queue after each launch." />
           </div>
             <label>Singer Screen Port<input aria-label="Singer Screen Port" type="number" min="1024" max="65535" step="1" required value={draft.singerScreenPort} onChange={event => setDraft({ ...draft, singerScreenPort: event.target.valueAsNumber })} /></label>
             <div className="settings-field">

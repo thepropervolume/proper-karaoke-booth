@@ -5,9 +5,21 @@ import { ACCENT_COLORS, type Settings } from '../domain/settings';
 import { KARAOKE_PAIR_IMPORT_LABEL } from '../domain/shortcuts';
 import { HOST_PANELS, type HostPanelId } from '../domain/host-layout';
 
+export type LiveQueueAction = 'toggle' | 'copyLink' | 'toggleQr' | 'openLink' | 'copyQr';
+export type LiveQueueMenuContext = {
+  available: boolean;
+  active: boolean;
+  busy: boolean;
+  shareable: boolean;
+  showQr: boolean;
+};
+const INITIAL_LIVE_QUEUE_MENU_CONTEXT: LiveQueueMenuContext = {
+  available: false, active: false, busy: false, shareable: false, showQr: true,
+};
+
 export const BOOTH_PRODUCT_NAME = 'The Proper Volume Karaoke Booth';
 export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'whatsNew' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
-  'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId };
+  'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction };
 
 export type WorkspaceMenuContext = {
   busy: boolean;
@@ -23,9 +35,21 @@ export const INITIAL_WORKSPACE_MENU_CONTEXT: WorkspaceMenuContext = {
   busy: false, modal: false, videoImportBlocked: false, canPlay: false, canStop: false, performanceActive: false, canSeek: false,
 };
 
+export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: ApplicationMenuAction) => void, origin: 'view' | 'qr') {
+  const item = (label: string, action: LiveQueueAction, enabled: boolean): MenuItemConstructorOptions =>
+    ({ label, enabled, click: () => dispatch({ type: 'liveQueue', action }) });
+  return [
+    item(context.active ? 'Disable Live Queue Mode' : 'Enable Live Queue Mode', 'toggle', context.available && !context.busy),
+    item(origin === 'qr' ? 'Copy Link To Clipboard' : 'Copy URL To Clipboard', 'copyLink', context.shareable),
+    item(context.showQr ? 'Hide QR Code Only' : 'Show QR Code Only', 'toggleQr', context.active && !context.busy),
+    item('Open Live Queue URL', 'openLink', context.shareable),
+    item('Copy QR Code to Clipboard', 'copyQr', context.shareable),
+  ];
+}
+
 export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout' | 'hostVisiblePanels'>,
   dispatch: (action: ApplicationMenuAction) => void, platform = process.platform,
-  context = INITIAL_WORKSPACE_MENU_CONTEXT, singerDisplayVisible = false): MenuItemConstructorOptions[] {
+  context = INITIAL_WORKSPACE_MENU_CONTEXT, singerDisplayVisible = false, liveQueue = INITIAL_LIVE_QUEUE_MENU_CONTEXT): MenuItemConstructorOptions[] {
   const fileEnabled = !context.busy && !context.modal;
   const preferences: MenuItemConstructorOptions = { label: 'Preferences…', click: () => dispatch('preferences') };
   const about: MenuItemConstructorOptions = { label: 'About', enabled: !context.modal, click: () => dispatch('about') };
@@ -70,6 +94,8 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
       { label: 'Wide Song Library', type: 'radio', checked: settings.layout === 'library', click: () => dispatch('layoutLibrary') },
     ] },
     { type: 'separator' },
+    { label: 'Live Queue', enabled: !context.modal, submenu: liveQueueMenu(liveQueue, dispatch, 'view') },
+    { type: 'separator' },
     { label: 'Zoom In', accelerator: 'CommandOrControl+=', click: () => dispatch('zoomIn') },
     { label: 'Zoom Out', accelerator: 'CommandOrControl+-', click: () => dispatch('zoomOut') },
     { label: 'Reset Zoom', accelerator: 'CommandOrControl+0', click: () => dispatch('resetZoom') },
@@ -88,6 +114,8 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { label: 'Show Host Window', click: () => dispatch('showHostWindow') },
     { label: 'Toggle Host Full Screen', click: () => dispatch('toggleHostFullscreen') },
     { label: 'Panels', enabled: fileEnabled, submenu: [
+      { label: 'Choose Visible Panels…', click: () => dispatch('chooseVisiblePanels') },
+      { type: 'separator' },
       ...HOST_PANELS.map(({ id, label }) => ({
         label, type: 'checkbox' as const, checked: settings.hostVisiblePanels[id], click: () => dispatch({ type: 'togglePanel', id }),
       })),

@@ -37,3 +37,33 @@ export async function resolveSelectedBrand(slug: string, catalog: CommunityCatal
     .map(item => youtubeVideoId(item.Watch)).filter((id): id is string => id !== null && candidates.has(id)))];
   return { mapping, matchedVideoIds };
 }
+
+/** Resolve display names without assigning new per-video cache paths. */
+export async function planMissingBrandNames(catalog: CommunityCatalog, existing: readonly { slug: string; upstreamBrand: string }[],
+  fetcher: typeof fetch = fetch, wait: () => Promise<unknown> = () => new Promise(resolve => setTimeout(resolve, 600))) {
+  const directory = extractBrandDirectory(await readPublicPage(PUBLIC_ORIGIN + '/Community', fetcher));
+  if (directory.length > 250) throw new Error('Public brand directory exceeds the review limit.');
+  const known = new Set(existing.map(item => item.upstreamBrand.toLowerCase()));
+  const knownSlugs = new Set(existing.map(item => item.slug.toLowerCase()));
+  const expected = new Map<string, number>();
+  for (const item of catalog.Items) {
+    const code = item.Brand.toLowerCase();
+    if (!known.has(code)) expected.set(code, (expected.get(code) ?? 0) + 1);
+  }
+  const byCode = new Map<string, Extract<BrandMapping, { status: 'resolved' }>[]>();
+  let unavailablePages = 0;
+  for (const brand of directory) {
+    if (knownSlugs.has(brand.slug.toLowerCase())) continue;
+    await wait();
+    let ids: string[];
+    try { ids = extractBrandVideoIds(await readPublicPage(PUBLIC_ORIGIN + '/Brand/' + encodeURIComponent(brand.slug) + '/', fetcher)); }
+    catch { unavailablePages++; continue; }
+    const mapping = mapBrandToCatalog(brand, ids, catalog);
+    if (mapping.status !== 'resolved') continue;
+    const code = mapping.upstreamBrand.toLowerCase();
+    if (!expected.has(code) || (mapping.matchedVideos < 2 && !(ids.length === 1 && expected.get(code) === 1))) continue;
+    byCode.set(code, [...(byCode.get(code) ?? []), mapping]);
+  }
+  const mappings = [...byCode.values()].filter(group => group.length === 1).map(([mapping]) => mapping);
+  return { mappings, unresolvedCodes: expected.size - mappings.length, unavailablePages };
+}

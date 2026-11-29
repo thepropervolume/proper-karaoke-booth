@@ -1,11 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import type { BrowserWindow, Session } from 'electron';
 import { KaraFunAccountError, type KaraFunAccountSession } from './karafun-account';
+import type { ProviderCredentials } from './provider-credentials';
 import { karaFunEnvelopeOk, karaFunSessionKey, parseKaraFunXml } from './karafun-account-protocol';
 
-type Options = { show?: boolean; timeoutMs?: number; onWindow?: (window: BrowserWindow, session: Session) => Promise<void> };
+const LOGIN_URL = 'https://www.karafun.com/my/login.html?backurl=%2Fweb%2Fdiscover%2F';
+type Options = { show?: boolean; timeoutMs?: number; credentials?: ProviderCredentials; onWindow?: (window: BrowserWindow, session: Session) => Promise<void> };
+
+/** A password-manager style fill in the first-party page. Leave submission, challenges and errors to KaraFun and the user. */
+export function karaFunCredentialFill({ username, password }: ProviderCredentials): string {
+  return `(() => {
+    if (location.href !== ${JSON.stringify(LOGIN_URL)}) return;
+    const form = document.querySelector('form#frm_login[name="signform"]');
+    if (!(form instanceof HTMLFormElement) || form.method !== 'post' || form.action !== 'https://www.karafun.com/my/loginv.html') return;
+    const login = form.querySelector('input[type="text"][name="frm_login"]');
+    const password = form.querySelector('input[type="password"][name="frm_password"]');
+    if (!(login instanceof HTMLInputElement) || !(password instanceof HTMLInputElement) || login.value || password.value) return;
+    login.value = ${JSON.stringify(username)};
+    password.value = ${JSON.stringify(password)};
+  })()`;
+}
 /** Official first-party browser sign-in creates its own session. No vendor app key,
- * password transform, credential-file access, preload or renderer API is supplied. */
+ * password transform, preload or Booth renderer API is supplied. */
 export async function authenticateKaraFunAccount(parent?: BrowserWindow, signal?: AbortSignal, options: Options = {}): Promise<KaraFunAccountSession> {
   signal?.throwIfAborted();
   const { BrowserWindow: Window, session } = await import('electron');
@@ -38,6 +54,16 @@ export async function authenticateKaraFunAccount(parent?: BrowserWindow, signal?
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   window.webContents.on('will-navigate', (event, destination) => { try { const url = new URL(destination); if (url.protocol !== 'https:' || !['www.karafun.com', 'karafun.com'].includes(url.hostname)) event.preventDefault(); } catch { event.preventDefault(); } });
   window.webContents.setUserAgent(`TheProperVolumeKaraokeBooth (account connection) ${window.webContents.getUserAgent()}`);
+  // A navigation after this event is fenced by checking its exact URL inside the isolated world, too.
+  if (options.credentials) {
+    let credentials: ProviderCredentials | undefined = options.credentials;
+    window.webContents.on('dom-ready', () => {
+      if (!credentials || window.webContents.getURL() !== LOGIN_URL || signal?.aborted) return;
+      const code = karaFunCredentialFill(credentials);
+      credentials = undefined;
+      void window.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code }]).catch(() => {});
+    });
+  }
   let settled = false, active = true, timer: ReturnType<typeof setTimeout> | undefined;
   const requests = new Map<string, { clientId?: string; accountLoginPresent: boolean }>();
   const dispose = async () => {
@@ -107,7 +133,7 @@ export async function authenticateKaraFunAccount(parent?: BrowserWindow, signal?
     if (!active || settled) return result;
     await options.onWindow?.(window, isolated);
     if (!active || settled) return result;
-    void window.loadURL('https://www.karafun.com/my/login.html?backurl=%2Fweb%2Fdiscover%2F').catch(failedNavigation);
+    void window.loadURL(LOGIN_URL).catch(failedNavigation);
   } catch { fail('unavailable'); }
   return result;
 }

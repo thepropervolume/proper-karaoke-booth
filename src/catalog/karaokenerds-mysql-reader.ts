@@ -4,11 +4,12 @@ import { performance } from 'node:perf_hooks';
 import type { CommunityCatalog } from './karaokenerds';
 import type { CatalogMetadata, CatalogReader, CatalogSearch, CatalogStatus, CatalogTrack } from './karaokenerds-http';
 import { youtubeVideoId } from './karaokenerds-brand-map';
+import { karaokeNerdsAddedDay } from './karaokenerds-date';
 import { karaokeBrand } from '../domain/karaoke-brand';
 
 export type CatalogReadSnapshot = {
   catalog: CommunityCatalog;
-  brandMappings: readonly { slug: string; upstreamBrand: string }[];
+  brandMappings: readonly { slug: string; upstreamBrand: string; name?: string }[];
   videoMetadata: readonly { youtubeId: string; brandSlug: string }[];
   videoDates: readonly { youtubeId: string; uploadDate: string | null; source: string }[];
   /** Monotonic database revision updated atomically with public catalog changes. */
@@ -95,10 +96,10 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
     if (!snapshot || !snapshot.catalog || !Array.isArray(snapshot.catalog.Items) || !Array.isArray(snapshot.brandMappings) ||
         !Array.isArray(snapshot.videoMetadata) || !Array.isArray(snapshot.videoDates)) throw new Error('Invalid catalog snapshot.');
     const metadata = validatedMetadata(snapshot);
-    const brands = new Map<string, string>(), slugs = new Set<string>();
+    const brands = new Map<string, CatalogReadSnapshot['brandMappings'][number]>(), slugs = new Set<string>();
     for (const brand of snapshot.brandMappings) {
       if (!brand || !cleanText(brand.upstreamBrand, 200) || !cleanSlug(brand.slug) || brands.has(brand.upstreamBrand) || slugs.has(brand.slug)) throw new Error('Ambiguous brand mapping.');
-      brands.set(brand.upstreamBrand, brand.slug); slugs.add(brand.slug);
+      brands.set(brand.upstreamBrand, brand); slugs.add(brand.slug);
     }
     const videos = new Map<string, string>();
     for (const video of snapshot.videoMetadata) {
@@ -121,11 +122,13 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
       const id = youtubeVideoId(item.Watch), mappedBrand = brands.get(item.Brand);
       if (!id || counts.get(id) !== 1) continue;
       const mappedVideo = videos.get(id);
-      if (mappedVideo !== undefined && mappedVideo !== mappedBrand) continue;
+      if (mappedVideo !== undefined && mappedVideo !== mappedBrand?.slug) continue;
       // A brand code alone does not prove a video's verified directory slug.
       const slug = mappedVideo === undefined ? '' : mappedVideo;
+      const dateAdded = karaokeNerdsAddedDay(item.Created);
+      const brandName = cleanText(mappedBrand?.name, 200) ? mappedBrand?.name : undefined;
       tracks.push({ artist: item.Artist, title: item.Title, brandSlug: slug, brandCode: item.Brand,
-        youtubeId: id, uploadDate: dates.get(id) ?? null });
+        ...(brandName ? { brandName } : {}), ...(dateAdded ? { dateAdded } : {}), youtubeId: id, uploadDate: dates.get(id) ?? null });
     }
     const indexed = tracks.map(track => {
       const artist = norm(track.artist), title = norm(track.title);

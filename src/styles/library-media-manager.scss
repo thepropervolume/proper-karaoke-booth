@@ -1,0 +1,28 @@
+.settings-dialog.library-media-manager {
+  display: grid;
+  gap: 12px;
+  width: min(54rem, calc(100vw - 2rem));
+
+  &:not([open]) { display: none; }
+  h2, p { margin: 0; }
+  label { gap: 4px; }
+}
+.library-media-manager__heading, .library-media-manager__controls, .library-media-manager__pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.library-media-manager__controls > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.library-media-manager__controls button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+.library-media-manager__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 45dvh;
+  overflow: auto;
+}
+.library-media-manager__list .track-row { gap: 10px; }
+.library-media-manager__list .track-row div { min-width: 0; overflow-wrap: anywhere; }
+.library-media-manager__list .track-row button { flex: none; }

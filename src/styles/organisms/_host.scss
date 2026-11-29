@@ -53,10 +53,24 @@
 .nav-item.active { color: var(--text); background: var(--panel-selected); box-shadow: inset 3px 0 0 var(--accent); }
 .nav-item.active svg { color: var(--accent); }
 .nav-item__count { min-width: 22px; margin-left: auto; padding: 1px 6px; color: var(--accent-contrast); background: var(--accent); border-radius: 999px; font-size: .68rem; font-weight: 800; text-align: center; }
+.sidebar__workspace, .sidebar__host { display: flex; flex: none; flex-direction: column; gap: 2px; }
 .sidebar__host { margin-top: auto; padding-top: 18px; }
-.room-share-card { margin: 10px 0 0; text-align: center; }
-.room-share-card__button { padding: 5px; max-width: 100%; }
-.room-share-card__button img { display: block; width: min(100%, 112px); height: auto; background: #fff; }
+.room-share-card { display: grid; flex: 1 0 auto; grid-template-columns: minmax(0, 1fr); place-items: center; margin: 12px 0; }
+.room-share-card > .tooltip-trigger { width: 100%; min-width: 0; justify-content: center; }
+.sidebar:has(.room-share-card) { scrollbar-gutter: stable both-edges; }
+.sidebar:has(.room-share-card) .sidebar__host { margin-top: 0; padding-top: 0; }
+button.room-share-card__button, button.room-share-card__button:hover:not(:disabled) {
+  display: block;
+  width: min(100%, 112px);
+  min-height: 0;
+  padding: 0;
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.room-share-card__button img { display: block; width: 100%; height: auto; }
 .sources-panel { display: grid; gap: 1.25rem; }
 .sources-panel > section { padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
 .source-toggles__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .65rem 1rem; }

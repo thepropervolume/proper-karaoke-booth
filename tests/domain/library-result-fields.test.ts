@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, libraryColumns } from '../../src/domain/library-result-fields';
+import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, DEFAULT_LIBRARY_RESULT_FIELDS, libraryColumns, parseLibraryResultFields } from '../../src/domain/library-result-fields';
 
 test('result headers cycle ascending, descending and off, and moving columns restarts ascending', () => {
   const ascending = cycleLibrarySort('import-oldest', 'filename');
@@ -32,4 +32,10 @@ test('sorting compares real values naturally and keeps unknown fields at the end
     assert.ok(compareLibrarySortValues(' ', 'Known filename', direction) > 0);
     assert.equal(compareLibrarySortValues(null, undefined, direction), 0);
   }
+});
+
+
+test('BPM and Key are optional library fields while saved selections are preserved', () => {
+  assert.ok(!DEFAULT_LIBRARY_RESULT_FIELDS.includes('bpm') && !DEFAULT_LIBRARY_RESULT_FIELDS.includes('key'));
+  assert.deepEqual(parseLibraryResultFields(['title', 'bpm', 'key']), ['title', 'bpm', 'key']);
 });
