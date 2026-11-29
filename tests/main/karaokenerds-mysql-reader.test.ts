@@ -190,3 +190,11 @@ test('coalesces revision checks on a large catalog and reloads only when recordi
   await assert.rejects(reader.status(), /outage/);
   assert.equal(fullReads, 2);
 });
+
+test('supports an exact upstream brand code without treating it as a verified video slug', async () => {
+  const reader = createMySqlCatalogReader({ async searchSnapshot() { return snapshot(); } });
+  const find = (brandSlug: string) => reader.search({ ...request, brandSlug });
+  assert.equal((await find('a')).items[0]?.brandSlug, 'BrandA');
+  assert.equal((await find('unknown')).items[0]?.brandSlug, '');
+  assert.deepEqual((await find('unk')).items, []);
+});

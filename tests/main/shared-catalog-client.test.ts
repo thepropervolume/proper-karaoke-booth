@@ -188,3 +188,21 @@ test('persistent query cache evicts older entries at the 100-entry bound', async
   const offline = new SharedCatalogClient({ baseUrl, token, cacheFile, now: () => now, fetch: async () => { throw Error(); } });
   assert.equal((await offline.search({ query: 'query-0' })).status, 'unavailable'); assert.equal(ready(await offline.search({ query: 'query-100' })).source, 'cache');
 }));
+
+test('exact bulk lookups use the selected filter and neither populate nor use offline entries', async () => fixture(async folder => {
+  let offline = false;
+  const client = new SharedCatalogClient({ baseUrl, token, cacheFile: join(folder, 'exact.json'), now: () => now,
+    fetch: async input => {
+      const params = new URL(String(input)).searchParams;
+      assert.equal(params.get('artist'), 'Nada Surf');
+      assert.equal(params.get('q'), '');
+      if (offline) throw new Error('offline');
+      return json(body());
+    } });
+  const query = { query: '', artist: 'Nada Surf' };
+  assert.equal(ready(await client.search(query, undefined, true)).cachePersisted, false);
+  assert.equal(ready(await client.search(query)).cachePersisted, true);
+  offline = true;
+  assert.equal(ready(await client.search(query)).source, 'cache');
+  assert.equal((await client.search(query, undefined, true)).status, 'unavailable');
+}));

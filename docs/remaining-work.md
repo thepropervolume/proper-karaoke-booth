@@ -133,8 +133,9 @@ The desktop host supports local MP4 and converted MP3/CDG imports, unified searc
 - [ ] Expand desktop network/recovery checks beyond the passed live status/search and saved-query offline test. Remote singers can search the host’s saved, policy-filtered library; provider-wide singer catalog access is still unimplemented.
 - [ ] Improve brand mapping and review unknown/conflicting brand codes, creator track codes, and alternate video versions.
 - [x] Download individually selected YouTube/catalog videos and attach completed media to the same library identity without overwriting other recordings.
-- [ ] Connect the host's opt-in brand/artist selection to reviewed automatic/bulk yt-dlp jobs; individual downloads are available.
-- [ ] Select the newest artist/track recording using verified publication dates or labeled yt-dlp upload-date fallback; surface incomplete or ambiguous choices.
+- [x] Connect opt-in brand and artist selection to automatic bulk jobs behind show requests with progress and cancellation.
+- [x] Rank artist tracks by verified video publication date when available or exact yt-dlp upload date, and surface ambiguous choices.
+- [ ] Rehearse bulk caching on show hardware with a compatible shared catalog reader and media approved for download.
 - [x] Preserve safe paths, avoid overwrite collisions and test yt-dlp/FFmpeg descendant cancellation for individual downloads.
 - [ ] Bring the legacy batch/operator path to the same cancellation/recovery standard and verify on show hardware.
 

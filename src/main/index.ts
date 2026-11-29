@@ -97,6 +97,8 @@ import { AutomaticBumper } from './automatic-bumper';
 import { ShowAdvance } from './show-advance';
 import { stageNextApproved } from './stage-next';
 import { StartIntentFence } from './start-intent';
+import { DesktopBulkCache } from './karaokenerds-desktop-cache';
+import { inspectYtDlpVideo } from './karaokenerds-ytdlp';
 import { resolveYtDlpExecutable, type YtDlpLaunch } from './youtube-tools';
 import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './managed-media-tools';
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
@@ -518,7 +520,7 @@ function queueMediaReady(versionId: string): boolean {
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
   const queue=queuedDownloads.snapshot();
-  return { job: youtubeDownloads?.snapshot() ?? null, preparing: preparingDownload, queue:{...queue,
+  return { job: youtubeDownloads?.snapshot() ?? null, bulk: desktopBulkCache.snapshot(), bulkAvailable: desktopBulkCache.available(), preparing: preparingDownload, queue:{...queue,
     waitingVideos:queue.pendingVersionIds.map(versionId=>({versionId,title:state.versions.find(version=>version.id===versionId)?.title ?? 'Video'})),
     failures:queue.failures.map(failure=>({...failure,title:state.versions.find(version=>version.id===failure.versionId)?.title ?? 'Video'}))},
     cachedVersionIds: Object.keys(store.mediaFilenames()).filter(id => sources.has(id) && existsSync(store.media(id)!.path)),
@@ -529,6 +531,53 @@ const queuedDownloads = new QueuedVideoDownloads(async versionId => {
   const job = await startYouTubeDownload(versionId);
   return job && youtubeDownloads ? youtubeDownloads.wait() : null;
 });
+const desktopBulkCache = new DesktopBulkCache({
+  async openSearch() {
+    if (!sharedCatalog || !settings.sharedCatalogEnabled) throw new Error('Enable the shared Karaoke Nerds catalog and retry.');
+    const file = catalogConfigFile();
+    try { return await sharedCatalog.openCacheSearch(settings.sharedCatalogConfigFile || existsSync(file) ? file : null); }
+    catch { throw new Error('The shared Karaoke Nerds catalog configuration could not be opened.'); }
+  },
+  async readDate(videoId, signal) {
+    const { executable, nodeExecutable } = await resolveMediaDownloader(settings.ytDlpExecutable, settings.ytDlpChannel);
+    signal.throwIfAborted();
+    return (await inspectYtDlpVideo(executable, `https://www.youtube.com/watch?v=${videoId}`,
+      { signal, timeoutMs: 12000, nodeExecutable })).uploadDate;
+  },
+  async acquire(track, signal) {
+    signal.throwIfAborted();
+    if (shuttingDown || restorePending || restoreRequest || compileSongBlacklist(settings).isBlocked(track)) return 'skipped';
+    if (queuedDownloads.snapshot().blocked) return 'blocked';
+    const matches = state.versions.filter(version => version.source?.provider === 'youtube' && version.source.videoId === track.youtubeId);
+    if (matches.length > 1) return 'skipped';
+    const existing = matches[0];
+    if (existing && !isVersionAllowed(state, existing.id, settings)) return 'skipped';
+    if (existing && queueMediaReady(existing.id)) return 'reused';
+    // New unrated recordings cannot enter a restricted or allowlisted show.
+    if (!existing && (state.policy.ageRestricted || state.policy.includeVersionIds !== null)) return 'skipped';
+    const candidate = { youtubeId: track.youtubeId, artist: track.artist, title: track.title,
+      ...(/^[a-z0-9][a-z0-9_-]{0,199}$/i.test(track.brandSlug) ? { brandSlug: track.brandSlug } : {}),
+      ...(track.brandCode && /^[a-z0-9][a-z0-9_-]{0,19}$/i.test(track.brandCode) ? { brandCode: track.brandCode } : {}) };
+    if (!isCatalogRequestTrack(candidate)) return 'skipped';
+    const version = existing ?? catalogRecording(candidate, randomUUID(), 'karaokenerds');
+    if (!existing && track.publicationDate) version.metadataFields = [{ name: 'Video publication date', value: track.publicationDate }];
+    else if (!existing && track.uploadDate) version.metadataFields = [{ name: 'Video upload date', value: track.uploadDate }];
+    if (!existing && !perform({ type: 'addVersion', version }).ok) return 'failed';
+    const result = await queuedDownloads.enqueueBackground(version.id, signal);
+    if (signal.aborted) return 'skipped';
+    if (result?.phase === 'completed') return 'saved';
+    if (queueMediaReady(version.id)) return 'reused';
+    return result?.phase === 'cancelled' ? 'skipped' : 'failed';
+  },
+});
+function syncBulkVideoCache(): void {
+  const enabled = !shuttingDown && settings.karaokeNerdsAutoCache && settings.retainRemoteMedia &&
+    settings.sharedCatalogEnabled && settings.sourceVisibility.karaokenerds &&
+    (settings.karaokeNerdsBrands.length > 0 || settings.karaokeNerdsArtists.length > 0);
+  const selection = enabled ? { brands: settings.karaokeNerdsBrands, artists: settings.karaokeNerdsArtists } : null;
+  desktopBulkCache.configure(JSON.stringify(selection ? [selection, settings.sharedCatalogConfigFile,
+    settings.karaokeNerdsCacheDirectory, settings.ytDlpExecutable, settings.ytDlpChannel, settings.songBlacklist, settings.artistBlacklist] : null), selection);
+}
 function syncQueuedDownloads(): void {
   if (shuttingDown || !store || !settings) return;
   karaFunHost?.sync();
@@ -997,6 +1046,7 @@ function persistSearchSettings(proposed: Settings): void {
     sourceVisibilityRevision++;
     youtubeSearch.cancel(); karaFunHost.invalidateSearch(); partyTymeHost.invalidateSearch(); khostBridge.cancelSearch();
   }
+  syncBulkVideoCache();
 }
 function enableConnectedSearch(source: 'karafun' | 'partytyme'): Promise<void> {
   return settingsUpdates.run(() => {
@@ -2143,6 +2193,8 @@ else {
     return commitCatalogRequest({ singerId: input.singerId, requestId: input.requestId, track: { youtubeId: song.videoId, title: song.title, artist: song.artist || '' } }, 'youtube');
   });
   ipcMain.handle('host:get-state', event => { guardHost(event.sender.id); refreshAvailabilityDeadline(); return state; });
+  ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
+  ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });
   ipcMain.handle('host:youtube-download-status', event => { guardHost(event.sender.id); return downloadStatus(); });
   ipcMain.handle('host:youtube-download', async (event, versionId: unknown) => {
     guardHost(event.sender.id);
@@ -2791,6 +2843,7 @@ else {
   void ensureSingerDisplayReady(false).catch(error => { bumperError = error instanceof Error ? error.message : 'The preview player could not start.'; publishBumper(); });
   try { await reconcileLocalControl(); } catch { /* Core local show operation remains available. */ }
   syncQueuedDownloads();
+  syncBulkVideoCache();
   }).catch(error => {
     if (shuttingDown) return;
     startupSplash?.dismiss();
@@ -2832,7 +2885,7 @@ app.on('before-quit', event => {
   startupSplash = null;
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
-  shuttingDown = true; mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
+  shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);

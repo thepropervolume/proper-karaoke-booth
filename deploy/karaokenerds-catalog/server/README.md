@@ -10,7 +10,7 @@ routes continue to require the existing reader credential. Public reads share
 a 60-request burst bucket refilling at one request per second. Every 30 seconds
 under traffic, concurrent searches share a primary-key catalog revision check.
 The service reloads the full snapshot when the recordings change and indexes
-exact artist and verified brand filters in memory. A failed revalidation makes
+exact artist, verified brand slug and upstream brand-code filters in memory. A failed revalidation makes
 the service report unavailability. Paging remains tied to the snapshot revision.
 Restart the reader after restoring an older database backup so it starts with a
 fresh projection even if the restored database later reuses a revision number.

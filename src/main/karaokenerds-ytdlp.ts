@@ -4,9 +4,10 @@ import { lstat, mkdir, mkdtemp, open, readdir, realpath, rmdir, unlink, link } f
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { youtubeVideoId } from '../catalog/karaokenerds-brand-map';
+import { managedYtDlpOptions, ytDlpEnvironment } from './youtube-tools';
 import { cachedVideoPath, type CacheVideo } from './karaokenerds-cache-plan';
 
-type RunOptions = { cwd?: string; signal?: AbortSignal; timeout: number };
+type RunOptions = { cwd?: string; signal?: AbortSignal; timeout: number; env?: NodeJS.ProcessEnv };
 export type YtDlpRunner = (executable: string, args: string[], options: RunOptions) => Promise<{ stdout: string }>;
 const execFileAsync = promisify(execFile);
 const runDefault: YtDlpRunner = async (executable, args, options) => {
@@ -33,12 +34,13 @@ function dateField(value: unknown): string | null {
 export type YtDlpMetadata = { youtubeId: string; uploadDate: string | null; releaseDate: string | null; provenance: 'yt-dlp' };
 /** yt-dlp's upload/release fields are not treated as confirmed publication dates. */
 export async function inspectYtDlpVideo(executable: string, watchUrl: string,
-  options: { signal?: AbortSignal; timeoutMs?: number; run?: YtDlpRunner } = {}): Promise<YtDlpMetadata> {
+  options: { signal?: AbortSignal; timeoutMs?: number; run?: YtDlpRunner; nodeExecutable?: string } = {}): Promise<YtDlpMetadata> {
   const { id, url, timeout } = request(executable, watchUrl, options.timeoutMs);
   if (options.signal?.aborted) throw new Error('Video inspection cancelled.');
   try {
     const { stdout } = await (options.run ?? runDefault)(executable,
-      [...COMMON, '--skip-download', '--dump-single-json', '--', url], { timeout, signal: options.signal });
+      [...COMMON, ...managedYtDlpOptions(options.nodeExecutable), '--retries', '0', '--skip-download', '--dump-single-json', '--', url],
+      { timeout, signal: options.signal, env: ytDlpEnvironment(!!options.nodeExecutable) });
     const value: unknown = JSON.parse(stdout);
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
     const record = value as Record<string, unknown>;

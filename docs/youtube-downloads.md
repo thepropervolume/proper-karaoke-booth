@@ -22,7 +22,7 @@ Cancellation stops the yt-dlp/FFmpeg process tree before staging is removed. If 
 
 Tests use an injected worker for exact identity, collisions, hash-based reuse, malformed output, cancellation, late cancellation, uncertain commits and junction substitution. A real child-process test checks descendant termination. An actual download of the owner's Nada Surf – Amateur video produced H.264 1920×1080/AAC (246.55 seconds); a fresh engine reused it with zero network calls. This verifies that recording and installed tools, not every YouTube video, operating system or physical mixer.
 
-The host workflow is described in [YouTube playback](youtube-streaming.md). Automatic brand/artist batch downloads remain separate work.
+The host workflow is described in [YouTube playback](youtube-streaming.md). Optional Karaoke Nerds bulk jobs use this same downloader. See [catalog caching](karaokenerds-catalog.md).
 
 Reference: [yt-dlp upstream documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options).
 

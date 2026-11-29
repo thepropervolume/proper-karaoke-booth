@@ -23,3 +23,43 @@ test('uncertain cleanup halts the queue and shutdown never starts waiting work',
  queue.reconcile(['a','b']);await queue.idle();assert.deepEqual(calls,['a']);assert.equal(queue.snapshot().blocked,true);
  assert.throws(()=>queue.enqueue('b',true),/temporary files/);await queue.shutdown();assert.deepEqual(queue.snapshot().pendingVersionIds,[]);
 });
+
+test('bulk cache waits behind show picks and deduplicates a copy promoted to the show queue', async () => {
+  const calls: string[] = [], release: (() => void)[] = [];
+  const queue = new QueuedVideoDownloads(async id => {
+    calls.push(id);
+    await new Promise<void>(resolve => release.push(resolve));
+    return finished(id);
+  });
+  queue.reconcile(['first']);
+  const batch = queue.enqueueBackground('cached', new AbortController().signal);
+  queue.reconcile(['first', 'second', 'cached']);
+  assert.deepEqual(calls, ['first']);
+  release.shift()!();
+  await turn();
+  assert.deepEqual(calls, ['first', 'second']);
+  release.shift()!();
+  await turn();
+  assert.deepEqual(calls, ['first', 'second', 'cached']);
+  release.shift()!();
+  assert.equal((await batch)?.phase, 'completed');
+  await queue.idle();
+  assert.equal(calls.length, 3);
+});
+
+test('stopping a waiting bulk job leaves the live show queue alone', async () => {
+  const calls: string[] = [], stop = new AbortController();
+  let release!: () => void;
+  const queue = new QueuedVideoDownloads(async id => {
+    calls.push(id);
+    await new Promise<void>(resolve => { release = resolve; });
+    return finished(id);
+  });
+  queue.reconcile(['show']);
+  const batch = queue.enqueueBackground('waiting', stop.signal);
+  stop.abort();
+  assert.equal(await batch, null);
+  release();
+  await queue.idle();
+  assert.deepEqual(calls, ['show']);
+});

@@ -11,7 +11,7 @@ const text = (v: unknown, max: number): v is string => typeof v === 'string' && 
 const instant = (v: unknown): v is number | null => v === null || Number.isSafeInteger(v) && (v as number) >= 0;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export type SharedCatalogMetadata = { revision: string | null; lastSuccess: number | null; lastAttempt: number | null };
-export type SharedCatalogTrack = { artist: string; title: string; brandSlug: string; brandCode?: string; youtubeId: string; uploadDate: string | null };
+export type SharedCatalogTrack = { artist: string; title: string; brandSlug: string; brandCode?: string; youtubeId: string; uploadDate: string | null; publicationDate?: string };
 export type SharedCatalogQuery = { query: string; artist?: string; brandSlug?: string; cursor?: string | null; limit?: number };
 type Page = SharedCatalogMetadata & { items: SharedCatalogTrack[]; nextCursor: string | null };
 type ServiceStatus = SharedCatalogMetadata & { recordCount: number; searchableCount: number };
@@ -41,8 +41,8 @@ function page(value: unknown, limit = 100): Page | null {
   for (const item of value.items) {
     if (!record(item) || !text(item.artist, 500) || !text(item.title, 500) || typeof item.brandSlug !== 'string' ||
         (item.brandSlug !== '' && (!text(item.brandSlug, 200) || item.brandSlug === '.' || item.brandSlug === '..' || /[\/\\?#%]/.test(item.brandSlug))) ||
-        (item.brandCode !== undefined && !text(item.brandCode, 200)) || typeof item.youtubeId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(item.youtubeId) || !date(item.uploadDate)) return null;
-    items.push({ artist: item.artist, title: item.title, brandSlug: item.brandSlug, ...(item.brandCode !== undefined ? { brandCode: item.brandCode } : {}), youtubeId: item.youtubeId, uploadDate: item.uploadDate });
+        (item.brandCode !== undefined && !text(item.brandCode, 200)) || typeof item.youtubeId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(item.youtubeId) || !date(item.uploadDate) || (item.publicationDate !== undefined && (!item.publicationDate || !date(item.publicationDate)))) return null;
+    items.push({ artist: item.artist, title: item.title, brandSlug: item.brandSlug, ...(item.brandCode !== undefined ? { brandCode: item.brandCode } : {}), youtubeId: item.youtubeId, uploadDate: item.uploadDate, ...(item.publicationDate ? { publicationDate: item.publicationDate } : {}) });
   }
   return { ...meta, items, nextCursor: value.nextCursor };
 }
@@ -164,19 +164,20 @@ export class SharedCatalogClient {
       this.fetcher = options.fetch ?? fetch; this.timeoutMs = options.timeoutMs ?? 10000;
     } catch { throw new Error('Invalid shared catalog configuration.'); }
   }
-  async search(input: SharedCatalogQuery, signal?: AbortSignal): Promise<SharedCatalogSearchResult> {
-    if (!record(input) || Object.keys(input).some(key => !['query', 'artist', 'brandSlug', 'cursor', 'limit'].includes(key)) || !text(input.query, 200) || input.query.trim().length < 2 ||
+  async search(input: SharedCatalogQuery, signal?: AbortSignal, networkOnly = false): Promise<SharedCatalogSearchResult> {
+    if (!record(input) || Object.keys(input).some(key => !['query', 'artist', 'brandSlug', 'cursor', 'limit'].includes(key)) ||
+        !(input.query === '' && (input.artist || input.brandSlug) || text(input.query, 200) && input.query.trim().length >= 2) ||
         (input.artist !== undefined && input.artist !== '' && !text(input.artist, 200)) || (input.brandSlug !== undefined && input.brandSlug !== '' && (!text(input.brandSlug, 200) || input.brandSlug === '.' || input.brandSlug === '..' || /[\/\\?#%]/.test(input.brandSlug))) ||
         (input.cursor !== undefined && input.cursor !== null && (typeof input.cursor !== 'string' || !CURSOR.test(input.cursor))) || (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100))) return { status: 'invalid-request' };
     const values = { q: input.query.trim(), artist: input.artist ?? '', brand: input.brandSlug ?? '', cursor: input.cursor ?? null, limit: input.limit ?? 50 };
     const params = new URLSearchParams({ q: values.q, limit: String(values.limit) });
     if (values.artist) params.set('artist', values.artist); if (values.brand) params.set('brand', values.brand); if (values.cursor) params.set('cursor', values.cursor);
-    return this.request('search', digest(JSON.stringify(values)), this.routePrefix + '/tracks?' + params, value => page(value, values.limit), signal) as Promise<SharedCatalogSearchResult>;
+    return this.request('search', digest(JSON.stringify(values)), this.routePrefix + '/tracks?' + params, value => page(value, values.limit), signal, networkOnly) as Promise<SharedCatalogSearchResult>;
   }
   status(): Promise<SharedCatalogStatusResult> {
     return this.request('status', digest('status'), this.routePrefix + '/status', status) as Promise<SharedCatalogStatusResult>;
   }
-  private async request(kind: Kind, key: string, path: string, parse: (value: unknown) => Page | ServiceStatus | null, signal?: AbortSignal): Promise<Ready<Page | ServiceStatus> | Failure> {
+  private async request(kind: Kind, key: string, path: string, parse: (value: unknown) => Page | ServiceStatus | null, signal?: AbortSignal, networkOnly = false): Promise<Ready<Page | ServiceStatus> | Failure> {
     if (signal?.aborted) return { status: 'timed-out' };
     const authorizationEpoch = this.authorizationEpoch;
     const controller = new AbortController(); let expired = false;
@@ -218,13 +219,13 @@ export class SharedCatalogClient {
     if (result.status === 'ok') {
       if (authorizationEpoch !== this.authorizationEpoch && this.accessDenied) return { status: this.accessDenied };
       this.accessDenied = null;
-      const persisted = await this.cache.put(key, kind, result.value, now);
+      const persisted = !networkOnly && await this.cache.put(key, kind, result.value, now);
       if (signal?.aborted) return { status: 'timed-out' };
       if (authorizationEpoch !== this.authorizationEpoch && this.accessDenied) return { status: this.accessDenied };
       return { ...result.value, status: 'ready', source: 'remote', fetchedAt: now, stale: result.value.lastSuccess === null || now - result.value.lastSuccess > DAY, cachePersisted: persisted, offlineReason: null };
     }
     if (result.status === 'unauthorized' || result.status === 'forbidden') { this.accessDenied = result.status; ++this.authorizationEpoch; await this.cache.invalidate(); }
-    if (!this.accessDenied && ['unavailable', 'timed-out', 'rate-limited'].includes(result.status)) {
+    if (!networkOnly && !this.accessDenied && ['unavailable', 'timed-out', 'rate-limited'].includes(result.status)) {
       const cached = await this.cache.get(key, kind);
       if (signal?.aborted) return { status: 'timed-out' };
       // Loading a cold cache may yield while another request revokes access.

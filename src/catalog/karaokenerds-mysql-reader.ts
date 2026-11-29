@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import type { CommunityCatalog } from './karaokenerds';
 import type { CatalogMetadata, CatalogReader, CatalogSearch, CatalogStatus, CatalogTrack } from './karaokenerds-http';
 import { youtubeVideoId } from './karaokenerds-brand-map';
+import { karaokeBrand } from '../domain/karaoke-brand';
 
 export type CatalogReadSnapshot = {
   catalog: CommunityCatalog;
@@ -80,9 +81,9 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
   const ttl = options.cacheTtlMs ?? 30_000, now = options.now ?? (() => Math.floor(performance.now()));
   if (!store || typeof store.searchSnapshot !== 'function' || !Number.isSafeInteger(ttl) || ttl < 0 || ttl > 60_000 || typeof now !== 'function')
     throw new Error('Invalid catalog reader configuration.');
-  type IndexedTrack = Readonly<{ track: Readonly<CatalogTrack>; artist: string; title: string; brand: string; combined: string }>;
+  type IndexedTrack = Readonly<{ track: Readonly<CatalogTrack>; artist: string; title: string; brand: string; code: string; combined: string }>;
   type TrackIndex = ReadonlyMap<string, readonly IndexedTrack[]>;
-  type Projection = Readonly<{ tracks: readonly IndexedTrack[]; artists: TrackIndex; brands: TrackIndex;
+  type Projection = Readonly<{ tracks: readonly IndexedTrack[]; artists: TrackIndex; brands: TrackIndex; codes: TrackIndex;
     metadata: Readonly<CatalogMetadata>; recordCount: number; expiresAt: number }>;
   let cached: Projection | undefined, inFlight: Promise<Projection> | undefined;
   function clock(): number {
@@ -128,10 +129,10 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
     }
     const indexed = tracks.map(track => {
       const artist = norm(track.artist), title = norm(track.title);
-      return Object.freeze({ track: Object.freeze(track), artist, title, brand: norm(track.brandSlug), combined: `${artist} ${title}` });
+      return Object.freeze({ track: Object.freeze(track), artist, title, brand: norm(track.brandSlug), code: norm(karaokeBrand(track.brandCode)?.code ?? track.brandCode ?? ''), combined: `${artist} ${title}` });
     });
     indexed.sort((a, b) => cmp(a.artist, b.artist) || cmp(a.title, b.title) || cmp(a.track.brandSlug, b.track.brandSlug) || cmp(a.track.youtubeId, b.track.youtubeId));
-    function indexBy(field: 'artist' | 'brand'): TrackIndex {
+    function indexBy(field: 'artist' | 'brand' | 'code'): TrackIndex {
       const groups = new Map<string, IndexedTrack[]>();
       for (const item of indexed) {
         if (!item[field]) continue;
@@ -141,7 +142,7 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
       }
       return groups;
     }
-    return Object.freeze({ tracks: Object.freeze(indexed), artists: indexBy('artist'), brands: indexBy('brand'),
+    return Object.freeze({ tracks: Object.freeze(indexed), artists: indexBy('artist'), brands: indexBy('brand'), codes: indexBy('code'),
       metadata, recordCount: snapshot.catalog.Items.length, expiresAt: clock() + ttl });
   }
   async function projection(): Promise<Projection> {
@@ -170,11 +171,13 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
     const fingerprint = criteria(request), offset = request.cursor === null ? 0 : readCursor(request.cursor, metadata.revision, fingerprint);
     const q = norm(request.query), artist = norm(request.artist), brand = norm(request.brandSlug), terms = q ? q.split(' ') : [];
     const artistTracks = artist ? data.artists.get(artist) ?? [] : data.tracks;
-    const brandTracks = brand ? data.brands.get(brand) ?? [] : data.tracks;
+    const brandField = data.brands.has(brand) ? 'brand' : 'code';
+    const brandKey = brandField === 'brand' ? brand : norm(karaokeBrand(brand)?.code ?? brand);
+    const brandTracks = brand ? (brandField === 'brand' ? data.brands : data.codes).get(brandKey) ?? [] : data.tracks;
     const candidates = artistTracks.length <= brandTracks.length ? artistTracks : brandTracks;
     const items: CatalogTrack[] = []; let matched = 0, more = false;
     for (const item of candidates) {
-      if (!terms.every(term => item.combined.includes(term)) || artist && item.artist !== artist || brand && item.brand !== brand) continue;
+      if (!terms.every(term => item.combined.includes(term)) || artist && item.artist !== artist || brand && item[brandField] !== brandKey) continue;
       if (matched++ < offset) continue;
       if (items.length < request.limit) items.push(item.track);
       else { more = true; break; }

@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { SharedCatalogClient } from './shared-catalog-client';
+import { SharedCatalogClient, type SharedCatalogQuery } from './shared-catalog-client';
 import type { LocalCatalogResult } from './karaokenerds-local-browser';
 import { libraryDate } from '../domain/library-result-fields';
 
@@ -94,6 +94,15 @@ export class SharedCatalogConnection {
       return {status:'ready',connectionMode:'public',source:result.source,lastSuccess:result.lastSuccess,lastAttempt:result.lastAttempt,
         fetchedAt:result.fetchedAt,stale:result.stale,recordCount:result.recordCount,searchableCount:result.searchableCount,revision:result.revision,cachePersisted:result.cachePersisted};
     } catch { return {status:'unavailable',connectionMode:'public'}; }
+  }
+  /** Hold the catalog authority fixed for every page in a single cache plan. */
+  async openCacheSearch(privatePath: string | null) {
+    const connection = privatePath === null ? this.connectPublic() : await this.connect(privatePath);
+    return async (query: SharedCatalogQuery, signal: AbortSignal) => {
+      if (!this.current(connection)) return { status: 'unavailable' } as const;
+      const result = await connection.client.search(query, signal, true);
+      return this.current(connection) ? result : { status: 'unavailable' } as const;
+    };
   }
   async publicSearch(query: unknown, cursor?: unknown, signal?: AbortSignal): Promise<LocalCatalogResult> {
     if (typeof query !== 'string' || query.trim().length < 2 || query.length > 200 || /[\x00-\x1f\x7f]/.test(query)) throw new Error('Enter at least two characters, up to 200.');

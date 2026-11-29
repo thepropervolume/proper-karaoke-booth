@@ -133,6 +133,8 @@ contextBridge.exposeInMainWorld('tpv', {
     status: () => ipcRenderer.invoke('host:youtube-download-status'),
     start: (versionId: string) => ipcRenderer.invoke('host:youtube-download', versionId),
     cancel: (id: string) => ipcRenderer.invoke('host:youtube-download-cancel', id),
+    startBulk: () => ipcRenderer.invoke('host:karaokenerds-cache-start'),
+    stopBulk: () => ipcRenderer.invoke('host:karaokenerds-cache-stop'),
   },
   chooseVideoCacheDirectory: () => ipcRenderer.invoke('host:choose-video-cache'),
   revealVideoCacheDirectory: () => ipcRenderer.invoke('host:reveal-video-cache'),
