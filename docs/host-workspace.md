@@ -4,9 +4,11 @@
 
 The Signature Band startup splash uses your saved Day or Night appearance, or follows your system. Hover or focus the question mark to read about KaraBooth's license. Press **Escape** to dismiss the help or quit while the app is loading. The website link opens The Proper Volume in your browser. The splash closes when the workspace is ready.
 
-On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code and checks availability when you start the internet room. Change your host handle in **Preferences → Queue & Rooms → Remote Queueing**.
+On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code. Change the handle in **Preferences → Queue & Rooms → Remote Queueing**.
 
-While an internet room is online, the sidebar and idle singer screen show a QR code. Click the sidebar code to copy the public destination. In **Remote Queueing**, hide the code or enter a custom public URL. A blank custom URL uses the active room's link.
+Click **Remote Room** in the toolbar to start receiving song requests with your saved room code. To choose a different code, use **Remote Sessions → Start Session**. Share the public join link with singers using **Copy Link** or the sidebar QR code. Click **Room Live** in the toolbar to close the room. Singers can still queue from their phones over mobile data when they have the link.
+
+While the room is online, the sidebar and idle singer screen show a QR code. Clicking the sidebar code copies its public destination. In **Remote Queueing**, hide the QR code or set a custom destination. Leave it blank to use the active room’s join link.
 
 **View → Zoom In**, **Zoom Out** and **Reset Zoom** adjust the host interface and save its zoom. The singer screen retains its own layout.
 
@@ -14,7 +16,7 @@ Use **File → Save Session As…** and **Load Session…** for complete show sn
 
 Find the rotating local `karabooth.log` in **Preferences → Configuration Files**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 
-Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Open **Edit → Preferences** and type a term like `bumper music` or `screen port` to jump to the controls. Preferences opens with the groups collapsed. Hold Alt or Option while opening a group to keep the others open. Collapse All closes every group and keeps your edits. **View** changes the appearance, accent color, font, and layout. **Playback** exposes transport controls, including restart and 10-second seek actions. Use **Window** to control full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
+Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
 
 ## App Updates
 
@@ -50,7 +52,7 @@ New unbranded Karaoke Nerds entries retain their catalog origin. Older saved You
 
 ## Install the Command-Line Tool
 
-The Windows setup, Debian package, and macOS PKG provide `tpv-karaoke-booth` on PATH. Open a new terminal and run `tpv-karaoke-booth --help`. With a portable Windows ZIP or a Mac app installed from the DMG, use **Preferences → Local API and CLI → Install CLI to PATH** to set up the command for your account. See the [installation guide](installation.md).
+The Windows setup, Debian package, and macOS PKG provide `karabooth-cli` on PATH by default. Open a new terminal and run `karabooth-cli --help`. For a portable Windows ZIP or Mac app from a DMG, use **Preferences → Local API and CLI → Install CLI to PATH** to add the command for your account. The former `tpv-karaoke-booth` command remains available in packaged installs. See the [installation guide](installation.md).
 
 Enable the Local API separately when you want to use authenticated control commands. `--help` works without a running host. See [Local API and CLI](local-control-api.md) for available commands.
 
@@ -84,9 +86,9 @@ Drag the separators between the sidebar, library and Host Queue, or between the 
 
 ## Song and Artist Blacklists
 
-Open **Preferences → Song and Artist Blacklist** to add or remove artist names and artist/title pairs. Save to apply the draft; Cancel leaves saved rules intact. A song rule covers every version matching that complete artist and title across sources. An artist rule covers that artist's songs. Matches fold case, spacing and typographic equivalents; they do not use substring or wildcard matching. An empty artist means unknown-artist results only.
+Open **Preferences → Library & Sources → Song and Artist Blacklist** to add or remove artist names and artist/title pairs. Save to apply. A song rule covers every version matching that complete artist and title. An artist rule covers that artist's songs. Rules match whole names and ignore differences in case and typographic spacing. A blank artist matches unknown-artist results only.
 
-Manage song and artist blacklist rules under **Preferences**. The rules apply across shows and filter discovery, requests and playback. Existing queue items remain available for the host to remove or change. Each show has its own clean/explicit and version-specific policy.
+The rules apply across shows and filter discovery, requests and playback. Existing queue items remain available for the host to remove or change. Each show has its own clean/explicit and version-specific policy.
 
 ## YouTube Karaoke Search
 
@@ -199,24 +201,25 @@ Select a song’s star in **Song Library** to add that exact recording to **Play
 
 Run the installed executable with `--settings` or `--keybindings`. It opens the requested section in the already-running app for that profile, or starts one stopped at that view. When both flags are supplied, Keyboard Shortcuts wins. No second show database writer is started.
 
-These navigation flags are implemented independently of the API. The initial authenticated local control API and structured command-line tool also passed an actual Windows app/compiled CLI rehearsal for reads and settings navigation; full show mutations remain planned. Capability discovery reports only implemented controls.
+These navigation flags work with the Local API disabled.
 
-## Initial Local API and CLI
+## Local API and CLI
 
-Enable **Preferences → Local API and CLI → Enable Local API and CLI**, then save. The API binds only to this computer and publishes a private per-start credential. **Check Local API** reports readiness; **Show CLI Tool** locates the CLI wrapper. Source packaging wiring provides `tpv-karaoke.cmd` for Windows and `tpv-karaoke` for installed/extracted Linux packages. These wrappers reuse the app runtime, so a separate Node installation is unnecessary. Windows and Linux 0.4.1 bundled-wrapper verification passed. Earlier versions may not include these wrappers. AppImage helper/extraction and macOS packaging require their release-specific instructions and verification.
+Enable **Preferences → Local API and CLI → Enable Local API and CLI**, then save. **Check Local API** reports whether the running app accepts local commands. **Show CLI Tool** opens the folder that contains the launcher. The CLI uses the KaraBooth runtime and signs in with the running app’s private connection file.
 
 ```text
-tpv-karaoke.cmd status
-tpv-karaoke.cmd capabilities
-tpv-karaoke.cmd state
-tpv-karaoke.cmd settings
-tpv-karaoke.cmd shortcuts
-tpv-karaoke.cmd open keybindings
+karabooth-cli status
+karabooth-cli library "Oasis"
+karabooth-cli queue
+karabooth-cli room status
+karabooth-cli room start
+karabooth-cli room stop
+karabooth-cli open keybindings
 ```
 
-These commands use structured JSON and stable exit codes. The direct wrapper flags `--settings` and `--keybindings` launch or focus the desktop view without requiring the API. A direct Node invocation of the control entry treats these as API navigation aliases instead. For a custom running profile, use `--profile-dir` with the control commands; the desktop launcher uses `--user-data-dir`.
+These commands return JSON and documented exit codes. For a custom running profile, add `--profile-dir` before the command. The launcher flags `--settings` and `--keybindings` open the desktop directly.
 
-The initial API reads current host state, settings and shortcuts, reports capabilities, and queues Preferences/Keyboard Shortcuts navigation. It cannot yet change playback, requests, providers or other show data. Disabling it or quitting closes its listener and removes only its own ephemeral connection file. A restart rotates the token. Do not share the connection file. Future command writes need durable caller IDs and outcome lookup before automatic retry can be safe. See [API and CLI details](local-control-api.md).
+**Allow Local API to change the queue** also lets local scripts add, modify and moderate requests. Use the host interface to control playback. Quitting or disabling the Local API closes the connection. Keep the private connection file on this computer. See [API and CLI details](local-control-api.md).
 
 ## Party Tyme Consumer Premium
 

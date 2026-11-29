@@ -36,7 +36,7 @@
 .lan-screen-link input { min-width: 0; flex: 1; }
 .blacklist-settings { display: grid; gap: 12px; }
 .blacklist-settings__add { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
-.blacklist-settings__add label { flex: 1 1 180px; }
+.blacklist-settings__add .settings-field { flex: 1 1 180px; }
 .blacklist-settings__list { list-style: none; padding: 0; margin: 0; max-height: 230px; overflow-y: auto; }
 .blacklist-settings__list li { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .blacklist-settings__list li span { min-width: 0; overflow-wrap: anywhere; }

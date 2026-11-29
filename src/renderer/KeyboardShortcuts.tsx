@@ -3,6 +3,7 @@ import {
   bindingFromKeyInput, DEFAULT_SHORTCUTS, formatShortcut, MAX_SHORTCUTS_PER_ACTION,
   parseShortcuts, SHORTCUT_ACTIONS, type ShortcutAction, type Shortcuts,
 } from '../domain/shortcuts';
+import { SettingsHelp } from './SettingsHelp';
 import '../styles/keyboard-shortcuts.scss';
 
 type EditingBinding = { action: ShortcutAction; index: number | null };
@@ -57,7 +58,10 @@ export function KeyboardShortcuts({ value, onSave, onEditFile }: {
 
   return <section className="keyboard-shortcuts" aria-label="Keyboard Shortcut Editor">
     <div className="keyboard-shortcuts__toolbar">
-      <p>Click a shortcut to change it, or add more than one shortcut to an action. Changes save separately from other preferences and apply immediately after saving.</p>
+      <div className="settings-control-help">
+        <p>Select a shortcut to change it.</p>
+        <SettingsHelp label="Editing keyboard shortcuts help" text="Use Add to assign another shortcut to an action. Save Shortcuts applies changes immediately and saves them separately from other preferences." />
+      </div>
       <button type="button" disabled={saving} onClick={() => void save(parseShortcuts(DEFAULT_SHORTCUTS), true)}>Reset to Defaults</button>
     </div>
     <div className="keyboard-shortcuts__groups">
@@ -96,10 +100,12 @@ export function KeyboardShortcuts({ value, onSave, onEditFile }: {
     </div>
     <div className="keyboard-shortcuts__custom">
       <h3>Customization</h3>
-      <p className="muted">Saving shortcuts writes every action and its bindings to JSON, including unassigned actions. You can edit the file directly for additional control. Close the app before changing the file, then restart to load your changes.</p>
-      <button type="button" disabled={saving} onClick={() => {
-        setError(''); void Promise.resolve().then(onEditFile).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
-      }}>Edit custom shortcuts</button>
+      <div className="settings-control-help">
+        <button type="button" disabled={saving} onClick={() => {
+          setError(''); void Promise.resolve().then(onEditFile).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
+        }}>Edit custom shortcuts</button>
+        <SettingsHelp label="Editing the shortcuts file help" text="Every action, including unassigned ones, is listed in keybindings.json. Close KaraBooth before editing it, then restart to apply your changes." />
+      </div>
     </div>
   </section>;
 }

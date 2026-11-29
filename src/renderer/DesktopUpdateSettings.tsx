@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DESKTOP_UPDATE_LABELS, DESKTOP_UPDATE_MODES, isDesktopUpdateMode, type DesktopUpdateMode, type DesktopUpdateStatus } from '../domain/desktop-update-preference';
+import { SettingsHelp } from './SettingsHelp';
 
 export function DesktopUpdateSettings({ mode, onChange }: { mode: DesktopUpdateMode; onChange: (value: DesktopUpdateMode) => void }) {
   const [status, setStatus] = useState<DesktopUpdateStatus>({ phase: 'idle' });
@@ -17,15 +18,16 @@ export function DesktopUpdateSettings({ mode, onChange }: { mode: DesktopUpdateM
     status.phase === 'available' ? 'Booth ' + status.version + ' is available.' :
     status.phase === 'downloaded' ? 'Booth ' + status.version + ' is ready.' : '');
   return <>
-      <label>Available Updates Mechanism
-        <select value={mode} onChange={event => {
+      <div className="settings-field">
+        <div className="settings-control-help"><label htmlFor="desktop-update-mode">Available Updates Mechanism</label>
+          <SettingsHelp label="Update behavior help" text="Notify me checks on startup. Download Only saves an installer for later. Download and Install applies the update when you quit normally. Do Nothing turns off automatic checks. Your system installer may ask for confirmation." /></div>
+        <select id="desktop-update-mode" value={mode} onChange={event => {
           const selected = event.currentTarget.value;
           if (isDesktopUpdateMode(selected)) onChange(selected);
         }}>
           {DESKTOP_UPDATE_MODES.map(value => <option key={value} value={value}>{DESKTOP_UPDATE_LABELS[value]}</option>)}
         </select>
-      </label>
-      {mode === 'install' && <p className="muted">Updates apply when you quit normally. The system installer may ask for confirmation.</p>}
+      </div>
       <div className="settings-inline-help">
         <button type="button" disabled={unavailable || status.phase === 'checking'} onClick={() => void window.tpv.checkDesktopUpdate().catch(() => {})}>Check Now</button>
         {status.phase === 'available' && <button type="button" onClick={() => void window.tpv.downloadDesktopUpdate().catch(() => {})}>Download Update</button>}

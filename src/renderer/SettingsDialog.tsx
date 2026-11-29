@@ -13,6 +13,7 @@ import { BlacklistSettings } from './BlacklistSettings';
 import { YouTubeSearchSettings } from './YouTubeSearchSettings';
 import { SingerBrandingSettings } from './SingerBrandingSettings';
 import { SettingsHelp } from './SettingsHelp';
+import { Tooltip } from './Tooltip';
 import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
 import { DesktopUpdateSettings } from './DesktopUpdateSettings';
@@ -139,7 +140,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
           </> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
           <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
-            <div className="settings-inline-help"><select aria-label="Insert metadata field" value="" onChange={event => insertMetadataField(event.currentTarget.value)}>
+            <div className="settings-control-help"><select aria-label="Insert metadata field" value="" onChange={event => insertMetadataField(event.currentTarget.value)}>
               <option value="">Insert metadata field…</option>
               {METADATA_TEMPLATE_FIELDS.map(name => <option key={name} value={name}>{name}</option>)}
             </select><SettingsHelp label="Filename templates help" text={'Use ${Artist}, ${Title} (or ${Track Name}), ${DJ Code}, ${Track Number} and / for folders. Repeated fields must agree; name extra fields as variables. Put specific patterns first. Use the preview to check existing songs before applying changes.'} /></div>
@@ -171,21 +172,31 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
     ] },
     { id: 'queue', title: 'Queue & Rooms', topics: [
         { title: 'Queue Management', keywords: 'rotation rotate singers fairly FIFO automatic automatically approve new requests play next song future limits enable singer points scoring moderation', controls: <>
-          <label className="settings-check"><input type="checkbox" checked={draft.rotationMode === 'singer'} onChange={event => setDraft({ ...draft, rotationMode: event.target.checked ? 'singer' : 'fifo' })} /> Rotate singers fairly</label>
-            <SettingsHelp label="Singer rotation help" text="Fair rotation gives each singer a turn before their next song. Turn it off for request order. The next song stays first when changing modes, and you can move it in the queue." />
-            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.autoApprove} onChange={event => setDraft({ ...draft, autoApprove: event.target.checked })} /> Automatically approve new requests</label><SettingsHelp label="Request approval help" text="Turn this off to review singer requests before they enter the rotation." /></div>
-            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.autoAdvance} onChange={event => setDraft({ ...draft, autoAdvance: event.target.checked })} /> Automatically play the next song</label><SettingsHelp label="Automatic playback help" text="Starts the next ready song after the configured pause. Press Stop to cancel automatic advance." /></div>
+          <div className="settings-control-help">
+            <label className="settings-check"><input type="checkbox" checked={draft.rotationMode === 'singer'} onChange={event => setDraft({ ...draft, rotationMode: event.target.checked ? 'singer' : 'fifo' })} /> Rotate singers fairly</label>
+            <SettingsHelp label="Singer rotation help" text="Give each singer a turn before their next song. Turn this off to use request order. The next song stays first when changing modes." />
+          </div>
+            <div className="settings-control-help"><label className="settings-check"><input type="checkbox" checked={draft.autoApprove} onChange={event => setDraft({ ...draft, autoApprove: event.target.checked })} /> Automatically approve new requests</label><SettingsHelp label="Request approval help" text="Approved requests prepare automatically. Turn this off to review new singer requests before they enter the rotation. Existing pending requests stay pending." /></div>
+            <div className="settings-control-help"><label className="settings-check"><input type="checkbox" checked={draft.autoAdvance} onChange={event => setDraft({ ...draft, autoAdvance: event.target.checked })} /> Automatically play the next song</label><SettingsHelp label="Automatic playback help" text="When a song ends or is skipped, start the next ready song after the configured pause. Press Stop to cancel automatic advance." /></div>
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.pointsEnabled} onChange={event => setDraft({ ...draft, pointsEnabled: event.target.checked })} /> Enable singer points</label><SettingsHelp label="Singer points help" text="Award points for show participation such as queuing songs and sending applause." /></div>
-            <SettingsHelp label="Automatic queue playback help" text="Approved requests prepare automatically. After a completed or skipped song, the next starts once the pause interval ends and playback is ready. Stop cancels automatic advancement. Requests already awaiting approval stay pending." />
-            <label>Future requests per singer<input type="number" min="0" max="50" step="1" required value={draft.maxFutureRequestsPerSinger} onChange={event => setDraft({ ...draft, maxFutureRequestsPerSinger: event.target.valueAsNumber })} /></label>
-            <SettingsHelp label="Future request limits help" text="Counts pending, accepted and prepared songs, excluding the current song. Zero means unlimited. Lowering the limit keeps existing requests." />
+            <div className="settings-field">
+              <div className="settings-control-help"><label htmlFor="future-requests-limit">Future requests per singer</label>
+                <SettingsHelp label="Future request limits help" text="Counts pending, accepted and prepared songs after the current song. Zero means unlimited. Lowering the limit keeps existing requests." /></div>
+              <input id="future-requests-limit" type="number" min="0" max="50" step="1" required value={draft.maxFutureRequestsPerSinger} onChange={event => setDraft({ ...draft, maxFutureRequestsPerSinger: event.target.valueAsNumber })} />
+            </div>
           </> },
         { title: 'Remote Queueing', keywords: 'internet room discover nearby mobile private local network guest LAN TLS certificates invitation access', controls: <>
           <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show room QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
-          <label>Custom QR destination<input type="url" value={draft.roomQrUrl} maxLength={500} placeholder="Use the current room link" onChange={event => setDraft({ ...draft, roomQrUrl: event.target.value })} /></label>
-          <SettingsHelp label="Custom QR destination help" text="Leave this blank to open the active room. Use an address that singers can access." />
-          <label className="settings-check"><input type="checkbox" checked={draft.mobileRoomDiscovery} onChange={event => setDraft({ ...draft, mobileRoomDiscovery: event.target.checked })} /> Suggest my active internet room to nearby mobile singers</label><SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Start or stop remote queueing from the main toolbar." />
+          <div className="settings-field">
+            <div className="settings-control-help"><label htmlFor="room-qr-destination">Custom QR destination</label>
+              <SettingsHelp label="Custom QR destination help" text="Leave this blank to open the active room. Use an address that singers can access." /></div>
+            <input id="room-qr-destination" type="url" value={draft.roomQrUrl} maxLength={500} placeholder="Use the current room link" onChange={event => setDraft({ ...draft, roomQrUrl: event.target.value })} />
+          </div>
+          <div className="settings-control-help">
+            <label className="settings-check"><input type="checkbox" checked={draft.mobileRoomDiscovery} onChange={event => setDraft({ ...draft, mobileRoomDiscovery: event.target.checked })} /> Suggest my active internet room to nearby mobile singers</label>
+            <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Remote Room button in the toolbar to start or stop accepting requests." />
+          </div>
           </> }
     ] },
     { id: 'audio-display', title: 'Audio & Display', topics: [
@@ -193,8 +204,11 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
           <AudioOutputPicker value={draft.audioOutputId} onChange={audioOutputId => setDraft({ ...draft, audioOutputId })} />
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.applauseEnabled} onChange={event => setDraft({ ...draft, applauseEnabled: event.target.checked })} /> Enable applause</label><SettingsHelp label="Applause help" text="Allows the host and singers to send applause during the show." /></div>
             <label>Playback Volume <input type="range" aria-label="Playback Volume" min="0" max="100" step="1" value={Math.round(draft.masterVolume * 100)} onChange={event => setDraft({ ...draft, masterVolume: Number(event.target.value) / 100 })} /><span>{Math.round(draft.masterVolume * 100)}%</span></label>
-            <label>Pause Interval (seconds)<input type="number" min="0" max="300" step="1" value={draft.pauseIntervalSeconds} onChange={event => setDraft({ ...draft, pauseIntervalSeconds: Number(event.target.value) })} /></label>
-            <SettingsHelp label="Pause interval help" text="Sets the gap before the next song starts when automatic playback is enabled in Queue & Rooms." />
+            <div className="settings-field">
+              <div className="settings-control-help"><label htmlFor="pause-interval">Pause Interval (seconds)</label>
+                <SettingsHelp label="Pause interval help" text="Sets the gap before the next song starts when automatic playback is enabled in Queue & Rooms." /></div>
+              <input id="pause-interval" type="number" min="0" max="300" step="1" value={draft.pauseIntervalSeconds} onChange={event => setDraft({ ...draft, pauseIntervalSeconds: Number(event.target.value) })} />
+            </div>
           </> },
         { title: 'Bumper Music', keywords: 'play music Zen bumper interlude filler auto automatic between songs when app opens launch fade in include built in background soundtrack next track preview add custom audio', controls: <>
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.bumperOnLaunch} onChange={event => setDraft({ ...draft, bumperOnLaunch: event.target.checked })} /> Play bumper music when the app opens</label><SettingsHelp label="Startup music help" text="Starts the selected bumper after your audio output and workspace are ready." /></div>
@@ -205,17 +219,22 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
               onAutoChange={(autoBumper, autoBumperTrackId) => setDraft({ ...draft, autoBumper, autoBumperTrackId })} />
           </> },
         { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay', controls: <>
-          <label className="settings-check"><input type="checkbox" checked={draft.singerScreenEnabled} onChange={event => setDraft({ ...draft, singerScreenEnabled: event.target.checked })} /> Share the singer screen with browsers on the local network</label>
+          <div className="settings-control-help">
+            <label className="settings-check"><input type="checkbox" checked={draft.singerScreenEnabled} onChange={event => setDraft({ ...draft, singerScreenEnabled: event.target.checked })} /> Share the singer screen with browsers on the local network</label>
+            <SettingsHelp label="Singer screen sharing help" text="Shares a read-only visual screen in the browser. Sound stays with the host. On Windows, start sharing in Remote Sessions after each launch." />
+          </div>
             <label>Singer Screen Port<input aria-label="Singer Screen Port" type="number" min="1024" max="65535" step="1" required value={draft.singerScreenPort} onChange={event => setDraft({ ...draft, singerScreenPort: event.target.valueAsNumber })} /></label>
-            <SettingsHelp label="Singer screen sharing help" text="Shares a read-only visual screen with sound on this host. On Windows, select Start Singer-Screen Sharing in Remote Sessions after launching Booth. Local sharing may require private-network firewall access." />
-            <label>Lyric Backdrop<select aria-label="Lyric Backdrop" value={draft.lyricBackdrop} onChange={event => setDraft({ ...draft, lyricBackdrop: event.target.value as Settings['lyricBackdrop'] })}>
-              <option value="default">TPV Animated Backdrop (Version 3)</option><option value="none">Solid Background</option><option value="custom">Custom Video</option>
-            </select></label>
+            <div className="settings-field">
+              <div className="settings-control-help"><label htmlFor="lyric-backdrop">Lyric Backdrop</label>
+                <SettingsHelp label="Lyric backdrop help" text="Loops silently behind new CD+G and LRC imports. Save before importing. Reimport an existing pair to update its backdrop." /></div>
+              <select id="lyric-backdrop" value={draft.lyricBackdrop} onChange={event => setDraft({ ...draft, lyricBackdrop: event.target.value as Settings['lyricBackdrop'] })}>
+                <option value="default">TPV Animated Backdrop (Version 3)</option><option value="none">Solid Background</option><option value="custom">Custom Video</option>
+              </select>
+            </div>
             {draft.lyricBackdrop === 'custom' && <>
               <label>Custom Backdrop MP4<input type="text" value={draft.lyricBackdropFile} onChange={event => setDraft({ ...draft, lyricBackdropFile: event.target.value })} placeholder="Choose an MP4 video" /></label>
               <button type="button" onClick={() => { void window.tpv.chooseLyricBackdrop().then(file => { if (file) setDraft(current => ({ ...current, lyricBackdrop: 'custom', lyricBackdropFile: file })); }).catch(reason => setError(String(reason))); }}>Choose Backdrop Video…</button>
             </>}
-            <SettingsHelp label="Lyric backdrop help" text="Loops silently behind new CD+G and LRC imports. Save before importing. Reimport an existing pair to update its backdrop." />
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showNextSingers} onChange={event => setDraft({ ...draft, showNextSingers: event.target.checked })} /> Show the next singers</label><SettingsHelp label="Next singers help" text="Add upcoming performers to the bottom of the singer display." /></div>
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.singerDisplayFullscreen} onChange={event => setDraft({ ...draft, singerDisplayFullscreen: event.target.checked })} /> Open singer display fullscreen</label><SettingsHelp label="Fullscreen singer display help" text="Open the separate singer window fullscreen on its saved display." /></div>
             <SingerBrandingSettings value={draft} onChange={setDraft} />
@@ -240,10 +259,15 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
     ] },
     { id: 'configuration-files', title: 'Configuration Files', topics: [
         { keywords: 'settings json keybindings json file manager configuration path edit files restart diagnostics log crash errors', controls: <>
-          <p><span className="settings-tooltip"><button className="settings-file" type="button" aria-describedby="settings-file-tip" onClick={() => void reveal('settings')}>Show settings.json in file manager</button><span id="settings-file-tip" role="tooltip">Show {path} in the file manager</span></span></p>
-            <p><span className="settings-tooltip"><button className="settings-file" type="button" aria-describedby="shortcuts-file-tip" onClick={() => void reveal('shortcuts')}>Show keybindings.json in file manager</button><span id="shortcuts-file-tip" role="tooltip">Show {shortcutsPath} in the file manager</span></span></p>
-            <p><button className="settings-file" type="button" onClick={() => void reveal('log')}>Show Diagnostic Log in File Manager</button></p>
-            <p className="muted">Close the app before editing settings. Restart to apply file edits.</p>
+          <div className="settings-control-help">
+            <Tooltip text={path}><button className="settings-file" type="button" onClick={() => void reveal('settings')}>Show settings.json in file manager</button></Tooltip>
+            <SettingsHelp label="Editing preferences file help" text="Close KaraBooth before editing settings.json. Restart the app to apply your edits." />
+          </div>
+          <Tooltip text={shortcutsPath}><button className="settings-file" type="button" onClick={() => void reveal('shortcuts')}>Show keybindings.json in file manager</button></Tooltip>
+          <div className="settings-control-help">
+            <button className="settings-file" type="button" onClick={() => void reveal('log')}>Show Diagnostic Log in File Manager</button>
+            <SettingsHelp label="Diagnostic log help" text="The log records timestamped KaraBooth events and stays on this computer." />
+          </div>
           </> }
     ] },
   ];

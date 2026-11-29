@@ -132,6 +132,28 @@ try {
   const preferenceSearch = preferences().getByRole('searchbox', { name: 'Search preferences' });
   await preferenceSearch.fill('filename templates');
   const draftTemplates = preferences().getByLabel('Filename and folder templates (1-per-line)');
+  const metadataField = preferences().getByRole('combobox', { name: 'Insert metadata field' });
+  const metadataHelp = preferences().getByRole('button', { name: 'Filename templates help' });
+  await metadataField.waitFor();
+  const selectRect = await metadataField.boundingBox(), topicRect = await draftTemplates.boundingBox();
+  const helpRect = await metadataHelp.boundingBox();
+  assert.ok(selectRect.width < topicRect.width * .7, 'The metadata field selector should be compact.');
+  const verticalCenter = ({ y, height }) => y + height / 2;
+  const sameRow = Math.abs(verticalCenter(selectRect) - verticalCenter(helpRect)) < 2;
+  assert.ok(sameRow && helpRect.x > selectRect.x + selectRect.width, 'Metadata help should remain beside the selector.');
+  await draftTemplates.focus();
+  await host.keyboard.press('Tab');
+  await host.keyboard.press('Tab');
+  assert.ok(await metadataHelp.evaluate(button => button === document.activeElement), 'Metadata help should be reachable with Tab.');
+  await preferences().getByRole('tooltip').filter({ hasText: 'Repeated fields must agree' }).waitFor();
+  const desktopViewport = await host.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await host.setViewportSize({ width: 390, height: desktopViewport.height });
+  try {
+    const narrowSelect = await metadataField.boundingBox(), narrowHelp = await metadataHelp.boundingBox();
+    assert.ok(narrowHelp.x + narrowHelp.width <= 390 && narrowHelp.x > narrowSelect.x + narrowSelect.width &&
+      Math.abs(verticalCenter(narrowSelect) - verticalCenter(narrowHelp)) < 2,
+    'The metadata selector and its help should fit together in a narrow viewport.');
+  } finally { await host.setViewportSize(desktopViewport); }
   const priorTemplateValue = await draftTemplates.inputValue();
   await draftTemplates.fill('${Artist}/${Title}');
   await preferenceSearch.fill('  PAUSE interval seconds ');

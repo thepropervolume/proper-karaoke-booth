@@ -2,8 +2,7 @@
   display: grid;
   gap: 1rem;
   min-width: 0;
-  &__toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.2rem; }
-  &__toolbar p { max-width: 48rem; }
+  &__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1.2rem; }
   &__toolbar > button { flex: none; }
   &__groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem 2rem; align-items: start; }
   &__group { min-width: 0; }

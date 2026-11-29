@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { Tooltip } from './Tooltip';
+import { SettingsHelp } from './SettingsHelp';
 
 /** Draft-only profile selection. Saving the surrounding Preferences applies it. */
 export function RatingProfileControls({ configFile, onChange }: {configFile:string;onChange:(path:string)=>void}) {
@@ -37,17 +38,23 @@ export function RatingProfileControls({ configFile, onChange }: {configFile:stri
     'invalid-request':'The rating profile check could not be completed.',
   };
   const busy = checking || choosing;
-  return <div className="rating-profile-controls">
-    <p>Community ratings use 1–10 stars. <strong>Your host rating</strong> belongs to a separately provisioned host voting profile; it is not a singer account.</p>
-    <Tooltip text={configFile || 'Uses rating-connection.json in this app’s data folder when present; otherwise public aggregate ratings only.'}>
-      <button type="button" disabled={busy} onClick={() => void choose()}>{choosing ? 'Choosing…' : configFile ? `Profile: ${configFile.split(/[\\/]/).pop()}` : 'Choose Host Rating Profile…'}</button>
-    </Tooltip>{' '}
-    <button type="button" disabled={busy || !configFile} onClick={() => onChange('')}>Use Default Profile</button>{' '}
-    <button type="button" disabled={busy} onClick={() => void check()}>{checking ? 'Checking…' : 'Check Rating Profile'}</button>
+  return <>
+    <div className="settings-inline-help">
+      <div className="settings-control-help">
+        <Tooltip text={configFile || 'Choose a private host voting profile.'}>
+          <button type="button" disabled={busy} onClick={() => void choose()}>{choosing ? 'Choosing…' : configFile ? `Profile: ${configFile.split(/[\\/]/).pop()}` : 'Choose Host Rating Profile…'}</button>
+        </Tooltip>
+        <SettingsHelp label="Host rating profile help" text="Community ratings use 1–10 stars. A dedicated host voting profile lets this host submit a rating. Save preferences to apply the selected profile. Keep the voting token private." />
+      </div>
+      <div className="settings-control-help">
+        <button type="button" disabled={busy || !configFile} onClick={() => onChange('')}>Use Default Profile</button>
+        <SettingsHelp label="Default rating profile help" text="Use rating-connection.json in the app data folder if it exists. Otherwise community ratings are read-only." />
+      </div>
+      <button type="button" disabled={busy} onClick={() => void check()}>{checking ? 'Checking…' : 'Check Rating Profile'}</button>
+    </div>
     {result?.status === 'ready' ? <p role="status">{result.canVote
       ? 'Host voting profile connected. You can set or clear Your host rating.'
       : 'Public aggregate ratings connected. No host voter profile is configured, so voting is unavailable.'}</p>
       : result && <p role="status">{messages[result.status] || 'The rating profile is not available.'}</p>}
-    <p className="muted">Choose or check a profile without changing the running show. Save Preferences to apply your selection. Without a private profile, an installed default profile is used if available; otherwise ratings are read-only. Keep the dedicated token private; catalog-reader credentials do not grant voting access.</p>
-  </div>;
+  </>;
 }
