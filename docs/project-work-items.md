@@ -1,6 +1,6 @@
 # KaraBooth project work items
 
-Updated 29 November 2026. The latest published build is **0.10.24**. **1.0.0** is reserved for the official release. This is the working Booth list, including its mobile singer app, release infrastructure and hosted room services. The linked specification defines intended behavior, and release notes and QA reports hold version-specific evidence. [Latest release manifest](https://release.thepropervolume.com/booth/latest/release-manifest.json) · [Release archive](https://release.thepropervolume.com/booth/) · [Product specification](product-specification.md) · [Release acceptance](release-acceptance.md)
+Updated 29 November 2026. The latest published development release is **0.10.25**. **1.0.0** is reserved for the official release. The list covers desktop KaraBooth, the singer app, releases and hosted room services. [Latest release manifest](https://release.thepropervolume.com/booth/latest/release-manifest.json) · [Release archive](https://release.thepropervolume.com/booth/) · [Product specification](product-specification.md) · [Release acceptance](release-acceptance.md)
 
 **P0** protects an active show, its data or safe delivery. **P1** covers core host, singer and provider workflows. **P2** covers broader capabilities and polish. **P3** is discovery or future product direction. Within a priority, list order is the proposed delivery sequence. Completed source work can still have a separate release or hardware check. Milestone percentages count named checks only and are rounded to the nearest whole percent. They do not estimate overall project completion or time remaining.
 
@@ -8,13 +8,13 @@ Updated 29 November 2026. The latest published build is **0.10.24**. **1.0.0** i
 
 | ID | Priority | Milestone | Progress | Scope and next evidence |
 | --- | --- | --- | ---: | --- |
-| IP-01 | P1 | Preferences and desktop cache release | **3/5 (60%)** | Grouped preferences and retention/location controls are published. Automatic brand/artist bulk caching is implemented. Remaining checks are deploying exact brand-code support on Linode and publishing and verifying the desktop update. |
+| IP-01 | P1 | Cache operation on real media | **3/5 (60%)** | Cache settings and storage policy, automatic Karaoke Nerds scheduling, and exact brand-code filtering on Linode are verified. Remaining checks are a real-media batch through cancellation and restart, and cache reporting with safe cleanup. |
 | IP-02 | P1 | Shared catalog and brand data | **2/5 (40%)** | The searchable centralized MySQL snapshot and versioned 22-brand seed are in place. Remaining checks are live read-only brand lookup from the app, monitoring and restore rehearsal, and a verified once-daily upstream refresh. |
-| IP-03 | P1 | Singer account and room identity | **2/6 (33%)** | Email/password and email-link flows are implemented. Guest room admission works. Remaining checks are account-linked room identity, shared personal collections, enforceable staff roles and audit, and account export and deletion. |
-| IP-04 | P0 | Dependable show rehearsal | **3/8 (38%)** | Isolated import/relink, backup/reopen, and transport/rotation rehearsals have passed. Remaining checks are installed desktop upgrade/rollback, real sound output, real singer display and device loss, actual venue network and phones, and a long interrupted-show recovery rehearsal. |
+| IP-03 | P1 | Singer account and room identity | **3/7 (43%)** | Booth email/password and email-link flows, guest admission, and the live website-account link for the browser are in place. Remaining checks are account-linked room identity and native sign-in return, shared collections, enforceable room staff roles and audit, and account export/deletion. |
+| IP-04 | P0 | Dependable show rehearsal | **4/9 (44%)** | Isolated import/relink, backup/reopen, and transport/rotation checks passed. The installed Debian 13 WSL build exercised hosted remote queuing. Remaining checks are installed desktop upgrade/rollback, real sound output, real singer display and device loss, actual venue networks and phones, and a long interrupted-show recovery rehearsal. |
 | IP-05 | P1 | Mobile testing and store delivery | **2/6 (33%)** | The hosted singer app and Android/iOS development builds are available. Remaining checks are a current iPhone TestFlight group build, signed Play testing with the owner’s account, phone/venue verification, and paired production submissions after privacy and provider review. |
 
-Progress entries above refer to checks within each milestone. Work items below capture the remaining changes and reviews. [Preferences and releases](release-notes/v0.10.24.md) · [Shared catalog](shared-catalog.md) · [Mobile requirements](mobile-requirements.md) · [Desktop room media](desktop-room-media.md)
+The percentages track the named checks. Work items below capture the remaining changes and reviews. [0.10.25 release notes](release-notes/v0.10.25.md) · [Shared catalog](shared-catalog.md) · [Mobile requirements](mobile-requirements.md) · [Desktop room media](desktop-room-media.md)
 
 ## To Do
 
@@ -30,6 +30,7 @@ Progress entries above refer to checks within each milestone. Work items below c
 | B-06 | P1 | Recheck connected Party Tyme results with real subscriptions, including the reported Coldplay search. Record a provider no-match separately from transport, filter or account errors. |
 | B-07 | P1 | Verify saved, failed, greyed-out and retried online tracks through restart and queue changes. Confirm a slow preparation moves behind a playable track without costing the singer a turn. |
 | B-08 | P1 | Verify hosted singer search and queued results after joins, reconnects, host source changes and app backgrounding. Include search beyond the first page and withdraw/retry without duplicates. |
+| B-09 | P1 | Recheck the original remote-room, media-tool and CLI failures on Big Daddy Debian and repeat on a physical phone and the same venue Wi-Fi. Hosted-room and tool checks passed in Debian 13 WSL. |
 
 ### Enhancements and improvements
 
@@ -65,7 +66,7 @@ Progress entries above refer to checks within each milestone. Work items below c
 | F-05 | P1 | Complete named-show lifecycle and searchable archive handling around existing save/load, backups and CSV history. Verify restore boundaries and safe reuse of a saved queue. |
 | F-06 | P1 | Add explicit skip-turn, broader groups beyond duets and actor/reason audit for queue edits. Model invitations and fairness before exposing singer-managed group changes. |
 | F-07 | P1 | Implement pitch/key and tempo where the source supports them, with reset and per-song/singer defaults. Verify independent channels and lyrics stay synchronized. |
-| F-08 | P1 | Link verified Booth accounts to room membership while supporting ordinary guest entry. Add shared profile fields, self-editing, private host notes and cross-device favorites and playlists. |
+| F-08 | P1 | Link verified Booth accounts to room membership while supporting ordinary guest entry. Add shared profile fields, self-editing, private host notes, cross-device collections and a secure sign-in return to the installed iOS and Android apps. |
 | F-09 | P1 | Enforce Host, Co-host, Moderator, Singer and Audience permissions at the service boundary. Add explicit grants/revocation, administrative review and a redacted audit trail. |
 | F-10 | P1 | Add self-service personal data view, export and deletion. Set account/profile/photo retention and consent rules and verify guest and staff workflows independently. |
 | F-11 | P1 | Add desktop approval before optional guest photos appear, with sender status, host clear/reject actions, mirror cleanup and account-linked moderator authorization where applicable. |
@@ -77,6 +78,7 @@ Progress entries above refer to checks within each milestone. Work items below c
 | F-17 | P2 | Evaluate and restore mobile Full Host as a distinct workflow after singer-companion priorities. Complete source authorization, offline playback/storage, transport and casting on supported native devices before shipping it. |
 | F-18 | P2 | Add configurable content-policy presets and source/role controls. Cover rating visibility, explicit-content rules and safe defaults for uncertain versions. |
 | F-19 | P2 | Expand the editable keyboard shortcut catalog to remaining specialized commands as they are released. Maintain conflict checks, reset and in-app hint updates. |
+| F-20 | P2 | Implement anonymous crash and usage reporting if approved. Define the allowed event fields, retention, consent screen, and how to withdraw consent. The existing diagnostics are saved locally. |
 
 ### Research and discovery
 
@@ -95,7 +97,7 @@ Progress entries above refer to checks within each milestone. Work items below c
 
 | ID | Priority | Review or decision | Required evidence |
 | --- | --- | --- | --- |
-| PR-01 | P0 | **Windows release signing deferred.** | Owner decision on the publisher identity and signing service. Development installers can be unsigned. Track this separately from signed update-manifest verification and revisit for public 1.0.0 distribution. [Signing guide](windows-release-signing.md) |
+| PR-01 | P0 | **Windows release signing deferred.** | The owner deferred signing until the release cadence slows. Development installers can be unsigned. Track this separately from signed update-manifest verification and revisit for public 1.0.0 distribution. [Signing guide](windows-release-signing.md) |
 | PR-02 | P0 | Physical show acceptance. | An installed show build on Windows with the intended mixer/output and extended singer display, plus real Linux/macOS follow-up. Record device changes, audible results, full tracks and recovery. [QA checklist](release-acceptance.md) |
 | PR-03 | P1 | Native mobile release readiness. | Verify current App Store Connect/TestFlight build availability and Apple export compliance, then verify Google Play Console ownership and internal track. Capture real iPhone and Android results and required store privacy disclosures. [iOS](store-ios.md) · [Android](store-android.md) |
 | PR-04 | P1 | Provider correspondence and rights. | Official approvals, eligible accounts, territorial/venue/offline terms and any fees. The latest source correspondence record documents pending agreements. [Source status](source-status.md) |
@@ -103,6 +105,7 @@ Progress entries above refer to checks within each milestone. Work items below c
 | PR-06 | P1 | Transitional KHost external bridge. | Decide whether to retire the optional bridge now that native desktop playback exists. Confirm anyone relying on it and preserve applicable licensing notices before cleanup. [Bridge guide](khost-bridge.md) |
 | PR-07 | P1 | Catalog history and approved daily refresh. | Find or retire old refresher instances and identify the last actual upstream attempt. Keep desktop cache reads independent of the upstream schedule. [Catalog operations](karaokenerds-catalog.md) |
 | PR-08 | P1 | Official 1.0.0 scope. | Review outstanding release blockers, agreed deferrals, provider claims and test evidence for the exact candidate. [Official gates](release-acceptance.md#official-release-gates) |
+| PR-09 | P1 | Shared sign-in on the hosted singer app. | Verify the real member’s authenticated return to KaraBooth and the first-time email delivery and dashboard redirect across devices. The deployed account lookup recognizes an existing verified website member. Database-backed fixture coverage checks the account link, single-use proof and member access rules. [Website implementation](https://github.com/thepropervolume/thepropervolume-website/pull/118) |
 
 ## Ideas
 
@@ -120,7 +123,7 @@ Progress entries above refer to checks within each milestone. Work items below c
 | C-02 | Installer and CLI | Branded Windows install path, CLI PATH options, package-owned Debian launcher, current `karabooth-cli` entry point and authenticated local control for supported operations. Earlier compatibility launchers have separate platform receipts. [Installation](installation.md) · [API and CLI](local-control-api.md) |
 | C-03 | Updates | Download preferences, signed update-manifest verification, verified artifacts, installer handoff and release automation. Windows executable code signing is tracked separately. [Releases](release-notes/v0.10.22.md) |
 | C-04 | Host layout | Persistent workspace layouts, adjustable separators, singer preview when the singer window is hidden, visible global search, clean provider-marked list and keyboard-friendly transport. [Host workspace](host-workspace.md) |
-| C-05 | Preferences | Collapsible grouped settings, appearance/accent/font/zoom, configuration import/export, settings and shortcut file links, multiple configurable shortcuts and in-app reset. [0.10.24 notes](release-notes/v0.10.24.md) |
+| C-05 | Preferences | Grouped settings open collapsed and support search, Collapse All and Alt/Option to keep other sections open. Compact controls and contextual help cover grouped search sources, unavailable results, tools and filesystem settings. Appearance, zoom, configuration and shortcut file actions remain available. [0.10.25 notes](release-notes/v0.10.25.md) |
 | C-06 | Library | File and directory import, paired MP3/CD+G and ZIP, missing-file review, changed-file checks and relink. Configurable columns, source filters, sort cycle and original filename sorting. [0.10.21 notes](release-notes/v0.10.21.md) · [Import guide](import-jobs.md) |
 | C-07 | Metadata | Multiple filename patterns with extracted custom column support, DJ prefix and friendly brand display, local artist/title edits and filename metadata before/after review. [0.10.24 notes](release-notes/v0.10.24.md) |
 | C-08 | Requests and rotation | Default auto-approval with moderation, FIFO and singer rotation, optional singer assignment, rename, availability, future-request limits, queue edits/reorder, host Play Song Now and persistent missing-song requests. [Host workspace](host-workspace.md) |
@@ -133,3 +136,6 @@ Progress entries above refer to checks within each milestone. Work items below c
 | C-15 | Applause and points | Configurable applause and points default on, six owner-provided clap recordings, three simultaneous audio clips, singer credits and points rules, desktop display feedback and support for mobile/browser actions. [Specification](product-specification.md#applause-show-points-and-shared-photos) |
 | C-16 | Mobile singer companion | Guest and optional account entry, search, playlists, room discovery and manual join, queue, Now Playing, withdrawal and applause. Hosted version and development builds exist, with native store acceptance tracked separately. [Mobile guide](mobile-app.md) · [Mobile QA](qa/mobile-090-summary.md) |
 | C-17 | Planning and verification | Canonical Markdown spec and generated documents, plain-language QA guide, source/build receipts and separate ongoing physical acceptance checks. [Planning generation](planning-generation.md) · [QA guide](qa/qa-test-guide.md) |
+| C-18 | Linux verification | A separate WSL2 distribution named `KaraBooth-Debian13` runs Debian 13.5. The published 0.10.25 Debian package was hash-checked and installed over 0.10.24. A browser joined by public room code and queued an imported fixture. The QR, authenticated CLI shutdown, both yt-dlp channels, FFmpeg and FFprobe were checked. The packaged Preferences panel passed the collapsed and Alt/Option interaction checks. [Host workspace](host-workspace.md) |
+| C-19 | Media caching | Opt-in retained cache and location, automatic Karaoke Nerds caching by artist or brand, queued-track priority, cancellation and progress. Linode catalog search supports exact creator prefix filters. [0.10.25 notes](release-notes/v0.10.25.md) |
+| C-20 | Hosted shared sign-in | Booth recognizes verified The Proper Volume website members, sends them to the correct website sign-in or account setup, and uses a single-use proof on return. Website member access is separate from admin authorization. [Website implementation](https://github.com/thepropervolume/thepropervolume-website/pull/118) |
