@@ -4,8 +4,9 @@ import { chevronBackOutline, mailOutline } from 'ionicons/icons';
 import { MobileHttpError } from './api';
 import {
   accountError, accountLinkToken, createAccount, lookupAccount, redeemAccountLink, requestAccountLink,
-  signIn, type SignedInAccount,
+  redeemWebsiteAccount, signIn, type SignedInAccount,
 } from './account';
+import { openWebsiteBrowser, requiresWebsiteBrowser, startWebsiteSignIn, type WebsiteAccountReturn } from './website-sign-in';
 import './onboarding.css';
 
 const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png', import.meta.url).href;
@@ -26,11 +27,13 @@ export function Welcome({ onGuest, onSignIn }: { onGuest: () => void; onSignIn: 
   </main>;
 }
 
-export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
+export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink, siteReturn, siteLaunch }: {
   onBack: () => void;
   onGuest: () => void;
   onSignedIn: (session: SignedInAccount, intent?: 'registered') => void;
   initialLink?: string;
+  siteReturn?: WebsiteAccountReturn;
+  siteLaunch?: boolean;
 }) {
   const [email, setEmail] = useState('');
   const [step, setStep] = useState<AuthStep>('input');
@@ -41,6 +44,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   const [link, setLink] = useState(initialLink ?? '');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [websiteBrowser, setWebsiteBrowser] = useState(false);
   const nextField = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const running = useRef(false);
@@ -86,21 +90,39 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   }
 
   useEffect(() => {
+    if (siteReturn || siteLaunch) {
+      if (openedLink.current) return;
+      openedLink.current = true;
+      if (siteReturn && 'error' in siteReturn) {
+        setMessage('This website sign-in attempt expired. Enter your email to start again.');
+      } else if (siteReturn) {
+        void complete(async () => {
+          const session = await redeemWebsiteAccount(siteReturn.code, siteReturn.verifier);
+          if (mounted.current) onSignedIn(session, 'registered');
+        }, 'Couldn’t finish website sign-in. Enter your email to try again.');
+      } else {
+        void complete(() => startWebsiteSignIn(), 'Couldn’t open website sign-in. Enter your email to try again.');
+      }
+      return;
+    }
     const token = accountLinkToken(initialLink ?? '');
     if (!token || openedLink.current) return;
     openedLink.current = true;
     void complete(() => finishLink(token), 'That link is invalid or expired. Request a new link.');
   // Links are exchanged only once when this form opens.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialLink]);
+  }, [initialLink, siteReturn, siteLaunch]);
 
   async function routeEmail(address: string) {
     const next = await lookupAccount(address);
     if (!mounted.current) return;
-    if (next === 'setup-password') {
+    if (next.method === 'website') {
+      if (requiresWebsiteBrowser()) setWebsiteBrowser(true);
+      else await startWebsiteSignIn(!next.registered);
+    } else if (next.method === 'setup-password') {
       await requestAccountLink(address, 'reset');
       if (mounted.current) showEmailSent('reset');
-    } else setStep(next);
+    } else setStep(next.method);
   }
 
   function checkEmail() {
@@ -162,12 +184,13 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
     }, 'Couldn’t send a link. Try again.');
   }
 
-  const heading = linkMode ? linkPassword === 'reset' ? 'Set Your Password' : linkPassword === 'verify' ? 'Confirm Your Account' :
+  const heading = websiteBrowser ? 'Continue in Your Browser' : linkMode ? linkPassword === 'reset' ? 'Set Your Password' : linkPassword === 'verify' ? 'Confirm Your Account' :
     linkSent ? 'Check Your Email' : initialLink ? 'Opening Sign-in Link' : 'Use an Email Link' : step === 'new' ? 'Create Account' : 'Sign In';
   const enteredEmail = step === 'existing' || step === 'new';
   return <main className="intro-shell intro-auth" aria-labelledby="auth-heading">
     <IonButton shape="round" className="intro-back" type="button" aria-label="Back" disabled={busy} onClick={() => {
-      if (!linkMode) {
+      if (websiteBrowser) { setWebsiteBrowser(false); setMessage(''); }
+      else if (!linkMode) {
         if (enteredEmail) { setStep('input'); setMessage(''); }
         else onBack();
       }
@@ -181,14 +204,17 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
       }
     }}><IonIcon icon={chevronBackOutline} aria-hidden="true" /></IonButton>
     <h1 ref={headingRef} tabIndex={-1} id="auth-heading">{heading}</h1>
-    <p>{linkMode ? linkPassword === 'reset' ? 'Choose a new password for your Booth account.' :
+    <p>{websiteBrowser ? 'Sign in with your Proper Volume account to use Karaoke Booth in your browser.' :
+      linkMode ? linkPassword === 'reset' ? 'Choose a new password for your Booth account.' :
       linkPassword === 'verify' ? 'Enter the password you chose to finish creating your Booth account.' :
       linkSent ? `We sent a ${linkSent === 'confirm' ? 'verification' : linkSent === 'reset' ? 'password setup' : 'sign-in'} link to ${email.trim()}. Open that email and tap the link to continue.` :
       initialLink ? 'Checking the link from your Booth email.' : 'Paste the complete link from your Booth email.' :
       step === 'new' ? 'Choose the name you sing under and a password.' :
       step === 'existing' ? 'Welcome back. Enter your password to continue.' : 'Use the email address for your Booth account.'}</p>
     <form className="intro-form" onSubmit={submit} aria-busy={busy}>
-      {linkMode ? <>
+      {websiteBrowser ? <IonButton shape="round" className="intro-primary" type="button" disabled={busy}
+        onClick={() => void complete(openWebsiteBrowser, 'Couldn’t open your browser. Visit queue.thepropervolume.com/app/ to sign in.')}>Open in Browser</IonButton>
+        : linkMode ? <>
         {pasteLink && !linkPassword && <label>Link from your Booth email<input type="url" name="link" value={link} required maxLength={512} spellCheck={false}
           autoCapitalize="none" autoComplete="off" onChange={event => setLink(event.target.value)} /></label>}
         {linkPassword && <label>{linkPassword === 'reset' ? 'New password' : 'Your Booth password'}<input ref={nextField} type="password" name="password" required minLength={12} maxLength={128} autoComplete={linkPassword === 'reset' ? 'new-password' : 'current-password'} /></label>}
@@ -210,7 +236,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
       {message && <p className="intro-status" role="status">{message}</p>}
     </form>
     <div className="intro-actions">
-      {!linkMode && step === 'existing' && <>
+      {!websiteBrowser && !linkMode && step === 'existing' && <>
         <IonButton fill="clear" shape="round" className="intro-link" type="button" disabled={busy} onClick={() => sendLink('reset')}>Forgot password?</IonButton>
         <IonButton shape="round" className="intro-secondary" type="button" disabled={busy} onClick={() => sendLink('signin')}>
           <IonIcon icon={mailOutline} aria-hidden="true" /> Email me a sign-in link

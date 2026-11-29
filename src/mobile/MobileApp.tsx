@@ -6,6 +6,7 @@ import {
   accountLinkToken, knownSessionToken, readAccount, rememberSessionToken, signOut,
   type SignedInAccount,
 } from './account';
+import { takeWebsiteAccountReturn, takeWebsiteLaunch } from './website-sign-in';
 
 const enteredKey = 'tpv-mobile-welcome-complete';
 
@@ -28,9 +29,12 @@ function takeAccountLink(): string | undefined {
 }
 
 export function MobileApp() {
+  const [siteReturn, setSiteReturn] = useState(takeWebsiteAccountReturn);
+  const [siteLaunch, setSiteLaunch] = useState(takeWebsiteLaunch);
   const [link, setLink] = useState(takeAccountLink);
   const [entered, setEntered] = useState(() => entersRooms() || welcomeComplete());
-  const [showAccount, setShowAccount] = useState(!!link);
+  const [showAccount, setShowAccount] = useState(() => !!link || !!siteReturn || siteLaunch ||
+    location.pathname === '/app/' && new URLSearchParams(location.search).get('account') === '1');
   const [linkUsed, setLinkUsed] = useState(false);
   const [session, setSession] = useState<SignedInAccount | null>(null);
   const [accountDashboardRequest, setAccountDashboardRequest] = useState(0);
@@ -51,6 +55,12 @@ export function MobileApp() {
 
   useEffect(() => {
     const handleLink = () => {
+      const website = takeWebsiteAccountReturn();
+      if (website) {
+        setSiteReturn(website);
+        setShowAccount(true);
+        return;
+      }
       const next = takeAccountLink();
       if (!next) return;
       setLink(next);
@@ -64,6 +74,15 @@ export function MobileApp() {
   function exitAccount() {
     setShowAccount(false);
     setLinkUsed(true);
+    setSiteLaunch(false);
+    setSiteReturn(undefined);
+    if (location.pathname === '/app/') {
+      const url = new URL(location.href);
+      if (url.searchParams.has('account')) {
+        url.searchParams.delete('account');
+        history.replaceState(null, '', url.pathname + url.search + url.hash);
+      }
+    }
   }
 
   function enter() {
@@ -92,7 +111,9 @@ export function MobileApp() {
         accountDashboardRequest={accountDashboardRequest} />
     </div>}
     {showAccount
-      ? <AccountAccess key={linkUsed ? undefined : link} initialLink={linkUsed ? undefined : link} onBack={exitAccount} onGuest={enter} onSignedIn={signedIn} />
+      ? <AccountAccess key={siteReturn && 'code' in siteReturn ? siteReturn.code : linkUsed ? undefined : link}
+        initialLink={linkUsed ? undefined : link} siteReturn={siteReturn} siteLaunch={siteLaunch}
+        onBack={exitAccount} onGuest={enter} onSignedIn={signedIn} />
       : !entered && <Welcome onGuest={enter} onSignIn={() => setShowAccount(true)} />}
   </>;
 }

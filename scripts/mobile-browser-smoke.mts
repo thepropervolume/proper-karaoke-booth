@@ -121,6 +121,7 @@ try {
     await route.fulfill({ status: reply.status, headers: Object.fromEntries(reply.headers), body: Buffer.from(await reply.arrayBuffer()) });
   });
   const login = await context.newPage();
+  login.on('pageerror', error => errors.push(error.message));
   let checksForEmail = 0;
   let retryLookup: (() => void) | undefined;
   let lookupStarted!: () => void;
@@ -130,6 +131,7 @@ try {
     if (++checksForEmail === 1) { await route.fulfill({ status: 503, json: { error: 'ACCOUNT_UNAVAILABLE' } }); return; }
     if (checksForEmail === 2) await new Promise<void>(resolve => { retryLookup = resolve; lookupStarted(); });
     if (observed.email === 'new@example.test') { await route.fulfill({ json: { registered: false } }); return; }
+    if (observed.email === 'website@example.test') { await route.fulfill({ json: { registered: false, method: 'website' } }); return; }
     await route.fulfill({ json: { registered: true, ...(observed.email.startsWith('legacy@') ? { passwordSet: false } : {}) } });
   });
   await login.route('**/v1/mobile/account/link', async route => {
@@ -178,6 +180,48 @@ try {
   await login.goto(origin + '/app/#accountLink=' + 'z'.repeat(43));
   await login.getByLabel('New password', { exact: true }).waitFor();
   assert.equal(new URL(login.url()).hash, '');
+  let websiteLaunches = 0, websiteRedeems = 0, websiteChallenge: string | null = null;
+  const websiteCode = 'eyJmaXh0dXJlIjp0cnVlfQ.' + 'x'.repeat(43);
+  await login.route(/^https:\/\/thepropervolume\.com\/account\/karabooth\/\?/, async route => {
+    const params = new URL(route.request().url()).searchParams;
+    websiteChallenge = params.get('challenge');
+    const state = params.get('state');
+    assert.match(websiteChallenge ?? '', /^[A-Za-z0-9_-]{43}$/);
+    assert.match(state ?? '', /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(params.has('email'), false);
+    assert.equal(params.get('new'), ++websiteLaunches === 1 ? '1' : null);
+    const callback = origin + '/app/?account=1#site_code=' + websiteCode + '&state=' + state;
+    await route.fulfill({ contentType: 'text/html', body: '<!doctype html><script>location.replace(' + JSON.stringify(callback) + ')</script>' });
+  });
+  await login.route('**/v1/mobile/account/site/redeem', async route => {
+    const { code, verifier } = route.request().postDataJSON();
+    websiteRedeems++;
+    assert.equal(code, websiteCode);
+    assert.equal(createHash('sha256').update(verifier).digest('base64url'), websiteChallenge);
+    await route.fulfill({ json: { token: 't'.repeat(43), account: { email: 'website@example.test', name: 'Website Singer' } } });
+  });
+  await login.goto(origin + '/app/?account=1');
+  await email.fill('website@example.test');
+  await authButton('Continue').click();
+  await login.getByText('Website Singer', { exact: true }).waitFor({ timeout: 8_000 }).catch(async error => {
+    console.error('Website sign-in rehearsal', websiteLaunches, websiteRedeems, errors, await login.locator('body').innerText());
+    throw error;
+  });
+  assert.equal(new URL(login.url()).hash, '');
+  assert.equal(new URL(login.url()).search, '');
+  await login.goto(origin + '/app/?account=1&website=1');
+  await login.getByText('Website Singer', { exact: true }).waitFor();
+  assert.equal(websiteLaunches, 2);
+  assert.equal(websiteRedeems, 2);
+  assert.equal(new URL(login.url()).search, '');
+  await login.goto(origin + '/app/?account=1#site_code=' + websiteCode + '&state=' + 'y'.repeat(43));
+  await login.getByText(/This website sign-in attempt expired/).waitFor();
+  assert.equal(websiteRedeems, 2);
+  assert.equal(new URL(login.url()).hash, '');
+  await login.evaluate(() => {
+    localStorage.removeItem('tpv-mobile-account-session');
+    localStorage.removeItem('tpv-mobile-welcome-complete');
+  });
   await login.goto(origin + '/app/');
   await authButton('Sign In / Create Account').click();
   await email.fill(accountFixture.email);
@@ -200,6 +244,7 @@ try {
   });
   await login.close();
   checks.push('Email-first onboarding keeps retry visible, routes to an existing password or first-password email, and opens Account after registration.');
+  checks.push('Website onboarding and the website dashboard bridge use PKCE, remove proof from the address bar, and reject a callback with no matching state.');
   const singer = await context.newPage();
   singer.on('pageerror', error => errors.push(error.message));
   const landing = await fetch(testOrigin + '/', { redirect: 'manual' });

@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
+import { test } from 'node:test';
+import { createPool, type RowDataPacket } from 'mysql2/promise';
+import { SITE_ONLY_PASSWORD } from '../../src/relay/mobile-accounts';
+import { MySqlMobileAccountStore } from '../../src/relay/mysql-mobile-accounts';
+
+const socketPath = process.env.TPV_SITE_MYSQL_TEST_SOCKET;
+const database = process.env.TPV_SITE_MYSQL_TEST_DATABASE;
+const enabled = !!socketPath && isAbsolute(socketPath) && !!database && /^tpv_site_test_[a-zA-Z0-9_]+$/.test(database);
+const hash = () => createHash('sha256').update(randomBytes(32)).digest('hex');
+
+test('MySQL binds a website identity and spends its code atomically', { skip: !enabled, timeout: 30_000 }, async () => {
+  const pool = createPool({ socketPath, database, user: 'root', connectionLimit: 4, multipleStatements: false });
+  try {
+    const [identity] = await pool.query<(RowDataPacket & { db: string; user: string })[]>('SELECT DATABASE() AS db,CURRENT_USER() AS user');
+    assert.equal(identity[0].db, database);
+    assert.match(identity[0].db, /^tpv_site_test_/);
+    assert.match(identity[0].user, /^root@/);
+    const [tables] = await pool.query<RowDataPacket[]>('SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE()');
+    assert.equal(tables.length, 0, 'Use an empty disposable MySQL database.');
+    for (const schema of ['booth-accounts.sql', 'booth-site-identity.sql']) {
+      const sql = await readFile(new URL('../../deploy/queue-relay/' + schema, import.meta.url), 'utf8');
+      for (const statement of sql.split(';').map(row => row.trim()).filter(Boolean)) await pool.query(statement);
+    }
+    const store = new MySqlMobileAccountStore(pool);
+    await store.check();
+    await store.checkSite();
+    const now = Date.now();
+    const email = 'new@example.test', legacy = 'legacy@example.test';
+    await pool.execute('INSERT INTO booth_accounts (email,name,password_hash) VALUES (?,?,?)', [legacy, 'Legacy Singer', 'legacy-verifier']);
+    const claims = { subject: '31', email, name: 'Website Singer', nonceHash: hash(), expiresAt: now + 60_000 };
+    const session = { tokenHash: hash(), expires: now + 10_000 };
+    const [first, second] = await Promise.allSettled([
+      store.redeemSite(claims, session, now), store.redeemSite(claims, { ...session, tokenHash: hash() }, now),
+    ]);
+    assert.equal(first.status, 'fulfilled');
+    assert.equal(second.status, 'fulfilled');
+    if (first.status !== 'fulfilled' || second.status !== 'fulfilled') throw new Error('Unexpected database error.');
+    assert.equal([first.value, second.value].filter(Boolean).length, 1);
+    assert.equal((await store.account(email))?.passwordHash, SITE_ONLY_PASSWORD);
+    const next = (overrides = {}) => store.redeemSite({ ...claims, nonceHash: hash(), ...overrides }, { ...session, tokenHash: hash() }, now);
+    assert.equal(await next({ subject: '32' }), null, 'Another website subject cannot claim a linked Booth email.');
+    assert.equal(await next({ email: legacy }), null, 'An existing subject cannot move to another email.');
+    assert.equal(await next({ expiresAt: now }), null);
+    const linked = await next({ subject: '32', email: legacy });
+    assert.equal(linked?.id, (await store.account(legacy))?.id);
+    assert.equal(linked?.passwordHash, 'legacy-verifier');
+    assert.equal((await next())?.id, (await store.account(email))?.id);
+  } finally { await pool.end(); }
+});

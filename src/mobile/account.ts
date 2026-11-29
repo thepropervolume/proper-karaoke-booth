@@ -46,11 +46,26 @@ export function accountLinkToken(value: string): string | null {
   } catch { return null; }
 }
 
-export async function lookupAccount(email: string): Promise<'new' | 'existing' | 'setup-password'> {
-  const answer = await mobileJson(root + 'lookup', { email }) as { registered?: unknown; passwordSet?: unknown } | null;
-  if (typeof answer?.registered !== 'boolean' || answer.passwordSet !== undefined && typeof answer.passwordSet !== 'boolean')
+type AccountRoute = { method: 'new' | 'existing' | 'setup-password' } | { method: 'website'; registered: boolean };
+
+export async function lookupAccount(email: string): Promise<AccountRoute> {
+  let value: unknown;
+  try { value = await mobileJson(root + 'lookup', { email, siteSignIn: true }); }
+  catch (error) {
+    if (!(error instanceof MobileHttpError) || error.status !== 400 || error.code !== 'INVALID_REQUEST') throw error;
+    // Pairing a newer app with an older relay leaves Booth-only sign-in usable.
+    value = await mobileJson(root + 'lookup', { email });
+  }
+  const answer = value as { registered?: unknown; passwordSet?: unknown; method?: unknown } | null;
+  if (typeof answer?.registered !== 'boolean' || answer.passwordSet !== undefined && typeof answer.passwordSet !== 'boolean' ||
+      answer.method !== undefined && answer.method !== 'website')
     throw new Error('Account lookup unavailable.');
-  return !answer.registered ? 'new' : answer.passwordSet === false ? 'setup-password' : 'existing';
+  if (answer.method === 'website') return { method: 'website', registered: answer.registered };
+  return { method: !answer.registered ? 'new' : answer.passwordSet === false ? 'setup-password' : 'existing' };
+}
+
+export async function redeemWebsiteAccount(code: string, verifier: string): Promise<SignedInAccount> {
+  return parseSession(await mobileJson(root + 'site/redeem', { code, verifier }));
 }
 
 export async function signIn(email: string, password: string): Promise<SignedInAccount> {

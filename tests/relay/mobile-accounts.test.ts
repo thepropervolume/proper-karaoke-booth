@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
-import { MobileAccounts, type AccountLink, type AccountSession, type AccountStore, type BoothAccount } from '../../src/relay/mobile-accounts';
+import { MobileAccounts, SITE_ONLY_PASSWORD, type AccountLink, type AccountSession, type AccountStore, type BoothAccount } from '../../src/relay/mobile-accounts';
+import { createSiteAccountAuthority, type VerifiedSiteAccount } from '../../src/relay/site-account-proof';
 import type { SingerProfileDetails } from '../../src/domain/singer-profile-details';
 import { RelayStore } from '../../src/relay/store';
 
 class MemoryAccounts implements AccountStore {
+  redeemSite?: AccountStore['redeemSite'];
   profileDetails?: AccountStore['profileDetails'];
   saveProfileDetails?: AccountStore['saveProfileDetails'];
   constructor(private readonly accounts = new Map<string, BoothAccount>(), private readonly links = new Map<string, AccountLink>(),
@@ -49,6 +51,73 @@ class MemoryAccounts implements AccountStore {
     return account;
   }
 }
+
+test('website routing preserves legacy accounts and rejects unknown signups when its lookup is unavailable', async () => {
+  const email = 'legacy@example.test', website = 'site@example.test';
+  const store = new MemoryAccounts(new Map([[email, { email, id: 1, name: 'Legacy', passwordHash: '' }]]));
+  const gateway = randomBytes(32).toString('base64url');
+  let available = true, lookups = 0;
+  const authority = createSiteAccountAuthority(gateway, randomBytes(32).toString('base64url'), async input => {
+    lookups++;
+    if (!available) throw new Error('Gateway unavailable');
+    return input === website;
+  });
+  const service = new MobileAccounts(store, async () => { throw new Error('No mail expected'); }, Date.now, authority);
+  const call = (action: string, body: unknown, bearer?: string) => service.handle(action, 'POST', body, bearer, 'loopback', () => true);
+  assert.deepEqual((await call('lookup', { email: website })).body, { registered: false });
+  assert.equal(lookups, 0, 'legacy clients retain their exact original classification');
+  assert.deepEqual((await call('lookup', { email: website, siteSignIn: true })).body, { registered: true, method: 'website' });
+  assert.deepEqual((await call('lookup', { email: 'fresh@example.test', siteSignIn: true })).body, { registered: false, method: 'website' });
+  assert.deepEqual((await call('lookup', { email, siteSignIn: true })).body, { registered: true, passwordSet: false });
+  assert.equal((await call('site/lookup', { email })).status, 401);
+  assert.deepEqual((await call('site/lookup', { email }, gateway)).body, { registered: true });
+  assert.deepEqual((await call('site/lookup', { email: website }, gateway)).body, { registered: false });
+  assert.equal((await call('site/lookup', { email, password: 'unexpected' }, gateway)).status, 400);
+  available = false;
+  assert.equal((await call('lookup', { email: website, siteSignIn: true })).status, 503);
+  assert.deepEqual((await call('lookup', { email, siteSignIn: true })).body, { registered: true, passwordSet: false });
+});
+
+test('a website assertion requires its issuer, audience, PKCE verifier and a fresh unused nonce', async () => {
+  const now = 1_795_900_000_000, seconds = now / 1000;
+  const email = 'verified@example.test', name = 'Verified Singer';
+  const verifier = randomBytes(32).toString('base64url'), key = randomBytes(32);
+  const password = { id: 1, email, name, passwordHash: SITE_ONLY_PASSWORD };
+  const store = new MemoryAccounts(new Map([[email, password]]));
+  const spent = new Set<string>();
+  store.redeemSite = async (identity: VerifiedSiteAccount, session) => {
+    if (spent.has(identity.nonceHash)) return null;
+    spent.add(identity.nonceHash);
+    assert.deepEqual({ subject: identity.subject, email: identity.email, name: identity.name }, { subject: '42', email, name });
+    await store.addSession(password, session);
+    return password;
+  };
+  const service = new MobileAccounts(store, async () => { throw new Error('Website-only accounts cannot request Booth mail'); }, () => now,
+    createSiteAccountAuthority(randomBytes(32).toString('base64url'), key.toString('base64url'), async () => true));
+  const claims = { iss: 'https://thepropervolume.com', aud: 'https://queue.thepropervolume.com', sub: '42', email, name,
+    iat: seconds, exp: seconds + 60, challenge: createHash('sha256').update(verifier).digest('base64url'),
+    nonce: randomBytes(32).toString('base64url'), state: randomBytes(32).toString('base64url') };
+  function signed(overrides = {}, signingKey = key): string {
+    const payload = Buffer.from(JSON.stringify({ ...claims, ...overrides })).toString('base64url');
+    return payload + '.' + createHmac('sha256', signingKey).update(payload).digest('base64url');
+  }
+  const call = (code: string, proof = verifier) => service.handle('site/redeem', 'POST', { code, verifier: proof }, undefined, 'loopback', () => true);
+  assert.equal((await call(signed(), randomBytes(32).toString('base64url'))).status, 400);
+  assert.equal((await call(signed({}, randomBytes(32)))).status, 400);
+  for (const bad of [{ iss: 'https://untrusted.example.test' }, { aud: 'admin' }, { exp: seconds }, { exp: seconds + 181 },
+    { iat: seconds + 30 }, { sub: '0' }, { admin: true }, { email: 'Verified@example.test' }])
+    assert.equal((await call(signed(bad))).status, 400);
+  assert.equal(spent.size, 0);
+  const code = signed();
+  const result = await call(code);
+  assert.equal(result.status, 200);
+  const { token, account } = result.body as { token: string; account: unknown };
+  assert.deepEqual(account, { email, name });
+  assert.equal((await service.handle('session', 'GET', undefined, token, 'loopback', () => true)).status, 200);
+  assert.equal((await call(code)).status, 400);
+  assert.equal((await service.handle('login', 'POST', { email, password: 'arbitrary booth password' }, undefined, 'loopback', () => true)).status, 401);
+  assert.equal((await service.handle('link', 'POST', { email, purpose: 'reset' }, undefined, 'loopback', () => true)).status, 202);
+});
 
 test('Booth sign-up verifies ownership, link sign-in is single use, reset revokes old sessions', async () => {
   const store = new MemoryAccounts();
@@ -124,14 +193,17 @@ test('account HTTP routes allow exact native origins without widening the room o
   const roomDb = new DatabaseSync(':memory:');
   const broker = new RelayBroker(new RelayStore(roomDb, { publicOrigin: origin }));
   const ownerHash = createHash('sha256').update('owner').digest('hex');
+  const siteToken = randomBytes(32).toString('base64url');
+  const site = createSiteAccountAuthority(siteToken, randomBytes(32).toString('base64url'), async () => false);
   const relay = await startQueueRelayService({ port: 0, publicOrigin: origin, owners: [{ id: randomUUID(), tokenSha256: ownerHash }],
-    staticHandler: async () => false, mobileAccounts: new MobileAccounts(new MemoryAccounts(), async () => {}), mobileEnabled: true,
+    staticHandler: async () => false, mobileAccounts: new MobileAccounts(new MemoryAccounts(), async () => {}, Date.now, site), mobileEnabled: true,
     broker, closeDependencies: () => roomDb.close() });
-  async function call(path: string, method: string, caller?: string) {
+  async function call(path: string, method: string, caller?: string, token?: string) {
     const body = method === 'POST' ? JSON.stringify({ email: 'new@example.test' }) : undefined;
     return new Promise<{ status?: number; allow: string | string[] | undefined; body: string }>((resolve, reject) => {
       const message = request({ host: '127.0.0.1', port: relay.port, path, method, headers: { Host: 'queue.example.test',
-        ...(body ? { 'Content-Type': 'application/json' } : {}), ...(caller ? { Origin: caller } : {}) } }, response => {
+        ...(body ? { 'Content-Type': 'application/json' } : {}), ...(caller ? { Origin: caller } : {}),
+        ...(token ? { Authorization: 'Bearer ' + token } : {}) } }, response => {
         let bytes = '';
         response.setEncoding('utf8').on('data', chunk => { bytes += chunk; }).on('end', () => {
           resolve({ status: response.statusCode, allow: response.headers['access-control-allow-origin'], body: bytes });
@@ -155,6 +227,12 @@ test('account HTTP routes allow exact native origins without widening the room o
     }
     for (const denied of ['https://localhost.evil.test', 'http://localhost', 'null', undefined])
       assert.equal((await call('/v1/mobile/account/lookup', 'POST', denied)).status, 403);
+    const siteLookup = '/v1/mobile/account/site/lookup';
+    assert.equal((await call(siteLookup, 'POST')).status, 401);
+    assert.equal((await call(siteLookup, 'POST', origin, siteToken)).status, 403);
+    assert.equal((await call(siteLookup, 'OPTIONS', 'https://localhost', siteToken)).status, 403);
+    assert.deepEqual(JSON.parse((await call(siteLookup, 'POST', undefined, siteToken)).body), { registered: false });
+    assert.equal((await call('/v1/mobile/account/site/redeem', 'POST')).status, 403);
   } finally { await relay.stop(); }
 });
 test('extended profile reads and photo updates require the owning authenticated account', async () => {

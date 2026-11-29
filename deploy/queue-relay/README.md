@@ -231,3 +231,29 @@ previous origin policy. Email links carry the one-time proof in the fragment of
 `https://queue.thepropervolume.com/app/?account=1`. Keep this public app path deployed with
 matching link redemption. On iPhone and Android, users can paste the link into
 Booth or verify in the browser and return to Booth to sign in with a password.
+
+### Optional Proper Volume website sign-in
+
+Apply `booth-site-identity.sql` to the existing Booth account database using an
+administrator connection. It adds the immutable website-subject mapping and the
+used-nonce table. The relay creates a Booth profile only after an authenticated
+website callback. An exact verified email can link an existing profile once.
+Reassigning a linked profile or changing its email requires separate migration.
+
+Install `booth-site-identity.conf` as a relay service drop-in with both private,
+root-owned credential files. The lookup token and the assertion key are distinct
+32-byte values written as unpadded base64url. The relay contacts only
+`http://127.0.0.1:8770/lookup`; the gateway accepts a bearer-authenticated
+`POST {"email":"…"}`, forwards it only to the official website lookup endpoint,
+and returns exactly `{"registered":true|false}`. The website can check legacy Booth
+membership with the same lookup token in a server-side `POST` to
+`/v1/mobile/account/site/lookup`. That route rejects browser origins.
+
+Deploy the compatible mobile build and website sign-in route before enabling
+the integration. The website verifies its public member session and signs the
+short-lived callback for the fixed queue app origin. The browser binds the handoff
+to its original tab with a PKCE verifier, strips the proof from the URL, then
+redeems it once. After email verification in a new tab, open
+`/app/?account=1&website=1` to start a new handoff. Guest admission and staff
+permissions remain on their existing authority boundaries. On rollback, remove
+the drop-in and keep the migration tables and credentials privately backed up.

@@ -8,6 +8,7 @@ import { RelayBroker } from '../src/relay/broker';
 import { startQueueRelayService, type RelayOwner } from '../src/relay/http';
 import { MobileAccounts } from '../src/relay/mobile-accounts';
 import { MySqlMobileAccountStore } from '../src/relay/mysql-mobile-accounts';
+import { createSiteAccountAuthority } from '../src/relay/site-account-proof';
 
 const validPath = (value: string | undefined): value is string => !!value && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 function privateValue(file: string | undefined): string {
@@ -18,6 +19,36 @@ function privateValue(file: string | undefined): string {
   const value = readFileSync(file, 'utf8').replace(/\r?\n$/, '');
   if (!value || value.length > 1024) throw new Error('Invalid private account configuration.');
   return value;
+}
+
+function configureSiteAccountAuthority() {
+  const { TPV_BOOTH_SITE_LOOKUP_TOKEN_FILE: lookupFile, TPV_BOOTH_SITE_ASSERTION_KEY_FILE: keyFile } = process.env;
+  if (!lookupFile && !keyFile) return;
+  const lookupToken = privateValue(lookupFile);
+  return createSiteAccountAuthority(lookupToken, privateValue(keyFile), async email => {
+    const response = await fetch('http://127.0.0.1:8770/lookup', { method: 'POST', redirect: 'error',
+      signal: AbortSignal.timeout(4500), headers: { Authorization: 'Bearer ' + lookupToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }) });
+    const type = response.headers.get('content-type') ?? '';
+    if (!response.ok || !/^application\/json(?:;|$)/i.test(type) || !response.body) throw new Error('Website account lookup is unavailable.');
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        length += part.value.length;
+        if (length > 512) throw new Error('Website account lookup response is invalid.');
+        chunks.push(part.value);
+      }
+    } finally {
+      void reader.cancel().catch(() => {});
+    }
+    const result = JSON.parse(Buffer.concat(chunks, length).toString('utf8')) as { registered?: unknown } | null;
+    if (typeof result?.registered !== 'boolean' || Object.keys(result).length !== 1) throw new Error('Website account lookup response is invalid.');
+    return result.registered;
+  });
 }
 
 async function configureAccounts(socketPath: string): Promise<{ pool: Pool; accounts: MobileAccounts } | undefined> {
@@ -31,12 +62,14 @@ async function configureAccounts(socketPath: string): Promise<{ pool: Pool; acco
       charset: 'utf8mb4', connectionLimit: 4, waitForConnections: true, queueLimit: 32, multipleStatements: false, connectTimeout: 5000 });
     const store = new MySqlMobileAccountStore(pool);
     await store.check();
+    const site = configureSiteAccountAuthority();
+    if (site) await store.checkSite();
     const accounts = new MobileAccounts(store, async (email, purpose, proof) => {
       const response = await fetch('http://127.0.0.1:8769/send', { method: 'POST', redirect: 'error',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, purpose, token: proof }), signal: AbortSignal.timeout(15000) });
       if (response.status !== 204) throw new Error('Account mail is unavailable.');
-    });
+    }, Date.now, site);
     return { pool, accounts };
   } catch {
     if (pool) await pool.end();

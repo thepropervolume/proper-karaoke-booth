@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
 import { EMPTY_SINGER_PROFILE, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
+import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-proof';
 
 const MINUTE = 60_000;
 const LINK_LIFETIME = 30 * MINUTE;
@@ -9,6 +10,8 @@ const PROOF = /^[A-Za-z0-9_-]{43}$/;
 const EMAIL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
 
 export type BoothAccount = { id: number; email: string; name: string; passwordHash: string };
+/** A website-created profile has no independent Booth password or recovery flow. */
+export const SITE_ONLY_PASSWORD = '#website-account';
 export type AccountLink = { email: string; type: 'register' | 'signin' | 'reset'; name: string | null;
   passwordHash: string | null; accountId: number | null; expires: number };
 export type AccountSession = { tokenHash: string; expires: number };
@@ -23,6 +26,7 @@ export interface AccountStore {
   removeLink(tokenHash: string): Promise<void>;
   link(tokenHash: string, now: number): Promise<AccountLink | null>;
   redeem(tokenHash: string, link: AccountLink, newPasswordHash: string | null, session: AccountSession, now: number): Promise<BoothAccount | null>;
+  redeemSite?(identity: VerifiedSiteAccount, session: AccountSession, now: number): Promise<BoothAccount | null>;
 }
 export type AccountMailer = (email: string, type: AccountLink['type'], token: string) => Promise<void>;
 type Take = (key: string, limit: number, period?: number) => boolean;
@@ -75,7 +79,8 @@ function issueSession(now: number) {
 }
 
 export class MobileAccounts {
-  constructor(private readonly store: AccountStore, private readonly mail: AccountMailer, private readonly now = Date.now) {}
+  constructor(private readonly store: AccountStore, private readonly mail: AccountMailer, private readonly now = Date.now,
+    private readonly site?: SiteAccountAuthority) {}
 
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {
     if (action === 'profile') {
@@ -96,6 +101,7 @@ export class MobileAccounts {
       return account ? reply(200, { account: profile(account) }) : fault(401, 'UNAUTHORIZED');
     }
     if (method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
+    if (action === 'site/lookup' && !this.site?.authenticateLookup(bearer)) return fault(401, 'UNAUTHORIZED');
     if (!body || typeof body !== 'object' || Array.isArray(body)) return fault(400, 'INVALID_REQUEST');
     const input = body as Record<string, unknown>;
     const now = this.now();
@@ -104,6 +110,15 @@ export class MobileAccounts {
       if (!bearer || !sameKeys(input, '')) return fault(401, 'UNAUTHORIZED');
       await this.store.removeSession(hash(bearer));
       return reply(200, { ok: true });
+    }
+    if (action === 'site/redeem') {
+      if (!this.site || !this.store.redeemSite) return fault(503, 'ACCOUNT_UNAVAILABLE');
+      if (!sameKeys(input, 'code,verifier')) return fault(400, 'INVALID_LINK');
+      const identity = this.site.verify(input.code, input.verifier, now);
+      if (!identity || canonicalEmail(identity.email) !== identity.email) return fault(400, 'INVALID_LINK');
+      const session = issueSession(now);
+      const account = await this.store.redeemSite(identity, session.record, now);
+      return account ? reply(200, { token: session.token, account: profile(account) }) : fault(400, 'INVALID_LINK');
     }
     if (action === 'link/redeem') {
       if (!(sameKeys(input, 'token') || sameKeys(input, 'password,token')) || typeof input.token !== 'string' || !PROOF.test(input.token))
@@ -129,10 +144,25 @@ export class MobileAccounts {
     const email = canonicalEmail(input.email);
     if (!email) return fault(400, 'INVALID_EMAIL');
     const identity = hash(email);
-    if (action === 'lookup' && sameKeys(input, 'email')) {
+    if (action === 'site/lookup' && sameKeys(input, 'email')) {
+      if (!take('booth-site-lookup:' + ip, 30)) return fault(429, 'RATE_LIMITED');
+      const account = await this.store.account(email);
+      return reply(200, { registered: Boolean(account && account.passwordHash !== SITE_ONLY_PASSWORD) });
+    }
+    if (action === 'lookup' && (sameKeys(input, 'email') || sameKeys(input, 'email,siteSignIn') && input.siteSignIn === true)) {
       if (!take('booth-lookup:' + ip, 12) || !take('booth-lookup-hour:' + ip, 60, 60 * MINUTE))
         return fault(429, 'RATE_LIMITED');
       const account = await this.store.account(email);
+      const legacyAccount = account && account.passwordHash !== SITE_ONLY_PASSWORD ? account : null;
+      if (input.siteSignIn === true && this.site) {
+        try {
+          const registered = await this.site.lookup(email);
+          if (registered || !account) return reply(200, { registered, method: 'website' });
+          if (!legacyAccount) return fault(503, 'ACCOUNT_UNAVAILABLE');
+        } catch {
+          if (!legacyAccount) return fault(503, 'ACCOUNT_UNAVAILABLE');
+        }
+      }
       // Legacy accounts may have no verifier yet. They use the reset flow
       // to prove email ownership before setting their first password.
       return reply(200, { registered: Boolean(account), ...(account && !account.passwordHash ? { passwordSet: false } : {}) });
@@ -141,9 +171,10 @@ export class MobileAccounts {
       if (!take('booth-login-ip:' + ip, 12) || !take('booth-login-email:' + identity, 10, 15 * MINUTE))
         return fault(429, 'RATE_LIMITED');
       const account = await this.store.account(email);
-      const verified = await prove(() => matchesPassword(input.password as string, account?.passwordHash || DUMMY));
+      const verifier = account?.passwordHash !== SITE_ONLY_PASSWORD ? account?.passwordHash : undefined;
+      const verified = await prove(() => matchesPassword(input.password as string, verifier || DUMMY));
       if (verified === null) return fault(429, 'RATE_LIMITED');
-      if (!verified || !account?.passwordHash) return fault(401, 'INVALID_CREDENTIALS');
+      if (!verified || !account || !verifier) return fault(401, 'INVALID_CREDENTIALS');
       const session = issueSession(this.now());
       if (!await this.store.addSession(account, session.record, this.now())) return fault(401, 'INVALID_CREDENTIALS');
       return reply(200, { token: session.token, account: profile(account) });
@@ -162,7 +193,8 @@ export class MobileAccounts {
     if (action === 'link' && sameKeys(input, 'email,purpose') && (input.purpose === 'signin' || input.purpose === 'reset')) {
       if (!this.canSend(ip, identity, take)) return fault(429, 'RATE_LIMITED');
       const account = await this.store.account(email);
-      if (account) await this.send({ email, type: input.purpose, accountId: account.id, name: null, passwordHash: null, expires: now + LINK_LIFETIME }, now);
+      if (account && account.passwordHash !== SITE_ONLY_PASSWORD)
+        await this.send({ email, type: input.purpose, accountId: account.id, name: null, passwordHash: null, expires: now + LINK_LIFETIME }, now);
       return reply(202, { ok: true });
     }
     return fault(400, 'INVALID_REQUEST');

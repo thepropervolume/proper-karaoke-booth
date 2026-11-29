@@ -1,6 +1,8 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { SingerProfileDetails } from '../domain/singer-profile-details';
+import { SITE_ONLY_PASSWORD } from './mobile-accounts';
 import type { AccountLink, AccountSession, AccountStore, BoothAccount } from './mobile-accounts';
+import type { VerifiedSiteAccount } from './site-account-proof';
 
 type AccountRow = RowDataPacket & BoothAccount;
 type LinkRow = RowDataPacket & AccountLink;
@@ -15,6 +17,11 @@ export class MySqlMobileAccountStore implements AccountStore {
     await this.pool.execute(`SELECT ${LINK_COLUMNS},token_hash FROM booth_account_links LIMIT 0`);
     await this.pool.execute('SELECT token_hash,account_id,expires_at FROM booth_account_sessions LIMIT 0');
     await this.pool.execute('SELECT account_id,pronouns,bio,avatar FROM booth_account_profiles LIMIT 0');
+  }
+
+  async checkSite(): Promise<void> {
+    await this.pool.execute('SELECT site_subject,account_id FROM booth_site_identities LIMIT 0');
+    await this.pool.execute('SELECT nonce_hash,expires_at FROM booth_site_codes LIMIT 0');
   }
 
   async profileDetails(accountId: number): Promise<SingerProfileDetails | null> {
@@ -104,6 +111,50 @@ export class MySqlMobileAccountStore implements AccountStore {
     } finally {
       connection.release();
     }
+  }
+
+  async redeemSite(identity: VerifiedSiteAccount, session: AccountSession, now: number): Promise<BoothAccount | null> {
+    if (identity.expiresAt <= now) return null;
+    // Expiry cleanup does not hold an index-range lock across new nonce claims.
+    await this.pool.execute('DELETE FROM booth_site_codes WHERE expires_at<=? LIMIT 100', [now]);
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute('INSERT INTO booth_site_codes (nonce_hash,expires_at) VALUES (?,?)', [identity.nonceHash, identity.expiresAt]);
+      const [mapped] = await connection.execute<AccountRow[]>(`SELECT ${ACCOUNT_COLUMNS} FROM booth_site_identities i
+        INNER JOIN booth_accounts a ON a.id=i.account_id WHERE i.site_subject=? FOR UPDATE`, [identity.subject]);
+      const account = mapped[0] ?? await this.linkSiteIdentity(connection, identity);
+      if (account.email !== identity.email) {
+        await connection.rollback();
+        return null;
+      }
+      await connection.execute('INSERT INTO booth_account_sessions (token_hash,account_id,expires_at) VALUES (?,?,?)',
+        [session.tokenHash, account.id, session.expires]);
+      await connection.commit();
+      return account;
+    } catch (error) {
+      try { await connection.rollback(); }
+      catch { connection.destroy(); }
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_DUP_ENTRY') return null;
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  private async linkSiteIdentity(connection: PoolConnection, identity: VerifiedSiteAccount): Promise<BoothAccount> {
+    const [existing] = await connection.execute<AccountRow[]>(
+      `SELECT ${ACCOUNT_COLUMNS} FROM booth_accounts a WHERE a.email=? FOR UPDATE`, [identity.email]);
+    let account: BoothAccount = existing[0];
+    if (!account) {
+      const [result] = await connection.execute<ResultSetHeader>(
+        'INSERT INTO booth_accounts (email,name,password_hash) VALUES (?,?,?)', [identity.email, identity.name, SITE_ONLY_PASSWORD]);
+      account = { id: result.insertId, email: identity.email, name: identity.name, passwordHash: SITE_ONLY_PASSWORD };
+    }
+    // Both columns are unique. An email with another mapped identity cannot
+    // be reassigned and an existing identity cannot be moved by changing email.
+    await connection.execute('INSERT INTO booth_site_identities (site_subject,account_id) VALUES (?,?)', [identity.subject, account.id]);
+    return account;
   }
 
   private async claim(connection: PoolConnection, link: AccountLink, updatedPassword: string | null): Promise<BoothAccount | null> {
