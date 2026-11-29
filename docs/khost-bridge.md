@@ -1,14 +1,14 @@
-# Optional KHost Companion Bridge
+# Historical KHost companion bridge
 
-Implemented in source development **0.5.0** as an optional external search/handoff integration. The owner reports their separate KHost subscription works. Loading this bridge and performing authenticated search/handoff on their target machine remain unverified; source implementation, synthetic interoperability tests and an existing consumer subscription are separate evidence.
+KaraBooth’s current **Sources → KaraFun** flow uses the built-in experimental desktop integration. The former **KaraFun via KHost** panel was removed from the host workspace. The optional plugin, host-side client and tests remain in the repository as historical integration code. [Current KaraFun setup and limits](karafun-native-integration.md)
 
-This bridge was an interim implementation choice. It is not evidence that TPV needs KHost for native playback. The primary goal remains direct account sign-in, acquisition and playback through TPV's own queue and singer screen; the [native integration investigation](karafun-native-integration.md) describes the source findings and proof still needed.
+The bridge was implemented in development **0.5.0** as an optional external search and queue handoff. The instructions below describe builds that included the former panel.
 
 The bridge connects The Proper Volume to a **separately installed, running KHost** with its KaraFun plugin. It searches that installed provider and can explicitly hand a selected result to KHost's normal **Enqueue** action. Playback, singer selection, downloads, licensing checks and account sign-in remain in KHost. A bridge result is not a playable TPV library version; **Send to KHost** must not be described as playing a song through TPV.
 
-This is an independently written plugin using KHost's separately MIT-licensed public contracts. The KHost application implementation and the third-party KaraFun plugin were not copied. It does not call KaraFun directly, read its password or session files, or use a consumer-client identity/signing key. The user's successful KHost test establishes their KHost setup works; it does not establish native TPV playback or provider approval for this app.
+This is an independently written plugin using KHost's separately MIT-licensed public contracts. The KHost application implementation and the third-party KaraFun plugin were not copied. It does not call KaraFun directly, read its password or session files, or use a consumer-client identity/signing key. A separate KHost setup was reported working at the time. Loading this compiled bridge and performing a real authenticated handoff remained unverified.
 
-## Host Setup
+## Historical host setup
 
 1. Install KHost with contracts **1.x, at least 1.0.0**, install its KaraFun plugin, and sign in there using an eligible account. Confirm normal KHost search/playback works first. Older contracts and other major versions are not supported by this bridge build.
 2. Close KHost. Extract `TPV-KHost-Bridge-0.1.0.zip` into its plugins directory, retaining the `tpv-companion-bridge` folder and its files. Current KHost defaults are `%LOCALAPPDATA%\KHost\plugins` on Windows, `~/Library/Application Support/KHost/plugins` on macOS, and `plugins` beside the executable on Linux; `KHOST_DATA_ROOT` can override the data root. Follow KHost's own manual-plugin instructions if your installation differs.
@@ -53,6 +53,6 @@ node node_modules/tsx/dist/cli.mjs --test tests/main/khost-connection.test.ts te
 
 The HTTP smoke uses a synthetic provider and disposable protected profile; the interoperability test runs the real Node client against that real C# listener. Tests cover request authority, deadlines, bounds, search without queue mutation, explicit handoff, idempotency, result expiry and error projection. Windows checks also read the actual native-protected connection file through the Node client. Host-authority tests cover policy/blacklist changes before dispatch, replaced credentials, stale replies, immutable metadata, cancellation, concurrent handoffs, coalesced status polls and ambiguous-outcome recovery.
 
-**Still unverified:** loading this compiled plugin inside a real KHost installation, search/handoff using the owner's authenticated KaraFun account, other host contracts versions and native macOS/Linux plugin execution. No KHost process was running on the Windows development PC during implementation. This bridge does not decode `.kit`, create HLS playback inside TPV or replace the pending approved native provider integration.
+**Unverified in the historical rehearsal:** loading the compiled plugin in a real KHost installation, authenticated search/handoff, other host contracts versions and native macOS/Linux plugin execution.
 
 Sources: [KHost public plugin contracts](https://github.com/riddlemd/KHost/tree/b397bdd8aa7a3c4e2a0ddced43567b3278424c6e/src/KHost.Abstractions), [KHost README](https://github.com/riddlemd/KHost), [KaraFun plugin documentation](https://github.com/ezhalden/KHost.Plugins.KaraFun). Provider and KHost licensing remain separate from interoperability with their installed software. KHost's [Shield license](https://github.com/riddlemd/KHost/blob/b397bdd8aa7a3c4e2a0ddced43567b3278424c6e/LICENSE) also restricts competing uses; obtain the author's clarification before distributing a competing product that relies on KHost as its playback backend. The MIT contracts grant permits independent plugins, and this package supplies no expanded permission for the separate host or provider.

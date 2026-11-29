@@ -4,7 +4,7 @@
 
 Update the relevant prose and mockup blocks together when behavior or designs change. Keep the implementation reference and status labels accurate: a drawing is a design, not proof that a feature is implemented or tested. Use fictional examples. Update the related host, singer, and developer help alongside behavior changes.
 
-Active development now uses a local checkout, with generated deliverables in its ignored `release/planning` directory. The owner maintains the Dropbox mirror separately; routine generation must not write into it.
+Work in a local checkout and write generated deliverables to its ignored `release/planning` directory.
 
 ## Generate both deliverables
 

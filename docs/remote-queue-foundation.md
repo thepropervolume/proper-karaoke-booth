@@ -1,6 +1,6 @@
 # Remote queue boundary prototype
 
-`src/main/remote-queue.ts` is the transport-independent guest authority used by the experimental opt-in LAN room. The class itself does not open a port, provide a guest website, validate HTTPS, or implement an internet relay. The app's separately guarded HTTPS transport and singer page are connected for local use; physical network and device validation remains open. The intended product also supports internet access, which is not implemented. Do not expose this class directly as a generic RPC object.
+`src/main/remote-queue.ts` is the transport-independent guest authority used by the experimental opt-in LAN room. The class itself does not open a port, provide a guest website, validate HTTPS, or implement an internet relay. The app's separately guarded HTTPS transport and singer page are connected for local use; physical network and device validation remains open. The hosted internet path uses a separate relay. See [Internet singer sessions](internet-sessions.md). Do not expose this class directly as a generic RPC object.
 
 ## Integration
 

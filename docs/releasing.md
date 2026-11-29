@@ -50,9 +50,9 @@ its own store history.
    on the candidate. They verify both native builds from one commit using an
    unsigned iPhoneOS app and a disposable Android signing key. Save the run
    with the release evidence.
-2. Start the first beta with [internal TestFlight](store-ios.md) under SIMPLE
-   DIGITAL, LLC. Prepare the same candidate for [Google Play testing](store-android.md)
-   when Play Console is verified. Use closed Play testing before the first
+2. Use [internal TestFlight](store-ios.md) under SIMPLE DIGITAL, LLC. Prepare
+   the same candidate for [Google Play testing](store-android.md) when Play
+   Console is ready. Use closed Play testing before the first
    coordinated production launch so Managed Publishing can be available, per
    [Google's launch guidance](https://support.google.com/googleplay/android-developer/answer/9859654).
 3. Test the TestFlight and Play builds on real devices, reconcile the privacy

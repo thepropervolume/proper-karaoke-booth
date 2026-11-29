@@ -46,6 +46,6 @@ On Linux, run `python3 deploy/booth-downloads/test-release-command.py -v` with N
 
 ## Release-page presentation
 
-The hub and Booth download page link to the Booth and Studio source repositories and the same social destinations as the TPV website. `assets/social-icons.svg` uses Simple Icons 11.15.0 brand paths (CC0 1.0); the Karaoke Nerds mark follows the TPV site icon. Brand trademarks belong to their respective owners. Copy the SVG sprite along with the other public assets when updating the server.
+The hub and Booth download page link to the KaraBooth and KaraStudio repositories and the same social destinations as the TPV website. `assets/social-icons.svg` uses Simple Icons 11.15.0 brand paths (CC0 1.0); the Karaoke Nerds mark follows the TPV site icon. Brand trademarks belong to their respective owners. Copy the SVG sprite along with the other public assets when updating the server.
 
 The Booth renderer reads changelog headings and bullet points from each release's verified `RELEASE_NOTES.md`. Maintain the Markdown in `docs/release-notes/`. The latest page displays up to five current and retained releases and links to their full notes when available. The publisher supplies its public root for retained notes. Historical releases without a matching note can use reviewed highlights already in the renderer. Keep the publisher, renderer, hub, stylesheet, and public sprite in sync when updating the site.

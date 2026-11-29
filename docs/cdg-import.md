@@ -1,6 +1,6 @@
 # CD+G and timed lyrics import
 
-Use **Import CD+G / LRC / ZIP…** in Song Library. Choose an MP3 or CDG and place its partner in the same directory with the same filename stem, or choose a ZIP containing exactly one such pair in the same archive directory. Matching is case-insensitive; duplicate matching names and multi-song archives are rejected rather than guessed.
+In Song Library, select **Import Songs → Choose Files…**. You can also use **File → Import CD+G / LRC / ZIP…**. Choose an MP3 or CDG and place its partner in the same directory with the same filename stem, or choose a ZIP containing exactly one such pair in the same archive directory. Matching is case-insensitive; duplicate matching names and multi-song archives are rejected rather than guessed.
 
 For LRC, select a UTF-8 `.lrc` file or its same-name MP3, WAV, FLAC, M4A, AAC, Ogg, or Opus audio file. The pair must be in one folder. FFmpeg with libass and FFprobe render timed lines into an MP4 with the same backdrop choice. Enhanced timing is rendered at line level. ZIP import remains available for one MP3/CDG pair.
 

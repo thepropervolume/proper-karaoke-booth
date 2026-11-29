@@ -4,7 +4,7 @@
 
 ## Media tool setup
 
-Open **Preferences → Library & Sources → Video Downloads & Cache** to select **Stable** or **Nightly**. Booth downloads the selected build from yt-dlp's official releases on first use and stores it in the application's data folder. Choose **Prepare yt-dlp** to do this in advance. A previously configured **Custom yt-dlp executable** takes precedence. Clear that field to use the managed build. The current pins are Stable `2026.11.23` and Nightly `2026.11.24.232653`. New Booth versions can refresh the pins when YouTube changes.
+Open **Preferences → Library & Sources → Caching & Filesystem** to select **Stable** or **Nightly**. Booth downloads the selected build from yt-dlp's official releases on first use and stores it in the application's data folder. Choose **Prepare yt-dlp** to do this in advance. A previously configured **Custom yt-dlp executable** takes precedence. Clear that field to use the managed build. The current pins are Stable `2026.11.23` and Nightly `2026.11.24.232653`. New Booth versions can refresh the pins when YouTube changes.
 
 The managed builds are available on Windows x64, Linux x64, and both supported Mac architectures. Booth verifies exact release sizes and SHA-256 hashes before installation and checks a cached binary before reusing it. Electron's Node runtime supports the JavaScript components included by the upstream release. Tool-supplied configuration, plugins and remote JavaScript downloads stay disabled. If a first search outlasts the initial setup, prepare the tool in Preferences and search again.
 

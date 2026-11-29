@@ -40,7 +40,7 @@ For a local room, connect to the venue network and open the private invitation. 
 
 For an internet session, open the host's `queue.thepropervolume.com` link over Wi-Fi or mobile internet. Public browser recovery rehearsals passed; real iOS/Android and venue checks remain. After an uncertain connection result, check its outcome, then explicitly retry the original action if offered. Ending the session revokes access. If the host removes you from the show, your session and resume access also end; ask the host to join again.
 
-The [mobile web app](https://queue.thepropervolume.com/app/) offers **Full Host Mode** for your own player/show and **Piggyback Mode** to join another host and request songs. A detected room still needs your **Join Room** choice. Native apps use local network discovery; browser suggestions share the internet connection and may include another venue. Manual room names/links also work. See the [mobile guide](mobile-app.md) for local storage, phone hosting and platform limits.
+In the [mobile singer app](https://queue.thepropervolume.com/app/), choose **Join Room** for a detected room or enter a room code or invitation. Native builds can discover rooms on the local network. Browser suggestions can include rooms at another venue sharing the same internet connection, so confirm the room with your host. See the [mobile guide](mobile-app.md) for accounts, playlists and device limits.
 
 ## Watch the Singer Screen
 
@@ -68,4 +68,4 @@ For native KaraFun recordings, ask the host to adjust **Vocal Mix** if you want 
 
 ## Party Tyme Songs
 
-A connected desktop host can publish saved Party Tyme consumer recordings in the room library. Request an offered recording normally; the host handles its account, preparation and playback. Singers do not receive or enter the host's subscription credentials. This does not add paid-provider playback to mobile Full Host mode.
+A connected desktop host can publish saved Party Tyme consumer recordings in the room library. Request an offered recording normally; the host handles its account, preparation and playback. Singers use the room to request tracks. The host’s desktop plays them and keeps the subscription credentials private.

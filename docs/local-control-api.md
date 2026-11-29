@@ -1,6 +1,6 @@
 # Local control API and CLI
 
-This is the initial adapter-based foundation in `src/control`. The current desktop source connects read/navigation adapters and provides **Preferences → Local API and CLI**, disabled by default. Save the explicit enable preference to start the listener. The actual Windows and Linux 0.4.0 packages and bundled wrappers passed private-profile rehearsals. Constructing the server without `enabled: true` also leaves it disabled: no listener or discovery file is created. API startup failures must not interrupt the show.
+KaraBooth exposes an authenticated loopback API for library and queue reads, desktop navigation, room controls and optional queue changes. Manage access in **Preferences → Local API and CLI**. Windows setup can enable it for a new profile. The server needs `enabled: true` to open its listener or create a discovery file. API startup failures must leave the show usable.
 
 Windows setup, the Debian package and the macOS PKG provide `karabooth-cli` on PATH by default. Open a new terminal and run `karabooth-cli --help`. The former `tpv-karaoke-booth` command is a compatibility alias. [Install the CLI](installation.md#install-the-cli)
 
@@ -90,7 +90,7 @@ Without a selector, the CLI uses the established profile name `proper-karaoke-bo
 
 The focused Windows run passed 29 tests with one POSIX symlink skip. It covers default-disabled behavior, native owner-only protection and broadened-permission rejection, discovery profile/PID binding and asynchronous replacement/junction races, strict Host/Origin/auth handling, cumulative response budgeting and path redaction, action allowlists, body/header limits, adapter errors, retained hung callbacks across stop/restart, truthful publication status, client identity checks, CLI exit codes, and a compiled standalone Node CLI against the real loopback adapter. Independent reviewers reproduced and then confirmed the cleanup, directory-junction, staged-file, lease and cumulative-budget fixes. Tests use synthetic adapters and private temporary profiles.
 
-Windows and Linux packaged wrapper behavior, shutdown and navigation passed the rehearsals below. The macOS 0.4.4 wrapper at `Contents/Resources/control/tpv-karaoke` passed `--help` on macOS 27.0.1 Apple silicon without external Node. Full macOS lifecycle and queue checks, provider operations, events, pagination, user-scoped tokens and remote use remain open.
+Windows and Linux packaged wrapper behavior, shutdown and navigation passed the rehearsals below. The macOS 0.4.4 wrapper at `Contents/Resources/control/tpv-karaoke` passed `--help` on macOS 27.0.1 Apple silicon without external Node. These early rehearsals cover the original loopback flow. The current library API supports pagination. Provider mutations, events, user-scoped credentials and non-loopback access are outside the supported contract.
 
 The actual Windows app and compiled CLI passed a private-profile rehearsal: default-disabled behavior, Preferences enable/save, native owner-only discovery, all read commands, both navigation actions, restart token rotation, stale-token denial, singer persistence without autoplay, disable and quit cleanup. This is app-source verification; distributed wrapper/package verification is recorded separately in the installation guide.
 

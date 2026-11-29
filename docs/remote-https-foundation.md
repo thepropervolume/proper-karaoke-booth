@@ -1,6 +1,6 @@
 # Local HTTPS transport foundation
 
-`src/main/remote-https.ts` is an opt-in transport for an injected guest authority and an allowlisted singer page handler. The experimental LAN provider is connected to the desktop application, but the listener is never started on application launch. Internet queueing is not provided. It exposes no host, playback, administrative, filesystem, or media operations.
+`src/main/remote-https.ts` is an opt-in transport for an injected guest authority and an allowlisted singer page handler. The experimental LAN provider is connected to the desktop application, but the listener is never started on application launch. Hosted [internet rooms](internet-sessions.md) use a separate connection. It exposes no host, playback, administrative, filesystem, or media operations.
 
 An integrator must deliberately choose a specific private, link-local or loopback interface, browser-visible hostname, port, and a certificate/key pair. The listener refuses wildcard and public addresses. It checks the certificate's date and that it covers the hostname; the caller is responsible for obtaining and maintaining a certificate that guest devices actually trust and for resolving that name to the selected interface. A self-signed certificate will ordinarily fail on phones. TLS failure must never trigger an HTTP fallback or instructions to bypass browser warnings.
 

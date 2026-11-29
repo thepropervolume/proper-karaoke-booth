@@ -250,6 +250,6 @@ Do not include passwords, session access details, private notes or unnecessary a
 
 ## Detailed records
 
-The technical evidence is retained in [the QA resolution report](https://github.com/thepropervolume/proper-karaoke-booth/blob/main/docs/qa/mobile-090-summary.md), which links the protocol, usability and native reviews. The maintained [remaining work list](https://github.com/thepropervolume/proper-karaoke-booth/blob/main/docs/remaining-work.md) covers the wider application. Those records preserve what ran, what failed originally and what remains unverified.
+The technical evidence is retained in [the QA resolution report](https://github.com/thepropervolume/proper-karaoke-booth/blob/main/docs/qa/mobile-090-summary.md), which links the protocol, usability and native reviews. The maintained [project work list](https://github.com/thepropervolume/proper-karaoke-booth/blob/main/docs/project-work-items.md) covers the wider application. Those records preserve what ran, what failed originally and what remains unverified.
 
 This Markdown is the editable source for the separate Word QA guide. Regenerate the document after changing this guide; do not independently edit the generated copy.

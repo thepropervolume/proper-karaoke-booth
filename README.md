@@ -2,18 +2,18 @@
 
 KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotation, accept requests and play karaoke on a separate singer display.
 
-- One search for local files, Karaoke Nerds, YouTube and connected service catalogs — including seamless integration with KaraFun and Party Tyme Karaoke subscriptions.
-- Queue management, optional singer assignments, playlists and song ratings.
+- Search local files, Karaoke Nerds, YouTube and service catalogs from one library.
+- Manage singer rotation and optional singer assignments, save playlists, and star host picks.
 - A host preview, customizable singer screen and bumper music between songs.
 - Phone requests through remote sessions and optional local-network singer screens.
 
-Desktop KaraFun and Party Tyme consumer Premium playback are experimental. Other paid services currently provide search results only. The official release target is **1.0.0**. See [source status](docs/source-status.md) for availability and limitations.
+Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Sunfly and Stingray integrations are for catalog discovery. See the [source status](docs/source-status.md) for availability and limitations.
 
 ## Install or Run
 
-Download Windows, Linux and macOS installers from the [KaraBooth downloads page](https://release.thepropervolume.com/booth/). See the [installation guide](docs/installation.md) for prerequisites.
+Download the available Windows, Linux and macOS packages from the [KaraBooth downloads page](https://release.thepropervolume.com/booth/). See the [installation guide](docs/installation.md) for prerequisites.
 
-For development, with Node.js and npm installed:
+To run from source, use the Node.js version pinned in the [build workflow](.github/workflows/release-build.yml).
 
 ```sh
 npm ci
@@ -21,7 +21,7 @@ npm run build
 npm start
 ```
 
-Run checks with `npm test`. Install yt-dlp for YouTube downloads, FFmpeg for CD+G and LRC conversion, and FFprobe for LRC conversion and embedded MP4 metadata preview.
+Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp build. See the [media tool guide](docs/youtube-downloads.md#media-tool-setup) for FFmpeg and FFprobe setup.
 
 ## Screenshots
 
@@ -56,11 +56,15 @@ Search Preferences to find the remote queueing controls and choose where the QR 
 - [Documentation index](docs/help.md). The desktop app opens the same guides from **Help → Documentation**.
 - [Host guide](docs/host-workspace.md) · [Singer guide](docs/singer-guide.md)
 - [Plain-language QA test guide](docs/qa/qa-test-guide.md)
-- [Mobile Host and Piggyback modes](docs/mobile-app.md)
+- [Mobile singer companion](docs/mobile-app.md)
 - [Sources](docs/source-status.md) · [Remote singer screens](docs/singer-screen-sharing.md)
-- [Architecture](docs/architecture.md) · [Remaining work](docs/remaining-work.md)
+- [Architecture](docs/architecture.md) · [Project work items](docs/project-work-items.md)
 - [Automatic releases](docs/releasing.md)
 - [Product specification](docs/product-specification.md) — the maintained source for generated planning documents.
+
+## Contributing
+
+Report bugs and request features in [GitHub Issues](https://github.com/thepropervolume/proper-karaoke-booth/issues). Read the [contribution guide](CONTRIBUTING.md) and [repository instructions](AGENTS.md) before submitting changes.
 
 ## License
 

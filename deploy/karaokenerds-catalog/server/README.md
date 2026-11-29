@@ -75,9 +75,9 @@ repository files, URLs, renderer storage, or desktop settings JSON.
 
 ## Seed and verify before serving
 
-The current PC source contains the saved real snapshot with 64,261 records, but
-its original SQLite cooldown database has not been found. Use the operator's
-`seed-readonly` operation to load that saved snapshot without an upstream call.
+The initial deployment recovered a 64,261-record snapshot without its original
+SQLite cooldown history. For that recovery scenario, use the operator's
+`seed-readonly` operation to load a verified snapshot without an upstream call.
 Select the writer account/password and the private input path:
 
 ```sh

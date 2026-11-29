@@ -1,4 +1,6 @@
-# Product roadmap
+# Early product roadmap
+
+This is a historical planning snapshot from the local rehearsal phase. See the [product specification](product-specification.md) for implemented behavior and [project work items](project-work-items.md) for current priorities.
 
 The desktop host is the authority for a show. Singer participation is free; hosts or venues pay for the application in a future commercial release. Pricing, plans, trials, billing cadence, device limits and show limits are undecided. A show and a party are the same entity. The marketing site and branding guide are separate projects.
 

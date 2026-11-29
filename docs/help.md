@@ -1,14 +1,14 @@
-# Karaoke Booth Documentation
+# KaraBooth documentation
 
 Use these guides to set up Booth, run a show and help singers join. The desktop help includes these guides for offline use.
 
-Start with the [Installation Guide](installation.md) for supported packages and CLI setup.
+Start with the [Installation Guide](installation.md) for desktop packages, media tools, updates and CLI setup.
 
 Choose **Help → About** to see the product name, running version and publisher. **Help → What's New** opens the latest release notes in your browser.
 
 ## Run a Show
 
-- [Host Workspace](host-workspace.md) covers setup, the library, playlists, preferences, and the singer display.
+- [Host Workspace](host-workspace.md) covers setup, library search, playlists, preferences and the singer display.
 - [Queue Management](queue-management.md) explains singer rotation, approvals, holds, and reordering.
 - [Playback Controls](playback-controls.md) explains starting the show, seeking, and recovering stalled playback.
 - [Keyboard Shortcuts](keyboard-shortcuts.md) lists the defaults and explains how to change them.
@@ -22,6 +22,6 @@ Choose **Help → About** to see the product name, running version and publisher
 
 ## Invite Singers and Use the CLI
 
-- [Singer Guide](singer-guide.md) explains how to join a room, request songs, and watch the singer screen.
-- [Mobile Guide](mobile-app.md) covers Full Host and Piggyback modes on a phone or tablet.
+- [Singer Guide](singer-guide.md) explains how to join by room code or QR link, request songs and watch a shared singer screen.
+- [Mobile Guide](mobile-app.md) covers the singer companion for phones and tablets, including accounts, room discovery, playlists and Now Playing.
 - [Local API and CLI](local-control-api.md) explains CLI setup and available commands.
