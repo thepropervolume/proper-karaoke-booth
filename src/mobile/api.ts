@@ -8,7 +8,8 @@ export class MobileHttpError extends Error {
 export const mobileFetch: typeof fetch = async (input, init = {}) => {
   const value = input instanceof Request ? input.url : String(input), url = new URL(value, MOBILE_ORIGIN);
   if (url.origin !== MOBILE_ORIGIN || !/^\/v1\/(?:mobile\/(?:hosts|catalog|nearby|account\/(?:status|lookup|register|login|session|logout|profile|link(?:\/redeem)?|site\/redeem))|relay\/(?:lookup\/[a-z0-9-]+|host\/(?:open|poll|reply|close)|rooms\/[a-f0-9-]+\/[a-f0-9-]+\/guest\/[a-z-]+))$/.test(url.pathname) || url.search || url.hash) throw new Error('Invalid mobile service address.');
-  if (!Capacitor.isNativePlatform()) return await fetch(url.href, { ...init, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+  // WebKit needs an origin-only referrer policy to serialize the Origin header on account and room POSTs.
+  if (!Capacitor.isNativePlatform()) return await fetch(url.href, { ...init, credentials: 'omit', redirect: 'error', referrerPolicy: 'strict-origin' });
   if (init.signal?.aborted) throw new Error('Request cancelled.');
   const headers = Object.fromEntries(new Headers(init.headers));
   const pending = CapacitorHttp.request({ url: url.href, method: init.method ?? 'GET', headers: { ...headers, Origin: MOBILE_ORIGIN },

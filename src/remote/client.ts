@@ -82,7 +82,7 @@ export class SingerClient {
       if (!this.session && error instanceof JoinRevisionConflict) {
         this.pendingJoin = null;
         this.emit(listener, { joinUncertain: false, message: 'The show changed while you joined. Please try again.' });
-      } else this.emit(listener, { joinUncertain: !!this.pendingJoin, message: this.session ? 'Joined, but the show could not be loaded. Refresh to reconnect.' : this.pendingJoin ? 'Could not confirm joining. Retry with the same name.' : 'Could not connect or the invitation is unavailable.' });
+      } else this.emit(listener, { joinUncertain: !!this.pendingJoin, message: this.session ? 'Joined, but the show could not be loaded. Refresh to reconnect.' : this.pendingJoin ? 'Could not confirm joining. Retry with the same name.' : 'Could not reach the room. Check your connection or ask your host to confirm the room is open and share a current link.' });
     } finally { this.emit(listener, { busy: false }); }
   }
   private async loadSnapshot(listener: (view: GuestView) => void): Promise<void> {

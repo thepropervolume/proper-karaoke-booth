@@ -119,7 +119,7 @@ test('invitation fragment is erased and HTTPS transport keeps bearer credentials
   await transport.snapshot('private-session');
   assert.equal(url, 'https://example.test/api/v1/snapshot');
   assert.equal((options?.headers as Record<string, string>).Authorization, 'Bearer private-session');
-  assert.equal(options?.referrerPolicy, 'no-referrer'); assert.equal(options?.credentials, 'omit');
+  assert.equal(options?.referrerPolicy, 'strict-origin'); assert.equal(options?.credentials, 'omit');
   const conflict = httpsGuestTransport('https://example.test', async () => new Response(JSON.stringify({ error: 'REVISION_CONFLICT' }), { status: 409 }));
   await assert.rejects(conflict.join('invite', 'join', 'resume', 'Sam', 1), JoinRevisionConflict);
   const unknown = httpsGuestTransport('https://example.test', async () => new Response(JSON.stringify({ error: 'other' }), { status: 409 }));

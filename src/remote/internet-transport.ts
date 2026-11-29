@@ -63,8 +63,9 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       if (session) headers.Authorization = `Bearer ${session}`;
       if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
       if (options.rotation && operation === 'snapshot') headers[GUEST_ROTATION_HEADER] = '1';
+      // WebKit sends Origin: null for no-referrer POSTs. Origin-only referrers preserve the relay's same-origin checks without sending the room page URL.
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',
-        cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal });
+        cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
       if (response.status === 410) {
         void response.body?.cancel().catch(() => {}); ended = true; options.onEnded?.(); throw new InternetSessionEnded();
       }

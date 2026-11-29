@@ -24,5 +24,6 @@ export function InternetSingerEntry({ slug }: { slug: string }) {
   if (client) return <SingerPage client={client} />;
   return <main className="singer-page"><header><h1>The Proper Volume Karaoke</h1></header>
     <p role="status">{message}</p><button type="button" disabled={loading} onClick={() => setAttempt(value => value + 1)}>Check Session</button>
+    {!loading && <p><a href="/app/?rooms=1">Find a Room</a></p>}
   </main>;
 }

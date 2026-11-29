@@ -8,7 +8,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (session) headers.Authorization = `Bearer ${session}`;
     const response = await fetcher(new URL(path, base), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
-      mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' });
+      mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin' });
     if (!response.ok) {
       if (path === '/api/v1/join' && response.status === 409) {
         const body: unknown = await response.json().catch(() => null);

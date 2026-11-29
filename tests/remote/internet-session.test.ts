@@ -29,7 +29,7 @@ test('singer relay adapter uses fixed room generation and never sends host or in
   await transport.snapshot('A'.repeat(43));
   for (const request of sent) {
     assert.ok(request.url.startsWith(`${INTERNET_QUEUE_ORIGIN}/v1/relay/rooms/${current.roomId}/${current.generation}/guest/`));
-    assert.equal(request.options?.credentials, 'omit'); assert.equal(request.options?.redirect, 'error'); assert.equal(request.options?.referrerPolicy, 'no-referrer');
+    assert.equal(request.options?.credentials, 'omit'); assert.equal(request.options?.redirect, 'error'); assert.equal(request.options?.referrerPolicy, 'strict-origin');
     assert.doesNotMatch(request.url, /must-not-send|resume-secret|AAAA/);
   }
   assert.deepEqual(JSON.parse(sent[0].options?.body as string), {});
