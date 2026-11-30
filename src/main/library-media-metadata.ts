@@ -35,7 +35,7 @@ export class LibraryMediaMetadata {
   private readonly cache = new Map<string, { identity: string; details: LibraryResultMetadata }>();
   private batches = 0;
 
-  async load(media: readonly StoredMedia[], templates: readonly string[] = [], format: MetadataFormat = 'artist-title'): Promise<Record<string, LibraryResultMetadata> | null> {
+  async load(media: readonly StoredMedia[], templates: readonly string[] = [], format: MetadataFormat = 'artist-title', dateOnly = false): Promise<Record<string, LibraryResultMetadata> | null> {
     if (media.length > MAX_LIBRARY_METADATA_BATCH) throw new Error('Too many library metadata requests.');
     // The view retries a busy read only while those rows are still visible.
     if (this.batches >= 2) return null;
@@ -46,9 +46,9 @@ export class LibraryMediaMetadata {
       const readRemaining = async () => {
         while (cursor < media.length) {
           const item = media[cursor++];
-          const details = await this.read(item);
+          const details = await this.read(item, dateOnly);
           // Derive fallback fields for legacy media without modifying its stored record.
-          const parsed = templates.length ? metadataFromPath(item.sourcePath ?? item.path, templates, format) : null;
+          const parsed = !dateOnly && templates.length ? metadataFromPath(item.sourcePath ?? item.path, templates, format) : null;
           entries.push([item.id, { ...details, ...(parsed?.djCode ? { filenameDjCode: parsed.djCode } : {}),
             ...(parsed?.trackNumber ? { filenameTrackNumber: parsed.trackNumber } : {}) }]);
         }
@@ -58,15 +58,16 @@ export class LibraryMediaMetadata {
     } finally { this.batches--; }
   }
 
-  private async read(item: StoredMedia): Promise<LibraryResultMetadata> {
+  private async read(item: StoredMedia, dateOnly: boolean): Promise<LibraryResultMetadata> {
     if (!isAbsolute(item.path)) return {};
     const file = await lstat(item.path).catch(() => null);
     if (!file?.isFile()) return {};
+    const dateAdded = file.birthtimeMs > 0 ? file.birthtime.toISOString().slice(0, 10) : undefined;
+    let details: LibraryResultMetadata = dateAdded ? { dateAdded } : {};
+    if (dateOnly) return details;
     const identity = JSON.stringify([item.path, item.fingerprint, file.size, file.mtimeMs, file.birthtimeMs]);
     const cached = this.cache.get(item.id);
     if (cached?.identity === identity) return cached.details;
-    const dateAdded = file.birthtimeMs > 0 ? file.birthtime.toISOString().slice(0, 10) : undefined;
-    let details: LibraryResultMetadata = dateAdded ? { dateAdded } : {};
     const extension = extname(item.path).toLowerCase();
     if (extension === '.mp4' || extension === '.mp3') {
       try {

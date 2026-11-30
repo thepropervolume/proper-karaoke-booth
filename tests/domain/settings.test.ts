@@ -6,6 +6,12 @@ import { searchSourceChoices, sourceSearchPatch } from '../../src/domain/source-
 
 test('settings have validated defaults and reject malformed or misspelled values', () => {
   assert.deepEqual(parseSettings({}), DEFAULT_SETTINGS);
+  assert.equal(parseSettings({ settingsVersion: 4 }).libraryDefaultSort, 'date-desc');
+  assert.equal(parseSettings({ libraryDefaultSort: 'filename-asc' }).libraryDefaultSort, 'filename-asc');
+  assert.equal(parseSettings({ libraryDefaultSort: 'custom:album-side-desc' }).libraryDefaultSort, 'custom:album-side-desc');
+  for (const sort of ['date', 'unknown-desc', 'artist-sideways', null]) {
+    assert.throws(() => parseSettings({ libraryDefaultSort: sort }), /Invalid default library sort/);
+  }
   assert.equal(parseSettings({ autoApprove: false }).autoApprove, false);
   assert.equal(parseSettings({ layout: 'rotation' }).layout, 'rotation');
   assert.equal(parseSettings({ layout: 'library' }).layout, 'library');

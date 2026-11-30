@@ -124,6 +124,8 @@ Preferences uses compact selectors and action rows that wrap as needed. Help bes
 
 **Available:** host search covers title, artist, filename basename, DJ code and track number, with sort and metadata/rating filters. Filenames are supplied only to the host. Relink verifies the exact original MP4 or asks the host to explicitly confirm changed contents. A confirmed replacement atomically updates the existing song’s path and fingerprint and resets its content rating. Booth rejects duplicate, stale, nonregular and active replacements and keeps the original files. Before start the full stored fingerprint is checked. An unchanged ordinary resume uses a quick identity check, with a full recheck after an observed change or restart.
 
+**Host tags and notes:** Edit Metadata on a Filesystem song accepts multiple keywords or phrases and multiline private notes. Host library search matches tags. The exact Tag filter limits the view to Filesystem and pauses online search. Notes remain visible in the host editor. Both fields persist through relinking, restart, host configuration transfer and show backup. Guest and mobile catalog searches use their existing public song fields.
+
 The host can remove a local song, select a folder to remove its indexed descendants, or select a missing song’s saved parent folder in Review Missing Files. Removal withdraws source entries from the library without deleting bytes, and retains version IDs for past requests and history. Pending, queued or active requests block removal of that selection. Playlist rows whose recordings were removed are hidden.
 
 New converted lyric pairs record the original selected file privately in SQLite. Folder removal matches the recorded original location as well as the converted asset. The host renderer receives the original basename for filename sorting. Historical conversions without an origin can be removed by row.
@@ -159,6 +161,8 @@ One **Import Songs** action routes files or a recursive folder scan through the 
 **Playback recovery in 0.10.6:** Booth keeps the request and last saved position when a file disappears, access fails, or a decoder stops. The host can check the file or device and press Play to retry with a fresh decoder. When the codec is incompatible, import a compatible copy and change the queued recording. The muted Windows rehearsal verified both recovery paths.
 
 The host queue shows approximate waits only during valid, actively playing, automatically advancing playback. Each estimate adds the current recording's remaining time, the configured between-song gap and four minutes plus a gap for each preceding ready queued song; values round up to a minute. Estimates stop at an unready singer or song and remain unavailable for later rows, paused/stopped playback, disabled automatic advance, or invalid/stale/seeking timing. They assume playable local files and uninterrupted playback; real durations and interruptions can change them. Actual show-hardware validation remains open.
+
+**Tempo and key discovery:** the [playback design](tempo-key-design.md) covers independent adjustments, per-performance state and source-specific verification.
 
 ## 5. Requests, rotation and singer fairness
 
@@ -254,7 +258,7 @@ Capture polling is approximately 125 ms, deduplicates static frames and never ov
 
 ## 9. Recovery, backups and data
 
-**Available:** Booth stores show state and metadata in SQLite schema 9, commits changes before acknowledging them, and checkpoints the active playback position. An interrupted performance opens paused under a fresh host epoch. The checkpoint may lag the last audible position. The single-instance lock and forced-termination recovery have been rehearsed.
+**Available:** Booth stores show state and metadata in SQLite schema 10, commits changes before acknowledging them, and checkpoints the active playback position. An interrupted performance opens paused under a fresh host epoch. The checkpoint may lag the last audible position. The single-instance lock and forced-termination recovery have been rehearsed.
 
 Version 0.7.1 upgrades schema 4 transactionally, making `performance_history.singer_id` nullable while retaining existing rows and assigned show state. Back up before upgrading; older applications reject schema 5, and downgrade requires the pre-upgrade backup.
 
@@ -265,6 +269,8 @@ The host can create a validated SQLite snapshot to a new filename. Existing dest
 Required failure handling covers missing/corrupt files, unsupported codecs, output and screen loss, media stalls, disk-full and database errors, stale staff edits, provider outages and relay disconnects. A failed persistence operation cannot be acknowledged as successful. Preserve the active singer's turn when preparation fails; do not silently substitute a different recording, reroute sound or resume playback.
 
 ## 10. Collections, history and policies
+
+**Available:** Imported groups local songs under the selected import directory, including descendants, and places individually selected files under Other. Older local recordings use shared saved parent directories where available. Hosts can create or rename groups and move a recording between them. Each recording has one Imported group. These actions preserve file paths, recording metadata and existing KJ Picks and singer playlists.
 
 **Starred songs:** the desktop library’s star toggles an exact recording in KJ Picks. An eligible provider search result can be saved and starred in one local show transaction. The singer workspace auto-creates a device-local playlist named for the singer (for example, **Greg The Egg's Starred Songs**). The standalone singer page scopes that list to the current browser and join name. Playlists store exact recording memberships independently from historical scores.
 

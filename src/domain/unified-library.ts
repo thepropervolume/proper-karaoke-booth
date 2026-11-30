@@ -27,7 +27,7 @@ export function unifiedLibrary(state: ShowState, query: string, filenames: Reado
     catalogBrandName: validText(track.brandName, true) && !/[\/\\]/u.test(track.brandName) ? track.brandName :
       validText(track.brand, true) && track.brand !== track.brandSlug && track.brand !== track.brandCode ? track.brand : undefined,
   }]));
-  for (const version of libraryView(allowedVersions, query, filenames, 'import-oldest', filter)) {
+  for (const version of libraryView(allowedVersions, query, filenames, 'import-oldest', filter, { matchHostTags: true })) {
     const metadata = version.source?.provider === 'youtube' && catalogMetadata.get(version.source.videoId);
     append(metadata ? { ...version, ...metadata } : version);
   }

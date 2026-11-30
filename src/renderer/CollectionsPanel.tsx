@@ -4,6 +4,7 @@ import type { Singer, Version } from '../domain/index';
 import { historyView } from '../domain/history-view';
 import type { HistoryExportResult } from '../main/history-export';
 import { PlaylistTransferPanel } from './PlaylistTransferPanel';
+import { ImportedPlaylists } from './ImportedPlaylists';
 
 type Props = {
   data: CollectionsSnapshot;
@@ -18,7 +19,7 @@ type Props = {
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
 export function CollectionsPanel({ data, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion }: Props) {
-  const [view, setView] = useState<'playlists' | 'kj' | 'artists' | 'genres' | 'history'>('playlists');
+  const [view, setView] = useState<'playlists' | 'imported' | 'kj' | 'artists' | 'genres' | 'history'>('playlists');
   const [playlistId, setPlaylistId] = useState('');
   const [playlistSearch, setPlaylistSearch] = useState('');
   const [ownerId, setOwnerId] = useState('');
@@ -82,9 +83,10 @@ export function CollectionsPanel({ data, singers, versions, selectedVersionId, b
   return <section aria-label="Library collections">
     <h2>Collections</h2>
     <nav className="collections-nav" aria-label="Collection views">
-      {([['playlists', 'Singer Playlists'], ['kj', 'KJ Picks'], ['genres', 'Genres'], ['artists', 'Artists'], ['history', 'History']] as const).map(([id, label]) =>
+      {([['playlists', 'Singer Playlists'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['genres', 'Genres'], ['artists', 'Artists'], ['history', 'History']] as const).map(([id, label]) =>
         <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
     </nav>
+    {view === 'imported' && <ImportedPlaylists data={data.imported} versions={versions} busy={busy} mutate={mutate} selectVersion={selectVersion} />}
     {(view === 'playlists' || view === 'kj') && <>
       <PlaylistTransferPanel bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} onImported={async id => {
         await refreshCollections();

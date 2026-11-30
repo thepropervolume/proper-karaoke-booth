@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { APPEARANCE_FONTS, isAppearanceFont } from '../domain/appearance-font';
 import type { Settings } from '../domain/settings';
+import { isLibraryResultSort, type LibraryColumn } from '../domain/library-result-fields';
+import { LibrarySortOptions } from './LibrarySortOptions';
 import { METADATA_TEMPLATE_FIELDS } from '../domain/metadata';
 import { AudioOutputPicker } from './AudioOutputPicker';
 import { BumperControls } from './BumperPanel';
@@ -30,9 +32,9 @@ import '../styles/settings.scss';
 const groupForSection = { blacklist: 'library', ratings: 'library', youtube: 'library' } as const;
 
 
-export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveShortcuts, initialSection = 'general', focusRequest = 0, onSave, onClose }: {
+export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, onSave, onClose }: {
   value: Settings; path: string; shortcutsPath: string; onSave: (value: Partial<Settings>) => Promise<void>; onClose: () => void;
-  shortcuts: Shortcuts; onSaveShortcuts: (value: Shortcuts) => Promise<void>; initialSection?: SettingsSection; focusRequest?: number;
+  libraryColumns: readonly LibraryColumn[]; shortcuts: Shortcuts; onSaveShortcuts: (value: Shortcuts) => Promise<void>; initialSection?: SettingsSection; focusRequest?: number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(value);
@@ -181,7 +183,13 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, onSaveSh
               ...current, ...sourceSearchPatch(current, { ...searchSourceChoices(current), [id]: checked }),
             }))} />
           </> },
-        { title: 'Search Results', keywords: 'unavailable disconnected playback search catalog', controls: <>
+        { title: 'Search Results', keywords: 'unavailable disconnected playback search catalog default library sorting date added', controls: <>
+            <div className="settings-inline-help"><label>Default song sort<select value={draft.libraryDefaultSort} onChange={event => {
+              const libraryDefaultSort = event.currentTarget.value;
+              if (isLibraryResultSort(libraryDefaultSort)) setDraft(current => ({ ...current, libraryDefaultSort }));
+            }}>
+              <LibrarySortOptions columns={libraryColumns} value={draft.libraryDefaultSort} />
+            </select></label><SettingsHelp label="Default song sort help" text="Used when you launch KaraBooth or reset the library. Date Added ↓ puts the newest dated results first." /></div>
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showUnavailableSources} onChange={event => { const showUnavailableSources = event.currentTarget.checked; setDraft({ ...draft, showUnavailableSources, providerCatalogEnabled: draft.providerCatalogEnabled || showUnavailableSources }); }} /> Show results from unavailable sources</label><SettingsHelp label="Unavailable sources help" text="By default, KaraBooth shows free sources and services connected for playback. Turn this on to browse catalog entries you may need to obtain or play elsewhere." /></div>
           </> },
         { id: 'youtube', title: 'YouTube Search', keywords: 'channels approved blocked allowlist blacklist subscriptions import Google Takeout', controls: <>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Version } from '../domain/index';
+import { MAX_HOST_SONG_NOTES_LENGTH, MAX_HOST_SONG_TAG_LENGTH, MAX_HOST_SONG_TAGS, parseHostSongAnnotations, type HostSongAnnotations } from '../domain/host-song-annotations';
 import type { EmbeddedMetadataResult } from '../main/embedded-metadata';
 
 const inspectionMessage: Record<Exclude<EmbeddedMetadataResult['status'], 'ready'>, string> = {
@@ -12,12 +13,14 @@ const inspectionMessage: Record<Exclude<EmbeddedMetadataResult['status'], 'ready
 };
 
 export function EditMetadataDialog({ version, onSave, onClose }: {
-  version: Version; onSave: (title: string, artist: string, isDuet: boolean) => Promise<void>; onClose: () => void;
+  version: Version; onSave: (title: string, artist: string, isDuet: boolean, annotations?: HostSongAnnotations) => Promise<void>; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(version.title);
   const [artist, setArtist] = useState(version.artist);
   const [isDuet, setIsDuet] = useState(version.isDuet ?? false);
+  const [hostTags, setHostTags] = useState(version.hostAnnotations?.tags.join(', ') ?? '');
+  const [hostNotes, setHostNotes] = useState(version.hostAnnotations?.notes ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [tags, setTags] = useState<EmbeddedMetadataResult | null>(null);
@@ -28,6 +31,7 @@ export function EditMetadataDialog({ version, onSave, onClose }: {
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close(); }, []);
   useEffect(() => {
     setTitle(version.title); setArtist(version.artist); setIsDuet(version.isDuet ?? false);
+    setHostTags(version.hostAnnotations?.tags.join(', ') ?? ''); setHostNotes(version.hostAnnotations?.notes ?? '');
     setTags(null); setReading(false);
     return () => {
       const request = readRequest.current;
@@ -50,8 +54,17 @@ export function EditMetadataDialog({ version, onSave, onClose }: {
     }
   };
   const submit = async (event: React.FormEvent) => {
-    event.preventDefault(); setSaving(true); setError('');
-    try { await onSave(title.trim(), artist.trim(), isDuet); onClose(); }
+    event.preventDefault();
+    const annotations = version.source ? undefined : parseHostSongAnnotations({
+      tags: hostTags.split(/[,\r\n]+/u).map(tag => tag.trim()).filter(Boolean),
+      notes: hostNotes,
+    });
+    if (annotations === null) {
+      setError(`Enter up to ${MAX_HOST_SONG_TAGS} tags of ${MAX_HOST_SONG_TAG_LENGTH} characters each, and use plain text for notes.`);
+      return;
+    }
+    setSaving(true); setError('');
+    try { await onSave(title.trim(), artist.trim(), isDuet, annotations); onClose(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setSaving(false); }
   };
@@ -75,7 +88,21 @@ export function EditMetadataDialog({ version, onSave, onClose }: {
         {tags && tags.status !== 'ready' && <p role="status">{inspectionMessage[tags.status]}</p>}
       </section>}
       <label className="settings-check"><input type="checkbox" checked={isDuet} onChange={event => setIsDuet(event.target.checked)} /> Duet</label>
-      <p className="muted">Saved in this app's local library. The original video file's tags are not changed.</p>
+      {!version.source && <>
+        <div className="settings-field">
+          <label htmlFor="edit-host-tags">Host tags</label>
+          <textarea id="edit-host-tags" rows={2} maxLength={MAX_HOST_SONG_TAGS * (MAX_HOST_SONG_TAG_LENGTH + 2)}
+            value={hostTags} onChange={event => setHostTags(event.target.value)} aria-describedby="host-tag-help" />
+          <small id="host-tag-help">Separate tags with commas or new lines. You can use words or phrases.</small>
+        </div>
+        <div className="settings-field">
+          <label htmlFor="edit-host-notes">Private notes</label>
+          <textarea id="edit-host-notes" rows={3} maxLength={MAX_HOST_SONG_NOTES_LENGTH}
+            value={hostNotes} onChange={event => setHostNotes(event.target.value)} aria-describedby="host-notes-help" />
+          <small id="host-notes-help">Visible only in the desktop host library.</small>
+        </div>
+      </>}
+      <p className="muted">Changes apply to your local library.</p>
       {error && <p role="alert">Could not save song details: {error}</p>}
       <div className="settings-actions"><button type="button" onClick={onClose} disabled={saving}>Cancel</button><button className="primary" type="submit" disabled={saving || !title.trim()}>Save details</button></div>
     </form>

@@ -1,4 +1,5 @@
 import { validStreamingSource } from '../domain/streaming-source';
+import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 /** Snapshot primitives; callers must keep the source connection open until the promise settles. */
 import { backup, DatabaseSync } from 'node:sqlite';
@@ -59,6 +60,7 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
       !value.versions.every(version => record(version) && id(version.id) && id(version.title) && typeof version.artist === 'string' &&
         ['clean', 'explicit', 'unrated', 'uncertain'].includes(String(version.rating)) && (version.isDuet === undefined || typeof version.isDuet === 'boolean') &&
         (version.source === undefined || validStreamingSource(version.source)) &&
+        (version.hostAnnotations === undefined || version.source === undefined && !!parseHostSongAnnotations(version.hostAnnotations)) &&
         (version.removedFromLibrary === undefined || version.removedFromLibrary === true && version.source === undefined) &&
         (version.discoveryOrigin === undefined || version.discoveryOrigin === 'karaokenerds' && record(version.source) && version.source.provider === 'youtube'))) return false;
   const singers = new Set(value.singers.map(singer => (singer as Record<string, unknown>).id));

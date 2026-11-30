@@ -20,6 +20,10 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 
 const optionalMetadataColumns = new Set<LibraryResultField>(['bpm', 'key']);
 const localMetadataColumns = new Set<LibraryResultField>(['code', 'brand', 'trackNumber', 'duration', 'bpm', 'key', 'date']);
 
+function localResultIds(rows: readonly SongResult[], filenames: Readonly<Record<string, string>>): string[] {
+  return rows.filter(row => row.resultProvider === 'local' && row.persisted && Object.hasOwn(filenames, row.id)).map(row => row.id);
+}
+
 function duration(seconds: number | null | undefined): string {
   if (seconds == null) return '';
   const rounded = Math.round(seconds);
@@ -52,7 +56,7 @@ function cellText(field: LibraryResultField, value: string | number | null | und
 }
 
 export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
-  columnChoices, filenames, readMetadata, metadataRevision, missingMedia, onBrowseArtist, onBrowseBrand,
+  columnChoices, filenames, readMetadata, readDates, metadataRevision, missingMedia, onBrowseArtist, onBrowseBrand,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
   onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
@@ -61,7 +65,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   star(row: SongResult): React.ReactNode;
   listRef: React.RefObject<HTMLDivElement | null>;
   columns: readonly LibraryResultField[]; columnChoices: readonly LibraryColumn[]; filenames: Readonly<Record<string, string>>;
-  readMetadata: LibraryMetadataReader;
+  readMetadata: LibraryMetadataReader; readDates: LibraryMetadataReader;
   metadataRevision: string; missingMedia?: ReadonlySet<string>;
   sort: LibraryResultSort; onSort(value: LibraryResultSort): void;
   savingColumns: boolean; onColumnsChange(value: readonly LibraryResultField[]): void; emptyMessage: string;
@@ -70,20 +74,22 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   const columnsTrigger = useRef<HTMLButtonElement>(null);
   const visibleStart = windowStart < rows.length ? windowStart : 0;
   const sortColumn = useMemo(() => activeLibrarySort(sort), [sort]);
-  const metadataSort = Boolean(sortColumn && localMetadataColumns.has(sortColumn.field));
+  const dateSort = sortColumn?.field === 'date';
+  const metadataSort = Boolean(sortColumn && !dateSort && localMetadataColumns.has(sortColumn.field));
+  const dateIds = useMemo(() => dateSort ? localResultIds(rows, filenames) : [], [dateSort, rows, filenames]);
+  const { values: dates, loading: datesLoading } = useLibraryResultMetadata(dateIds, metadataRevision, readDates);
   const ordered = useCallback((values?: ReadonlyMap<string, LibraryResultMetadata>) => {
     if (!sortColumn) return rows;
     const { field, direction } = sortColumn;
     const order = rows.map(row => ({ row, value: resultValue(field, row, filenames[row.id], values?.get(row.id)) }));
     return order.sort((a, b) => compareLibrarySortValues(a.value, b.value, direction)).map(item => item.row);
   }, [sortColumn, rows, filenames]);
-  const simpleOrder = useMemo(() => metadataSort ? rows : ordered(), [metadataSort, rows, ordered]);
-  const metadataIds = (metadataSort ? rows : columns.some(field => localMetadataColumns.has(field))
-    ? simpleOrder.slice(visibleStart, visibleStart + 32) : [])
-    .filter(row => row.resultProvider === 'local' && row.persisted && Object.hasOwn(filenames, row.id)).map(row => row.id);
+  const simpleOrder = useMemo(() => metadataSort ? rows : ordered(dateSort ? dates : undefined), [metadataSort, rows, ordered, dateSort, dates]);
+  const metadataIds = useMemo(() => localResultIds(metadataSort ? rows : columns.some(field => localMetadataColumns.has(field) && !(dateSort && field === 'date'))
+    ? simpleOrder.slice(visibleStart, visibleStart + 32) : [], filenames), [metadataSort, rows, columns, dateSort, simpleOrder, visibleStart, filenames]);
   const { values: metadata, loading } = useLibraryResultMetadata(metadataIds, metadataRevision, readMetadata);
   const orderedRows = useMemo(() => metadataSort ? ordered(metadata) : simpleOrder, [metadataSort, metadata, ordered, simpleOrder]);
-  const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], metadata.get(row.id));
+  const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], dateSort && field === 'date' ? dates.get(row.id) : metadata.get(row.id));
   const fieldLabels = useMemo(() => new Map(columnChoices.map(field => [field.id, field.label])), [columnChoices]);
   const openColumns = (event: React.SyntheticEvent) => {
     event.preventDefault();
@@ -119,7 +125,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
       })}
       <LibraryFieldPicker value={columns} options={columnChoices} disabled={savingColumns} onChange={onColumnsChange} triggerRef={columnsTrigger} />
     </div>
-    {loading && metadataSort && <p className="library-sort-status" role="status">Reading local media details for sorting…</p>}
+    {(loading && metadataSort || datesLoading) && <p className="library-sort-status" role="status">Reading local media details for sorting…</p>}
     <div role="listbox" aria-label="Songs">
     {orderedRows.map((row, index) => {
       const missing = missingMedia?.has(row.id);

@@ -8,7 +8,7 @@ const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: tr
 
 /** Operates only on the host's already policy-filtered versions and host-only basenames. */
 export function libraryView(versions: readonly Version[], query: string, filenames: Readonly<Record<string, string>>,
-  sort: LibrarySort, filter: LibraryFilter): Version[] {
+  sort: LibrarySort, filter: LibraryFilter, options?: { matchHostTags?: boolean }): Version[] {
   const terms = normalize(query.trim()).split(/\s+/u).filter(Boolean);
   const filtered = versions.filter(song => {
     if (filter === 'review' && !song.metadataAmbiguous) return false;
@@ -17,7 +17,8 @@ export function libraryView(versions: readonly Version[], query: string, filenam
     if (!terms.length) return true;
     const filename = Object.hasOwn(filenames, song.id) && typeof filenames[song.id] === 'string' ? filenames[song.id] : '';
     const fields = [song.title, song.artist, filename, song.djCode ?? '', song.trackNumber ?? '', song.source?.provider ?? '',
-      ...(song.metadataFields ?? []).map(field => field.value)].map(normalize);
+      ...(song.metadataFields ?? []).map(field => field.value),
+      ...(options?.matchHostTags && !song.source ? song.hostAnnotations?.tags ?? [] : [])].map(normalize);
     return terms.every(term => fields.some(field => field.includes(term)));
   });
   if (sort === 'import-oldest') return filtered;

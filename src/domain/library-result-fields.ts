@@ -9,6 +9,7 @@ export type BuiltInLibraryResultField = keyof typeof LIBRARY_RESULT_FIELDS;
 export type CustomLibraryResultField = `custom:${string}`;
 export type LibraryResultField = BuiltInLibraryResultField | CustomLibraryResultField;
 export type LibraryResultSort = 'import-oldest' | 'import-newest' | `${LibraryResultField}-${'asc' | 'desc'}`;
+export const DEFAULT_LIBRARY_SORT: LibraryResultSort = 'date-desc';
 export const DEFAULT_LIBRARY_RESULT_FIELDS: readonly LibraryResultField[] =
   ['title', 'artist', 'duration', 'source', 'code', 'brand', 'date'];
 export const MAX_LIBRARY_RESULT_FIELDS = 128;
@@ -69,10 +70,15 @@ export function parseLibraryResultFields(value: unknown): LibraryResultField[] {
     ...value.filter(isCustomLibraryResultField)];
 }
 
-export function activeLibrarySort(sort: LibraryResultSort): { field: LibraryResultField; direction: 'asc' | 'desc' } | null {
+export function activeLibrarySort(sort: string): { field: LibraryResultField; direction: 'asc' | 'desc' } | null {
   const separator = sort.lastIndexOf('-');
   const field = sort.slice(0, separator), direction = sort.slice(separator + 1);
   return isLibraryResultField(field) && (direction === 'asc' || direction === 'desc') ? { field, direction } : null;
+}
+
+export function isLibraryResultSort(value: unknown): value is LibraryResultSort {
+  return typeof value === 'string' &&
+    (value === 'import-oldest' || value === 'import-newest' || activeLibrarySort(value) !== null);
 }
 
 export function cycleLibrarySort(sort: LibraryResultSort, field: LibraryResultField): LibraryResultSort {

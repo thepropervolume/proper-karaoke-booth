@@ -6,6 +6,7 @@ import { parseSettings, type Settings } from '../domain/settings';
 import { parseShortcuts, type Shortcuts } from '../domain/shortcuts';
 import type { StoredMedia } from './store';
 import { validCapturedMetadata } from '../domain/metadata';
+import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 
 const FORMAT = 'karabooth-configuration-v1';
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -25,6 +26,7 @@ function path(value: unknown): value is string {
 function parseRecording(value: unknown): LocalRecording {
   if (!record(value) || !record(value.media) || !record(value.version)) throw new Error('Invalid local recording in configuration.');
   const { version, media } = value;
+  const hostAnnotations = parseHostSongAnnotations(version.hostAnnotations);
   if (!text(version.id, 200) || !version.id || media.id !== version.id || !path(media.path) ||
       typeof media.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(media.fingerprint) ||
       media.sourcePath !== undefined && !path(media.sourcePath) ||
@@ -33,11 +35,13 @@ function parseRecording(value: unknown): LocalRecording {
       version.source !== undefined || version.removedFromLibrary !== undefined || version.discoveryOrigin !== undefined ||
       !['djCode', 'trackNumber', 'metadataTemplate'].every(key => version[key] === undefined || text(version[key], 1000)) ||
       version.metadataFields !== undefined && !validCapturedMetadata(version.metadataFields) ||
+      version.hostAnnotations !== undefined && !hostAnnotations ||
       !['metadataAmbiguous', 'isDuet'].every(key => version[key] === undefined || typeof version[key] === 'boolean'))
     throw new Error('Invalid local recording in configuration.');
   const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet } = version as Version;
   return { version: { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataAmbiguous, isDuet,
-    ...(metadataFields ? { metadataFields: metadataFields.map(field => ({ ...field })) } : {}) },
+    ...(metadataFields ? { metadataFields: metadataFields.map(field => ({ ...field })) } : {}),
+    ...(hostAnnotations ? { hostAnnotations } : {}) },
     media: { id, path: media.path, fingerprint: media.fingerprint, sourcePath: media.sourcePath as string | undefined } };
 }
 
@@ -101,7 +105,10 @@ export function mergeConfiguration(state: ShowState, config: Configuration, find
   for (const recording of config.localRecordings) {
     const existingId = byHash.get(recording.media.fingerprint);
     const id = existingId ?? (versions.has(recording.version.id) ? randomUUID() : recording.version.id);
-    versions.set(id, { ...recording.version, id });
+    // Older configurations did not save annotations. Preserve current annotations when the field is absent.
+    const currentAnnotations = versions.get(id)?.hostAnnotations;
+    versions.set(id, { ...recording.version, id,
+      ...(recording.version.hostAnnotations === undefined && currentAnnotations ? { hostAnnotations: currentAnnotations } : {}) });
     if (!existingId) media.push({ ...recording.media, id });
     byHash.set(recording.media.fingerprint, id);
   }

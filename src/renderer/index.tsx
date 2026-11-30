@@ -14,6 +14,7 @@ import type { LibraryFilter, LibrarySort } from '../domain/library-view';
 import type { LibraryMediaEntry, LibraryMediaRemoval, MediaReviewResult } from '../domain/media-review';
 import type { PlaylistApplyResult, PlaylistDestination, PlaylistExportResult, PlaylistPreviewResult } from '../domain/playlist-transfer';
 import { LibraryMediaManager } from './LibraryMediaManager';
+import { LibrarySortOptions } from './LibrarySortOptions';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { unifiedLibrary, type LibrarySearchVersion } from '../domain/unified-library';
 import type { CatalogRequestTrack } from '../domain/catalog-request';
@@ -46,6 +47,7 @@ import { SingerPreview, type SingerScreenBridge } from './SingerPreview';
 import { SingerScreensPanel } from './SingerScreensPanel';
 import type { YouTubeSearchBridge } from '../domain/youtube-search';
 import { EditMetadataDialog } from './EditMetadataDialog';
+import { LibraryTagFilter, libraryTagOptions, matchesLibraryTag } from './LibraryTagFilter';
 import type { BumperInfo } from './BumperPanel';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
@@ -64,7 +66,7 @@ import { RoomShareCard } from './RoomShareCard';
 import { resolveBoothTheme } from '../domain/booth-workspace-settings';
 import { RoomToggleButton } from './RoomToggleButton';
 import { HostSetupDialog } from './HostSetupDialog';
-import { libraryColumns, type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
+import { isLibraryResultSort, libraryColumns, type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
 import type { MetadataApplyResult, MetadataApplySelection, MetadataProposal } from '../main/metadata-preview';
 import { LibrarySourceFilter } from './LibrarySourceFilter';
 import { useKaraFunSearch, useYouTubeSearch, usePartyTymeSearch } from './use-streaming-search';
@@ -130,6 +132,7 @@ declare global {
       getLibraryMediaEntries: () => Promise<LibraryMediaEntry[]>;
       getMissingLocalMedia: () => Promise<string[] | null>;
       getLibraryMetadata: (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
+      getLibraryDates: (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
       previewFilenameMetadata: (draft?: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>) => Promise<MetadataProposal[]>;
       applyFilenameMetadata: (selected: MetadataApplySelection[]) => Promise<MetadataApplyResult>;
       readEmbeddedMetadata: (versionId: string, requestId: string) => Promise<import('../main/embedded-metadata').EmbeddedMetadataResult>;
@@ -236,8 +239,9 @@ function App() {
   const [screen, setScreen] = useState<Screen>('library');
   const [search, setSearch] = useState('');
   const [libraryBrowse, setLibraryBrowse] = useState<LibraryBrowse | null>(null);
+  const [libraryTagFilter, setLibraryTagFilter] = useState('');
   const [providerCatalogRevision, setProviderCatalogRevision] = useState(0);
-  const [librarySort, setLibrarySort] = useState<LibraryResultSort>('import-oldest');
+  const [librarySortOverride, setLibrarySort] = useState<LibraryResultSort>();
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
   const [savingLibrarySources, setSavingLibrarySources] = useState(false);
   const [savingLibraryFields, setSavingLibraryFields] = useState(false);
@@ -260,7 +264,7 @@ function App() {
   const [missingLocalMedia, setMissingLocalMedia] = useState<ReadonlySet<string>>(new Set());
   const [playlistVersion, setPlaylistVersion] = useState<Version | null>(null);
   const [contextMenu, setContextMenu] = useState<{ version: SongResult; browse: LibraryBrowse | null; x: number; y: number } | null>(null);
-  const [collections, setCollections] = useState<CollectionsSnapshot>({ playlists: [], items: [], history: [] });
+  const [collections, setCollections] = useState<CollectionsSnapshot>({ playlists: [], items: [], history: [], imported: { playlists: [], items: [] } });
   const [starSaving, setStarSaving] = useState(false);
   const starWritePending = useRef(false);
   const kjPicks = useMemo(() => new Set(collections.items.filter(item => item.playlistId === KJ_PICKS_ID).map(item => item.versionId)), [collections.items]);
@@ -294,6 +298,8 @@ function App() {
   const [mediaReviewOpen, setMediaReviewOpen] = useState(false);
   const [mediaManagerOpen, setMediaManagerOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const librarySort = librarySortOverride ?? settings.libraryDefaultSort;
+  useEffect(() => { setLibrarySort(undefined); }, [settings.libraryDefaultSort]);
   const [prefersDark, setPrefersDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
   const [workspaceViewOpen, setWorkspaceViewOpen] = useState(false);
   const [hostPanelsOpen, setHostPanelsOpen] = useState(false);
@@ -476,14 +482,20 @@ function App() {
 
   const blacklist = useMemo(() => compileSongBlacklist(settings), [settings.songBlacklist, settings.artistBlacklist]);
   const versions = useMemo(() => state ? visibleVersions(state).filter(version => !blacklist.isBlocked(version)) : [], [state, blacklist]);
+  const libraryTags = useMemo(() => libraryTagOptions(versions), [versions]);
+  const activeLibraryTag = libraryTags.some(tag => tag.key === libraryTagFilter) ? libraryTagFilter : '';
+  useEffect(() => {
+    if (libraryTagFilter && !activeLibraryTag) setLibraryTagFilter('');
+  }, [libraryTagFilter, activeLibraryTag]);
   const columnChoices = useMemo(() => libraryColumns(versions, settings.libraryResultFields), [versions, settings.libraryResultFields]);
   const hostVersionAllowed = (versionId: string) => !!(state && isVersionAllowed(state, versionId) && !blacklist.isBlocked(state.versions.find(version => version.id === versionId) ?? {}));
   const communityCatalogScope = JSON.stringify([settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility]);
   const sourceChoices = SOURCE_IDS.filter(provider => settings.sourceVisibility[provider]);
   const sourceFilters = settings.librarySourceFilters;
   const sourceFilterKey = sourceFilters.join(',');
-  const offersSource = (provider: SongResultProvider) => settings.sourceVisibility[provider] && (!sourceFilters.length || sourceFilters.includes(provider));
-  const libraryBrowsing = Boolean(libraryBrowse || search.trim() || sourceFilters.length);
+  const offersSource = (provider: SongResultProvider) => (!activeLibraryTag || provider === 'local') &&
+    settings.sourceVisibility[provider] && (!sourceFilters.length || sourceFilters.includes(provider));
+  const libraryBrowsing = Boolean(libraryBrowse || activeLibraryTag || search.trim() || sourceFilters.length);
   // Community browse pages an exact brand. Other services retain their current search and receipts.
   const catalogQuery = libraryBrowse?.kind === 'brand' ? libraryBrowse.brand ?? '' : search;
   const metadataRevision = JSON.stringify([filenameRefresh, settings.metadataFormat, settings.metadataTemplates]);
@@ -492,8 +504,8 @@ function App() {
   const browseMetadata = useLibraryResultMetadata(brandIds, metadataRevision, window.tpv.getLibraryMetadata);
   const searchCommunityLibrary = useCallback((query: string, cursor?: string) =>
     window.tpv.searchCommunityCatalog(query, cursor, catalogBrowseFilter(libraryBrowse)), [libraryBrowse]);
-  const importSort: LibrarySort = librarySort === 'import-newest' ? 'import-newest' : 'import-oldest';
-  useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey, libraryBrowse]);
+  const importSort: LibrarySort = librarySort === 'date-desc' || librarySort === 'import-newest' ? 'import-newest' : 'import-oldest';
+  useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey, libraryBrowse, activeLibraryTag]);
   const catalogSearch = useLibraryCatalogSearch(catalogQuery, screen === 'library' && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
     communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, !!libraryBrowse);
   const providerCatalogScope = JSON.stringify([providerCatalogRevision, settings.providerCatalogEnabled, settings.showUnavailableSources, settings.providerCatalogProfiles, state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymeAccount.state, partyTymeAccount.revision]);
@@ -503,16 +515,17 @@ function App() {
     if (!state) return [];
     if (!libraryBrowsing) return versions.filter(version => version.id === revealedLibraryId);
     return unifiedLibrary(state, libraryBrowse?.kind === 'artist' ? '' : search, libraryFilenames, importSort, libraryFilter,
-      catalogSearch.result?.status === 'ready' ? catalogSearch.result.tracks : [], versions).filter(version => !blacklist.isBlocked(version));
-  }, [state, versions, search, libraryFilenames, importSort, libraryFilter, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse]);
+      !activeLibraryTag && catalogSearch.result?.status === 'ready' ? catalogSearch.result.tracks : [], versions).filter(version => !blacklist.isBlocked(version));
+  }, [state, versions, search, libraryFilenames, importSort, libraryFilter, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse, activeLibraryTag]);
   const karaFunSearch = useKaraFunSearch(window.tpv.karaFun, karaFunAccount, search, settings.sourceVisibility.karafun && offersSource('karafun') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
   const partyTymeSearch = usePartyTymeSearch(window.tpv.partyTyme, partyTymeAccount, search, settings.sourceVisibility.partytyme && offersSource('partytyme') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
   const youtubeSearch = useYouTubeSearch(window.tpv.youtubeSearch, search, settings.sourceVisibility.youtube && offersSource('youtube') && settings.youtubeSearchEnabled && screen === 'library' && libraryFilter === 'all' && !state?.policy.ageRestricted && state?.policy.includeVersionIds === null,
     JSON.stringify([providerCatalogScope, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]));
   const filtered = useMemo(() => unifiedSongResults(libraryRows, new Set(state?.versions.map(row => row.id)), {
     karaFun: karaFunSearch.result, partyTyme:partyTymeSearch.result, partyTymeConnected:partyTymeAccount.state==='connected', youtube: youtubeSearch.result, catalogs: providerSearch.results, karaFunConnected: karaFunAccount.state === 'connected', sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters,
-    matches: libraryBrowse ? row => matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id)) : undefined,
-  }).filter(row => !blacklist.isBlocked(row)), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymeAccount.state, youtubeSearch.result, providerSearch.results, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values]);
+    matches: row => (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
+      (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
+  }).filter(row => !blacklist.isBlocked(row)), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymeAccount.state, youtubeSearch.result, providerSearch.results, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values, activeLibraryTag]);
 
   function browseLibrary(browse: LibraryBrowse) {
     setLibraryBrowse(browse);
@@ -525,6 +538,7 @@ function App() {
 
   const selectLibraryVersion = (id: string) => {
     setLibraryBrowse(null);
+    setLibraryTagFilter('');
     setSelectedVersionId(id);
     setRevealedLibraryId(id);
     navigateWorkspace('library');
@@ -875,29 +889,32 @@ function App() {
         {screen === 'library' && <>
           <div className="page-heading library-heading">
             <h2>Song Library <Tooltip text="Double-click or press Enter to choose a singer and queue. Right-click for more actions."><button type="button" className="help-button" aria-label="Song library help">?</button></Tooltip></h2>
-            <div className="page-heading__actions">
-              <Tooltip text="Import Songs"><button type="button" className="icon-button" aria-label="Import Songs" disabled={busy || importActive || importPickerBusy} onClick={() => void beginImport('choose')}><Icon name="import" /></button></Tooltip>
-              <Tooltip text="Manage files and folders in your library."><button type="button" className="icon-button" aria-label="Manage library files and folders" disabled={busy || relinkBusy || importPickerBusy} onClick={() => setMediaManagerOpen(true)}><Icon name="manage-files" /></button></Tooltip>
+            <div className="library-meta">
+              <span role="status" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'result' : 'results'}</span>
+              {libraryBrowse && <span className="library-browse-filter">{libraryBrowse.kind === 'artist' ? 'Artist' : 'Brand'} · {libraryBrowse.label}</span>}
             </div>
           </div>
-          <div className="library-meta">
-            <span role="status" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'result' : 'results'}</span>
-            {libraryBrowse && <span className="library-browse-filter">{libraryBrowse.kind === 'artist' ? 'Artist' : 'Brand'} · {libraryBrowse.label}</span>}
-            <div className="library-toolbar">
-              <Tooltip text="Choose a sort, including original filename. Click a column header to cycle ascending, descending and import order."><label>Sort<select aria-label="Sort songs" value={librarySort} onChange={event => setLibrarySort(event.target.value as LibraryResultSort)}>
-                <option value="import-oldest">Import order</option><option value="import-newest">Newest imported</option>
-                {columnChoices.map(({ id: field, label }) => <optgroup key={field} label={label}>
-                  <option value={`${field}-asc`}>{label} ↑</option><option value={`${field}-desc`}>{label} ↓</option>
-                </optgroup>)}
-              </select></label></Tooltip>
-              <Tooltip text="Narrow results by metadata review status or content rating."><label>Filter<select aria-label="Filter songs" value={libraryFilter} onChange={event => setLibraryFilter(event.target.value as LibraryFilter)}>
-                <option value="all">All songs</option><option value="review">Needs metadata review</option><option value="missing-artist">Missing artist</option><option value="clean">Clean</option><option value="explicit">Explicit</option><option value="unrated">Unrated</option><option value="uncertain">Uncertain rating</option>
-              </select></label></Tooltip>
-              <LibrarySourceFilter choices={sourceChoices} selected={sourceFilters} busy={savingLibrarySources} onChange={selected => void saveLibrarySources(selected)} />
-              {(libraryBrowsing || revealedLibraryId || libraryFilter !== 'all' || librarySort !== 'import-oldest') && <Tooltip text="Reset search, filters and sort."><button type="button" className="icon-button library-reset" aria-label="Reset search, filters and sort" disabled={savingLibrarySources}
-                onClick={() => { setSearch(''); setLibraryBrowse(null); setRevealedLibraryId(''); setLibraryFilter('all'); setLibrarySort('import-oldest'); if (sourceFilters.length) void saveLibrarySources([]); }}><Icon name="close" /></button></Tooltip>}
+          <div className="library-toolbar" role="group" aria-label="Song Library controls">
+            <Tooltip text="Change the current order. Set the starting order in Preferences."><label>Sort<select aria-label="Sort songs" value={librarySort} onChange={event => {
+              const sort = event.currentTarget.value;
+              if (isLibraryResultSort(sort)) setLibrarySort(sort);
+            }}>
+              <LibrarySortOptions columns={columnChoices} value={librarySort} />
+            </select></label></Tooltip>
+            <Tooltip text="Narrow results by metadata review status or content rating."><label>Filter<select aria-label="Filter songs" value={libraryFilter} onChange={event => setLibraryFilter(event.target.value as LibraryFilter)}>
+              <option value="all">All songs</option><option value="review">Needs metadata review</option><option value="missing-artist">Missing artist</option><option value="clean">Clean</option><option value="explicit">Explicit</option><option value="unrated">Unrated</option><option value="uncertain">Uncertain rating</option>
+            </select></label></Tooltip>
+            <LibrarySourceFilter choices={sourceChoices} selected={sourceFilters} busy={savingLibrarySources} onChange={selected => void saveLibrarySources(selected)} />
+            {libraryTags.length > 0 && <LibraryTagFilter options={libraryTags} selected={activeLibraryTag} onChange={setLibraryTagFilter} />}
+            <div className="library-toolbar__actions">
+              {(libraryBrowsing || revealedLibraryId || activeLibraryTag || libraryFilter !== 'all' || librarySort !== settings.libraryDefaultSort) &&
+                <Tooltip text="Reset all search terms and filters."><button type="button" className="icon-button" aria-label="Reset search, filters and sort" disabled={savingLibrarySources}
+                  onClick={() => { setSearch(''); setLibraryBrowse(null); setRevealedLibraryId(''); setLibraryTagFilter(''); setLibraryFilter('all'); setLibrarySort(undefined); if (sourceFilters.length) void saveLibrarySources([]); }}><Icon name="close" /></button></Tooltip>}
+              {settings.sourceVisibility.local && missingLocalMedia.size > 0 &&
+                <Tooltip text="Review missing files and relink songs."><button type="button" className="icon-button" aria-label="Review Missing Files" disabled={busy || relinkBusy} onClick={() => setMediaReviewOpen(true)}><Icon name="warning" /></button></Tooltip>}
+              <Tooltip text="Manage files and folders in your library."><button type="button" className="icon-button" aria-label="Manage library files and folders" disabled={busy || relinkBusy || importPickerBusy} onClick={() => setMediaManagerOpen(true)}><Icon name="manage-files" /></button></Tooltip>
+              <Tooltip text="Import Songs"><button type="button" className="icon-button" aria-label="Import Songs" disabled={busy || importActive || importPickerBusy} onClick={() => void beginImport('choose')}><Icon name="import" /></button></Tooltip>
             </div>
-            {settings.sourceVisibility.local && missingLocalMedia.size > 0 && <Tooltip text="Find imported songs whose files were moved or became unavailable, and relink them."><button type="button" className="link" disabled={busy || relinkBusy} onClick={() => setMediaReviewOpen(true)}>Review Missing Files</button></Tooltip>}
           </div>
           <div className="search-service-status" role="status">
             {(catalogSearch.phase === 'searching' || providerSearch.phase === 'searching' || karaFunSearch.loading || partyTymeSearch.loading || youtubeSearch.loading || browseMetadata.loading) && <span>Searching…</span>}
@@ -912,7 +929,7 @@ function App() {
             {providerSearch.failed && <Tooltip text="Some service catalogs could not be reached. Try again or check Sources."><span tabIndex={0}>Some sources unavailable ⓘ</span></Tooltip>}
           </div>
           <SongResults rows={filtered} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
-            columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} readMetadata={window.tpv.getLibraryMetadata}
+            columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} readMetadata={window.tpv.getLibraryMetadata} readDates={window.tpv.getLibraryDates}
             metadataRevision={metadataRevision}
             sort={librarySort} onSort={setLibrarySort} savingColumns={savingLibraryFields} onColumnsChange={fields => void saveLibraryFields(fields)}
             emptyMessage={libraryBrowsing || revealedLibraryId ? 'No matching songs.' : 'Search for a song or choose sources to browse.'}
@@ -1055,9 +1072,10 @@ function App() {
       onClose={() => setWorkspaceViewOpen(false)} onSave={async name => setSettings(await window.tpv.saveSettings(
         saveHostWorkspaceView(settings.hostWorkspaceViews, name, { layout: settings.layout, hostVisiblePanels,
           hostPanelSizes: panelSizesRef.current, hostPreviewPosition: settings.hostPreviewPosition })))} />}
-    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} initialSection={settingsSection} focusRequest={settingsFocusRequest} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
-    {editingVersion && <EditMetadataDialog version={editingVersion} onClose={() => setEditingVersion(null)} onSave={async (title, artist, isDuet) => {
-      const result = await window.tpv.command({ type: 'editVersion', id: editingVersion.id, title, artist, isDuet });
+    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} libraryColumns={columnChoices} initialSection={settingsSection} focusRequest={settingsFocusRequest} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
+    {editingVersion && <EditMetadataDialog version={editingVersion} onClose={() => setEditingVersion(null)} onSave={async (title, artist, isDuet, hostAnnotations) => {
+      const result = await window.tpv.command({ type: 'editVersion', id: editingVersion.id, title, artist, isDuet,
+        ...(hostAnnotations ? { hostAnnotations } : {}) });
       if (!result.ok) throw new Error(result.error || 'The song could not be updated.');
     }} />}
     {contextMenu && <div className="song-menu" role="menu" style={{ left: contextMenu.x, top: contextMenu.y, maxHeight: `calc(100vh - ${contextMenu.y + 8}px)` }}>

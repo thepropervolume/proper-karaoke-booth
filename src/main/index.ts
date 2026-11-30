@@ -11,6 +11,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
 import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, singerAvailable, remainingPauseSeconds, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
+import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-request';
@@ -1683,10 +1684,14 @@ function validateCommand(value: unknown): Command | null {
       const policy = parseHostPolicy(value.policy);
       return policy ? { type: 'setPolicy', policy } : null;
     }
-    case 'editVersion':
+    case 'editVersion': {
+      const hostAnnotations = parseHostSongAnnotations(value.hostAnnotations);
       return shortString(value.id) && shortString(value.title) && typeof value.artist === 'string' && value.artist.length <= 500 &&
-        (value.isDuet === undefined || typeof value.isDuet === 'boolean')
-        ? { type: 'editVersion', id: value.id, title: value.title, artist: value.artist, ...(value.isDuet !== undefined ? { isDuet: value.isDuet as boolean } : {}) } : null;
+        (value.isDuet === undefined || typeof value.isDuet === 'boolean') &&
+        (value.hostAnnotations === undefined || !!hostAnnotations)
+        ? { type: 'editVersion', id: value.id, title: value.title, artist: value.artist, ...(value.isDuet !== undefined ? { isDuet: value.isDuet as boolean } : {}),
+          ...(hostAnnotations ? { hostAnnotations } : {}) } : null;
+    }
     case 'addSinger':
       return isRecord(value.singer) && shortString(value.singer.id) && shortString(value.singer.name) ? { type: 'addSinger', singer: { id: value.singer.id, name: value.singer.name } } : null;
     case 'renameSinger':
@@ -1884,12 +1889,12 @@ function catalogImportActive(): boolean {
   const phase = importJob?.snapshot()?.phase;
   return phase === 'scanning' || phase === 'hashing' || phase === 'cancelling';
 }
-async function startLyricImport(path: string, importSettings: Settings, signal?: AbortSignal) {
+async function startLyricImport(path: string, importSettings: Settings, signal?: AbortSignal, importDirectory?: string) {
   const backdrop = lyricBackdropPath(importSettings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath });
   if (backdrop) await validateLyricBackdropFile(backdrop);
   if (shuttingDown || signal?.aborted) return null;
   cdgImportParsing = { metadataFormat: importSettings.metadataFormat, metadataTemplates: importSettings.metadataTemplates };
-  return cdgImport!.start(path, backdrop);
+  return cdgImport!.start(path, backdrop, importDirectory);
 }
 async function importFiles(kind: 'files' | 'folder' | 'choose') {
   if (!host || host.isDestroyed() || shuttingDown || !importJob) throw new Error('Import is unavailable.');
@@ -2141,7 +2146,7 @@ else {
     settings = writeSettings(settingsPath, { ...imported.preferences, bannerEnabled: imported.preferences.bannerOnLaunch && imported.preferences.bannerEnabled });
     shortcuts = writeShortcuts(shortcutsPath, imported.shortcuts);
     shortcutError = '';
-    store.save(merged.state, merged.media);
+    store.saveImportedMedia(merged.state, merged.media);
     installShowState(merged.state);
     desktopUpdates?.setMode(settings.desktopUpdateMode);
     await unlink(configurationFile);
@@ -2179,26 +2184,28 @@ else {
     partyTymeHost.accountChanged();
     if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
   });
-  const commitImported = (path: string, fingerprint: string, metadataPath = path, parsing = importParsing ?? settings, sourcePath?: string) => {
+  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string }) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
-    const id = randomUUID(), parsed = metadataFromPath(metadataPath, parsing.metadataTemplates, parsing.metadataFormat);
+    const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
+    const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
       actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated',
         ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, Date.now());
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
-    store.save(result.state, [{ id, path, fingerprint, ...(sourcePath ? { sourcePath } : {}) }]);
+    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
     installShowState(result.state);
     // A UI notification must not make a successful durable import look failed.
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
     return { outcome: 'imported' as const, needsReview: parsed.ambiguous };
   };
-  importJob = new ImportJob(commitImported, progress => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:import-progress', progress); }, undefined, {
+  importJob = new ImportJob(commitImported,
+    progress => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:import-progress', progress); }, undefined, {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
-    async convert(path, signal) {
-      const job = await startLyricImport(path, batchImportSettings ?? settings, signal);
+    async convert(path, signal, directory) {
+      const job = await startLyricImport(path, batchImportSettings ?? settings, signal, directory);
       if (!job) throw new KaraokeImportFileError('Import cancelled.');
       batchPairId = job.id;
       const cancel = () => cdgImport?.cancel(job.id);
@@ -2211,8 +2218,8 @@ else {
       } finally { signal.removeEventListener('abort', cancel); }
     },
   });
-  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath) =>
-    commitImported(path, fingerprint, metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', cdgImportParsing ?? settings, sourcePath).outcome);
+  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, directory) =>
+    commitImported(path, fingerprint, directory, { metadataPath: metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', sourcePath }).outcome);
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed); syncQueuedDownloads(); broadcast(); };
@@ -2314,14 +2321,14 @@ else {
     });
     return result.status === 'completed' ? result.issues.filter(issue => issue.reason !== 'unavailable').map(issue => issue.versionId) : null;
   });
-  ipcMain.handle('host:get-library-metadata', (event, ids: unknown) => {
+  ipcMain.handle('host:get-library-metadata', (event, ids: unknown, dateOnly: unknown = false) => {
     guardHost(event.sender.id);
-    if (!Array.isArray(ids) || ids.length > MAX_LIBRARY_METADATA_BATCH ||
+    if (typeof dateOnly !== 'boolean' || !Array.isArray(ids) || ids.length > MAX_LIBRARY_METADATA_BATCH ||
         !ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200)) throw new Error('Invalid library metadata request.');
     return libraryMediaMetadata.load([...new Set<string>(ids)].flatMap(id => {
       const media = store.media(id);
       return media ? [media] : [];
-    }), settings.metadataTemplates, settings.metadataFormat);
+    }), settings.metadataTemplates, settings.metadataFormat, dateOnly);
   });
   ipcMain.handle('host:preview-filename-metadata', (event, draft?: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>) => {
     guardHost(event.sender.id);

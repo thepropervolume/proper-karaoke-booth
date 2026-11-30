@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LibraryResultMetadata } from '../domain/library-result-fields';
 
 export type LibraryMetadataReader = (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
@@ -9,7 +9,7 @@ export function useLibraryResultMetadata(ids: readonly string[], revision: strin
   const cache = useRef({ revision, values: empty });
   const [snapshot, setSnapshot] = useState(cache.current);
   const [loading, setLoading] = useState(false);
-  const signature = JSON.stringify(ids);
+  const signature = useMemo(() => JSON.stringify(ids), [ids]);
   useEffect(() => {
     // Normal browsing only fetches visible rows. An explicit metadata sort
     // can request all matched local files in bounded batches, then sort them once.
