@@ -29,7 +29,7 @@ import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, type Shortcuts } from '../domain/s
 import { readShortcuts, writeShortcuts } from './shortcuts';
 import type { AppAction } from '../domain/app-action';
 import { DEFAULT_HOST_VISIBLE_PANELS } from '../domain/host-layout';
-import { applicationMenu, BOOTH_PRODUCT_NAME, INITIAL_WORKSPACE_MENU_CONTEXT, liveQueueMenu, type ApplicationMenuAction, type LiveQueueAction, type WorkspaceMenuContext } from './application-menu';
+import { applicationMenu, BOOTH_PRODUCT_NAME, BOOTH_PUBLISHER_NAME, INITIAL_WORKSPACE_MENU_CONTEXT, liveQueueMenu, type ApplicationMenuAction, type LiveQueueAction, type WorkspaceMenuContext } from './application-menu';
 import { HOST_ZOOM_LEVELS, resolveBoothTheme, roomShareUrl } from '../domain/booth-workspace-settings';
 import { liveQueueQrBitmap } from '../domain/live-queue-qr';
 import { DiagnosticLog } from './diagnostic-log';
@@ -1076,18 +1076,25 @@ async function launchUpdateInstaller(path: string, silentRestart: boolean): Prom
   } catch { return await shell.openPath(path); }
 }
 let aboutOpen = false;
-async function showBoothAbout(): Promise<void> {
+async function showAboutDialog(publisher: boolean): Promise<void> {
   if (aboutOpen) return;
   aboutOpen = true;
   try {
+    const name = publisher ? BOOTH_PUBLISHER_NAME : BOOTH_PRODUCT_NAME;
     const icon = nativeImage.createFromPath(join(brandingDirectory, 'app.png')).resize({ width: 64, height: 64 });
     const options: MessageBoxOptions = {
-      type: 'none', title: `About ${BOOTH_PRODUCT_NAME}`, message: BOOTH_PRODUCT_NAME,
-      detail: `Version ${app.getVersion()}\nPublished by The Proper Volume`,
-      buttons: ['OK'], noLink: true, icon,
+      type: 'none', title: `About ${name}`, message: name, noLink: true, icon,
+      ...(publisher ? {
+        detail: 'The Proper Volume publishes KaraBooth and creates custom karaoke tracks and live events in Columbus, Ohio.',
+        buttons: ['Close', 'Visit Website'], defaultId: 0, cancelId: 0,
+      } : { detail: `Version ${app.getVersion()}\nPublished by ${BOOTH_PUBLISHER_NAME}`, buttons: ['OK'] }),
     };
     const owner = showHostWindow();
-    await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
+    const result = await (owner ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options));
+    if (publisher && result.response === 1) {
+      await shell.openExternal('https://thepropervolume.com/').catch(() =>
+        dialog.showErrorBox('Website unavailable', 'Booth could not open The Proper Volume website in your browser.'));
+    }
   } finally {
     aboutOpen = false;
   }
@@ -1100,8 +1107,8 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
     return;
   }
   if (action === 'documentation') { openDocumentationWindow(host); return; }
-  if (action === 'about') {
-    void showBoothAbout().catch(() => dialog.showErrorBox('About Booth unavailable', 'Booth could not open the About dialog.'));
+  if (action === 'about' || action === 'aboutPublisher') {
+    void showAboutDialog(action === 'aboutPublisher').catch(() => dialog.showErrorBox('About unavailable', 'Booth could not open the About dialog.'));
     return;
   }
   if (action === 'whatsNew') {

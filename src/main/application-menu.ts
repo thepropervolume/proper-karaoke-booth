@@ -18,7 +18,8 @@ const INITIAL_LIVE_QUEUE_MENU_CONTEXT: LiveQueueMenuContext = {
 };
 
 export const BOOTH_PRODUCT_NAME = 'The Proper Volume Karaoke Booth';
-export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'whatsNew' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
+export const BOOTH_PUBLISHER_NAME = 'The Proper Volume';
+export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
   'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction };
 
 export type WorkspaceMenuContext = {
@@ -135,6 +136,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { label: 'Check for Updates', enabled: !context.modal, click: () => dispatch('checkDesktopUpdate') },
     { type: 'separator' },
     about,
+    { label: `About ${BOOTH_PUBLISHER_NAME}`, enabled: !context.modal, click: () => dispatch('aboutPublisher') },
   ] });
   return result;
 }

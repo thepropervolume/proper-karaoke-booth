@@ -22,7 +22,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
     ['View', ['Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Rewind 10 Seconds', 'Forward 10 Seconds']],
     ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
-    ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'About']],
+    ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'About', 'About The Proper Volume']],
   ] as const) {
     for (const label of labels) {
       const item = named(children(named(menu, top)), label);
@@ -34,7 +34,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
   assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
     'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'seekBackward', 'seekForward', 'showHostWindow', 'toggleHostFullscreen',
-    'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about']);
+    'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about', 'aboutPublisher']);
 
   const view = children(named(menu, 'View'));
   for (const [submenu, selection, action] of [
@@ -63,6 +63,7 @@ test('native menus respect the picker, modal, transport and singer window availa
   assert.notEqual(item('Window', 'Toggle Host Full Screen').enabled, false);
   assert.equal(item('Help', 'Check for Updates').enabled, false);
   assert.equal(item('Help', 'About').enabled, false);
+  assert.equal(item('Help', 'About The Proper Volume').enabled, false);
 
   const indexing = applicationMenu(DEFAULT_SETTINGS, () => {}, 'linux', { ...INITIAL_WORKSPACE_MENU_CONTEXT, videoImportBlocked: true });
   const file = children(named(indexing, 'File'));
@@ -80,7 +81,8 @@ test('macOS keeps app-menu Preferences and puts native Quit there once', () => {
   assert.equal(menu.flatMap(children).filter(item => item.role === 'quit').length, 1);
   named(children(menu[0]), 'About The Proper Volume Karaoke Booth').click?.(null as never, null as never, null as never);
   named(children(named(menu, 'Help')), 'About').click?.(null as never, null as never, null as never);
-  assert.deepEqual(actions, ['about', 'about']);
+  named(children(named(menu, 'Help')), 'About The Proper Volume').click?.(null as never, null as never, null as never);
+  assert.deepEqual(actions, ['about', 'about', 'aboutPublisher']);
 });
 
 test('Window Panels checkboxes reflect the current workspace and dispatch each toggle', () => {
