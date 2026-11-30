@@ -1,5 +1,7 @@
 # Tempo and key design
 
+KaraBooth 0.10.27 ships pitch-preserving tempo for imported and prepared video, with local defaults for a recording or an assigned solo singer. The design below also covers the planned independent key processor, queue-entry settings and provider-specific paths. See the [current controls](playback-controls.md#key--tempo).
+
 Tempo changes how fast a karaoke arrangement and its lyrics progress. Key changes the pitch of the backing audio while keeping lyric timing. The goal covers recordings KaraBooth plays through its show transport. Each source gains the controls once its playback path, authorization and desktop outputs pass verification.
 
 ## Playback paths
