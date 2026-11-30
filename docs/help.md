@@ -4,7 +4,7 @@ Use these guides to set up Booth, run a show and help singers join. The desktop 
 
 Start with the [Installation Guide](installation.md) for desktop packages, media tools, updates and CLI setup.
 
-Choose **Help → About** to see the product name, running version and publisher. **Help → What's New** opens the latest release notes in your browser.
+Choose **Help → About** to see the product name, running version and publisher. **Help → About The Proper Volume** introduces the publisher and includes a **Visit Website** button. **Help → What's New** opens the latest release notes in your browser.
 
 ## Run a Show
 

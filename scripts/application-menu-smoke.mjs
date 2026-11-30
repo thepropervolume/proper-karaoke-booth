@@ -29,8 +29,11 @@ dialog.showOpenDialog = async (window, options) => { menuQa.dialogs.push(options
 dialog.showMessageBox = async (window, options) => {
   if (options?.title?.startsWith('About ')) {
     menuQa.about.push({ title: options.title, name: options.message, detail: options.detail, buttons: options.buttons,
-      iconEmpty: options.icon.isEmpty(), parent: window.webContents.getURL() });
-    await new Promise(resolve => { menuQa.dismissAbout = resolve; });
+      iconEmpty: options.icon.isEmpty(), parent: window.webContents.getURL(), defaultId: options.defaultId, cancelId: options.cancelId });
+    const response = await new Promise(resolve => {
+      menuQa.dismissAbout = (choice = 0) => { delete menuQa.dismissAbout; resolve(choice); };
+    });
+    return { response, checkboxChecked: false };
   }
   return { response: 0, checkboxChecked: false };
 };
@@ -154,7 +157,7 @@ try {
   const openHelp = app.waitForEvent('window', { predicate: page => page !== host && page !== singer });
   await click(['Help', 'Documentation']);
   const help = await openHelp;
-  await help.getByRole('heading', { name: 'Karaoke Booth Documentation', exact: true }).waitFor();
+  await help.getByRole('heading', { name: 'KaraBooth documentation', exact: true }).waitFor();
   const safe = () => help.evaluate(() => typeof window.tpv === 'undefined' && typeof window.tpvDisplay === 'undefined' &&
     Array.from(document.querySelectorAll('a[href]')).every(link => link.getAttribute('href').startsWith('#')));
   assert.equal(await safe(), true);
@@ -169,6 +172,7 @@ try {
   await click(['Help', 'About']);
   await check(() => !!globalThis.menuQa.dismissAbout);
   await click(['Help', 'About']);
+  await click(['Help', 'About The Proper Volume']);
   const aboutDialogs = await app.evaluate(() => globalThis.menuQa.about);
   assert.equal(aboutDialogs.length, 1);
   const { title, name, detail, buttons, iconEmpty, parent } = aboutDialogs[0];
@@ -180,8 +184,29 @@ try {
   assert.equal(iconEmpty, false);
   assert.match(parent, /\/renderer\/index\.html$/);
   await app.evaluate(() => { globalThis.menuQa.dismissAbout(); });
+
+  await click(['Help', 'About The Proper Volume']);
+  await check(() => !!globalThis.menuQa.dismissAbout);
+  const publisher = await app.evaluate(() => globalThis.menuQa.about.at(-1));
+  assert.equal(publisher.title, 'About The Proper Volume');
+  assert.equal(publisher.name, 'The Proper Volume');
+  assert.match(publisher.detail, /publishes KaraBooth/);
+  assert.deepEqual(publisher.buttons, ['Close', 'Visit Website']);
+  assert.equal(publisher.defaultId, 0);
+  assert.equal(publisher.cancelId, 0);
+  assert.equal(publisher.iconEmpty, false);
+  assert.equal(publisher.parent, parent);
+  await app.evaluate(() => globalThis.menuQa.dismissAbout(0));
+  assert.deepEqual(await app.evaluate(() => globalThis.menuQa.external), []);
+  await click(['Help', 'About The Proper Volume']);
+  await check(() => !!globalThis.menuQa.dismissAbout);
+  await app.evaluate(() => globalThis.menuQa.dismissAbout(1));
+  await check(() => globalThis.menuQa.external.length === 1);
+
   await click(['Help', "What's New"]);
-  assert.deepEqual(await app.evaluate(() => globalThis.menuQa.external), ['https://release.thepropervolume.com/booth/latest/RELEASE_NOTES.md']);
+  assert.deepEqual(await app.evaluate(() => globalThis.menuQa.external), [
+    'https://thepropervolume.com/', 'https://release.thepropervolume.com/booth/latest/RELEASE_NOTES.md',
+  ]);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
   phase = 'saved view after a restart';
   await host.getByRole('button', { name: 'Appearance', exact: true }).click();
@@ -198,7 +223,7 @@ try {
   await restarted.locator('.app[data-sidebar-hidden][data-library-hidden][data-right-hidden]').waitFor();
   assert.equal(await restarted.locator('.transport').count(), 0);
   assert.equal((await restarted.evaluate(() => window.tpv.getState())).playback, null);
-  console.log('Native File, Edit, font, panel toggles, saved views across launch, separate host/singer fullscreen, F11, offline Help, About and What’s New passed.');
+  console.log('Native File, Edit, font, panel toggles, saved views across launch, separate host/singer fullscreen, F11, offline Help, both About dialogs and What’s New passed.');
 } catch (error) {
   const child = app?.process();
   console.error(`Menu rehearsal failed during ${phase}. Electron exit status: ${child?.exitCode ?? child?.signalCode ?? 'unavailable'}.`);
