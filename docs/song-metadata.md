@@ -1,0 +1,49 @@
+# Shared karaoke song metadata
+
+Linode III's shared Karaoke Nerds catalog had **64,870 searchable karaoke versions** at revision **9** when checked for this work. It covers one community feed. It holds version-level artist and title listings, brand information and exact YouTube identities where available. KaraBooth also has a separate per-host library and can search connected providers. Those libraries and provider results do not form a combined database of every known karaoke song. [Community catalog](karaokenerds-catalog.md), [source status](source-status.md)
+
+The first shared metadata seed reads one existing Karaoke Nerds MySQL snapshot. It writes a separate database using the same eligibility rules as the public catalog. Each imported row retains the feed's record ID, exact case-sensitive YouTube ID, credited artist, title and brand code. The seed creates karaoke versions only. [Schema](../deploy/song-metadata/schema.sql), [seed](../deploy/song-metadata/seed.ts), [catalog reader](../src/catalog/karaokenerds-mysql-reader.ts)
+
+## Song identities and fields
+
+| Entity | Evidence to retain |
+| --- | --- |
+| Work | Composition title, language, songwriters, composers and publishers, ISWC or a verified work ID. |
+| Original recording | A specific artist performance or edit, including its recording ID or ISRC, primary and featured artist credits, performers, duration, explicit status, BPM or tempo range, and any verified established keys. A cover or remix can have its own recording record. |
+| Release | Album, single or edition, date with day/month/year precision, territory, label, catalog number, and release-specific credits. One recording can appear on several releases. |
+| Karaoke version | Recorded arrangement and provider identity, producer or label and track code, guide-vocal arrangement, language, duration, BPM value or range, keys or changes by section, vocalist range or part type, intended singer count, exact-version explicit status and independently reviewed maturity. |
+
+Genres, styles and moods can describe any of these entities where there is evidence for that scope. Use structured credit roles and ordered artist credits for featured artists, contributors, singers and arrangements. Preserve tempo units and musical key with mode. Record the version's own values when a karaoke producer transposes, abridges or edits the source song. A feed-added date or video upload date is available separately in the existing catalog and cannot establish an original release date. [MusicBrainz data model](https://musicbrainz.org/doc/MusicBrainz_Database), [community catalog feed](karaokenerds-catalog.md)
+
+Relationships carry review state, source, confidence and observation date. A normalized artist/title match produces a review candidate. Promote a link using an exact external ID or verified corroborating evidence for the recording, work or release. A featured credit, re-recording, remaster, regional edition or translated lyric can change the match. Keep the candidate unresolved when evidence conflicts. [MusicBrainz work relationships](https://musicbrainz.org/doc/How_to_Use_Works)
+
+Optional assertions retain the source, evidence reference, observation date in UTC, confidence from 0 to 100, decision, reuse scope and applicable rights reference or expiry. Multiple sources may disagree, and accepted values remain scoped to the entity they describe. Suggested structured values include a dated release with precision and territory, BPM or minimum and maximum BPM, tonic and mode for each timed key change, standardized credit roles, and a positive intended singer count. Vocalist type describes documented voice parts or arrangement and can stay unknown.
+
+Keep **explicit**, **clean** and **unknown** as distinct states. A missing explicit assertion is unknown as well. Maturity is a separate reviewed TPV scale from 1 to 5, with undefined meaning unknown. Define and document the editorial rubric before entering scores. Family or venue suitability remains a host policy decision. Singer count describes supported parts in the arrangement. Guest assignment and lead-vocal stems do not by themselves establish that count.
+
+## Combining genres
+
+Keep the original source label on each genre assertion. Map clear aliases such as “R&B” and “Rhythm and Blues” to one reviewed canonical term. Keep styles and moods as separate fields and allow several supported genres on an entity. Prefer recording- or release-specific catalog evidence over an artist-wide tag. Keep conflicting observations available for review. A cover or karaoke arrangement may have a different genre. Avoid carrying an artist tag, source genre or broad parent to every version by default.
+
+The read-only [genre report](../deploy/song-metadata/report-genres.sql) counts distinct current entities per accepted term and entity kind. It uses only assertions with a publishable reuse decision and current rights. Multiple agreeing assertions count once. Report separate denominators and unknown coverage when presenting results. Counting work, original recording, release and karaoke version separately keeps the number of covered versions distinct from the number of songs. A fresh Karaoke Nerds seed has no genre findings until reviewed assertions exist.
+
+MusicBrainz names and aliases for genres are part of its CC0 core dataset. The community’s assignments of genres and other tags to recordings and artists are supplementary data under CC BY-NC-SA 3.0 unless separately licensed. Core composition, recording, release and artist identifiers are suitable for a first enrichment pass using the CC0 dumps. Review MusicBrainz's separate API terms before using the hosted service. For publishable genre associations use a licensed source, creator-provided fields with recorded rights, or TPV curation with reviewed evidence. [MusicBrainz database breakdown](https://musicbrainz.org/doc/MusicBrainz_Database), [MusicBrainz data licenses](https://musicbrainz.org/doc/About/Data_License), [API terms](https://musicbrainz.org/doc/MusicBrainz_API), [MetaBrainz data downloads](https://metabrainz.org/datasets/postgres-dumps)
+
+## Lyrics
+
+The metadata store can carry a permissioned reference, language, sync format, territory and expiry. It has no lyric-text column or public read endpoint. A licensed vendor such as Musixmatch can provide an authorized integration subject to the permitted storage, display, timing, attribution, expiry and reporting terms. Creators can supply their own lyrics if reuse is documented. Use LRCLIB as a discovery reference until the rights for the specific use are established. Its software license and accessible API do not grant lyrics republication rights. Keep full and timed text in the licensed delivery path and omit it from the catalog seed, logs, plain metadata exports and generic assertions. [US Copyright Office on compositions and recordings](https://www.copyright.gov/register/pa-sr.html), [Musixmatch official SDK](https://github.com/musixmatch/musixmatch-sdk), [LRCLIB API](https://lrclib.net/docs)
+
+## Bootstrap and verify
+
+Use MySQL 8.0.19 or later and select a **dedicated target database** before applying the schema. The source credential needs only SELECT on the existing catalog. The seed credential needs only SELECT, INSERT and UPDATE on the metadata target. The source and target are separate connections. Provisioning and DDL run under their own target credential. Keep database credentials in an owner-only JSON file outside Git and provide its absolute path in `TPV_SONG_METADATA_CONFIG`. The file has `source` and `target` objects, each with `database`, `user`, optional `password`, and either a local `socketPath` or a loopback `host` and numeric `port`. On Windows restrict the file with its owner ACL. [Existing source deployment](../deploy/karaokenerds-catalog/server/README.md)
+
+From the checkout root with dependencies installed, apply `schema.sql` to the target with the MySQL client. Run the seed and focused tests with the following commands.
+
+```sh
+node --import tsx deploy/song-metadata/seed.ts
+node --import tsx --test deploy/song-metadata/seed.test.ts
+```
+
+The seed never requests the upstream feed. It stores the observed source revision, counts and evidence hash. Importing the same revision and content is a no-op. It rejects a conflicting replay, stale unseen revision or empty searchable projection. Write transactions serialize and a failure rolls back the full target batch. The latest seed marks observations seen in that revision. Previously seen versions and their reviewed assertions stay available for reconciliation. The source catalog and its public reader keep their existing schema.
+
+Set `TPV_SM_TEST_CONFIG` to a private configuration with two empty disposable databases named `tpv_sm_test_*` to also run the native MySQL fixture. The integration test creates all tables and writes only synthetic metadata. Broader ingestion remains operator-controlled. The next coverage increment can add an authorized provider's exact catalog IDs and licensed fields, then independently review matches against work and recording IDs.

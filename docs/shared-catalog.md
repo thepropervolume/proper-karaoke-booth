@@ -4,6 +4,8 @@ Ordinary Song Library search uses the shared catalog when enabled. A new install
 
 The public service routes are `GET /v1/catalog/public/status` and `GET /v1/catalog/public/tracks`. Private configured hosts retain the authenticated `/v1/catalog/status` and `/v1/catalog/tracks` routes. Both use the same bounded JSON contract and exact case-sensitive YouTube recording identity. A result can include the verified creator display name and the date the track was added to Karaoke Nerds. The catalog addition date is separate from the video upload date. Public requests contain no authorization header, browser cookies, provider keys, database password, or local media path. Server rate limits apply.
 
+The [shared song metadata design](song-metadata.md) describes the separate recording, release and genre enrichment database.
+
 ## Linux setup and recovery
 
 Earlier installers omitted both the private catalog connection and the old local snapshot. Those installations fell back to an absent local snapshot and showed unavailable results. The current default uses public shared search instead. Existing explicitly selected private configurations retain their authority: an invalid, missing, denied, or unreadable selected file produces a configuration/access error, without silently changing to public results.
