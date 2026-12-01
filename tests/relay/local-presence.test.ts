@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
 import test from 'node:test';
-import { deriveDeviceProofOwner, LOCAL_PRESENCE_TTL_MS, LocalShowPresence } from '../../src/relay/local-presence';
-import { MobileHostAccess } from '../../src/relay/mobile-access';
+import { LOCAL_PRESENCE_TTL_MS, LocalShowPresence } from '../../src/relay/local-presence';
 import { RelayError } from '../../src/relay/store';
 
 const none = new Set<string>();
@@ -13,19 +12,6 @@ function fixture() {
   return { presence: new LocalShowPresence({ now: () => time }), get time() { return time; }, set time(value: number) { time = value; } };
 }
 const error = (status: number, code: string) => (value: unknown) => value instanceof RelayError && value.status === status && value.code === code;
-
-test('device proof derives the existing owner without issuing or revoking host access', () => {
-  const proof = randomBytes(32).toString('base64url'), access = new MobileHostAccess(() => initialTime);
-  const host = access.issue(proof), owner = access.authenticate(host.token);
-  assert.equal(deriveDeviceProofOwner('A'.repeat(43)), 'f17e0001-a730-439b-8e74-f3451f475ba4', 'fixed mapping vector calculated independently with SHA256');
-  assert.match(deriveDeviceProofOwner(proof), /^f17e0001-[a-f0-9]{4}-4[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
-  assert.equal(deriveDeviceProofOwner(proof), owner);
-  assert.equal(deriveDeviceProofOwner(proof), deriveDeviceProofOwner(proof));
-  assert.equal(access.authenticate(host.token), owner, 'pure derivation must not replace an existing host capability');
-  assert.notEqual(deriveDeviceProofOwner(randomBytes(32).toString('base64url')), owner);
-  for (const invalid of ['', 'A'.repeat(42), 'A'.repeat(44), 'A'.repeat(42) + '=', 'A'.repeat(42) + '\n', null, 1, {}])
-    assert.throws(() => deriveDeviceProofOwner(invalid as string), error(400, 'invalid-device-proof'));
-});
 
 test('enrollment is invisible until the first heartbeat and TTL slides only on heartbeat', () => {
   const f = fixture(), owner = randomUUID(), writer = f.presence.enroll(owner);
@@ -140,8 +126,8 @@ test('capacity includes pending enrollments, allows replacement, and reclaims ex
   assert.throws(() => f.presence.heartbeat(freed.token), error(401, 'presence-unauthorized'));
 });
 
-test('bounded snapshots preserve the true count and redact owner identities, proofs and capabilities', () => {
-  const f = fixture(), proof = randomBytes(32).toString('base64url'), owners = [deriveDeviceProofOwner(proof), ...Array.from({ length: 199 }, () => randomUUID())];
+test('bounded snapshots preserve the true count and redact owner identities and capabilities', () => {
+  const f = fixture(), owners = Array.from({ length: 200 }, () => randomUUID());
   const writers = owners.map(owner => f.presence.enroll(owner));
   for (const writer of writers) f.presence.heartbeat(writer.token);
   const snapshot = f.presence.snapshot(none);
@@ -150,9 +136,9 @@ test('bounded snapshots preserve the true count and redact owner identities, pro
   assert.equal(new Set(writers.map(row => row.token)).size, 200);
   for (const row of snapshot.sessions) assert.deepEqual(Object.keys(row).sort(), ['expiresAt', 'id', 'lastContactAt', 'mode']);
   const exported = JSON.stringify(snapshot), stored = inspect(f.presence, { depth: null, maxArrayLength: null });
-  for (const privateValue of [...owners, proof, ...writers.map(row => row.token), 'ownerId', 'tokenHash', 'deviceProof', 'hostKind', 'slug', 'queue'])
+  for (const privateValue of [...owners, ...writers.map(row => row.token), 'ownerId', 'tokenHash', 'deviceProof', 'hostKind', 'slug', 'queue'])
     assert.ok(!exported.includes(privateValue), 'private value leaked into snapshot');
-  for (const secret of [proof, ...writers.map(row => row.token)]) assert.ok(!stored.includes(secret), 'raw secret retained in registry');
+  for (const secret of writers.map(row => row.token)) assert.ok(!stored.includes(secret), 'raw secret retained in registry');
   const subset = f.presence.snapshot(new Set(owners.slice(0, 100)));
   assert.equal(subset.onlineCount, 100); assert.equal(subset.sessions.length, 100); assert.equal(subset.truncated, false);
 });

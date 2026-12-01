@@ -13,13 +13,6 @@ type Entry = { ownerId: string; tokenHash: Buffer; id: string; expiresAt: number
 export type LocalShowSession = { id: string; mode: 'local'; lastContactAt: string; expiresAt: string };
 export type LocalShowSnapshot = { onlineCount: number; sessions: LocalShowSession[]; truncated: boolean };
 
-/** Matches the existing device-proof owner mapping without issuing host access. */
-export function deriveDeviceProofOwner(proof: string): string {
-  if (typeof proof !== 'string' || !SECRET.test(proof)) throw new RelayError(400, 'invalid-device-proof');
-  const digest = createHash('sha256').update('karabooth-room-device-v1\0').update(proof).digest('hex');
-  return `f17e0001-${digest.slice(0, 4)}-4${digest.slice(4, 7)}-8${digest.slice(7, 10)}-${digest.slice(10, 22)}`;
-}
-
 export class LocalShowPresence {
   private readonly entries = new Map<string, Entry>();
   private readonly now: () => number;

@@ -88,8 +88,15 @@ async function main(): Promise<void> {
       !validPath(passwordFile) || !validPath(webRoot) || !validPath(ownersFile) ||
       !rawPort || !/^[1-9][0-9]{0,4}$/.test(rawPort) || Number(rawPort) > 65535 || !publicOrigin || process.env.TPV_QUEUE_TRUST_PROXY !== 'yes')
     throw new Error('Invalid relay configuration.');
-  const adminActivity = relayAdminActivityConfig();
-  if (adminActivity?.port === Number(rawPort)) throw new Error('Invalid relay activity configuration.');
+  const localPresenceRequested = process.env.TPV_QUEUE_LOCAL_PRESENCE === 'yes';
+  let adminActivity: ReturnType<typeof relayAdminActivityConfig>;
+  try {
+    const configured = relayAdminActivityConfig();
+    if (configured?.port === Number(rawPort) || !configured && localPresenceRequested) throw new Error('Invalid relay activity configuration.');
+    adminActivity = configured;
+  } catch {
+    console.error('Queue administration activity disabled: verify private configuration.');
+  }
   const info = lstatSync(ownersFile);
   if (!info.isFile() || info.isSymbolicLink() || info.size < 1 || info.size > 64 * 1024 || (info.mode & 0o077) !== 0) throw new Error('Invalid private relay configuration.');
   const parsed: unknown = JSON.parse(readFileSync(ownersFile, 'utf8'));
@@ -112,11 +119,12 @@ async function main(): Promise<void> {
     const store = new MySqlRelayStore(pool, { publicOrigin, retainedOwnerIds: (parsed.owners as RelayOwner[]).map(owner => owner.id) });
     await store.initializeRuntime();
     const broker = new RelayBroker(store);
-    const localPresence = process.env.TPV_QUEUE_LOCAL_PRESENCE === 'yes' ? new LocalShowPresence({ now: store.now }) : undefined;
+    const localPresence = adminActivity && localPresenceRequested ? new LocalShowPresence({ now: store.now }) : undefined;
     mobile = await configureAccounts(socketPath);
     const service = await startQueueRelayService({ publicOrigin, screenOrigin, owners: parsed.owners as RelayOwner[], broker, staticHandler, trustProxy: true,
       port: Number(rawPort), adminActivity, localPresence, closeDependencies,
       isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts,
+      onAdminActivityFailure: () => console.error('Queue administration activity listener unavailable.'),
       onFailure: () => { process.exitCode = 1; console.error('Queue relay stopped unexpectedly.'); } });
     started = true;
     console.log('Queue relay listening on loopback.');
