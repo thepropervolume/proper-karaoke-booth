@@ -11,9 +11,10 @@ test('metadata updates preserve an in-flight current output route and apply the 
   class FakeMedia extends EventTarget {
     id = ''; src = ''; muted = false; volume = 1; paused = true; playsInline = false;
     currentTime = 0; duration = 60; seekable = { length: 0 };
+    playbackRate = 1; defaultPlaybackRate = 1; preservesPitch = false; rateOnPlay = 0;
     sinkCalls = 0; pauseCalls = 0; playCalls = 0;
     async setSinkId(_id: string) { this.sinkCalls++; }
-    async play() { this.playCalls++; this.paused = false; }
+    async play() { this.rateOnPlay = this.playbackRate; this.playCalls++; this.paused = false; }
     pause() { this.pauseCalls++; this.paused = true; }
     load() {}
     removeAttribute(name: string) { if (name === 'src') this.src = ''; }
@@ -42,17 +43,20 @@ test('metadata updates preserve an in-flight current output route and apply the 
   try {
     await import('../../src/display/index'); assert.ok(publish);
     const playback = { generation: 'g1', src: 'tpv-media://song', status: 'playing', singer: 'Singer', title: 'Song', position: 0, volume: .8, outputId: 'speaker' };
-    const view = { playback, next: ['First singer'], logo: null, shortcuts: DEFAULT_SHORTCUTS, bumperVolume: .5 };
+    const view = { playback, adjustment: { generation: 'g1', revision: 1, tempo: 100 },
+      next: ['First singer'], logo: null, shortcuts: DEFAULT_SHORTCUTS, bumperVolume: .5 };
     pending = publish(view);
     const playing = video;
     assert.equal(enumerateCalls, 1); assert.equal(playing.muted, true);
-    await publish({ ...view, next: ['New singer'], playback: { ...playback, title: 'Corrected Song', volume: .3, position: 12 } });
+    await publish({ ...view, adjustment: { ...view.adjustment, revision: 2, tempo: 105 }, next: ['New singer'],
+      playback: { ...playback, title: 'Corrected Song', volume: .3, position: 12 } });
     assert.equal(enumerateCalls, 1, 'metadata refresh cannot supersede device enumeration');
     assert.equal(playing.volume, .3); assert.equal(caption.textContent, 'Singer · Corrected Song');
     assert.equal(next.textContent, 'Coming up: New singer');
     release(); await pending; pending = undefined;
     assert.equal(playing.muted, false); assert.equal(playing.paused, false);
     assert.equal(playing.sinkCalls, 1); assert.equal(playing.playCalls, 1); assert.equal(playing.pauseCalls, 0);
+    assert.equal(playing.rateOnPlay, 1.05, 'a completed route starts only once at the latest tempo');
     assert.equal(playing.volume, .3, 'a completed route keeps the newest volume');
     assert.equal(playing.currentTime, 0, 'checkpoint broadcasts are not implicit seek commands');
   } finally {

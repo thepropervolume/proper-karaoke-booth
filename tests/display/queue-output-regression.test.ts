@@ -11,17 +11,24 @@ test('queue updates do not interrupt the currently playing output', async () => 
   let finishEnumeration: (() => void) | undefined;
   let pending: Promise<void> | undefined;
   const devices = [{ kind: 'audiooutput', deviceId: 'speaker' }];
-  const events: { type: string; code?: string; generation: string; position?: number }[] = [];
+  const events: { type: string; code?: string; generation: string; position?: number; revision?: number; tempo?: number }[] = [];
   let publish: ((value: unknown) => Promise<void>) | undefined;
 
   class FakeMedia extends EventTarget {
     id = ''; src = ''; muted = false; volume = 1; paused = true; playsInline = false;
     currentTime = 0; duration = 60; seekable = { length: 0 }; error: { code: number } | null = null;
     sinkCalls = 0; pauseCalls = 0; playCalls = 0; loadCalls = 0;
+    defaultPlaybackRate = 1; preservesPitch = false; rejectRate: number | null = null; rateOnPlay = 0;
+    private rate = 1;
+    get playbackRate() { return this.rate; }
+    set playbackRate(rate: number) {
+      if (rate === this.rejectRate) throw new Error('Unsupported rate');
+      this.rate = rate;
+    }
     async setSinkId(_id: string) { this.sinkCalls++; }
-    async play() { this.playCalls++; this.paused = false; }
+    async play() { this.rateOnPlay = this.playbackRate; this.playCalls++; this.paused = false; }
     pause() { this.pauseCalls++; this.paused = true; }
-    load() { this.loadCalls++; }
+    load() { this.playbackRate = this.defaultPlaybackRate; this.loadCalls++; }
     removeAttribute(name: string) { if (name === 'src') this.src = ''; }
     replaceWith(next: FakeMedia) { video = next; }
   }
@@ -60,13 +67,16 @@ test('queue updates do not interrupt the currently playing output', async () => 
     await import('../../src/display/index');
     assert.ok(publish, 'display registered its state subscriber');
     const view = { playback: { generation: 'g1', src: 'tpv-media://song', status: 'playing', singer: 'Singer', title: 'Song', position: 0, volume: .8, outputId: 'speaker' },
-      next: ['First singer'], logo: null, shortcuts: DEFAULT_SHORTCUTS, bumperVolume: .5 };
+      adjustment: { generation: 'g1', revision: 1, tempo: 115 }, next: ['First singer'], logo: null, shortcuts: DEFAULT_SHORTCUTS, bumperVolume: .5 };
     await publish(view);
     const playing = video;
     assert.equal(playing.muted, false);
     assert.equal(playing.paused, false);
     assert.equal(enumerateCount, 1);
     assert.equal(playing.sinkCalls, 1);
+    assert.equal(playing.rateOnPlay, 1.15, 'set the saved tempo before the decoder starts');
+    assert.equal(playing.defaultPlaybackRate, 1.15);
+    assert.equal(playing.preservesPitch, true);
 
     // Changing only the visible queue must not mute, re-enumerate or re-route audio.
     pending = publish({ ...view, next: ['A different upcoming singer'] });
@@ -83,6 +93,25 @@ test('queue updates do not interrupt the currently playing output', async () => 
     assert.equal(video, playing); assert.equal(playing.currentTime, 23);
     assert.deepEqual({ pause: playing.pauseCalls, play: playing.playCalls, load: playing.loadCalls }, before,
       'Appearance updates must not pause, restart or reload a playing song.');
+    const adjusted = { ...view, adjustment: { ...view.adjustment, revision: 2, tempo: 75 } };
+    await publish(adjusted);
+    await publish(view);
+    await publish({ ...adjusted, adjustment: { generation: 'retired', revision: 99, tempo: 100 } });
+    assert.equal(playing.playbackRate, .75);
+    assert.equal(playing.currentTime, 23);
+    assert.deepEqual({ pause: playing.pauseCalls, play: playing.playCalls, load: playing.loadCalls }, before,
+      'Tempo changes do not start, pause or replace the decoder.');
+    assert.equal(enumerateCount, 1, 'a tempo change cannot re-route the audio output');
+    playing.rejectRate = 1.2;
+    await publish({ ...adjusted, adjustment: { ...adjusted.adjustment, revision: 3, tempo: 120 } });
+    assert.equal(playing.playbackRate, .75, 'a rejected tempo keeps the confirmed rate');
+    assert.equal(playing.defaultPlaybackRate, .75);
+    assert.equal(playing.preservesPitch, true);
+    assert.deepEqual(events.filter(event => event.type.startsWith('tempo')), [
+      { type: 'tempoApplied', generation: 'g1', revision: 1, tempo: 115 },
+      { type: 'tempoApplied', generation: 'g1', revision: 2, tempo: 75 },
+      { type: 'tempoUnavailable', generation: 'g1', revision: 3 },
+    ]);
 
     playing.error = { code: 2 };
     playing.dispatchEvent(new Event('error'));
@@ -99,7 +128,7 @@ test('queue updates do not interrupt the currently playing output', async () => 
     assert.equal(video, playing, 'Publishing the pause does not create the decoder.');
 
     // Enumeration is delayed again for the fresh player, as with an actual sink.
-    pending = publish({ ...view, playback: { ...view.playback, position: 23 } });
+    pending = publish({ ...adjusted, playback: { ...view.playback, position: 23 } });
     const resumed = video as FakeMedia;
     assert.notEqual(resumed, playing, 'Authorized Play retries with a fresh element.');
     resumed.dispatchEvent(new Event('loadedmetadata'));
@@ -107,9 +136,16 @@ test('queue updates do not interrupt the currently playing output', async () => 
     finishEnumeration?.();
     await pending; pending = undefined;
     assert.equal(resumed.playCalls, 1);
+    assert.equal(resumed.rateOnPlay, .75, 'a same-generation retry configures a fresh decoder first');
+    assert.equal(resumed.preservesPitch, true);
     assert.equal(resumed.muted, false);
     playing.dispatchEvent(new Event('ended'));
     assert.equal(events.some(event => event.type === 'ended'), false, 'Late events cannot affect retry on the same generation.');
+    await publish({ ...adjusted, playback: null });
+    await publish({ ...view, adjustment: { generation: 'g2', revision: 1, tempo: 100 },
+      playback: { ...view.playback, generation: 'g2', status: 'paused' } });
+    assert.equal(video.playCalls, 0, 'a new paused generation stays idle at the default tempo');
+    assert.equal(video.playbackRate, 1);
   } finally {
     finishEnumeration?.();
     await pending?.catch(() => {});
