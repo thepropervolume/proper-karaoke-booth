@@ -16,15 +16,15 @@ Missing, stale, incomplete or failed sources return HTTP 503 with a generic erro
 
 ## Presence and local-show writers
 
-The relay exposes a separate loopback listener on `127.0.0.1:8774`, using an independent internal reader token. It is never mounted on the public relay listener. Both `TPV_QUEUE_ADMIN_ACTIVITY_PORT` and `TPV_QUEUE_ADMIN_ACTIVITY_TOKEN_FILE` must be configured; neither enables it by default. Configure `TPV_QUEUE_LOCAL_PRESENCE=yes` explicitly to enable local enrollment. Both remain opt-in server features.
+The relay exposes a separate loopback listener on `127.0.0.1:8774`, using an independent internal reader token. It is never mounted on the public relay listener. Both `TPV_QUEUE_ADMIN_ACTIVITY_PORT` and `TPV_QUEUE_ADMIN_ACTIVITY_TOKEN_FILE` must be configured; neither enables it by default. Configure `TPV_QUEUE_LOCAL_PRESENCE=yes` explicitly to enable local enrollment. Both remain opt-in server features. Invalid observer configuration or a failed observer listener leaves public Live Queue available. Local writes require the private observer to be available.
 
 Internet presence requires the current active, unexpired, unfenced lease and an authenticated host poll within 45 seconds. Reporting reads neither renew presence nor perform database expiry work. A reserved lease, website login, or Booth account login does not establish an online show.
 
-Local reporting is deliberately opted into in a compatible desktop app. Nothing reports at startup or from a quiet restored show; a confirmed play activates a reporting epoch. The client stops reporting for Live Queue, Stop, quit, restore and opt-out, with a bounded pause/intermission grace. Old apps and apps without internet access cannot be enumerated. Presence is self-reported activity, not attested hardware identity.
+Local reporting requires deliberate opt-in in a compatible desktop app and a private connection file for an operator-provisioned host owner. Nothing reports at startup or from a quiet restored show; a confirmed play activates a reporting epoch. The client stops reporting for Live Queue, Stop, quit, restore and opt-out, with a bounded pause/intermission grace. Old apps and apps without internet access cannot be enumerated. Presence is self-reported activity, not attested hardware identity.
 
 The native/main-process client uses fixed `https://queue.thepropervolume.com` HTTPS POST routes, omits `Origin`, rejects redirects and sends JSON only:
 
-* `/v1/presence/enroll`: automatic owners send exactly `{deviceProof:<43-character base64url proof>}` without Authorization. Managed owners send `{}` with their existing configured relay owner bearer. These are mutually exclusive enrollment methods. The pure proof-to-owner derivation never issues/rotates Live Queue access. Success returns `{token,expiresAt}`; token is a fresh 32-byte base64url writer and expiresAt is epoch milliseconds.
+* `/v1/presence/enroll` accepts exactly `{}` with an operator-provisioned room owner bearer. A device proof or a temporary automatic-host bearer cannot enroll a local reporter. Success returns `{token,expiresAt}`. The fresh 32-byte base64url writer grants local reporting only. Its expiry is epoch milliseconds.
 * `/v1/presence/heartbeat`: `{}` plus the new writer bearer; returns `{ok:true,expiresAt}`. Heartbeat every 20 seconds. The server fixes mode to local and extends a 75-second TTL.
 * `/v1/presence/close`: `{}` plus that writer; returns `{ok:true}` and revokes it.
 
@@ -63,4 +63,4 @@ npm run typecheck
 node --import tsx --test tests/relay/*.test.ts
 ```
 
-The isolated Apache tests require root, Apache modules and a Debian-style module path; they start their own temporary loopback instance and never control the installed daemon. All HTTP fixtures, IDs and credentials in tests are synthetic. Production verification should report only aggregate status/results, never bearer values or session records. Clean up any disposable reporter immediately after its bounded end-to-end check.
+The isolated Apache tests require root, Apache modules and a Debian-style module path; they start their own temporary loopback instance and never control the installed daemon. All HTTP fixtures, IDs and credentials in tests are synthetic. For a positive live test, use a dedicated, disposable operator-provisioned owner and pass its protected token file to `service/live_presence_qa.py --owner-token-file`. Production verification should report aggregate status only. Keep bearer values and session records private. Clean up any disposable reporter immediately after its bounded end-to-end check.

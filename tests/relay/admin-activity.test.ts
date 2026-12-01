@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { request, type IncomingMessage, type ServerResponse } from 'node:http';
+import { request, Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,7 +11,7 @@ import { createRelayAdminActivityHandler, relayAdminActivityConfig, startRelayAd
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayError, type RelayStoreApi, type RoomLease } from '../../src/relay/store';
 import type { HostOpen, RoomIdentity } from '../../src/relay/protocol';
-import { startQueueRelayService } from '../../src/relay/http';
+import { createQueueRelayHandler, startQueueRelayService } from '../../src/relay/http';
 import { LocalShowPresence } from '../../src/relay/local-presence';
 
 const token = randomBytes(32).toString('base64url');
@@ -112,7 +113,7 @@ test('more than100 online rooms retains the true count and explicitly truncates 
   assert.equal(store.calls.lookup, 0); assert.equal(store.calls.expire, 0);
 });
 
-test('unsafe or partial admin configuration fails startup while absent configuration stays disabled', { skip: process.platform === 'win32' }, t => {
+test('unsafe or partial credentials are rejected by the optional admin config parser', { skip: process.platform === 'win32' }, t => {
   const directory = mkdtempSync(join(tmpdir(), 'relay-admin-config-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, 'credential'), alias = join(directory, 'alias');
   writeFileSync(file, token + '\n', { mode: 0o600 }); symlinkSync(file, alias);
@@ -161,16 +162,101 @@ test('separate loopback listener requires its own capability, rejects browser/cr
   assert.deepEqual(JSON.parse(unavailable.body), { error: 'UNAVAILABLE' });
 });
 
-test('an admin listener bind failure tears down the relay and dependencies instead of leaving a partial service', async t => {
-  const first = fixture(), second = fixture(); let closed = 0;
+function publicHttp(port: number, path: string, auth?: string, input?: object) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const body = input === undefined ? undefined : JSON.stringify(input);
+    const req = request({ host: '127.0.0.1', port, path, method: body === undefined ? 'GET' : 'POST',
+      headers: { Host: 'queue.thepropervolume.com', ...(auth ? { Authorization: 'Bearer ' + auth } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }) } }, response => {
+      const chunks: Buffer[] = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode!, body: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('an unavailable admin listener leaves Live Queue healthy and disables local writes', async t => {
+  const first = fixture(), second = fixture(); let closed = 0, adminFailures = 0;
   const occupied = await startRelayAdminActivityService({ broker: first.broker, port: 0, tokenSha256 });
-  t.after(async () => { await occupied.stop(); await first.broker.stop(); await second.broker.stop(); });
-  await assert.rejects(startQueueRelayService({ publicOrigin: 'https://queue.thepropervolume.com',
-    owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update(randomBytes(32)).digest('hex') }],
+  t.after(async () => { await occupied.stop(); await first.broker.stop(); });
+  const ownerToken = randomBytes(32).toString('base64url');
+  const localPresence = new LocalShowPresence({ now: second.store.now });
+  const service = await startQueueRelayService({ publicOrigin: 'https://queue.thepropervolume.com',
+    owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update(ownerToken).digest('hex') }],
     broker: second.broker, port: 0, staticHandler: async () => false, closeDependencies() { closed++; },
-    adminActivity: { port: occupied.port, tokenSha256 } }), (error: unknown) => (error as NodeJS.ErrnoException).code === 'EADDRINUSE');
+    adminActivity: { port: occupied.port, tokenSha256 }, localPresence,
+    onAdminActivityFailure() { adminFailures++; } });
+  t.after(() => service.stop());
+
+  assert.equal(adminFailures, 1);
+  assert.equal(closed, 0);
+  assert.equal((await publicHttp(service.port, '/healthz')).status, 200);
+  assert.equal((await publicHttp(service.port, '/v1/presence/enroll', ownerToken, {})).status, 404);
+  const opened = await publicHttp(service.port, '/v1/relay/host/open', ownerToken, { openId: randomUUID(), slug: 'fixture-room' });
+  assert.equal(opened.status, 200);
+  assert.equal(typeof JSON.parse(opened.body).roomId, 'string');
+  await service.stop();
   assert.equal(closed, 1);
-  assert.throws(() => second.broker.activitySnapshot(), (error: unknown) => error instanceof RelayError && error.code === 'relay-stopped');
+});
+
+test('an admin listener runtime error disables local writes without stopping Live Queue', async t => {
+  const { broker, store } = fixture();
+  const listening: Server[] = [];
+  const listen = Server.prototype.listen;
+  const mockListen = t.mock.method(Server.prototype, 'listen', function (this: Server, ...args: unknown[]) {
+    listening.push(this);
+    return Reflect.apply(listen, this, args);
+  });
+  const ownerToken = randomBytes(32).toString('base64url');
+  let failures = 0, coreFailures = 0, closed = 0, ready = true;
+  const service = await startQueueRelayService({ publicOrigin: 'https://queue.thepropervolume.com',
+    owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update(ownerToken).digest('hex') }],
+    broker, port: 0, staticHandler: async () => false, closeDependencies() { closed++; },
+    adminActivity: { port: 0, tokenSha256 }, localPresence: new LocalShowPresence({ now: store.now }), isReady: () => ready,
+    onAdminActivityFailure() { failures++; }, onFailure() { coreFailures++; } });
+  t.after(() => service.stop());
+  mockListen.mock.restore();
+
+  assert.equal(listening.length, 2);
+  const enrolled = await publicHttp(service.port, '/v1/presence/enroll', ownerToken, {});
+  assert.equal(enrolled.status, 200);
+  const writer = JSON.parse(enrolled.body).token;
+  ready = false;
+  assert.equal((await publicHttp(service.port, '/v1/presence/heartbeat', writer, {})).status, 404);
+  ready = true;
+  assert.equal((await publicHttp(service.port, '/v1/presence/heartbeat', writer, {})).status, 200);
+  listening[1].emit('error', new Error('Synthetic admin listener failure'));
+
+  assert.equal(failures, 1);
+  assert.equal(coreFailures, 0);
+  assert.equal(closed, 0);
+  assert.equal((await publicHttp(service.port, '/v1/presence/heartbeat', writer, {})).status, 404);
+  assert.equal((await publicHttp(service.port, '/healthz')).status, 200);
+});
+
+test('exhausting presence IP and global quotas leaves ordinary relay quotas available', async t => {
+  const { broker, store } = fixture();
+  t.after(() => broker.stop());
+  const handler = createQueueRelayHandler({ publicOrigin: 'https://queue.thepropervolume.com',
+    owners: [{ id: randomUUID(), tokenSha256 }], broker, staticHandler: async () => false,
+    rateNow: () => 0, localPresence: new LocalShowPresence({ now: store.now }) });
+  async function send(url: string, method: string) {
+    let status = 0;
+    const request = { url, method, headers: { host: 'queue.thepropervolume.com' },
+      rawHeaders: ['Host', 'queue.thepropervolume.com'], socket: { remoteAddress: '127.0.0.1' }, complete: true };
+    const response = Object.assign(new EventEmitter(), {
+      writeHead(code: number) { status = code; },
+      end() {},
+    });
+    await handler(request as IncomingMessage, response as unknown as ServerResponse);
+    return status;
+  }
+
+  for (let index = 0; index < 12_000; index++) await send('/v1/presence/enroll', 'POST');
+  assert.equal(await send('/v1/presence/enroll', 'POST'), 429);
+  assert.equal(await send('/healthz', 'GET'), 200);
 });
 
 test('nonloopback peers and foreign Host are rejected even with a valid capability', () => {
@@ -192,11 +278,7 @@ test('public relay never mounts the admin endpoint, with or without an enabled s
     const service = await startQueueRelayService({ publicOrigin: 'https://queue.thepropervolume.com', owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update(randomBytes(32)).digest('hex') }],
       broker, port: 0, staticHandler: async () => false, closeDependencies() {}, adminActivity: enabled ? { port: 0, tokenSha256 } : undefined });
     try {
-      const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
-        const req = request({ host: '127.0.0.1', port: service.port, path: route, headers: { Host: 'queue.thepropervolume.com', Authorization: 'Bearer ' + token } }, res => {
-          let body = ''; res.on('data', chunk => { body += chunk; }); res.on('end', () => resolve({ status: res.statusCode!, body }));
-        }); req.on('error', reject); req.end();
-      });
+      const response = await publicHttp(service.port, route, token);
       assert.equal(response.status, 404); assert.deepEqual(JSON.parse(response.body), { error: 'NOT_FOUND' });
     } finally { await service.stop(); }
   }

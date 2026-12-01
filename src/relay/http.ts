@@ -16,7 +16,7 @@ import { version as appVersion } from '../../package.json';
 import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
 import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
-import { deriveDeviceProofOwner, type LocalShowPresence } from './local-presence';
+import type { LocalShowPresence } from './local-presence';
 
 export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
@@ -96,7 +96,7 @@ export class RelayRateLimits {
   }
 }
 
-export function createQueueRelayHandler(options: Options) {
+export function createQueueRelayHandler(options: Options, getLocalPresence = () => options.localPresence) {
   const origin = new URL(options.publicOrigin);
   if (origin.protocol !== 'https:' || origin.origin !== options.publicOrigin || origin.username || origin.password || origin.port ||
       !Array.isArray(options.owners) || options.owners.length < 1 || options.owners.length > 100) throw new Error('Invalid relay configuration.');
@@ -109,6 +109,7 @@ export function createQueueRelayHandler(options: Options) {
     ids.add(owner.id); hashes.add(owner.tokenSha256); return { id: owner.id, hash: Buffer.from(owner.tokenSha256, 'hex') };
   });
   const limits = new RelayRateLimits(options.rateNow);
+  const presenceLimits = new RelayRateLimits(options.rateNow);
   const screens = new InternetSingerScreens();
   const mobile = new MobileHostAccess(), nearby = new NearbyRooms();
   const bodyTimeout = options.bodyTimeoutMs ?? 5_000;
@@ -135,42 +136,35 @@ export function createQueueRelayHandler(options: Options) {
             typeof request.headers['x-tpv-client-ip'] !== 'string' || !isIP(request.headers['x-tpv-client-ip'])) throw new HttpError(400, 'PROXY_IDENTITY_REQUIRED');
         client = request.headers['x-tpv-client-ip'];
       }
-      if (!limits.take('global', 12_000) || !limits.take('ip:' + client, 6_000)) throw new HttpError(429, 'RATE_LIMITED');
       const path = request.url;
       const presence = PRESENCE_ROUTE.exec(path);
       if (presence) {
-        if (!options.localPresence) throw new HttpError(404, 'NOT_FOUND');
+        const localPresence = getLocalPresence();
+        if (!localPresence) throw new HttpError(404, 'NOT_FOUND');
         if (sourceOrigin !== undefined) throw new HttpError(403, 'ORIGIN_DENIED');
         if (request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
         const action = presence[1];
-        if (!limits.take('presence-global', 2400) || !limits.take('presence-ip:' + client, 600) ||
-            action === 'enroll' && !limits.take('presence-enroll:' + client, 12)) throw new HttpError(429, 'RATE_LIMITED');
+        if (!presenceLimits.take('global', 2400) || !presenceLimits.take('ip:' + client, 600) ||
+            action === 'enroll' && !presenceLimits.take('enroll:' + client, 12)) throw new HttpError(429, 'RATE_LIMITED');
         const token = bearer(request);
+        if (!token) throw new HttpError(401, 'UNAUTHORIZED');
+        // Only an operator-provisioned owner may mint a local writer. Temporary
+        // host access and a caller-chosen device proof do not grant that scope.
+        let ownerId: string | undefined;
+        if (action === 'enroll') {
+          const digest = createHash('sha256').update(token).digest();
+          for (const owner of owners) if (timingSafeEqual(digest, owner.hash)) ownerId = owner.id;
+          if (!ownerId) throw new HttpError(401, 'UNAUTHORIZED');
+        }
         const input = await readJson(request, 1024, bodyTimeout);
         if (controller.signal.aborted) return;
-        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_REQUEST');
-        const keys = Object.keys(input);
-        if (action === 'enroll') {
-          let ownerId: string;
-          if (token) {
-            if (keys.length !== 0) throw new HttpError(400, 'INVALID_REQUEST');
-            const digest = createHash('sha256').update(token).digest();
-            let configuredOwner: string | undefined;
-            for (const owner of owners) if (timingSafeEqual(digest, owner.hash)) configuredOwner = owner.id;
-            if (!configuredOwner) throw new HttpError(401, 'UNAUTHORIZED');
-            ownerId = configuredOwner;
-          } else {
-            if (keys.length !== 1 || keys[0] !== 'deviceProof' || !('deviceProof' in input) || typeof input.deviceProof !== 'string')
-              throw new HttpError(400, 'INVALID_REQUEST');
-            ownerId = deriveDeviceProofOwner(input.deviceProof);
-          }
-          respond(response, 200, options.localPresence.enroll(ownerId)); return;
-        }
-        if (keys.length !== 0) throw new HttpError(400, 'INVALID_REQUEST');
-        if (!token) throw new HttpError(401, 'UNAUTHORIZED');
-        if (!limits.take('presence-writer:' + createHash('sha256').update(token).digest('hex'), 12)) throw new HttpError(429, 'RATE_LIMITED');
-        respond(response, 200, action === 'heartbeat' ? options.localPresence.heartbeat(token) : options.localPresence.close(token)); return;
+        if (getLocalPresence() !== localPresence) throw new HttpError(404, 'NOT_FOUND');
+        if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 0) throw new HttpError(400, 'INVALID_REQUEST');
+        if (ownerId) { respond(response, 200, localPresence.enroll(ownerId)); return; }
+        if (!presenceLimits.take('writer:' + createHash('sha256').update(token).digest('hex'), 12)) throw new HttpError(429, 'RATE_LIMITED');
+        respond(response, 200, action === 'heartbeat' ? localPresence.heartbeat(token) : localPresence.close(token)); return;
       }
+      if (!limits.take('global', 12_000) || !limits.take('ip:' + client, 6_000)) throw new HttpError(429, 'RATE_LIMITED');
       if (accountRoute) {
         const action = accountRoute[1];
           if (action === 'site/lookup' && sourceOrigin !== undefined) throw new HttpError(403, 'ORIGIN_DENIED');
@@ -358,9 +352,20 @@ export function createQueueRelayHandler(options: Options) {
   };
 }
 
-export async function startQueueRelayService(options: Options & { port: number; adminActivity?: RelayAdminActivityConfig; closeDependencies: () => void | Promise<void> }) {
+export async function startQueueRelayService(options: Options & { port: number; adminActivity?: RelayAdminActivityConfig;
+  closeDependencies: () => void | Promise<void>; onAdminActivityFailure?: () => void }) {
   if (!Number.isSafeInteger(options.port) || options.port < 0 || options.port > 65535) throw new Error('Invalid relay port.');
-  const handler = createQueueRelayHandler(options);
+  let stopping: Promise<void> | undefined;
+  let activity: Awaited<ReturnType<typeof startRelayAdminActivityService>> | undefined;
+  let activityFailed = false;
+  const failActivity = () => {
+    if (activityFailed) return;
+    activityFailed = true;
+    try { options.onAdminActivityFailure?.(); } catch { /* An optional diagnostic must not stop the relay. */ }
+  };
+  // Only accept activity while its private observer is available.
+  const handler = createQueueRelayHandler(options, () =>
+    activity && !activityFailed && !stopping && (options.isReady?.() ?? true) ? options.localPresence : undefined);
   const server = createServer((request, response) => { void handler(request, response).catch(() => response.destroy()); });
   server.maxConnections = 256; server.headersTimeout = 10_000; server.requestTimeout = 30_000; server.keepAliveTimeout = 2_000;
   await new Promise<void>((resolve, reject) => {
@@ -370,25 +375,27 @@ export async function startQueueRelayService(options: Options & { port: number; 
   });
   const address = server.address();
   if (!address || typeof address === 'string' || address.address !== '127.0.0.1') { server.close(); throw new Error('Invalid relay listener.'); }
-  let stopping: Promise<void> | undefined;
-  let activity: Awaited<ReturnType<typeof startRelayAdminActivityService>> | undefined;
   const stop = () => stopping ??= (async () => {
+    const activityStop = activity?.stop().catch(failActivity);
     let fenceFailed = false;
-    try { await activity?.stop(); } catch { fenceFailed = true; }
     try { await options.broker.stop(); } catch { fenceFailed = true; }
     try { await new Promise<void>((resolve, reject) => {
       const force = setTimeout(() => server.closeAllConnections(), 5_000); force.unref();
       server.close(error => { clearTimeout(force); error ? reject(error) : resolve(); }); server.closeIdleConnections();
-    }); } finally { await options.closeDependencies(); }
+    }); } finally { await Promise.all([activityStop, options.closeDependencies()]); }
     if (fenceFailed) throw new Error('Relay shutdown failed.');
   })();
   server.on('error', () => { try { options.onFailure?.(); } catch {} void stop().catch(() => {}); });
   if (options.adminActivity) {
     try {
-      activity = await startRelayAdminActivityService({ ...options.adminActivity, broker: options.broker, localPresence: options.localPresence, isReady: options.isReady,
-        onFailure: () => { try { options.onFailure?.(); } catch {} void stop().catch(() => {}); } });
-      if (stopping) { await activity.stop(); await stopping; throw new Error('Relay stopped during startup.'); }
-    } catch (error) { await stop().catch(() => {}); throw error; }
+      activity = await startRelayAdminActivityService({ ...options.adminActivity, broker: options.broker,
+        localPresence: options.localPresence, isReady: options.isReady, onFailure: failActivity });
+    } catch { failActivity(); }
+    if (stopping) {
+      await activity?.stop().catch(failActivity);
+      await stopping;
+      throw new Error('Relay stopped during startup.');
+    }
   }
-  return { port: address.port, stop };
+  return { port: address.port, adminActivityPort: activity?.port, stop };
 }
