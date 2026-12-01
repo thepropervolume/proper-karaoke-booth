@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import subprocess
 import tempfile
@@ -57,10 +58,13 @@ assert ready['diagnostics']['gapCodes']==[],ready
         original=(source/'logrotate-download-events.conf').read_text()
         command='/usr/bin/python3 /opt/tpv-admin-metrics/download_metrics.py log-init --log /var/log/tpv-admin-downloads/downloads.log --registry /var/lib/tpv-admin-download-source/generation.json && /usr/bin/systemctl reload apache2'
         self.assertEqual(original.count(command),1)
-        config=original.replace(command,f'/usr/bin/python3 "{postrotate}"')
-        config=config.replace('/var/log/tpv-admin-downloads/downloads.log',str(self.log)).replace('/opt/tpv-admin-metrics/download_metrics.py',str(source/'download_metrics.py')).replace('create 0640 root tpv-admin-metrics','create 0640 root root').replace('rotate 14','rotate 3')
-        self.assertNotIn('systemctl',config)
-        self.assertNotIn('/var/log/tpv-admin-downloads',config)
+        config = original.replace(command, f'/usr/bin/python3 {shlex.quote(str(postrotate))}')
+        config = config.replace('/var/log/tpv-admin-downloads/downloads.log', shlex.quote(str(self.log)))
+        config = config.replace('/opt/tpv-admin-metrics/download_metrics.py', shlex.quote(str(source / 'download_metrics.py')))
+        config = config.replace('create 0640 root tpv-admin-metrics', 'create 0640 root root').replace('rotate 14', 'rotate 3')
+        self.assertNotIn('systemctl', config)
+        self.assertNotIn('/var/log/tpv-admin-downloads', config)
+        self.assertNotIn('/opt/tpv-admin-metrics', config)
         self.config=self.root/'logrotate.conf';self.config.write_text(config)
 
     def collect(self):
