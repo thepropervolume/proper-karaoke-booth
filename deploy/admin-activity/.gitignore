@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.sqlite3*
+*.log*
+*-deployment.json
+live-presence-qa.json
+preparation-receipt.json
+bridge.json
+relay-admin-token
+relay-production-01025/
+relay-source/

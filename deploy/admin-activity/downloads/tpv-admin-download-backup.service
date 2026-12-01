@@ -1,0 +1,31 @@
+[Unit]
+Description=Private daily backup of TPV aggregate download counters
+After=tpv-admin-download-collector.service
+
+[Service]
+Type=oneshot
+User=tpv-admin-metrics
+Group=tpv-admin-metrics
+StateDirectory=tpv-admin-metrics
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B /opt/tpv-admin-metrics/backup_downloads.py
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/tpv-admin-metrics
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+TasksMax=4
+LimitNOFILE=64
+MemoryMax=128M
+TimeoutStartSec=120

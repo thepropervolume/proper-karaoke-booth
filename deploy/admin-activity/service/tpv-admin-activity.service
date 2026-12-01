@@ -1,0 +1,43 @@
+[Unit]
+Description=TPV private website karaoke activity adapter
+After=network.target tpv-admin-download-collector.service
+Wants=tpv-admin-download-collector.service
+
+[Service]
+Type=simple
+User=tpv-admin-metrics
+Group=tpv-admin-metrics
+UMask=0077
+WorkingDirectory=/opt/tpv-admin-activity
+LoadCredential=bridge-config:/etc/tpv-admin-activity/bridge.json
+LoadCredential=relay-admin-token:/etc/tpv-admin-activity/relay-admin-token
+ExecStart=/usr/bin/python3 -B /opt/tpv-admin-activity/activity_bridge.py --config %d/bridge-config
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=128
+TasksMax=64
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target

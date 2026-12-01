@@ -1,0 +1,37 @@
+[Unit]
+Description=TPV private forward-only package response-start counters
+After=apache2.service
+
+[Service]
+Type=simple
+User=tpv-admin-metrics
+Group=tpv-admin-metrics
+RuntimeDirectory=tpv-admin-metrics
+RuntimeDirectoryMode=0700
+StateDirectory=tpv-admin-metrics
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /opt/tpv-admin-metrics/download_metrics.py run --registry /var/lib/tpv-admin-download-source/generation.json --db /var/lib/tpv-admin-metrics/downloads.sqlite3 --log /var/log/tpv-admin-downloads/downloads.log --export /run/tpv-admin-metrics/downloads.json --interval 5
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/tpv-admin-metrics /run/tpv-admin-metrics
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+TasksMax=8
+LimitNOFILE=64
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
