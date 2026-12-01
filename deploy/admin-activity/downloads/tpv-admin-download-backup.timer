@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily private aggregate download counter backup
+
+[Timer]
+OnCalendar=*-*-* 04:25:00 America/New_York
+RandomizedDelaySec=20m
+AccuracySec=1m
+Persistent=true
+Unit=tpv-admin-download-backup.service
+
+[Install]
+WantedBy=timers.target

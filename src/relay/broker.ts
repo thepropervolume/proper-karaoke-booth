@@ -1,9 +1,10 @@
 /** Memory-only, at-most-once RPC forwarding. The host remains the show authority. */
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { parseGuestRequest, parseHostReplyEnvelope, projectGuestResponse, type GuestRequest, type GuestResponse,
   type RelayOperation, type RoomIdentity } from './protocol';
 import { RelayError, type RelayStoreApi, type HostOpenResult, type RoomLease } from './store';
 import type { HostOpen } from './protocol';
+import type { LocalShowPresence } from './local-presence';
 
 export type RpcEnvelope = { requestId: string; operation: RelayOperation; payload: GuestRequest['payload']; session?: string };
 export type PublicRoom = RoomIdentity & { slug: string; expiresAt: number; online: boolean };
@@ -12,7 +13,12 @@ type Options = { now?: () => number; pollTimeoutMs?: number; rpcTimeoutMs?: numb
   setTimer?: (callback: () => void, delay: number) => Timer; clearTimer?: (timer: Timer) => void };
 type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Rpc = { envelope: RpcEnvelope; delivered: boolean; resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
-type Room = { lease: RoomLease; lastPoll: number | null; queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
+type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
+export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
+  sessions: { id: string; lastHostPollAt: string; expiresAt: string }[]; truncated: boolean };
+export type ReportingShowSnapshot = { ok: true; version: 2; observedAt: string; scope: 'reporting-shows';
+  internetWindowSeconds: number; localWindowSeconds: 75; onlineCount: number; counts: { internet: number; local: number };
+  sessions: { id: string; mode: 'internet' | 'local'; lastContactAt: string; expiresAt: string }[]; truncated: boolean; localReportingEnabled: boolean };
 type Receipt = { operation: RelayOperation; hash?: string; expiresAt: number };
 type Gate = { identity: RoomIdentity; fail: (error: unknown) => void };
 
@@ -77,7 +83,7 @@ export class RelayBroker {
     this.lease(lease);
     let room = this.rooms.get(lease.roomId);
     if (!room) {
-      room = { lease, lastPoll: null, queue: [], pending: new Map() };
+      room = { lease, lastPoll: null, activityId: randomBytes(18).toString('base64url'), queue: [], pending: new Map() };
       this.rooms.set(lease.roomId, room);
       this.armExpiry(room);
     }
@@ -140,6 +146,44 @@ export class RelayBroker {
       online: lease.active && lease.expiresAt > this.now() && !this.blocked.has(this.key(lease)) &&
         room?.lastPoll !== null && room?.lastPoll !== undefined && this.now() - room.lastPoll <= this.offlineAfter };
   }
+  private activityTime(): number {
+    this.running();
+    const now = this.now();
+    if (!Number.isSafeInteger(now) || now < 0 || !Number.isFinite(new Date(now).getTime())) throw new RelayError(503, 'clock-unavailable');
+    return now;
+  }
+  private onlineRoom(room: Room, now: number): boolean {
+    const poll = room.lastPoll, lease = room.lease;
+    return lease.active && lease.expiresAt > now && !this.blocked.has(this.key(lease)) && poll !== null && poll <= now && now - poll <= this.offlineAfter;
+  }
+  private internetActivity(now: number) {
+    const sessions: RelayActivitySnapshot['sessions'] = [];
+    const ownerIds = new Set<string>();
+    let onlineCount = 0;
+    for (const room of this.rooms.values()) {
+      if (!this.onlineRoom(room, now)) continue;
+      onlineCount++; ownerIds.add(room.lease.ownerId);
+      if (sessions.length < 100) sessions.push({ id: room.activityId, lastHostPollAt: new Date(room.lastPoll!).toISOString(), expiresAt: new Date(room.lease.expiresAt).toISOString() });
+    }
+    return { sessions, onlineCount, ownerIds };
+  }
+  /** Read-only memory projection. No lease/store reads, expiry work, or presence renewal. */
+  activitySnapshot(): RelayActivitySnapshot {
+    const now = this.activityTime(), { sessions, onlineCount } = this.internetActivity(now);
+    return { ok: true, observedAt: new Date(now).toISOString(), onlineWindowSeconds: this.offlineAfter / 1000,
+      onlineCount, sessions, truncated: onlineCount > sessions.length };
+  }
+  /** Online internet rows supersede opt-in local rows for the same private host authority. */
+  activitySnapshotV2(localPresence?: LocalShowPresence): ReportingShowSnapshot {
+    const now = this.activityTime(), internet = this.internetActivity(now);
+    const local = localPresence?.snapshot(internet.ownerIds, now) ?? { onlineCount: 0, sessions: [], truncated: false };
+    const sessions: ReportingShowSnapshot['sessions'] = internet.sessions.map(row => ({ id: row.id, mode: 'internet', lastContactAt: row.lastHostPollAt, expiresAt: row.expiresAt }));
+    sessions.push(...local.sessions.slice(0, Math.max(0, 100 - sessions.length)));
+    const onlineCount = internet.onlineCount + local.onlineCount;
+    return { ok: true, version: 2, observedAt: new Date(now).toISOString(), scope: 'reporting-shows', internetWindowSeconds: this.offlineAfter / 1000,
+      localWindowSeconds: 75, onlineCount, counts: { internet: internet.onlineCount, local: local.onlineCount }, sessions,
+      truncated: onlineCount > sessions.length, localReportingEnabled: !!localPresence };
+  }
   /** Screen publishers must own the current active lease, just like queue hosts. */
   async screenLease(ownerId: string, identity: RoomIdentity): Promise<RoomLease> {
     this.running();
@@ -189,6 +233,8 @@ export class RelayBroker {
     const room = this.memory(this.lease(lease, identity, ownerId));
     if (signal?.aborted) throw new RelayError(503, 'poll-cancelled');
     if (room.poll) throw new RelayError(409, 'poll-already-pending');
+    if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
+      room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
     return new Promise((resolve, reject) => {
       let timer: Timer;

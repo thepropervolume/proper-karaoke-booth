@@ -26,6 +26,42 @@ queue changes and command receipts. The server's separate MySQL schema `tpv_queu
 lease metadata; its backup is not a show backup. The website and shared catalog
 retain their independent configurations.
 
+## Optional administration activity listener
+
+The relay source supports an operator-only snapshot on a separate loopback listener. It is disabled when both `TPV_QUEUE_ADMIN_ACTIVITY_PORT` and `TPV_QUEUE_ADMIN_ACTIVITY_TOKEN_FILE` are absent. Set both to enable it; partial or invalid configuration fails startup. Do not add this listener to either public relay vhost. The website must use its separately authenticated server-side bridge, never this credential in a browser.
+
+Use an unused port such as `8774`, distinct from the public relay backend. In the current deployment, `8770` is the private account lookup service. Generate a new random 32-byte base64url token (43 characters) solely for the relay activity reader. Preserve existing host, account, catalog, ratings, publisher and website credentials. Keep the source token in a root-owned mode-0600 file; never place it in argv, chat, URLs, repository files or logs. Pass it with systemd `LoadCredential`, then copy it into the relay's private runtime directory as mode 0400 before startup. Existing credential mounts on this host use 0440, which the strict reader deliberately rejects. Configure `TPV_QUEUE_ADMIN_ACTIVITY_TOKEN_FILE` with the absolute path to that owner-only runtime copy. The reader rejects symlinks, nonregular or oversized files, group/other-readable files and malformed tokens.
+
+The private routes are `GET http://127.0.0.1:8774/v1/admin/booth/sessions` and `/v2/admin/booth/sessions`, with `Host: 127.0.0.1:8774` and `Authorization: Bearer <dedicated-token>`. They require a loopback peer, reject Origin headers and return no CORS permission. Responses use `Cache-Control: no-store`. The public port 8766 does not mount either route, even when the administration listener is enabled. An unavailable store or stopped broker returns 503, not a fabricated empty result.
+
+Successful responses contain only:
+
+```json
+{"ok":true,"observedAt":"2026-12-01T00:00:00.000Z","onlineWindowSeconds":45,"onlineCount":0,"sessions":[],"truncated":false}
+```
+
+Each v1 session has only `id`, `lastHostPollAt` and `expiresAt`. The ID is a random memory-only tag, unrelated to the room or owner. It rotates after an offline gap or new room generation and after relay restart. The list is capped at 100; `onlineCount` retains the actual count and `truncated` is explicit. An internet session is online only when its active, unexpired, unfenced lease has a recent authenticated host poll within 45 seconds. The snapshot performs no database reads, expiry work, presence renewal or durable writes. It excludes room codes, links, room/owner/account IDs, host kind, names, addresses, songs, queues and credentials. Self-provisioned desktop hosts and mobile hosts share the anonymous owner namespace, so that namespace cannot identify the app type. Offline, local-only and LAN-only app activity is outside v1's observation scope.
+
+The v2 projection adds optional local-show reporting, while v1 stays compatible and internet-only:
+
+```json
+{"ok":true,"version":2,"observedAt":"2026-12-01T00:00:00.000Z","scope":"reporting-shows","internetWindowSeconds":45,"localWindowSeconds":75,"onlineCount":0,"counts":{"internet":0,"local":0},"sessions":[],"truncated":false,"localReportingEnabled":false}
+```
+
+V2 rows contain only `id`, `mode` (`internet` or `local`), `lastContactAt` and `expiresAt`. The same 100-row cap applies to the combined list, with accurate total/per-mode counts. A fresh internet room suppresses a local row for the same private host authority; those authority IDs never enter the projection. The source supports the local protocol only when `TPV_QUEUE_LOCAL_PRESENCE=yes`. It defaults off; desktop reporting also requires its own explicit default-off client setting and a compatible client release. This is expiring presence from reporting shows, not a census of every installed or running app. Offline apps cannot report.
+
+Public writer routes use the existing exact queue Host and trusted proxy boundary, require POST with at most 1024 bytes of JSON and reject every Origin header, including the queue origin. They are for the native/main-process client, not browser or mobile web code. No cookie or website account credential is used:
+
+- `POST /v1/presence/enroll`: an automatic client sends exactly `{"deviceProof":"<existing-43-character-device-proof>"}` with no Authorization header. The server derives the existing private host authority without issuing/rotating host access. A managed client instead sends exactly `{}` with its existing configured owner Bearer. Mixing proof and Bearer is rejected. The result is a distinct, short-lived `{token,expiresAt}` presence writer, not room authority.
+- `POST /v1/presence/heartbeat`: send exactly `{}` and the current presence writer Bearer. The result is `{ok:true,expiresAt}`. Only this creates/renews visible local presence, with a 75-second expiry.
+- `POST /v1/presence/close`: send exactly `{}` and the current presence writer Bearer; the result is `{ok:true}` and immediate removal.
+
+Enrollment alone is invisible, and replacement invalidates the prior writer. Entries, hashes and opaque tags exist only in memory; no additional database objects or history are created. The registry holds at most 200 pending/live writers and rejects additional enrollment until space is available. Enrollment is limited to 12/minute/IP, heartbeat/close to 12/minute/writer, with shared presence limits of 600/minute/IP and 2400/minute globally. A compatible client must recover from expiry, restart and rate responses without automatically re-enabling an opted-out setting. Keep proofs and writer tokens out of all logs, screenshots and website responses.
+
+Before installing a relay bundle or configuration, coordinate with the desktop and website maintainers and verify no active show will be interrupted. Relay startup deactivates active leases, so any restart requires the normal quiet rollout window. Preserve the deployed application version and source unless a broader upgrade was separately reviewed. This feature requires no database migration or additional schema object. Never add a metrics table/view inside the relay's exact four-table schema. Disabling the listener requires unsetting both variables and another coordinated restart; the separate bridge must show unavailable rather than zero until reconnected.
+
+Run `npm run typecheck` and `node --import tsx --test tests/relay/*.test.ts`. These synthetic tests exercise the capability, network/origin boundary, private file configuration, privacy projection, freshness, expiry, fences, truncation, local enrollment/renewal/closure, host-credential compatibility, duplicate suppression and read-only behavior. They do not establish live production integration or that a compatible desktop reporter has shipped.
+
 ## Files and private owner configuration
 
 Install the trusted Node executable from `/opt/tpv-karaoke-catalog/node` as

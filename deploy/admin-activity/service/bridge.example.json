@@ -1,0 +1,5 @@
+{
+  "website_token_sha256": "<SHA256 of the private website token; never the token itself>",
+  "relay_token_file": "/run/credentials/tpv-admin-activity.service/relay-admin-token",
+  "downloads_snapshot_file": "/run/tpv-admin-metrics/downloads.json"
+}

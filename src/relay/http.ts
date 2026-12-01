@@ -15,13 +15,16 @@ import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
 import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
+import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
+import { deriveDeviceProofOwner, type LocalShowPresence } from './local-presence';
 
 export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
   trustProxy?: boolean; rateNow?: () => number; bodyTimeoutMs?: number; onFailure?: () => void; isReady?: () => boolean;
-  mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts };
+  mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence };
 const POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen)$/;
+const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
 const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|link|link\/redeem|site\/(?:lookup|redeem))$/;
@@ -134,6 +137,40 @@ export function createQueueRelayHandler(options: Options) {
       }
       if (!limits.take('global', 12_000) || !limits.take('ip:' + client, 6_000)) throw new HttpError(429, 'RATE_LIMITED');
       const path = request.url;
+      const presence = PRESENCE_ROUTE.exec(path);
+      if (presence) {
+        if (!options.localPresence) throw new HttpError(404, 'NOT_FOUND');
+        if (sourceOrigin !== undefined) throw new HttpError(403, 'ORIGIN_DENIED');
+        if (request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        const action = presence[1];
+        if (!limits.take('presence-global', 2400) || !limits.take('presence-ip:' + client, 600) ||
+            action === 'enroll' && !limits.take('presence-enroll:' + client, 12)) throw new HttpError(429, 'RATE_LIMITED');
+        const token = bearer(request);
+        const input = await readJson(request, 1024, bodyTimeout);
+        if (controller.signal.aborted) return;
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_REQUEST');
+        const keys = Object.keys(input);
+        if (action === 'enroll') {
+          let ownerId: string;
+          if (token) {
+            if (keys.length !== 0) throw new HttpError(400, 'INVALID_REQUEST');
+            const digest = createHash('sha256').update(token).digest();
+            let configuredOwner: string | undefined;
+            for (const owner of owners) if (timingSafeEqual(digest, owner.hash)) configuredOwner = owner.id;
+            if (!configuredOwner) throw new HttpError(401, 'UNAUTHORIZED');
+            ownerId = configuredOwner;
+          } else {
+            if (keys.length !== 1 || keys[0] !== 'deviceProof' || !('deviceProof' in input) || typeof input.deviceProof !== 'string')
+              throw new HttpError(400, 'INVALID_REQUEST');
+            ownerId = deriveDeviceProofOwner(input.deviceProof);
+          }
+          respond(response, 200, options.localPresence.enroll(ownerId)); return;
+        }
+        if (keys.length !== 0) throw new HttpError(400, 'INVALID_REQUEST');
+        if (!token) throw new HttpError(401, 'UNAUTHORIZED');
+        if (!limits.take('presence-writer:' + createHash('sha256').update(token).digest('hex'), 12)) throw new HttpError(429, 'RATE_LIMITED');
+        respond(response, 200, action === 'heartbeat' ? options.localPresence.heartbeat(token) : options.localPresence.close(token)); return;
+      }
       if (accountRoute) {
         const action = accountRoute[1];
           if (action === 'site/lookup' && sourceOrigin !== undefined) throw new HttpError(403, 'ORIGIN_DENIED');
@@ -321,7 +358,7 @@ export function createQueueRelayHandler(options: Options) {
   };
 }
 
-export async function startQueueRelayService(options: Options & { port: number; closeDependencies: () => void | Promise<void> }) {
+export async function startQueueRelayService(options: Options & { port: number; adminActivity?: RelayAdminActivityConfig; closeDependencies: () => void | Promise<void> }) {
   if (!Number.isSafeInteger(options.port) || options.port < 0 || options.port > 65535) throw new Error('Invalid relay port.');
   const handler = createQueueRelayHandler(options);
   const server = createServer((request, response) => { void handler(request, response).catch(() => response.destroy()); });
@@ -334,8 +371,10 @@ export async function startQueueRelayService(options: Options & { port: number; 
   const address = server.address();
   if (!address || typeof address === 'string' || address.address !== '127.0.0.1') { server.close(); throw new Error('Invalid relay listener.'); }
   let stopping: Promise<void> | undefined;
+  let activity: Awaited<ReturnType<typeof startRelayAdminActivityService>> | undefined;
   const stop = () => stopping ??= (async () => {
     let fenceFailed = false;
+    try { await activity?.stop(); } catch { fenceFailed = true; }
     try { await options.broker.stop(); } catch { fenceFailed = true; }
     try { await new Promise<void>((resolve, reject) => {
       const force = setTimeout(() => server.closeAllConnections(), 5_000); force.unref();
@@ -344,5 +383,12 @@ export async function startQueueRelayService(options: Options & { port: number; 
     if (fenceFailed) throw new Error('Relay shutdown failed.');
   })();
   server.on('error', () => { try { options.onFailure?.(); } catch {} void stop().catch(() => {}); });
+  if (options.adminActivity) {
+    try {
+      activity = await startRelayAdminActivityService({ ...options.adminActivity, broker: options.broker, localPresence: options.localPresence, isReady: options.isReady,
+        onFailure: () => { try { options.onFailure?.(); } catch {} void stop().catch(() => {}); } });
+      if (stopping) { await activity.stop(); await stopping; throw new Error('Relay stopped during startup.'); }
+    } catch (error) { await stop().catch(() => {}); throw error; }
+  }
   return { port: address.port, stop };
 }
