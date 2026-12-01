@@ -194,20 +194,21 @@ export class CdgImport {
   private progress: CdgProgress | null = null;
   private controller: AbortController | null = null;
   private completion: Promise<void> | null = null;
-  constructor(private readonly root: string, private readonly commit: (path: string, fingerprint: string, metadataPath: string, selectedPath: string) => 'imported' | 'duplicate') {}
+  constructor(private readonly root: string, private readonly commit: (path: string, fingerprint: string, metadataPath: string,
+    selectedPath: string, importDirectory?: string) => 'imported' | 'duplicate') {}
   snapshot(): CdgProgress | null { return this.progress && { ...this.progress }; }
   active(): boolean { return !!this.controller; }
-  start(selected: string, backdropPath?: string): CdgProgress {
+  start(selected: string, backdropPath?: string, importDirectory?: string): CdgProgress {
     if (this.controller) throw new Error('A karaoke pair import is already in progress.');
     this.controller = new AbortController();
     this.progress = { id: randomUUID(), phase: 'preparing', name: basename(selected), seconds: 0, message: '' };
-    this.completion = this.run(selected, this.controller, backdropPath);
+    this.completion = this.run(selected, this.controller, backdropPath, importDirectory);
     return this.snapshot()!;
   }
   cancel(id: string): boolean { if (!this.controller || this.progress?.id !== id) return false; this.controller.abort(); return true; }
   async wait(): Promise<CdgProgress | null> { await this.completion; return this.snapshot(); }
   async shutdown(): Promise<void> { this.controller?.abort(); await this.completion; }
-  private async run(selected: string, controller: AbortController, backdropPath?: string): Promise<void> {
+  private async run(selected: string, controller: AbortController, backdropPath?: string, importDirectory?: string): Promise<void> {
     const progress = this.progress!; let directory: string | null = null, retain = false;
     let stages: string[] = [];
     let directoryIdentity: { dev: number; ino: number } | null = null;
@@ -250,7 +251,7 @@ export class CdgImport {
       // Once persistence starts the commit outcome may be uncertain. Retain the
       // complete asset if it throws so a durable row never points at deleted bytes.
       retain = true;
-      const outcome = this.commit(path, fingerprint, metadataPath, selected);
+      const outcome = this.commit(path, fingerprint, metadataPath, selected, importDirectory);
       if (outcome === 'duplicate') retain = false;
       progress.outcome = outcome;
       progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Sources were left unchanged.';

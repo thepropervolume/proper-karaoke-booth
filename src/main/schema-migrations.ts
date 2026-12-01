@@ -1,6 +1,8 @@
 /** Transactional application schema versions. The caller owns the sole show database connection. */
 import type { DatabaseSync } from 'node:sqlite';
 import { seedSongHistory } from './song-history';
+import { IMPORTED_OTHER_ID } from '../domain/collections';
+import { backfillImportedPlaylists, ensureImportedPlaylists } from './imported-playlists';
 
 // Version 5 permits unassigned (null-singer) queue/history entries. Older
 // clients require a singer and must refuse this database rather than crash
@@ -11,7 +13,8 @@ import { seedSongHistory } from './song-history';
 // Version 8 reserves an availability value for host-controlled singer holds.
 // An older host would let the singer clear the hold as if it were timed.
 // Version 9 records the original private path for new CDG and LRC conversions.
-export const SHOW_SCHEMA_VERSION = 9;
+// Version 10 groups imports separately from singer playlists and KJ Picks.
+export const SHOW_SCHEMA_VERSION = 10;
 const required: Record<string, readonly string[]> = {
   show_state: ['id', 'value'], media: ['id', 'path', 'fingerprint'], checkpoint: ['id', 'generation', 'position'],
   missing_song_requests: ['id', 'singer', 'title', 'artist', 'created_at'], missing_song_request_reviews: ['request_id', 'status', 'updated_at'], playlists: ['id', 'name', 'singer_id'],
@@ -21,6 +24,7 @@ const required: Record<string, readonly string[]> = {
   remote_receipts: ['guest_id', 'command_id', 'fingerprint', 'outcome'], remote_missing_song_owners: ['request_id', 'guest_id', 'singer_id', 'show_id'],
   local_song_ratings: ['fingerprint', 'value', 'updated_at'], song_queue_history: ['identity'],
   library_media_origins: ['version_id', 'source_path'],
+  imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
 };
 const primaryKeys: Record<string, readonly string[]> = {
   show_state: ['id'], media: ['id'], checkpoint: ['id'], missing_song_requests: ['id'], missing_song_request_reviews: ['request_id'], playlists: ['id'],
@@ -29,6 +33,7 @@ const primaryKeys: Record<string, readonly string[]> = {
   remote_receipts: ['guest_id', 'command_id'], remote_missing_song_owners: ['request_id'],
   local_song_ratings: ['fingerprint'], song_queue_history: ['identity'],
   library_media_origins: ['version_id'],
+  imported_playlists: ['id'], imported_playlist_items: ['version_id'],
 };
 const notNull: Record<string, readonly string[]> = {
   show_state: ['value'], media: ['path', 'fingerprint'], checkpoint: ['generation', 'position'],
@@ -39,6 +44,11 @@ const notNull: Record<string, readonly string[]> = {
   remote_receipts: ['guest_id', 'command_id', 'fingerprint', 'outcome'], remote_missing_song_owners: ['guest_id', 'singer_id', 'show_id'],
   local_song_ratings: ['value', 'updated_at'], song_queue_history: ['identity'],
   library_media_origins: ['version_id', 'source_path'],
+  imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
+};
+const tableSchemaVersions: Readonly<Record<string, number>> = {
+  imported_playlists: 10, imported_playlist_items: 10, library_media_origins: 9, song_queue_history: 7,
+  local_song_ratings: 3, missing_song_request_reviews: 2,
 };
 
 /** Reject unrelated or incompatible legacy tables instead of silently stamping them as upgraded. */
@@ -48,7 +58,7 @@ function validateExisting(db: DatabaseSync, complete: boolean, schemaVersion = S
   if (tables.size && !tables.has('show_state')) throw new Error('This is not a recognizable show database.');
   for (const [name, columns] of Object.entries(required)) {
     if (!tables.has(name)) {
-      const introducedIn = name === 'library_media_origins' ? 9 : name === 'song_queue_history' ? 7 : name === 'local_song_ratings' ? 3 : name === 'missing_song_request_reviews' ? 2 : 1;
+      const introducedIn = tableSchemaVersions[name] ?? 1;
       if (complete && schemaVersion >= introducedIn) throw new Error(`Show database table ${name} is missing.`);
       continue;
     }
@@ -90,6 +100,14 @@ function validateExisting(db: DatabaseSync, complete: boolean, schemaVersion = S
   if (tables.has('library_media_origins') && db.prepare(`SELECT 1 FROM library_media_origins o LEFT JOIN media ON media.id=o.version_id
     WHERE media.id IS NULL OR typeof(o.source_path) <> 'text' OR length(o.source_path) = 0 LIMIT 1`).get())
     throw new Error('Show database has an invalid library media origin.');
+  if (schemaVersion >= 10 && complete) {
+    if (!db.prepare('SELECT 1 FROM imported_playlists WHERE id = ?').get(IMPORTED_OTHER_ID) ||
+        db.prepare(`SELECT 1 FROM imported_playlists
+          WHERE typeof(id) <> 'text' OR typeof(name) <> 'text' OR length(trim(name)) NOT BETWEEN 1 AND 100 LIMIT 1`).get() ||
+        db.prepare(`SELECT 1 FROM imported_playlist_items i LEFT JOIN imported_playlists p ON p.id = i.playlist_id
+          LEFT JOIN media m ON m.id = i.version_id WHERE p.id IS NULL OR m.id IS NULL LIMIT 1`).get())
+      throw new Error('Show database has an invalid imported playlist.');
+  }
   if (tables.has('show_state')) {
     const row = db.prepare('SELECT value FROM show_state WHERE id = 1').get() as { value: unknown } | undefined;
     if (row) {
@@ -100,7 +118,8 @@ function validateExisting(db: DatabaseSync, complete: boolean, schemaVersion = S
       if (db.prepare('SELECT 1 FROM show_state LIMIT 1').get()) throw new Error('Show database state is missing.');
       for (const name of Object.keys(required)) {
         if (name === 'show_state' || !tables.has(name)) continue;
-        const where = name === 'playlists' ? " WHERE id <> 'kj-picks'" : '';
+        const where = name === 'playlists' ? " WHERE id <> 'kj-picks'" :
+          name === 'imported_playlists' ? ` WHERE id <> '${IMPORTED_OTHER_ID}'` : '';
         if (db.prepare(`SELECT 1 FROM "${name}"${where} LIMIT 1`).get()) throw new Error('Show database state is missing while other show data exists.');
       }
     }
@@ -178,6 +197,10 @@ export function migrateReservedShowSchema(db: DatabaseSync, current: number): vo
       for (const entry of attached) db.exec(entry.sql);
     }
     if (current < 7) seedSongHistory(db);
+    if (current < 10) {
+      ensureImportedPlaylists(db);
+      backfillImportedPlaylists(db);
+    }
     // IF NOT EXISTS also tolerates a same-named view; verify the complete
     // resulting table layout before declaring this migration successful.
     validateExisting(db, true);

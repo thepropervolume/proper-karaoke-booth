@@ -5,6 +5,7 @@ import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import type { PlaylistDestination } from '../domain/playlist-transfer';
 import type { ShowState } from '../domain';
 import { Collections } from './collections';
+import { addImportedPlaylistItem } from './imported-playlists';
 import { RemoteQueue, type RemoteApplause, type RemotePhoto, type RemoteQueueSettings, type RemoteStageTelemetry } from './remote-queue';
 import type { RemoteCatalog } from './remote-catalog';
 import { migrateShowSchema } from './schema-migrations';
@@ -75,15 +76,24 @@ export class Store<T> {
     this.writeTransaction(() => this.writeState(state, media, history));
   }
 
+  saveImportedMedia(state: T, media: StoredMedia[], directory?: string): void {
+    this.writeTransaction(() => {
+      this.writeState(state, media);
+      for (const item of media) addImportedPlaylistItem(this.db, item.id, directory);
+    });
+  }
+
   /** Keep historical version IDs while withdrawing their paths from the active library. */
   removeLocalMedia(state: T, selected: readonly { id: string; path: string | undefined }[]): void {
     this.writeTransaction(() => {
       const remove = this.db.prepare('DELETE FROM media WHERE id = ?');
       const removeOrigin = this.db.prepare('DELETE FROM library_media_origins WHERE version_id = ?');
+      const removeImported = this.db.prepare('DELETE FROM imported_playlist_items WHERE version_id = ?');
       for (const { id, path } of selected) {
         if (this.media(id)?.path !== path) throw new Error('A source location changed. Select the files again.');
         remove.run(id);
         removeOrigin.run(id);
+        removeImported.run(id);
       }
       this.writeState(state);
     });

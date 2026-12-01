@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, opendir } from 'node:fs/promises';
+import { lstat, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import type { ImportProgress, ImportResult, ImportResultsPage } from '../domain/import-job';
 import { hashImportFile, ImportCancelled, ImportFileError } from './import-hash';
 
-type Candidate = { path: string; name: string; kind: 'file' | 'directory'; error?: true; convert?: true };
+type Candidate = { path: string; name: string; kind: 'file' | 'directory'; error?: true; convert?: true; importDirectory?: string };
 /** Commit synchronously on the authority thread, persisting before returning. */
-export type ImportCommit = (path: string, fingerprint: string) => { outcome: 'imported' | 'duplicate'; needsReview?: boolean };
-type Conversion = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal): Promise<ReturnType<ImportCommit>> };
+export type ImportCommit = (path: string, fingerprint: string, importDirectory?: string) => { outcome: 'imported' | 'duplicate'; needsReview?: boolean };
+type Conversion = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal, importDirectory?: string): Promise<ReturnType<ImportCommit>> };
 export class KaraokeImportFileError extends Error {}
 type Hash = typeof hashImportFile;
 const changedRetryDelays = [100, 250] as const;
@@ -100,7 +100,7 @@ export class ImportJob {
       }
     }
     if (signal.aborted) throw new ImportCancelled();
-    return this.commit(candidate.path, fingerprint);
+    return this.commit(candidate.path, fingerprint, candidate.importDirectory);
   }
   private async run(kind: 'files' | 'folder', paths: string[], controller: AbortController): Promise<ImportProgress> {
     const state = this.progress!;
@@ -122,7 +122,7 @@ export class ImportJob {
         state.phase = 'hashing'; state.current = { name: candidate.name, bytesRead: 0, bytesTotal: 0, ...(candidate.convert ? { converting: true } : {}) }; this.changed();
         try {
           // Once an atomic commit begins, finish recording its actual result even if cancellation arrives.
-          const committed = candidate.convert && this.conversion ? await this.conversion.convert(candidate.path, controller.signal)
+          const committed = candidate.convert && this.conversion ? await this.conversion.convert(candidate.path, controller.signal, candidate.importDirectory)
             : await this.importVideo(candidate, controller.signal);
           this.add({ name: candidate.name, kind: 'file', outcome: committed.outcome, needsReview: committed.outcome === 'imported' && !!committed.needsReview });
         } catch (error) {
@@ -158,15 +158,17 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
     }
     return;
   }
-  const stack = paths.map(path => ({ path, root: path })).reverse();
+  const stack: { path: string; root: string; importDirectory?: string }[] = paths.map(path => ({ path, root: path })).reverse();
   while (stack.length) {
     if (signal.aborted) throw new ImportCancelled();
     const directory = stack.pop()!;
     const label = (path: string) => { const part = relative(directory.root, path); return (part ? join(basename(directory.root), part) : basename(directory.root)).slice(0, 1024); };
     let dir;
+    let importDirectory: string;
     try {
       const info = await lstat(directory.path);
       if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Not a regular directory.');
+      importDirectory = directory.importDirectory ?? await realpath(directory.root);
       dir = await opendir(directory.path, { bufferSize: 32 });
       onScan('directory', label(directory.path));
     }
@@ -176,10 +178,10 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
         const entry = await dir.read();
         if (!entry) break;
         const path = join(directory.path, entry.name);
-        if (entry.isDirectory()) stack.push({ path, root: directory.root });
-        else if (entry.isFile() && extname(entry.name).toLowerCase() === '.mp4') yield { path, name: label(path), kind: 'file' };
+        if (entry.isDirectory()) stack.push({ path, root: directory.root, importDirectory });
+        else if (entry.isFile() && extname(entry.name).toLowerCase() === '.mp4') yield { path, name: label(path), kind: 'file', importDirectory };
         else if (entry.isFile() && paired.has(extname(entry.name).toLowerCase()) && (lyrics.has(extname(entry.name).toLowerCase()) || extname(entry.name).toLowerCase() === '.zip'))
-          yield { path, name: label(path), kind: 'file', convert: true };
+          yield { path, name: label(path), kind: 'file', convert: true, importDirectory };
         else if (entry.isFile()) onScan('unsupported', label(path));
       }
       if (signal.aborted) throw new ImportCancelled();

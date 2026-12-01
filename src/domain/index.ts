@@ -6,6 +6,7 @@ import { applyPointsEvent, newPointsLedger, type PointsLedger, type PointsEvent 
 import { sameSong } from './song-identity';
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
+import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
 
 /** Pure show rules. Callers authenticate actors and must persist the returned state,
  * including receipt-only updates, before acknowledging a command. */
@@ -14,7 +15,7 @@ export type Actor = { role: Role; id: string };
 export type Rating = 'clean' | 'explicit' | 'unrated' | 'uncertain';
 export type Version = { id: string; title: string; artist: string; rating: Rating; removedFromLibrary?: true;
   source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
-  metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean };
+  metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean; hostAnnotations?: HostSongAnnotations };
 export type Singer = { id: string; name: string; unavailableUntilMs?: number; archived?: boolean };
 export type Policy = { ageRestricted: boolean; includeVersionIds: string[] | null; excludeVersionIds: string[] };
 export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'completed' | 'skipped' | 'removed' | 'rejected' | 'withdrawn';
@@ -24,7 +25,7 @@ export type SongRequest = { id: string; singerId: string | null; coSingerId?: st
 export type Playback = { requestId: string; generationId: string; status: 'playing' | 'paused' };
 export type Command =
   | { type: 'addVersion'; version: Version }
-  | { type: 'editVersion'; id: string; title: string; artist: string; isDuet?: boolean }
+  | { type: 'editVersion'; id: string; title: string; artist: string; isDuet?: boolean; hostAnnotations?: HostSongAnnotations }
   | { type: 'removeLocalVersions'; ids: string[] }
   | { type: 'addSinger'; singer: Singer }
   | { type: 'renameSinger'; singerId: string; name: string }
@@ -209,19 +210,32 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   else switch (cmd.type) {
     case 'addVersion': {
       const v = cmd.version;
+      const annotations = parseHostSongAnnotations(v?.hostAnnotations);
       if (!v || !nonempty(v.id) || !nonempty(v.title) || typeof v.artist !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(v.rating) ||
           (v.source !== undefined && !validStreamingSource(v.source)) || (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
           (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
           (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
+          (v.hostAnnotations !== undefined && (v.source !== undefined || !annotations)) ||
           (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube'))) reject('INVALID', 'Invalid version');
       else if (state.versions.some(x => x.id === v.id)) reject('DUPLICATE', 'Version already exists');
-      else state.versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}) });
+      else state.versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}),
+        ...(annotations ? { hostAnnotations: annotations } : {}) });
       break;
     }
     case 'editVersion': {
       const version = state.versions.find(v => v.id === cmd.id);
-      if (!version || version.removedFromLibrary || !nonempty(cmd.title) || cmd.title.length > 500 || typeof cmd.artist !== 'string' || cmd.artist.length > 500 || (cmd.isDuet !== undefined && typeof cmd.isDuet !== 'boolean')) reject('INVALID', 'Invalid song metadata');
-      else { version.title = cmd.title.trim(); version.artist = cmd.artist.trim(); if (cmd.isDuet !== undefined) version.isDuet = cmd.isDuet; if (version.metadataAmbiguous) version.metadataAmbiguous = false; }
+      const annotations = parseHostSongAnnotations(cmd.hostAnnotations);
+      if (!version || version.removedFromLibrary || !nonempty(cmd.title) || cmd.title.length > 500 || typeof cmd.artist !== 'string' ||
+          cmd.artist.length > 500 || (cmd.isDuet !== undefined && typeof cmd.isDuet !== 'boolean')) reject('INVALID', 'Invalid song metadata');
+      else if (cmd.hostAnnotations !== undefined && (version.source !== undefined || !annotations))
+        reject('INVALID', 'Add valid host tags and notes to a Filesystem song.');
+      else {
+        version.title = cmd.title.trim();
+        version.artist = cmd.artist.trim();
+        if (cmd.isDuet !== undefined) version.isDuet = cmd.isDuet;
+        if (version.metadataAmbiguous) version.metadataAmbiguous = false;
+        if (annotations && (version.hostAnnotations || annotations.tags.length || annotations.notes)) version.hostAnnotations = annotations;
+      }
       break;
     }
     case 'removeLocalVersions': {

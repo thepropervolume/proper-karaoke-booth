@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { KJ_PICKS_ID, type CollectionsAction, type CollectionsSnapshot, type HistoryEntry, type Playlist, type PlaylistItem } from '../domain/collections';
 import { MAX_PLAYLIST_ENTRIES, type PlaylistDestination } from '../domain/playlist-transfer';
+import { ensureImportedPlaylists, importedPlaylistsSnapshot } from './imported-playlists';
 
 export { KJ_PICKS_ID };
 function validString(value: unknown, maximum = 500): value is string {
@@ -15,6 +16,7 @@ export class Collections {
       CREATE TABLE IF NOT EXISTS playlist_items (playlist_id TEXT NOT NULL, version_id TEXT NOT NULL, PRIMARY KEY (playlist_id, version_id));
       CREATE TABLE IF NOT EXISTS performance_history (generation_id TEXT PRIMARY KEY, singer_id TEXT, singer TEXT NOT NULL, version_id TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, outcome TEXT NOT NULL, performed_at TEXT NOT NULL);`);
     db.prepare('INSERT OR IGNORE INTO playlists (id, name, singer_id) VALUES (?, ?, NULL)').run(KJ_PICKS_ID, 'KJ Picks');
+    ensureImportedPlaylists(db);
   }
 
   /** Call only within the same transaction that persists successful show completion. */
@@ -31,7 +33,7 @@ export class Collections {
     const playlists = this.db.prepare('SELECT id, name, singer_id AS singerId FROM playlists ORDER BY rowid').all() as unknown as Playlist[];
     const items = this.db.prepare('SELECT playlist_id AS playlistId, version_id AS versionId FROM playlist_items ORDER BY rowid').all() as unknown as PlaylistItem[];
     const history = this.db.prepare('SELECT generation_id AS generationId, singer_id AS singerId, singer, version_id AS versionId, title, artist, outcome, performed_at AS at FROM performance_history ORDER BY rowid DESC').all() as unknown as HistoryEntry[];
-    return { playlists: playlists.map(p => ({ ...p })), items: items.map(i => ({ ...i })), history: history.map(h => ({ ...h })) };
+    return { playlists: playlists.map(p => ({ ...p })), items: items.map(i => ({ ...i })), history: history.map(h => ({ ...h })), imported: importedPlaylistsSnapshot(this.db) };
   }
 
   containsRecording(versionId: string): boolean {
@@ -61,10 +63,29 @@ export class Collections {
   }
 
   /** IDs must resolve in the current show; no arbitrary paths or personal data cross this boundary. */
-  mutate(input: unknown, singers: readonly { id: string }[], versions: readonly { id: string }[]): void {
+  mutate(input: unknown, singers: readonly { id: string }[], versions: readonly { id: string; source?: unknown }[]): void {
     this.assertWritable();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid playlist action.');
     const value = input as Record<string, unknown>;
+    if (value.type === 'create-imported') {
+      if (typeof value.id !== 'string' || !/^imported-custom-[a-f0-9-]{36}$/i.test(value.id) || !validString(value.name, 100))
+        throw new Error('Choose a name for the imported playlist.');
+      this.db.prepare('INSERT INTO imported_playlists (id, name) VALUES (?, ?)').run(value.id, value.name.trim());
+      return;
+    }
+    if (value.type === 'rename-imported' || value.type === 'move-imported') {
+      if (!validString(value.playlistId) || !this.db.prepare('SELECT 1 FROM imported_playlists WHERE id = ?').get(value.playlistId))
+        throw new Error('Imported playlist not found.');
+      if (value.type === 'rename-imported') {
+        if (!validString(value.name, 100)) throw new Error('Choose a name for the imported playlist.');
+        this.db.prepare('UPDATE imported_playlists SET name = ? WHERE id = ?').run(value.name.trim(), value.playlistId);
+      } else {
+        if (!validString(value.versionId) || !versions.some(version => version.id === value.versionId && !version.source) ||
+            !this.db.prepare('UPDATE imported_playlist_items SET playlist_id = ? WHERE version_id = ?').run(value.playlistId, value.versionId).changes)
+          throw new Error('Imported song not found.');
+      }
+      return;
+    }
     if (value.type === 'create') {
       if (!validString(value.id) || value.id === KJ_PICKS_ID || !validString(value.name, 100) || !validString(value.singerId) || !singers.some(s => s.id === value.singerId)) throw new Error('Choose a singer and a playlist name.');
       this.db.prepare('INSERT INTO playlists (id, name, singer_id) VALUES (?, ?, ?)').run(value.id, value.name.trim(), value.singerId);
