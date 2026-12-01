@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import download_metrics as metrics
 
@@ -92,6 +93,71 @@ class DownloadMetricsTest(unittest.TestCase):
         self.assertEqual(self.run_collector(self.now+12000)["downloadStarts"]["total"],3)
         compressed.unlink()  # Fully consumed sealed generations can leave retention without losing totals.
         self.assertEqual(self.run_collector(self.now+13000)["downloadStarts"]["total"],3)
+
+    def test_pre_postrotate_empty_log_does_not_poison_previous_day_coverage(self):
+        self.append(self.event())
+        self.assertEqual(self.run_collector()["downloadStarts"]["total"], 1)
+        rotated_at = self.now + 86_400_000
+        previous = self.root / "downloads.log.1"
+        self.log.rename(previous)
+        self.log.touch()
+        os.utime(self.log, ns=(rotated_at * 1_000_000,) * 2)
+        self.append(self.event(started=rotated_at - 200), previous)
+
+        pending = self.run_collector(rotated_at + 100)
+        self.assertIsNone(pending["downloadStarts"]["total"])
+        self.assertEqual(pending["diagnostics"]["gapCodes"], [])
+
+        metrics.initialize_log(self.log, self.registry, rotated_at + 200)
+        self.append(self.event("studio", started=rotated_at + 300))
+        self.assertEqual(self.run_collector(rotated_at + 5000)["downloadStarts"]["total"], 3)
+        self.assertEqual(self.run_collector(rotated_at + 6000)["downloadStarts"]["total"], 3)
+
+    def test_in_progress_gzip_does_not_poison_authoritative_raw_segment(self):
+        self.append(self.event())
+        self.assertEqual(self.run_collector()["downloadStarts"]["total"], 1)
+        raw = self.root / "downloads.log.2"
+        self.log.rename(raw)
+        metrics.initialize_log(self.log, self.registry, self.now + 6000)
+        self.append(self.event("studio", started=self.now + 6000), raw)
+        shadow = self.root / "downloads.log.2.gz"
+        complete = gzip.compress(raw.read_bytes())
+        shadow.write_bytes(complete[:-3])
+
+        during = self.run_collector(self.now + 7000)
+        self.assertEqual(during["downloadStarts"]["total"], 2)
+        self.assertEqual(during["diagnostics"]["gapCodes"], [])
+        shadow.write_bytes(complete)
+        raw.unlink()
+        self.assertEqual(self.run_collector(self.now + 8000)["downloadStarts"]["total"], 2)
+        shadow.unlink()
+        self.assertEqual(self.run_collector(self.now + 9000)["downloadStarts"]["total"], 2)
+
+    def test_rotation_during_one_scan_rolls_back_provisional_gap_and_cursor(self):
+        self.append(self.event())
+        self.assertEqual(self.run_collector()["downloadStarts"]["total"], 1)
+        raw = self.root / "downloads.log.1"
+        self.log.rename(raw)
+        metrics.initialize_log(self.log, self.registry, self.now + 6000)
+        self.append(self.event("studio", started=self.now + 6001))
+        moved = self.root / "downloads.log.2"
+        read = metrics.bounded_read
+
+        def read_while_rotating(path, limit, compressed=False):
+            if path == raw:
+                raw.rename(moved)
+                raw.write_bytes(b"")
+            return read(path, limit, compressed)
+
+        with patch.object(metrics, "bounded_read", side_effect=read_while_rotating):
+            transient = self.run_collector(self.now + 7000)
+        self.assertEqual(transient["diagnostics"]["gapCodes"], ["log-rotation-in-progress"])
+        self.assertIsNone(transient["downloadStarts"]["total"])
+
+        raw.unlink()
+        recovered = self.run_collector(self.now + 8000)
+        self.assertEqual(recovered["downloadStarts"]["total"], 2)
+        self.assertEqual(recovered["diagnostics"]["gapCodes"], [])
 
     def test_compressed_unseen_generation_is_ingested(self):
         self.append(self.event())
@@ -226,6 +292,8 @@ class DownloadMetricsTest(unittest.TestCase):
         registry.update(lastSequence=2,lastGenerationStartedAtEpochMs=self.now+6000)
         metrics.write_json(self.registry,registry)
         self.log.touch()
+        created = (self.now + 6000) * 1_000_000
+        os.utime(self.log, ns=(created, created))
         self.assertIn("missing-generation-header",self.run_collector(self.now+70000)["diagnostics"]["gapCodes"])
 
     def test_rotation_guard_waits_until_old_worker_descriptor_is_closed(self):

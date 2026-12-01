@@ -23,6 +23,7 @@ MAX_SAFE = 9007199254740991
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_CATALOG_BYTES = 8 * 1024 * 1024
 MAX_EVENT_BYTES = 256
+ROTATION_GRACE_MS = 60_000
 UNIT = "eligible-desktop-package-start-responses-v1"
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 ARTIFACT_ID = re.compile(r"[0-9a-f]{64}\Z")
@@ -359,6 +360,22 @@ def unavailable(now, tracking=None):
         "diagnostics":{"gapCodes":[],"lastEventAt":None}}
 
 
+def log_segments(base):
+    pattern = re.compile(re.escape(base.name) + r"(?:\.[1-9][0-9]*(?:\.gz)?)?\Z")
+    paths = sorted(path for path in base.parent.iterdir() if pattern.fullmatch(path.name))
+    if len(paths) > 1000:
+        raise MetricsError("too-many-log-files")
+    try:
+        return {path: path.lstat() for path in paths}
+    except FileNotFoundError:
+        raise MetricsError("log-rotation-in-progress") from None
+
+
+def segment_identity(segments):
+    # Appending leaves this stable, while rotation moves or replaces the inode.
+    return {path: (info.st_dev, info.st_ino) for path, info in segments.items()}
+
+
 def collect_once(db_path, registry_path, log_path, export_path, now=None):
     """One transaction includes every source cursor, all increments and durable gap markers."""
     now = epoch_ms() if now is None else now
@@ -375,23 +392,30 @@ def collect_once(db_path, registry_path, log_path, export_path, now=None):
         if metadata.get("schemaVersion") != "1" or metadata.get("trackingStartedAtEpochMs") != str(tracking) or not registry.get("counterDatabaseInitialized") or metadata.get("databaseIdentity") != registry.get("counterDatabaseIdentity"):
             raise MetricsError("database-registry-mismatch")
         base = Path(log_path)
-        pattern = re.compile(re.escape(base.name) + r"(?:\.[1-9][0-9]*(?:\.gz)?)?\Z")
-        candidates = sorted(p for p in base.parent.iterdir() if pattern.fullmatch(p.name))
-        if len(candidates) > 1000:
-            raise MetricsError("too-many-log-files")
+        candidates = log_segments(base)
         pending_current = False
         with db:
             db.execute("BEGIN IMMEDIATE")
             present_sequences = set()
-            for candidate in candidates:
+            for candidate, info in candidates.items():
+                compressed = candidate.suffix == ".gz"
+                # logrotate keeps the original until gzip finishes. During that
+                # overlap the raw file is authoritative and gzip may be incomplete.
+                if compressed and candidate.with_suffix("") in candidates:
+                    continue
                 try:
-                    data = bounded_read(candidate, MAX_SOURCE_BYTES, candidate.suffix == ".gz")
+                    data = bounded_read(candidate, MAX_SOURCE_BYTES, compressed)
                     prefix = b"TPV-DOWNLOAD-LOG\t1\t"
                     partial_header = len(data) < 128 and b"\n" not in data and (prefix.startswith(data) or data.startswith(prefix))
-                    if candidate == base and partial_header and now - registry["lastGenerationStartedAtEpochMs"] < 60_000:
-                        pending_current = True
-                        continue
-                    sequence = consume_source(db, data, registry, now, candidate.suffix == ".gz")
+                    if candidate == base and partial_header:
+                        # logrotate creates the empty file before postrotate
+                        # registers its generation. Keep this grace bounded even
+                        # if a stalled postrotate never updates the registry.
+                        created = max(registry["lastGenerationStartedAtEpochMs"], info.st_mtime_ns // 1_000_000)
+                        if abs(now - created) < ROTATION_GRACE_MS:
+                            pending_current = True
+                            continue
+                    sequence = consume_source(db, data, registry, now, compressed)
                     if sequence is not None:
                         present_sequences.add(sequence)
                 except FileNotFoundError:
@@ -399,12 +423,13 @@ def collect_once(db_path, registry_path, log_path, export_path, now=None):
                     raise MetricsError("log-rotation-in-progress")
                 except (OSError, EOFError, MetricsError):
                     remember_gap(db, "unreadable-log-source")
-            if validate_registry(read_json(registry_path,4096)) != registry:
+            if (segment_identity(log_segments(base)) != segment_identity(candidates) or
+                    validate_registry(read_json(registry_path,4096)) != registry):
                 raise MetricsError("log-rotation-in-progress")
             seen = {row[0] for row in db.execute("SELECT sequence FROM sources")}
             missing = registry["lastSequence"] - len(seen)
             if missing:
-                if missing == 1 and registry["lastSequence"] not in seen and now - registry["lastGenerationStartedAtEpochMs"] < 60_000:
+                if missing == 1 and registry["lastSequence"] not in seen and now - registry["lastGenerationStartedAtEpochMs"] < ROTATION_GRACE_MS:
                     pending_current = True
                 else:
                     remember_gap(db, "missing-log-generation")
