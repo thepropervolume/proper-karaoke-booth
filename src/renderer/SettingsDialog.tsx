@@ -10,6 +10,7 @@ import { SharedCatalogControls } from './SharedCatalogControls';
 import { KeyboardShortcuts } from './KeyboardShortcuts';
 import { RatingProfileControls } from './RatingProfileControls';
 import { LocalControlSettings } from './LocalControlSettings';
+import { LocalShowPresenceSettings } from './LocalShowPresenceSettings';
 import { Icon } from './Icon';
 import { BlacklistSettings } from './BlacklistSettings';
 import { YouTubeSearchSettings } from './YouTubeSearchSettings';
@@ -232,7 +233,9 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <label className="settings-check"><input type="checkbox" checked={draft.mobileRoomDiscovery} onChange={event => setDraft({ ...draft, mobileRoomDiscovery: event.target.checked })} /> Suggest my active internet room to nearby mobile singers</label>
             <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Live Queue button in the toolbar to start or stop accepting requests." />
           </div>
-          </> }
+          </> },
+        { id: 'local-show-activity', title: 'Local Show Activity', keywords: 'share report active show status private privacy consent device telemetry admin dashboard',
+          controls: <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} /> }
     ] },
     { id: 'audio-display', title: 'Audio & Display', topics: [
         { title: 'Audio Controls', keywords: 'output device speaker headphones sink playback volume gain pause interval seconds gap between songs enable applause clap', controls: <>

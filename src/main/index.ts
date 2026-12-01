@@ -59,7 +59,7 @@ import { HostRemoteLifecycle } from './remote-host-lifecycle';
 import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
-import { InternetQueueClient } from './internet-queue-client';
+import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { loadOrCreateRoomDeviceKey } from './room-device-key';
 import { createSingerStaticHandler } from './remote-static';
 import { fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
@@ -112,6 +112,9 @@ import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
 import { isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
 import { youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
+import { LocalShowPresence } from './local-show-presence';
+import { LocalShowPresenceConsent } from './local-show-presence-consent';
+import { createLocalPresenceTransport } from './local-show-presence-http';
 import { applicationUserData } from './user-data-path';
 import { ProviderCatalogService } from './provider-catalog-service';
 import { isProviderCatalogId } from '../domain/provider-catalog';
@@ -147,6 +150,8 @@ let displayId: number | null = null;
 let displayOutputIds = new Set<number>();
 let store: Store<ShowState>;
 let trackAdjustments: TrackAdjustments;
+let localShowPresence: LocalShowPresence | undefined;
+let localShowPresenceConsent: LocalShowPresenceConsent;
 const libraryMediaMetadata = new LibraryMediaMetadata();
 let karaFunAccount: KaraFunAccount;
 let partyTymeAccount: PartyTymeAccount;
@@ -417,6 +422,7 @@ function chooseShowRestore(): Promise<RestoreResult> {
       if (review.response !== 1 || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       if (restoreBusy()) return { status: 'busy' };
       restorePending = candidate;
+      localShowPresence?.stopShow();
       setImmediate(() => app.quit());
       return { status: 'restarting' };
     } catch (error) {
@@ -497,6 +503,7 @@ function timelineState() {
 }
 function publishTimeline(): void {
   const value = timelineState();
+  if (value.seeking || state.playback?.status !== 'playing') localShowPresence?.resetObservation();
   if (host && !host.isDestroyed()) host.webContents.send('host:timeline', value);
 }
 
@@ -942,6 +949,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   store.save(result.state, [], history);
   installShowState(result.state);
   if (result.outcome.ok && (command.type === 'pause' || command.type === 'stop' || command.type === 'release')) { showAdvance.cancel(); cancelPendingPlayback(); }
+  if (result.outcome.ok && command.type === 'stop') localShowPresence?.stopShow();
   if (result.outcome.ok && command.type === 'release') autoStageSuspended = true;
   if (result.outcome.ok && command.type === 'playNow') autoStageSuspended = false;
   if (result.outcome.ok && command.type === 'setPolicy') youtubeSearch.cancel();
@@ -1787,6 +1795,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     if (media && mediaIsBeingTrashed(media.path)) return { ok: false, error: 'Wait for the cache cleanup, then prepare this song again.' };
   }
   if (command.type === 'stop' && !state.playback) {
+    localShowPresence?.stopShow();
     try { await bumper?.stop(); publishBumper(); return { ok: true }; }
     catch { return { ok: false, error: 'Bumper audio did not confirm stopping. Check the audio output.' }; }
   }
@@ -2111,6 +2120,11 @@ else {
   app.whenReady().then(async () => {
   app.setName('The Proper Volume Karaoke');
   settingsPath = join(app.getPath('userData'), 'settings.json');
+  const roomConnectionFile = join(app.getPath('userData'), 'remote-queue-connection.json');
+  const roomDeviceProof = () => loadOrCreateRoomDeviceKey(join(app.getPath('userData'), 'remote-room-device.key'));
+  localShowPresenceConsent = new LocalShowPresenceConsent(join(app.getPath('userData'), 'local-show-presence.json'));
+  localShowPresence = new LocalShowPresence(createLocalPresenceTransport(() => localPresenceIdentity(roomConnectionFile, roomDeviceProof)));
+  localShowPresence.setEnabled(localShowPresenceConsent.get());
   trackAdjustments = new TrackAdjustments(new TrackAdjustmentDefaults(join(app.getPath('userData'), 'track-adjustment-defaults.json')), publishTrackAdjustments);
   diagnostics = new DiagnosticLog(app.getPath('userData'));
   diagnostics.record('startup');
@@ -2249,10 +2263,15 @@ else {
           ...downloads.pendingVersionIds, ...(downloads.activeVersionId ? [downloads.activeVersionId] : []),
         ]) };
       });
-    internetQueue = new InternetQueueClient({coordinator:remoteAuthority,configurationFile:join(app.getPath('userData'),'remote-queue-connection.json'),
-      deviceProof: () => loadOrCreateRoomDeviceKey(join(app.getPath('userData'), 'remote-room-device.key')),
+    internetQueue = new InternetQueueClient({ coordinator: remoteAuthority, configurationFile: roomConnectionFile, deviceProof: roomDeviceProof,
       suggestedSlug: () => settings.hostHandle,
-      publish:value=>{refreshApplicationMenu();mobileRoomBeacon.update(value,settings.boothName,settings.mobileRoomDiscovery);if(host&&!host.isDestroyed())host.webContents.send('host:internet-state',value);publishDisplay();},onMissingRequest:publishMissingRequests,writeClipboard:value=>clipboard.writeText(value),
+      publish: value => {
+        localShowPresence?.setInternetActive(value.state !== 'stopped');
+        refreshApplicationMenu();
+        mobileRoomBeacon.update(value, settings.boothName, settings.mobileRoomDiscovery);
+        if (host && !host.isDestroyed()) host.webContents.send('host:internet-state', value);
+        publishDisplay();
+      }, onMissingRequest: publishMissingRequests, writeClipboard: value => clipboard.writeText(value),
       screenFrame: () => { const frame = singerFrames.current; if (!frame) return null; const image = nativeImage.createFromBuffer(frame.jpeg); if (image.isEmpty()) return null;
         const width = Math.min(960, frame.width); return image.resize({ width, quality: 'good' }).toJPEG(55); },
       fetch:(url,init)=>fetch(url,{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),'X-TPV-Room-Discovery':settings.mobileRoomDiscovery?'yes':'no'}})});
@@ -2813,6 +2832,23 @@ else {
     try { await openYouTubePlayer(id); return { ok: true }; }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Could not open the YouTube player.' }; }
   });
+  ipcMain.handle('host:get-local-show-presence', event => {
+    guardHost(event.sender.id);
+    return localShowPresenceConsent.get();
+  });
+  ipcMain.handle('host:set-local-show-presence', (event, enabled: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || typeof enabled !== 'boolean') throw new Error('Show activity preferences are unavailable.');
+    if (!enabled) localShowPresence?.setEnabled(false);
+    try {
+      const saved = localShowPresenceConsent.set(enabled);
+      if (saved) localShowPresence?.setEnabled(true);
+      return saved;
+    } catch {
+      throw new Error(enabled ? 'Could not enable local show reporting.' :
+        'Reporting stopped for this run. The preference could not be saved. Try again before restarting.');
+    }
+  });
   ipcMain.handle('host:remote-status', event => { guardHost(event.sender.id); return remoteHost.status(); });
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});
   ipcMain.handle('host:internet-start', async (event, input: unknown) => { guardHost(event.sender.id); await startInternetRoom(input); });
@@ -2823,7 +2859,10 @@ else {
     const selection = await dialog.showOpenDialog(host, {
       title: 'Choose private internet-session connection file', properties: ['openFile'], filters: [{ name: 'Connection JSON', extensions: ['json'] }],
     });
-    if (!selection.canceled && selection.filePaths[0] && !shuttingDown) await internetQueue.importConnection(selection.filePaths[0]);
+    if (!selection.canceled && selection.filePaths[0] && !shuttingDown) {
+      await internetQueue.importConnection(selection.filePaths[0]);
+      localShowPresence?.stopShow();
+    }
   });
   ipcMain.handle('host:internet-stop', async event => { guardHost(event.sender.id); await stopInternetRoom(); });
   ipcMain.handle('host:internet-screen-start', async event=>{guardHost(event.sender.id);if(shuttingDown||!internetQueue)throw new Error('Internet sessions are unavailable.');await internetQueue.startScreen();});
@@ -3093,7 +3132,12 @@ else {
     }
     if (value.type === 'timeline') {
       if (typeof value.position === 'number' && typeof value.duration === 'number' && typeof value.seekable === 'boolean' &&
-          playbackTimeline.report(state.playback.generationId, { position: value.position, duration: value.duration, seekable: value.seekable })) publishTimeline();
+          playbackTimeline.report(state.playback.generationId, { position: value.position, duration: value.duration, seekable: value.seekable })) {
+        if (state.playback.status === 'playing' && !restorePending) {
+          localShowPresence?.observePlayback(state.playback.generationId, playbackTimeline.snapshot().position);
+        }
+        publishTimeline();
+      }
       return;
     }
     if (value.type === 'seek-result') {
@@ -3180,6 +3224,7 @@ function waitForImport(job: ImportJob): Promise<boolean> {
 app.on('before-quit', event => {
   startupSplash?.dismiss();
   startupSplash = null;
+  const presenceShutdown = localShowPresence?.shutdown();
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
   shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
@@ -3204,7 +3249,7 @@ app.on('before-quit', event => {
   const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || !!cacheTrashWork;
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
-  const wait = !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
+  const wait = !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
   const shutdown = remoteHost.shutdown();
   const internetShutdown=internetQueue?.shutdown() ?? Promise.resolve(true);
   const backupShutdown = showBackup.shutdown();
@@ -3218,7 +3263,10 @@ app.on('before-quit', event => {
   const boundedSeek = Promise.race([playbackTimeline.waitForSeek().then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000))]);
   const boundedExports = Promise.race([exportShutdown, new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000))]);
   const boundedControl = Promise.race([controlShutdown, new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
-  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean]) => {
+  const boundedPresence = presenceShutdown && Promise.race([
+    presenceShutdown, new Promise<void>(resolve => setTimeout(resolve, 750).unref()),
+  ]);
+  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean]) => {
     if (!singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean) {
       // Pending asynchronous room work may still hold the Store. Exit the process
       // without closing it underneath that work; the OS releases it on exit.
