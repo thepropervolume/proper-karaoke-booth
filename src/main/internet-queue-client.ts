@@ -8,6 +8,7 @@ import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { JoinRevisionConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
 import type { GuestAuthority } from './remote-guest-api';
+import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -143,6 +144,15 @@ async function readConnection(file: string, requirePrivate = true): Promise<Conn
       ? 'This computer needs a private internet-session connection file. Ask the room administrator to provision this device.'
       : 'This computer needs its own internet-session connection file. Ask the room administrator for one, then choose it here.', true);
     throw new ConnectionFileError('The connection file could not be read or is invalid. Ask the room administrator for a valid file for this computer.');
+  }
+}
+
+/** Share only the existing first-party ownership proof, without rotating a Live Queue token. */
+export async function localPresenceIdentity(file: string, deviceProof: () => Promise<string>): Promise<LocalPresenceIdentity> {
+  try { return { ownerToken: (await readConnection(file)).ownerToken }; }
+  catch (error) {
+    if (!(error instanceof ConnectionFileError) || !error.missing) throw error;
+    return { deviceProof: await deviceProof() };
   }
 }
 

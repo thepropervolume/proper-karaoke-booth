@@ -54,6 +54,7 @@ import type { BumperInfo } from './BumperPanel';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
 import type { InternetSessionBridge } from '../remote/internet-session-control';
+import type { LocalShowPresenceBridge } from './LocalShowPresenceSettings';
 import { ImportPanel, type ImportBridge } from './ImportPanel';
 import { CdgImportPanel, type CdgBridge } from './CdgImportPanel';
 import { YouTubeDownloadsPanel, type YouTubeDownloadBridge, type YouTubeDownloadStatus } from './YouTubeDownloadsPanel';
@@ -225,6 +226,7 @@ declare global {
       cancelMediaReview: (id: string) => Promise<void>;
       remote: HostRemoteBridge;
       internetSessions: InternetSessionBridge;
+      localShowPresence?: LocalShowPresenceBridge;
     };
   }
 }
