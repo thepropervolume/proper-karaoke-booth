@@ -32,6 +32,8 @@ import { CollectionsPanel } from './CollectionsPanel';
 import { PlaybackTimeline } from './PlaybackTimeline';
 import { HostNotice, type NoticeTone } from './HostNotice';
 import { KaraFunMixControl } from './KaraFunMixControl';
+import { TrackAdjustmentsControl, useTrackAdjustmentsStatus } from './TrackAdjustmentsControl';
+import type { TrackAdjustmentsBridge } from '../shared/track-adjustments';
 import type { KaraFunMixBridge } from '../domain/karafun-mix';
 import type { PlaybackTimelineState, PlaybackSeek, PlaybackSeekResult } from '../domain/playback-timeline';
 import { AddToPlaylistDialog } from './AddToPlaylistDialog';
@@ -126,6 +128,7 @@ declare global {
       getSharedCatalogStatus: (file?: string) => Promise<CatalogConnectionStatus>;
       getState: () => Promise<ShowState>;
       getTimeline: () => Promise<PlaybackTimelineState>;
+      trackAdjustments: TrackAdjustmentsBridge;
       onTimeline: (callback: (value: PlaybackTimelineState) => void) => () => void;
       seek: (input: PlaybackSeek) => Promise<PlaybackSeekResult>;
       getLibraryFilenames: () => Promise<Record<string, string>>;
@@ -234,6 +237,8 @@ function App() {
   const partyTymeAccount = usePartyTymeAccount(window.tpv.partyTyme);
   const [appVersion, setAppVersion] = useState('');
   const [state, setState] = useState<ShowState | null>(null);
+  const playbackGeneration = state?.playback?.generationId ?? null;
+  const trackAdjustments = useTrackAdjustmentsStatus(window.tpv.trackAdjustments, playbackGeneration);
   useEffect(() => { let alive = true; void window.tpv.getAppVersion().then(value => {if(alive)setAppVersion(value);}).catch(() => {});return()=>{alive=false;}; }, []);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
@@ -567,6 +572,8 @@ function App() {
   const queueTimeline = useQueueTimeline(state?.playback?.generationId ?? null);
   const queueWaits = estimateQueueWaits({ generation: state?.playback?.generationId ?? null,
     playing: state?.playback?.status === 'playing', autoAdvance: settings.autoAdvance, timeline: queueTimeline,
+    tempo: trackAdjustments.tempo.state === 'ready' || trackAdjustments.tempo.state === 'unavailable'
+      ? trackAdjustments.tempo.value : null,
     intervalSeconds: settings.pauseIntervalSeconds, items: future.map(request => ({ id: request.id,
       ready: !!state && singerAvailable(state, request.singerId, clockMs) && singerAvailable(state, request.coSingerId ?? null, clockMs) && hostVersionAllowed(request.versionId) &&
         !queuePreparation(state.versions.find(version => version.id === request.versionId), downloadStatus, providerPreparations)?.pending })) });
@@ -1028,7 +1035,8 @@ function App() {
     {hostVisiblePanels.playback && <footer className="transport" aria-label="Playback controls">
       <div className="transport__track"><span className="eyebrow">{active ? 'Now playing' : staged ? 'Next in queue' : 'Player ready'}</span><strong>{active ? current.title : staged ? stage.title : 'No song selected'}</strong><small>{active ? current.singer : staged ? stage.singer : 'Add a song to begin'}</small></div>
       <div className="transport__controls">
-        <KaraFunMixControl bridge={window.tpv.karaFunMix} generation={state?.playback?.generationId ?? null} />
+        <KaraFunMixControl bridge={window.tpv.karaFunMix} generation={playbackGeneration} />
+        <TrackAdjustmentsControl bridge={window.tpv.trackAdjustments} generation={playbackGeneration} current={trackAdjustments} />
         <Tooltip text={shortcutHint('Previous — Restart Current Song', 'previous')}><button className="icon-button" aria-label="Previous — Restart Current Song" disabled={busy || !active} onClick={() => void run(() => window.tpv.restartTrack())}><Icon name="previous" /></button></Tooltip>
         <Tooltip text={!active && stagedBlocked ? 'The next song is unavailable under the current policy. Change the queue or policy before starting.' : `Play/Pause (${shortcuts.playPause.map(formatShortcut).join(', ')})`}><button className="primary icon-button" aria-label="Play/Pause" disabled={!canPlay} onClick={() => void playPause()}><Icon name={state?.playback?.status === 'playing' ? 'pause' : 'play'} /></button></Tooltip>
         <Tooltip text={shortcutHint('Stop', 'stop')}><button className="icon-button" aria-label="Stop" disabled={!state} onClick={() => void command({ type: 'stop' })}><Icon name="stop" /></button></Tooltip>

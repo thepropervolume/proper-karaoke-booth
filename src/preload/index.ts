@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { WorkspaceMenuContext } from '../main/application-menu';
+import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/track-adjustments';
 
 // This bridge exposes only named application operations, never generic IPC or filesystem access.
 // Keep this list explicit. A generic invoke(channel, payload) would let a page
@@ -79,6 +80,17 @@ contextBridge.exposeInMainWorld('tpv', {
     importSubscriptions: () => ipcRenderer.invoke('host:youtube-subscriptions-import'),
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
+  trackAdjustments: {
+    get: () => ipcRenderer.invoke('host:get-track-adjustments'),
+    subscribe: callback => {
+      const listener = (_event: unknown, value: TrackAdjustmentSnapshot) => callback(value);
+      ipcRenderer.on('host:track-adjustments', listener);
+      return () => ipcRenderer.removeListener('host:track-adjustments', listener);
+    },
+    apply: input => ipcRenderer.invoke('host:apply-track-adjustment', input),
+    save: input => ipcRenderer.invoke('host:save-track-adjustment', input),
+    check: input => ipcRenderer.invoke('host:check-track-adjustment', input),
+  } satisfies TrackAdjustmentsBridge,
   getTimeline: () => ipcRenderer.invoke('host:get-timeline'),
   seek: (input: unknown) => ipcRenderer.invoke('host:seek', input),
   onTimeline: (callback: (value: unknown) => void) => {

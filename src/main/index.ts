@@ -1,4 +1,5 @@
 import { MobileRoomBeacon } from './mobile-room-beacon';
+import { TrackAdjustments, TrackAdjustmentDefaults } from './track-adjustments';
 // Application composition root: the host owns durable state; renderers ask for
 // actions and report playback facts. Provider credentials and media paths stay here.
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, screen, shell, type MessageBoxOptions } from 'electron';
@@ -145,6 +146,7 @@ let displayFullscreen: DisplayFullscreen | null = null;
 let displayId: number | null = null;
 let displayOutputIds = new Set<number>();
 let store: Store<ShowState>;
+let trackAdjustments: TrackAdjustments;
 const libraryMediaMetadata = new LibraryMediaMetadata();
 let karaFunAccount: KaraFunAccount;
 let partyTymeAccount: PartyTymeAccount;
@@ -872,31 +874,46 @@ const karaFunMixer = new KaraFunMixer(() => {
   const native = currentNativeKaraFun();
   return native ? { generation: native.generation, versionId: native.versionId, stems: native.media.kit.stems } : null;
 });
+function publishTrackAdjustments(): void {
+  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:track-adjustments', trackAdjustments.snapshot());
+}
 function publishDisplay(): void {
   // Mix publications update gains only. They never arm playback or advance a turn.
   const mix = karaFunMixer.status();
   if (host && !host.isDestroyed()) host.webContents.send('host:karafun-mix', mix);
-  if (shuttingDown || !display || display.isDestroyed() || !displayReady) return;
+  if (shuttingDown) return;
   const playback = state.playback;
   const request = state.requests.find(r => r.id === playback?.requestId);
   const version = state.versions.find(v => v.id === request?.versionId);
   const singerNames = (ids: (string | null | undefined)[]) =>
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
+  const media = version && store.media(version.id);
+  const singer = request && singerNames([request.singerId, request.coSingerId]);
+  trackAdjustments.sync(playback && request && version ? {
+    generation: playback.generationId,
+    trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint ?? version.id),
+    singerId: request.coSingerId ? null : request.singerId,
+    trackTitle: version.title,
+    artist: version.artist,
+    singer: singer || '',
+    tempoSupported: !!media && (!version.source || version.source.provider === 'youtube'),
+  } : null);
+  if (!display || display.isDestroyed() || !displayReady) return;
   const next = settings.showNextSingers ? orderedFuture(state, settings.rotationMode, Date.now())
     .filter(r => r.singerId !== null && singerAvailable(state, r.singerId, Date.now()) && singerAvailable(state, r.coSingerId ?? null, Date.now()) && isVersionAllowed(state, r.versionId, settings)).slice(0, 3)
     .map(r => singerNames([r.singerId, r.coSingerId]) || 'Unknown singer') : [];
   const native = currentNativeKaraFun();
   const backdrop = native ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
   const partyReady = playback && activePartyTyme?.generation === playback.generationId && activePartyTyme.versionId === version?.id && activePartyTyme.revision === partyTymeAccount?.revision() && partyTymeAccount.status().state === 'connected';
-  const current = playback && request && version && store.media(version.id) && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
+  const current = playback && request && version && media && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
     kind: native ? 'karafun' : 'video',
     ...(native ? { karaFun: { timing: native.media.kit.timing, durationSeconds: native.media.kit.timing.durationSeconds,
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
       stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })) },
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
-    position: store.position(playback.generationId), title: version.title, singer: singerNames([request.singerId, request.coSingerId]), volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, fontFamily: settings.fontFamily,
+    position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
+  display.webContents.send('display:state', { playback: current, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1423,7 +1440,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
   window.on('leave-full-screen', () => { try { fullscreen.changed(false); } catch { /* Window manager rejected the transition. */ } });
   const loseDisplay = () => {
     if (display !== window) return;
-    displayReady = false;
+    displayReady = false; trackAdjustments.outputLost();
     if (pauseForOutputLoss()) warnDisplayLoss();
     if (!window.isDestroyed()) window.destroy();
   };
@@ -1447,7 +1464,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     singerCapture.invalidate(); outputRecovery = null;
     fullscreen.close(); if (displayFullscreen === fullscreen) displayFullscreen = null;
     if (display !== window) return;
-    display = null; displayReady = false; displayId = null; displayOutputIds.clear(); applauseOutput.clear(); photoOutput.clear();
+    display = null; displayReady = false; trackAdjustments.outputLost(); displayId = null; displayOutputIds.clear(); applauseOutput.clear(); photoOutput.clear();
     if (!shuttingDown) refreshApplicationMenu();
     automaticBumper.cancel(); showAdvance.cancel(); bumperOutput?.displayDestroyed(); void bumper?.setOutputAvailable(false).catch(error => { bumperError = String(error); publishBumper(); });
     if (pauseForOutputLoss()) warnDisplayLoss(); publishBumper();
@@ -2094,6 +2111,7 @@ else {
   app.whenReady().then(async () => {
   app.setName('The Proper Volume Karaoke');
   settingsPath = join(app.getPath('userData'), 'settings.json');
+  trackAdjustments = new TrackAdjustments(new TrackAdjustmentDefaults(join(app.getPath('userData'), 'track-adjustment-defaults.json')), publishTrackAdjustments);
   diagnostics = new DiagnosticLog(app.getPath('userData'));
   diagnostics.record('startup');
   logoPath = join(app.getPath('userData'), 'singer-display-logo');
@@ -3002,6 +3020,7 @@ else {
   });
   ipcMain.on('display:ready', event => {
     if (!shuttingDown && senderIsDisplay(event.sender.id)) {
+      if (!displayReady) trackAdjustments.outputReady();
       displayReady = true; bumperOutput?.displayReady();
       void (bumper?.setOutputAvailable(true) ?? Promise.resolve()).then(startLaunchBumper).catch(error => { bumperError = String(error); publishBumper(); });
       publishDisplay(); publishBumper(); showAdvance.changed();
@@ -3036,6 +3055,24 @@ else {
     }
     dispatchHostAction(action as AppAction);
   });
+  ipcMain.handle('host:get-track-adjustments', event => { guardHost(event.sender.id); return trackAdjustments.snapshot(); });
+  ipcMain.handle('host:apply-track-adjustment', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || !displayReady) throw new Error('The singer player is unavailable.');
+    trackAdjustments.apply(input);
+    publishDisplay();
+  });
+  ipcMain.handle('host:save-track-adjustment', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || !displayReady) throw new Error('The singer player is unavailable.');
+    trackAdjustments.save(input);
+  });
+  ipcMain.handle('host:check-track-adjustment', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || !displayReady) throw new Error('The singer player is unavailable.');
+    trackAdjustments.check(input);
+    publishDisplay();
+  });
   ipcMain.handle('host:get-timeline', event => { guardHost(event.sender.id); return timelineState(); });
   ipcMain.handle('host:seek', async (event, input: unknown) => {
     guardHost(event.sender.id);
@@ -3050,6 +3087,10 @@ else {
     if (storeClosed || shuttingDown && value.type !== 'seek-result') return;
     if(value.type==='silenced' && typeof value.generation==='string'){void automaticBumper.acknowledge(value.generation);return;}
     if(!state.playback || value.generation !== state.playback.generationId) return;
+    if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable') {
+      if (displayReady) trackAdjustments.acknowledge(value);
+      return;
+    }
     if (value.type === 'timeline') {
       if (typeof value.position === 'number' && typeof value.duration === 'number' && typeof value.seekable === 'boolean' &&
           playbackTimeline.report(state.playback.generationId, { position: value.position, duration: value.duration, seekable: value.seekable })) publishTimeline();

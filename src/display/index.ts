@@ -13,14 +13,16 @@ import { createSingerDisplayBranding, type SingerDisplayBranding } from './brand
 import { liveQueueQrSvg } from '../domain/live-queue-qr';
 import type { BoothTheme } from '../domain/booth-workspace-settings';
 import { appearanceFontStack, type AppearanceFont } from '../domain/appearance-font';
+import { TRACK_ADJUSTMENT_LIMITS, type DisplayTrackAdjustment } from '../shared/track-adjustments';
 type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'paused'; singer: string; title: string; position: number; volume: number; outputId: string };
 type NativePlayback = PlaybackCommon & { kind: 'karafun'; karaFun: { timing: KaraFunTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun';
-type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme };
+type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment };
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; bumperDeviceChange(): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
+let lastVideoTempo: { player: HTMLVideoElement; generation: string; revision: number } | null = null;
 const waiting = document.querySelector<HTMLElement>('#waiting')!;
 const roomQr = document.querySelector<HTMLElement>('#singer-room-qr');
 const roomQrImage = roomQr?.querySelector<HTMLImageElement>('img');
@@ -218,6 +220,35 @@ function reportVideoFailure(player: HTMLVideoElement, generation: string, code: 
   output.invalidate(player);
   window.tpvDisplay.event({ type: 'error', generation, code, position });
 }
+function applyVideoTempo(player: HTMLVideoElement, tempo: number): boolean {
+  if (!('preservesPitch' in player)) return false;
+  const rate = tempo / 100;
+  const { playbackRate, defaultPlaybackRate, preservesPitch } = player;
+  const matchesRate = (value: number) => Math.abs(value - rate) < 1e-6;
+  try {
+    player.preservesPitch = true;
+    // The media element restores the resource's default rate when loading.
+    player.defaultPlaybackRate = rate;
+    player.playbackRate = rate;
+    if (player.preservesPitch && matchesRate(player.defaultPlaybackRate) && matchesRate(player.playbackRate)) return true;
+  } catch { /* A browser may refuse one of the playback settings. */ }
+  // Leave the last confirmed settings in place if the adjustment was rejected.
+  try { player.defaultPlaybackRate = defaultPlaybackRate; } catch {}
+  try { player.playbackRate = playbackRate; } catch {}
+  try { player.preservesPitch = preservesPitch; } catch {}
+  return false;
+}
+function updateVideoTempo(player: HTMLVideoElement, generation: string, adjustment?: DisplayTrackAdjustment): void {
+  const { min, max, step } = TRACK_ADJUSTMENT_LIMITS.tempo;
+  if (!adjustment || generation !== adjustment.generation || !Number.isSafeInteger(adjustment.revision) || adjustment.revision < 0 ||
+      !Number.isSafeInteger(adjustment.tempo) || adjustment.tempo < min || adjustment.tempo > max ||
+      (adjustment.tempo - min) % step !== 0) return;
+  const { revision, tempo } = adjustment;
+  if (lastVideoTempo?.player === player && lastVideoTempo.generation === generation && lastVideoTempo.revision >= revision) return;
+  lastVideoTempo = { player, generation, revision };
+  const applied = player !== failedVideo && applyVideoTempo(player, tempo);
+  window.tpvDisplay.event(applied ? { type: 'tempoApplied', generation, revision, tempo } : { type: 'tempoUnavailable', generation, revision });
+}
 function playerFor(state: PlaybackState): HTMLVideoElement {
   const player = document.createElement('video');
   player.id = 'video';
@@ -274,6 +305,7 @@ window.tpvDisplay.subscribe(async (view) => {
     const previousGeneration = current?.generation;
     current = null;
     failedVideo = null;
+    lastVideoTempo = null;
     outputRecoveryGeneration = null; rerouteRequested = false;
     nativeRecovery = null; nativeLoading = null; nativePlayer.stop(); stopNativeVisuals();
     output.invalidate(video); video.removeAttribute('src'); video.load();
@@ -294,6 +326,7 @@ window.tpvDisplay.subscribe(async (view) => {
   if (isNative(state)) {
     if (changed) {
       nativeRecovery = null; lastNativeCheckpoint = 0;
+      lastVideoTempo = null;
       output.invalidate(video); video.removeAttribute('src'); video.load();
       nativeLoading = { generation: state.generation, promise: nativePlayer.load({ generation: state.generation,
         stems: state.karaFun.stems, durationSeconds: state.karaFun.durationSeconds, position: state.position,
@@ -324,6 +357,7 @@ window.tpvDisplay.subscribe(async (view) => {
   if (nativePlayer.snapshot()) { nativePlayer.stop(); nativeLoading = null; nativeRecovery = null; stopNativeVisuals(); }
   const player = changed || retry ? playerFor(state) : video;
   player.volume = state.volume;
+  updateVideoTempo(player, state.generation, view.adjustment);
   // Queue, caption, branding, shortcut and volume refreshes do not affect the
   // current route, including one which is still being prepared asynchronously.
   if (!transportChanged && !rerouteRequested) return;

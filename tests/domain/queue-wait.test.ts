@@ -25,3 +25,9 @@ test('unavailable while paused, manually advanced, seeking, or timeline is missi
     assert.deepEqual([...estimateQueueWaits({ ...options, ...change }).values()], [null, null, null]);
   }
 });
+
+test('uses confirmed tempo for the active song and omits waits when tempo is unconfirmed', () => {
+  assert.equal(estimateQueueWaits({ ...options, tempo: 125 }).get('staged'), 106);
+  assert.equal(estimateQueueWaits({ ...options, tempo: 75 }).get('staged'), 170);
+  assert.equal(estimateQueueWaits({ ...options, tempo: null }).get('staged'), null);
+});
