@@ -81,7 +81,7 @@ export function TrackAdjustmentsControl({ bridge, generation, current }: {
       setOpen(visible);
       if (visible) {
         position();
-        close.current?.focus();
+        if (!panel.contains(document.activeElement)) close.current?.focus();
       } else layers.hide();
     };
     const reposition = () => { if (panel.matches(':popover-open')) position(); };
