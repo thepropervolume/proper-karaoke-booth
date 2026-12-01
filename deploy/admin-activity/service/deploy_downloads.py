@@ -21,10 +21,22 @@ RELEASE = Path('/etc/apache2/sites-available/020-tpv-booth-release.conf')
 REGISTRY = Path('/var/lib/tpv-admin-download-source/generation.json')
 LOG = Path('/var/log/tpv-admin-downloads/downloads.log')
 DB = Path('/var/lib/tpv-admin-metrics/downloads.sqlite3')
+SOURCE_PINS = {
+    'downloads/download_metrics.py': 'd91857817915dc802bd7599a4b381dbe0d273413e092746484da4d64ddb0bf16',
+    'downloads/apache-download-events.conf': 'b44817791ae81a75f492b17e9cc2e57984754bbaf16908f6738b2eb5fe27dd82',
+    'downloads/logrotate-download-events.conf': '5e5fb8c9dedc4d0983fb6120c42f655284ea12275f4f674c4b3a47097bed5989',
+    'downloads/tpv-admin-download-collector.service': 'b7f29a26f730d85c2421dd95182810f131989c8a4a805b58840127fefe15a35c',
+    'service/tpv-admin-activity-proxy.conf': '9e95f3383dc21e5150b7f47a7c99a681db3b93a64901178f98eb778a544dc496',
+}
 
 
 def command(*args):
     return subprocess.run(args, check=True, text=True, capture_output=True).stdout.strip()
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
 
 
 def phase(name):
@@ -59,20 +71,12 @@ def process_identity(pid):
 
 
 def main():
-    assert os.geteuid() == 0
-    assert not STATE.exists(), 'Installation receipt exists; inspect it before any retry'
-    assert not REGISTRY.exists() and not LOG.exists() and not DB.exists(), 'Existing tracking state must never be reinitialized'
-    pins = {
-        'download_metrics.py': 'fb71d1058aa14125f91bd38850abd208d452d67e33ce1ac05cc882455b2bc3db',
-        'apache-download-events.conf': 'b44817791ae81a75f492b17e9cc2e57984754bbaf16908f6738b2eb5fe27dd82',
-        'tpv-admin-download-collector.service': 'b7f29a26f730d85c2421dd95182810f131989c8a4a805b58840127fefe15a35c',
-    }
-    for name, expected in pins.items():
-        assert sha(ROOT / 'downloads' / name) == expected, f'Source changed: {name}'
+    require(os.geteuid() == 0, 'Run the guarded installation as root.')
+    require(not os.path.lexists(STATE), 'Installation receipt exists. Inspect it before retrying.')
+    require(not any(os.path.lexists(path) for path in (REGISTRY, LOG, DB)), 'Existing tracking state must never be reinitialized.')
+    for name, expected in SOURCE_PINS.items():
+        require(sha(ROOT / name) == expected, f'Source changed: {name}')
     account = pwd.getpwnam('tpv-admin-metrics')
-    for directory in ['/var/lib/tpv-admin-download-source', '/var/log/tpv-admin-downloads']:
-        os.chown(directory, 0, account.pw_gid)
-        os.chmod(directory, 0o2750)
     files = [
         (ROOT / 'downloads/download_metrics.py', Path('/opt/tpv-admin-metrics/download_metrics.py')),
         (ROOT / 'downloads/apache-download-events.conf', Path('/etc/apache2/tpv-admin-download-events.conf')),
@@ -80,8 +84,11 @@ def main():
         (ROOT / 'downloads/tpv-admin-download-collector.service', Path('/etc/systemd/system/tpv-admin-download-collector.service')),
         (ROOT / 'service/tpv-admin-activity-proxy.conf', Path('/etc/apache2/tpv-admin-activity-proxy.conf')),
     ]
-    assert not any(target.exists() for _, target in files), 'A target exists; inspect before replacing'
+    require(not any(os.path.lexists(target) for _, target in files), 'An installation target already exists.')
     command('apache2ctl', '-t')
+    for directory in ['/var/lib/tpv-admin-download-source', '/var/log/tpv-admin-downloads']:
+        os.chown(directory, 0, account.pw_gid)
+        os.chmod(directory, 0o2750)
     originals = {path: path.read_bytes() for path in [APPS, RELEASE]}
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     backup = Path('/var/backups/tpv-admin-activity') / stamp
@@ -102,25 +109,30 @@ def main():
     command('systemd-analyze', 'verify', '/etc/systemd/system/tpv-admin-download-collector.service', '/etc/systemd/system/tpv-admin-activity.service')
     candidates = {}
     for path, original in originals.items():
-        assert path.read_bytes() == original, 'Apache config changed concurrently'
+        require(path.read_bytes() == original, 'Apache config changed concurrently.')
         newline = b'\r\n' if b'\r\n' in original else b'\n'
         if path == RELEASE:
             anchor = b'    Include /etc/apache2/tpv-desktop-updates.conf'
-            assert original.count(anchor) == 1
+            require(original.count(anchor) == 1, 'Expected one desktop updater include.')
             candidate = original.replace(anchor, anchor + newline + b'    Include /etc/apache2/tpv-admin-download-events.conf', 1)
         else:
             anchor = b'    ErrorLog /dev/null'
             start, end = original.rsplit(anchor, 1)
             candidate = start + b'    Include /etc/apache2/tpv-admin-activity-proxy.conf' + newline + anchor + end
         candidates[path] = candidate
+    patched = []
     try:
         for path, candidate in candidates.items():
-            assert path.read_bytes() == originals[path], 'Apache config changed concurrently'
+            require(path.read_bytes() == originals[path], 'Apache config changed concurrently.')
             atomic_replace(path, candidate)
+            patched.append(path)
         command('apache2ctl', '-t')
     except BaseException:
-        for path, data in originals.items():
-            atomic_replace(path, data)
+        for path in reversed(patched):
+            if path.read_bytes() == candidates[path]:
+                atomic_replace(path, originals[path])
+            else:
+                phase('apache-changed-after-staging')
         raise
     parent = int(command('systemctl', 'show', 'apache2.service', '--property=MainPID', '--value'))
     old = {int(pid): process_identity(int(pid)) for pid in Path(f'/proc/{parent}/task/{parent}/children').read_text().split()}
@@ -138,7 +150,7 @@ def main():
             raise RuntimeError('Old Apache workers remain: tracking NOT started; inspect receipt before resuming')
         time.sleep(0.25)
     with urllib.request.urlopen('https://release.thepropervolume.com/booth/', timeout=5) as response:
-        assert response.status == 200
+        require(response.status == 200, 'Public downloads did not pass the health check.')
     phase('tracking-cutover')
     receipt.update(metrics.start_tracking(REGISTRY))
     receipt['phase'] = 'tracking-started'
@@ -152,8 +164,8 @@ def main():
     command('systemctl', 'enable', '--now', 'tpv-admin-download-collector.service', 'tpv-admin-activity.service')
     receipt.update(phase='deployed', installedHashes={str(target): sha(target) for _, target in files},
                    servicesStarted=['tpv-admin-download-collector.service', 'tpv-admin-activity.service'])
-    assert command('systemctl', 'show', 'tpv-queue-relay.service', '--property=MainPID', '--value') == relay_pid
-    assert command('systemctl', 'show', 'apache2.service', '--property=MainPID', '--value') == str(parent)
+    require(command('systemctl', 'show', 'tpv-queue-relay.service', '--property=MainPID', '--value') == relay_pid, 'Relay restarted during deployment.')
+    require(command('systemctl', 'show', 'apache2.service', '--property=MainPID', '--value') == str(parent), 'Apache parent restarted during deployment.')
     STATE.write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps({'phase': 'deployed', 'trackingStartedAt': receipt['trackingStartedAt'], 'relayUnchanged': True, 'apacheParentUnchanged': True}), flush=True)
 
