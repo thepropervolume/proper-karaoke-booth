@@ -24,7 +24,7 @@ DB = Path('/var/lib/tpv-admin-metrics/downloads.sqlite3')
 SOURCE_PINS = {
     'downloads/download_metrics.py': 'd91857817915dc802bd7599a4b381dbe0d273413e092746484da4d64ddb0bf16',
     'downloads/apache-download-events.conf': 'b44817791ae81a75f492b17e9cc2e57984754bbaf16908f6738b2eb5fe27dd82',
-    'downloads/logrotate-download-events.conf': '5e5fb8c9dedc4d0983fb6120c42f655284ea12275f4f674c4b3a47097bed5989',
+    'downloads/logrotate-download-events.conf': '4a6afa021fd03f54ab16bc10b5bab7bbb8ee4edfcf9fff4ae9c19de82065cf21',
     'downloads/tpv-admin-download-collector.service': 'b7f29a26f730d85c2421dd95182810f131989c8a4a805b58840127fefe15a35c',
     'service/tpv-admin-activity-proxy.conf': '9e95f3383dc21e5150b7f47a7c99a681db3b93a64901178f98eb778a544dc496',
 }
