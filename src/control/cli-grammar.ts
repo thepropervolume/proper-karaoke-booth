@@ -1,4 +1,6 @@
 import { ControlError } from './protocol';
+import { SHORTCUT_ACTIONS } from '../domain/shortcuts';
+import { controlSettingsDefinitions } from './settings';
 import type { ControlCompletionNode, ControlCompletionOption } from './cli-completion';
 
 export const formats = ['table', 'text', 'json', 'tsv'] as const;
@@ -9,12 +11,19 @@ type Command = Omit<ControlCompletionNode, 'commands'> & {
   example?: string;
   arity?: readonly [number, number];
   defaultAction?: string;
+  implicitOperands?: boolean;
   commands?: Record<string, Command>;
 };
 const flag = (names: string[], value?: ControlCompletionOption['value']): ControlCompletionOption => ({ names, value });
 const leaf = (summary: string, usage = '', arity: readonly [number, number] = [0, 0], options?: readonly ControlCompletionOption[], example?: string): Command =>
   ({ summary, usage, arity, options, example });
 const choice = (name: string, values: readonly string[]) => flag([name], values);
+const readPage = flag(['--page'], []);
+const singerFlags = [flag(['--singer'], []), flag(['--co-singer'], [])];
+const generation = flag(['--generation'], []);
+const scope = choice('--scope', ['track', 'singer']);
+const settingKeys = controlSettingsDefinitions(new URLSearchParams(), true).definitions.map(item => item.key);
+const shortcutKeys = SHORTCUT_ACTIONS.map(item => item.id);
 
 export const grammar: Command = {
   summary: 'Control the running KaraBooth desktop app.',
@@ -27,17 +36,20 @@ export const grammar: Command = {
     status: leaf('Check the connection and show supported API capabilities.'),
     capabilities: leaf('Read the available operations on this desktop.'),
     state: leaf('Read the current show snapshot.'),
-    library: { summary: 'Find saved track versions.', defaultAction: 'search', commands: {
-      search: { ...leaf('Search saved tracks or resume the same search with a cursor.', '[QUERY] [--cursor CURSOR]', [0, 2], [flag(['--cursor'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
+    library: { summary: 'Find saved track versions.', defaultAction: 'search', implicitOperands: true, commands: {
+      search: { ...leaf('Search saved tracks or resume the same search with a cursor.', '[QUERY] [--cursor CURSOR] [--limit N]', [0, 2], [flag(['--cursor'], []), flag(['--limit'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
     } },
     queue: { summary: 'Read or manage requests. Queue writes require the desktop queue-control opt-in.', defaultAction: 'list', commands: {
       list: leaf('List pending and upcoming requests with IDs.'),
-      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer SINGER_ID]', [1, 1], [flag(['--singer'], [])], 'queue add version-123'),
-      accept: leaf('Accept a pending request.', 'REQUEST_ID', [1, 1]),
-      reject: leaf('Reject a pending request.', 'REQUEST_ID', [1, 1]),
-      remove: leaf('Remove a request from the queue.', 'REQUEST_ID', [1, 1]),
-      promote: leaf('Move a request to the front of the queue.', 'REQUEST_ID', [1, 1]),
-      move: leaf('Move a request before another. Omit --before to move it to the end.', 'REQUEST_ID [--before REQUEST_ID]', [1, 1], [flag(['--before'], [])]),
+      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--co-singer ID]', [1, 1], singerFlags, 'queue add version-123'),
+      edit: leaf('Replace a request’s recording and performers. Omit singer flags to clear the assignment.',
+        'REQUEST_ID VERSION_ID [--singer ID] [--co-singer ID]', [2, 2], singerFlags, 'queue edit request-123 version-123'),
+      'reset-order': leaf('Return the waiting queue to automatic ordering.'),
+      accept: leaf('Accept a pending request.', 'REQUEST_ID', [1, 1], undefined, 'queue accept request-123'),
+      reject: leaf('Reject a pending request.', 'REQUEST_ID', [1, 1], undefined, 'queue reject request-123'),
+      remove: leaf('Remove a request from the queue.', 'REQUEST_ID', [1, 1], undefined, 'queue remove request-123'),
+      promote: leaf('Move a request to the front of the queue.', 'REQUEST_ID', [1, 1], undefined, 'queue promote request-123'),
+      move: leaf('Move a request before another. Omit --before to move it to the end.', 'REQUEST_ID [--before REQUEST_ID]', [1, 1], [flag(['--before'], [])], 'queue move request-123 --before request-234'),
       command: { ...leaf('Submit a revisioned JSON envelope. Use - to read it from stdin.', 'JSON | -', [1, 1], undefined, 'queue command - < request.json'), arguments: [['-']] },
     } },
     room: { summary: 'Read or control Live Queue.', defaultAction: 'status', commands: {
@@ -55,9 +67,9 @@ export const grammar: Command = {
     } },
     shortcuts: { summary: 'Read the desktop’s effective keyboard shortcuts.', defaultAction: 'list', commands: {
       list: leaf('List the assigned keyboard shortcuts.'),
-      get: leaf('Read the binding for one shortcut.', 'ACTION', [1, 1]),
+      get: leaf('Read the binding for one shortcut.', 'ACTION', [1, 1], undefined, 'shortcuts get playPause'),
       set: leaf('Replace a shortcut with comma-separated bindings, or use none to disable it.', 'ACTION BINDINGS|none', [2, 2], undefined, 'shortcuts set playPause Space'),
-      reset: leaf('Reset one shortcut to its default.', 'ACTION', [1, 1]),
+      reset: leaf('Reset one shortcut to its default.', 'ACTION', [1, 1], undefined, 'shortcuts reset playPause'),
       explain: leaf('List default accelerators or explain one shortcut.', '[ACTION]', [0, 1]),
     } },
     playback: { summary: 'Control host playback.', defaultAction: 'status', commands: {
@@ -69,11 +81,21 @@ export const grammar: Command = {
       restart: leaf('Restart the active song.'),
       seek: leaf('Seek to a time in seconds in the active song.', 'SECONDS', [1, 1], undefined, 'playback seek 30'),
     } },
+    tempo: { summary: 'Read and change tempo for the current performance.', defaultAction: 'status', commands: {
+      status: leaf('Read tempo and key capability, confirmed values, and the generation ID.'),
+      set: leaf('Apply a supported tempo. The original is 100 percent.', 'PERCENT [--generation ID]', [1, 1], [generation], 'tempo set 95'),
+      reset: leaf('Return the active performance to its original tempo.', '[--generation ID]', [0, 0], [generation]),
+      save: leaf('Save confirmed tempo for this track, or for this track and singer.', '[--scope track|singer] [--generation ID]', [0, 0], [scope, generation], 'tempo save --scope singer'),
+      check: leaf('Ask the singer player to confirm an unconfirmed tempo.', '[--generation ID]', [0, 0], [generation]),
+    } },
+    singers: { summary: 'Look up singer IDs for queue requests.', defaultAction: 'list', commands: {
+      list: leaf('List active singers in the current show, 100 per page.', '[--page N]', [0, 0], [readPage]),
+    } },
     cache: { summary: 'Inspect cached media.', defaultAction: 'status', commands: { status: leaf('Show cached video and lyric kit counts and total bytes.') } },
     providers: { summary: 'Inspect connected services.', defaultAction: 'status', commands: { status: leaf('Check provider connection states without revealing credentials.') } },
     reports: { summary: 'Read local show reports.', defaultAction: 'list', commands: {
-      list: leaf('List local show metrics for a period.', '[--period all|30|90] [--page N]', [0, 0], [choice('--period', ['all', '30', '90']), flag(['--page'], [])]),
-      tracks: leaf('List played tracks in a show report.', 'SHOW_ID [--page N]', [1, 1], [flag(['--page'], [])]),
+      list: leaf('List local show metrics for a period.', '[--period all|30|90] [--page N]', [0, 0], [choice('--period', ['all', '30', '90']), readPage]),
+      tracks: leaf('List played tracks in a show report.', 'SHOW_ID [--page N]', [1, 1], [readPage], 'reports tracks 96efad3d-b5e8-4d2e-9e71-a34abf89cb00'),
     } },
     update: { summary: 'Inspect or fetch desktop updates.', defaultAction: 'status', commands: {
       status: leaf('Show the desktop update status.'),
@@ -87,7 +109,14 @@ export const grammar: Command = {
     completion: { ...leaf('Print an offline shell completion script.', 'bash | zsh | fish | powershell', [1, 1], undefined, 'completion bash'), arguments: [['bash', 'zsh', 'fish', 'powershell']] },
   },
 };
-if (grammar.commands) grammar.commands['live-queue'] = grammar.commands.room;
+if (grammar.commands) {
+  grammar.commands['live-queue'] = grammar.commands.room;
+  for (const [group, keys] of [['settings', settingKeys], ['shortcuts', shortcutKeys]] as const) {
+    for (const [name, command] of Object.entries(grammar.commands[group].commands ?? {})) {
+      if (name !== 'list') command.arguments = name === 'set' ? [keys, null] : [keys];
+    }
+  }
+}
 
 const invalid = (message: string) => new ControlError('invalid-request', message);
 const argRequired = (option: string) => invalid(`Provide a value for ${option}.`);
@@ -112,7 +141,7 @@ export function helpFor(path: string[], node: Command): string {
     '      --profile-dir DIR       Select a desktop profile',
     '      --discovery FILE        Select a protected control-api.json',
     '      --endpoint URL          Require the discovered loopback URL to match',
-    '', 'Use -- to end option parsing. Local API and show changes are off by default. Enable them in desktop Preferences as needed.');
+    '', 'Use -- to end option parsing. Local API, queue changes and playback control are off by default. Enable them in desktop Preferences as needed.');
   return lines.join('\n') + '\n';
 }
 
@@ -152,7 +181,7 @@ export function parseCli(args: string[]) {
       path.push(arg === 'live-queue' && !path.length ? 'room' : arg);
       node = node.commands[arg];
     } else if (node.commands) {
-      const fallback = node.defaultAction && path[0] === 'library' ? node.commands[node.defaultAction] : undefined;
+      const fallback = node.defaultAction && node.implicitOperands ? node.commands[node.defaultAction] : undefined;
       if (!fallback) throw invalid(`Unknown command ${arg}. See ${['karabooth-cli', ...path, '--help'].join(' ')}.`);
       path.push(node.defaultAction!);
       node = fallback;
@@ -170,8 +199,7 @@ export function parseCli(args: string[]) {
   if (node.defaultAction) { path.push(node.defaultAction); node = node.commands![node.defaultAction]; }
   if (!node.arity || operands.length < node.arity[0] || operands.length > node.arity[1])
     throw invalid(`Check the arguments with karabooth-cli ${path.join(' ')} --help.`);
-  const scoped = ['--include-private-paths', '--cursor', '--singer', '--before', '--page', '--period'];
-  for (const key of scoped) if (values[key] && !node.options?.some(option => option.names.includes(key)))
+  for (const key of Object.keys(values)) if (!global.some(option => option.names.includes(key)) && !node.options?.some(option => option.names.includes(key)))
     throw invalid(`${key} is unavailable for this command. See karabooth-cli ${path.join(' ')} --help.`);
   return { path, node, values, operands };
 }

@@ -87,7 +87,7 @@ function pageNumber(value: string | undefined): number {
   return Number(value);
 }
 
-async function queueRequest(client: LocalControlClient, action: string, id: string, flags: Record<string, string>, input?: CliIO['input']): Promise<ControlReply> {
+async function queueRequest(client: LocalControlClient, action: string, [id, versionId]: string[], flags: Record<string, string>, input?: CliIO['input']): Promise<ControlReply> {
   if (action === 'list') return client.get('queue');
   if (action === 'command') {
     const body = await readQueueInput(id, input ?? process.stdin);
@@ -96,7 +96,10 @@ async function queueRequest(client: LocalControlClient, action: string, id: stri
   const baseline = (await client.get('queue')).result;
   if (!record(baseline)) throw invalidResponse();
   const { revision, showId, hostEpoch } = baseline;
-  const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, singerId: flags['--singer'] ?? null }
+  const singers = { singerId: flags['--singer'] ?? null, ...(flags['--co-singer'] ? { coSingerId: flags['--co-singer'] } : {}) };
+  const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, ...singers }
+    : action === 'edit' ? { type: 'editRequest', requestId: id, versionId, ...singers }
+    : action === 'reset-order' ? { type: 'resetQueueOrder' }
     : { type: queueTypes[action as keyof typeof queueTypes], requestId: id,
       ...(action === 'move' ? { beforeRequestId: flags['--before'] ?? null } : {}) };
   return client.applyQueueCommand(parseControlQueueEnvelope({ commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision, command }));
@@ -135,8 +138,8 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
     case 'capabilities': case 'state': return client.get(group);
     case 'library':
       if (second && flags['--cursor']) throw invalid('Choose only one cursor.');
-      return client.library(arg, flags['--cursor'] ?? second);
-    case 'queue': return queueRequest(client, action, arg, flags, io.input);
+      return client.library(arg, flags['--cursor'] ?? second, flags['--limit']);
+    case 'queue': return queueRequest(client, action, parsed.operands, flags, io.input);
     case 'room': return client.room(action === 'status' ? undefined : parseControlRoomAction({ action, ...(arg ? { slug: arg } : {}) }));
     case 'settings': return settingsRequest(client, action, arg, second, Boolean(flags['--include-private-paths']));
     case 'open': return client.open(action as 'settings' | 'keybindings');
@@ -152,6 +155,13 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
       return client.operation({ operation: 'playback.' + action,
         ...(action === 'play' && arg ? { versionId: arg } : {}),
         ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}) });
+    case 'tempo':
+      return client.operation({ operation: 'tempo.' + action,
+        ...(action === 'set' ? { value: /^[0-9]+$/.test(arg) ? Number(arg) : NaN } : {}),
+        ...(action === 'save' ? { scope: flags['--scope'] ?? 'track' } : {}),
+        ...(flags['--generation'] ? { generation: flags['--generation'] } : {}) });
+    case 'singers':
+      return client.operation({ operation: 'singers.list', page: pageNumber(flags['--page']) });
     case 'reports':
       return client.operation({ operation: 'reports.' + action, page: pageNumber(flags['--page']),
         ...(action === 'list' ? { period: flags['--period'] ?? 'all' } : { reportId: arg }) });
@@ -169,8 +179,13 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
   const err = io.err ?? (value => process.stderr.write(value));
   const env = io.env ?? process.env;
   const isTTY = io.isTTY ?? (io.out === undefined && process.stdout.isTTY === true);
-  let format: CliFormat = args.slice(0, args.includes('--') ? args.indexOf('--') : args.length).some(arg =>
-    arg === '--json' || /^(?:--format|--output|-F)=json$/.test(arg)) ? 'json' : 'table';
+  let format: CliFormat = 'table';
+  // Honor a format already present even if later CLI syntax is invalid.
+  for (let index = 0; index < args.length && args[index] !== '--'; index++) {
+    if (args[index] === '--json') format = 'json';
+    const match = /^(?:--format|--output|-F)(?:=(.*))?$/.exec(args[index]);
+    if (match) format = (match[1] ?? args[++index]) === 'json' ? 'json' : 'table';
+  }
   try {
     if (args[0] === '__complete') {
       out(formatControlCompletions(grammar, args.slice(1)));

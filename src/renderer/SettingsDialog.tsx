@@ -300,9 +300,10 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     ] },
     { id: 'local-control', title: 'Local API and CLI', topics: [
         { keywords: 'command line local control queue control install CLI PATH documentation tpv karaoke booth shell API localhost port', controls: <>
-          <LocalControlSettings enabled={draft.localControlEnabled} queueEnabled={draft.localQueueControlEnabled}
-            onChange={localControlEnabled => setDraft({ ...draft, localControlEnabled, localQueueControlEnabled: localControlEnabled && draft.localQueueControlEnabled })}
-            onQueueChange={localQueueControlEnabled => setDraft({ ...draft, localQueueControlEnabled })} />
+          <LocalControlSettings enabled={draft.localControlEnabled} queueEnabled={draft.localQueueControlEnabled} playbackEnabled={draft.localPlaybackControlEnabled}
+            onChange={localControlEnabled => setDraft({ ...draft, localControlEnabled, localQueueControlEnabled: localControlEnabled && draft.localQueueControlEnabled, localPlaybackControlEnabled: localControlEnabled && draft.localPlaybackControlEnabled })}
+            onQueueChange={localQueueControlEnabled => setDraft({ ...draft, localQueueControlEnabled })}
+            onPlaybackChange={localPlaybackControlEnabled => setDraft({ ...draft, localPlaybackControlEnabled })} />
           </> }
     ] },
     { id: 'configuration-files', title: 'Configuration Files', topics: [

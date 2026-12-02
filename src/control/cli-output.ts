@@ -15,9 +15,9 @@ function plain(value: unknown): string {
 function rows(value: Record<string, unknown>[], format: CliFormat, indent: string): string[] {
   const columns = [...new Set(value.flatMap(Object.keys))];
   if (!columns.length) return [indent + '(empty)'];
-  const entries = [columns, ...value.map(item => columns.map(key => plain(item[key])))];
+  const entries = [columns.map(string), ...value.map(item => columns.map(key => plain(item[key])))];
   if (format === 'tsv') return entries.map(row => row.join('\t'));
-  const widths = columns.map((_, index) => entries.reduce((width, row) => Math.min(40, Math.max(width, [...row[index]].length)), 0));
+  const widths = columns.map((name, index) => entries.reduce((width, row) => Math.min(/(?:id|cursor)$/i.test(name) ? 128 : 40, Math.max(width, [...row[index]].length)), 0));
   return entries.map(row => indent + row.map((item, index) => {
     const characters = [...item];
     const width = widths[index];
@@ -29,7 +29,7 @@ function rows(value: Record<string, unknown>[], format: CliFormat, indent: strin
 function render(value: unknown, format: CliFormat, indent = ''): string[] {
   if (Array.isArray(value)) {
     if (value.length === 0) return [indent + '(empty)'];
-    if (value.every(record) && format !== 'text') return rows(value, format, indent);
+    if (value.every(record) && (format === 'tsv' || format === 'table' && value.length > 1)) return rows(value, format, indent);
     return value.flatMap(item => record(item) || Array.isArray(item) ? render(item, format, indent + '  ') : [indent + '- ' + plain(item)]);
   }
   if (record(value)) {
@@ -48,11 +48,6 @@ export function formatCliOutput(result: unknown, format: CliFormat, color: boole
   if (format === 'json') return JSON.stringify(result) + '\n';
   const envelope = record(result) && result.ok === true && Object.hasOwn(result, 'instance');
   const value = envelope ? result.status ? { status: result.status, ...result.result as object } : result.result : result;
-  if (format === 'tsv' && record(value)) {
-    // Paginated results expose their row collection in TSV. JSON preserves page metadata.
-    const rowSet = Object.values(value).find(item => Array.isArray(item) && item.length > 0 && item.every(record));
-    if (rowSet) return render(rowSet, format).join('\n') + '\n';
-  }
   const lines = render(value, format);
   if (color && format === 'table' && lines.length) lines[0] = '\x1b[1m' + lines[0] + '\x1b[0m';
   return lines.join('\n') + '\n';

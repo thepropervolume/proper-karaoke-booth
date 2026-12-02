@@ -27,6 +27,7 @@ export type ControlAdapter = {
   getRoom?(signal: AbortSignal): ControlRoomStatus;
   applyRoomAction?(command: ControlRoomAction, signal: AbortSignal): ControlRoomStatus;
   isQueueControlEnabled?(): boolean;
+  isPlaybackControlEnabled?(): boolean;
   applyQueueCommand?(command: ControlQueueEnvelope, signal: AbortSignal): Outcome;
 };
 export type ControlErrorCode = 'disabled' | 'not-running' | 'already-running' | 'unsafe-discovery' | 'unauthorized' | 'request-denied' | 'invalid-request' | 'stale-cursor' | 'not-found' | 'method-not-allowed' | 'body-too-large' | 'busy' | 'timed-out' | 'unsupported' | 'adapter-failed' | 'response-too-large' | 'invalid-response' | 'unavailable';

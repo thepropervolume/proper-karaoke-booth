@@ -1474,7 +1474,40 @@ async function localControlOperation(command: ControlOperation, signal: AbortSig
       return restartCurrentTrack();
     case 'playback.seek':
       if (playbackTransition || !displayReady || !state.playback) return { ok: false, error: 'The player is not ready to seek.' };
+      timelineState();
       return playbackTimeline.seek({ generation: state.playback.generationId, position: command.position });
+    case 'tempo.status':
+      return trackAdjustments.snapshot();
+    case 'tempo.set':
+    case 'tempo.reset':
+    case 'tempo.save':
+    case 'tempo.check': {
+      const current = trackAdjustments.snapshot();
+      if (!displayReady || !current.generation) throw new ControlError('unsupported', 'Load a song in the singer player first.');
+      if (command.generation && command.generation !== current.generation)
+        throw new ControlError('busy', 'The active song changed. Run tempo status before retrying.');
+      if (current.tempo.state === 'unavailable')
+        throw new ControlError('unsupported', current.tempo.reason);
+      const selection = { generation: current.generation, kind: 'tempo' };
+      try {
+        if (command.operation === 'tempo.save') {
+          trackAdjustments.save({ ...selection, scope: command.scope });
+        } else {
+          if (command.operation === 'tempo.check') trackAdjustments.check(selection);
+          else trackAdjustments.apply({ ...selection, value: command.operation === 'tempo.set' ? command.value : 100 });
+          publishDisplay();
+        }
+      } catch (error) {
+        throw new ControlError('invalid-request', error instanceof Error ? error.message : 'The tempo operation failed.');
+      }
+      return trackAdjustments.snapshot();
+    }
+    case 'singers.list': {
+      const singers = state.singers.filter(singer => !singer.archived);
+      const start = command.page * 100;
+      return { singers: singers.slice(start, start + 100), total: singers.length,
+        nextPage: start + 100 < singers.length ? command.page + 1 : null };
+    }
     case 'cache.status':
       return cacheUsage({ videos: videoCacheDirectory(), karaFun: retainedProviderCacheDirectory('karafun'),
         partyTyme: retainedProviderCacheDirectory('partytyme') });
@@ -1495,9 +1528,9 @@ async function localControlOperation(command: ControlOperation, signal: AbortSig
     case 'update.check':
     case 'update.download': {
       if (!desktopUpdates) throw new ControlError('unsupported', 'Desktop updates are unavailable in this package.');
-      const result = command.operation === 'update.status' ? desktopUpdates.status()
-        : command.operation === 'update.check' ? await desktopUpdates.check(true) : await desktopUpdates.download();
-      return { phase: result.phase, message: result.message };
+      if (command.operation === 'update.check') void desktopUpdates.check(true);
+      if (command.operation === 'update.download') void desktopUpdates.download();
+      return desktopUpdates.status();
     }
   }
 }
@@ -1524,6 +1557,7 @@ async function reconcileLocalControl(): Promise<void> {
       return projectControlLibrary(state, saved, query);
     },
     isQueueControlEnabled: () => settings.localControlEnabled && settings.localQueueControlEnabled && !shuttingDown,
+    isPlaybackControlEnabled: () => settings.localControlEnabled && settings.localPlaybackControlEnabled && !shuttingDown,
     applyQueueCommand: (envelope, signal) => { available(signal); return perform(envelope.command, 'host', envelope); },
     getSettings: signal => { available(signal); return settings; },
     applySettingsChange: applyControlSettingsChange,

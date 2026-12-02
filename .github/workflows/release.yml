@@ -77,6 +77,13 @@ jobs:
     secrets:
       BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
 
+  cli-distribution:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    uses: ./.github/workflows/cli-distribution.yml
+    with:
+      commit: ${{ needs.plan.outputs.commit }}
+
   planning:
     needs: plan
     if: needs.plan.outputs.publish == 'true'

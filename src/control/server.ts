@@ -169,10 +169,10 @@ export class LocalControlServer{
           if (request.method !== 'POST') throw new ControlError('method-not-allowed', 'Use POST for desktop operations.');
           if (url.search) throw new ControlError('invalid-request', 'Desktop operations do not accept URL parameters.');
           const operation = parseControlOperation(await this.readJson(request, signal));
-          const { applyOperation, isQueueControlEnabled } = this.options.adapter;
+          const { applyOperation, isPlaybackControlEnabled } = this.options.adapter;
           signal.throwIfAborted();
           if (!applyOperation) throw new ControlError('unsupported', 'This host does not provide desktop operations.');
-          if (CONTROL_PLAYBACK_OPERATIONS.some(name => name === operation.operation) && !isQueueControlEnabled?.())
+          if (CONTROL_PLAYBACK_OPERATIONS.some(name => name === operation.operation) && !isPlaybackControlEnabled?.())
             throw new ControlError('unsupported', 'Playback changes are disabled on this host.');
           return applyOperation(operation, signal);
         }
@@ -193,7 +193,7 @@ export class LocalControlServer{
           ...(this.options.adapter.applySettingsChange ? { settingsActions: CONTROL_SETTINGS_ACTIONS } : {}),
           ...(this.options.adapter.applyRoomAction ? { roomActions: CONTROL_ROOM_ACTIONS } : {}),
           ...(this.options.adapter.applyOperation ? { operations: [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS,
-            ...(this.options.adapter.isQueueControlEnabled?.() ? CONTROL_PLAYBACK_OPERATIONS : [])] } : {}),
+            ...(this.options.adapter.isPlaybackControlEnabled?.() ? CONTROL_PLAYBACK_OPERATIONS : [])] } : {}),
           ...(this.options.adapter.getQueue ? { queueCommands: this.options.adapter.applyQueueCommand && this.options.adapter.isQueueControlEnabled?.() ? CONTROL_QUEUE_COMMANDS : [] } : {}),
           limits:{requestBytes:this.maxRequestBytes,responseBytes:this.maxResponseBytes,
             settingsRequestBytes:this.options.maxRequestBytes??CONTROL_LIMITS.settingsRequestBytes,

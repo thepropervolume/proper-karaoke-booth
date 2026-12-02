@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { CONTROL_DISCOVERY_NAME, ControlError } from './protocol';
@@ -37,14 +38,30 @@ function validate(config: Config, where: string, cwd: string): Config {
 }
 
 async function configFile(filename: string, name: string): Promise<Config> {
-  let data: string;
-  try { data = await readFile(filename, 'utf8'); }
+  const limit = 64 * 1024;
+  let handle;
+  try { handle = await open(filename, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw invalid(`Could not read ${name}. Check its permissions and try again.`);
   }
+  const buffer = Buffer.alloc(limit + 1);
+  let bytesRead = 0;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > limit) throw invalid(`Use a regular JSON file of at most 64 KiB for ${name}.`);
+    while (bytesRead < buffer.length) {
+      const chunk = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+      if (chunk.bytesRead === 0) break;
+      bytesRead += chunk.bytesRead;
+    }
+    if (bytesRead > limit) throw invalid(`Use a regular JSON file of at most 64 KiB for ${name}.`);
+  } catch (error) {
+    if (error instanceof ControlError) throw error;
+    throw invalid(`Could not read ${name}. Check its permissions and try again.`);
+  } finally { await handle.close(); }
   let parsed: unknown;
-  try { parsed = JSON.parse(data.replace(/^\uFEFF/, '')); }
+  try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead)).replace(/^\uFEFF/, '')); }
   catch { throw invalid(`Use a JSON object in ${name}.`); }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid(`Use a JSON object in ${name}.`);
   for (const [key, value] of Object.entries(parsed)) {
@@ -64,12 +81,12 @@ export async function loadCliConfig(flags: Record<string, string>, context: Cont
       endpoint: env.KARABOOTH_ENDPOINT, format: env.KARABOOTH_FORMAT }, 'the environment', cwd),
     validate({ profileDir: flags['--profile-dir'], discovery: flags['--discovery'],
       endpoint: flags['--endpoint'], format: flags['-F'] }, 'CLI flags', cwd),
-  ];
-  const selected = layers.findLast(layer => layer.profileDir || layer.discovery);
+  ].reverse();
+  const selected = layers.find(layer => layer.profileDir || layer.discovery);
   return {
     profile: selected?.profileDir ?? (selected?.discovery ? dirname(selected.discovery) : defaultControlProfile(env, platform, home)),
-    endpoint: layers.findLast(layer => layer.endpoint)?.endpoint,
-    format: (layers.findLast(layer => layer.format)?.format ?? 'table') as CliFormat,
+    endpoint: layers.find(layer => layer.endpoint)?.endpoint,
+    format: (layers.find(layer => layer.format)?.format ?? 'table') as CliFormat,
   };
 }
 

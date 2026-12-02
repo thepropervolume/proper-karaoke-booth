@@ -3,7 +3,7 @@ import { ownerOnlyDiscoveryAccess, processIsRunning, readControlDiscovery, type 
 import type { ControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { parseControlRoomAction, type ControlRoomAction } from './room';
-import { parseControlOperation } from './operations';
+import { CONTROL_PLAYBACK_OPERATIONS, parseControlOperation } from './operations';
 
 export type ControlReply={ok:true;instance:ControlInstance;result:unknown};
 type FetchFn=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
@@ -16,10 +16,12 @@ const messages:Partial<Record<ControlError['code'],string>>={
   'body-too-large':'The control request exceeds the host limit.', 'response-too-large':'The host snapshot exceeds the control API response limit.',
   'stale-cursor':'The library changed. Repeat the search without its previous cursor.',
 };
-function failure(status:number,value:unknown):ControlError{
+function failure(status:number,value:unknown,authenticated:boolean):ControlError{
   const code=record(value)&&record(value.error)&&typeof value.error.code==='string'&&Object.hasOwn(messages,value.error.code)?value.error.code as ControlError['code']:
     status===401?'unauthorized':status===403?'request-denied':status===429?'busy':status===504?'timed-out':status===501?'unsupported':'unavailable';
-  return new ControlError(code,messages[code]??'The local control API is unavailable.');
+  const detail = authenticated && record(value) && record(value.error) && typeof value.error.message === 'string' && value.error.message.length <= 500
+    ? value.error.message : undefined;
+  return new ControlError(code,detail ?? messages[code] ?? 'The local control API is unavailable.');
 }
 
 /** Discovery and responses must identify the same running owner/profile instance. */
@@ -60,8 +62,10 @@ export class LocalControlClient{
       catch{throw new ControlError(expired?'timed-out':'invalid-response',expired?'The local control API did not respond in time.':'The local control API returned an invalid response.');}
       finally{controller.signal.removeEventListener('abort',abort);void reader.cancel().catch(()=>{});reader.releaseLock();}
       let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));}catch{throw new ControlError('invalid-response','The local control API returned invalid JSON.');}
-      if(response.status!==200)throw failure(response.status,body);
-      if(response.headers.get(INSTANCE_HEADERS.instance)!==d.instanceId||response.headers.get(INSTANCE_HEADERS.profile)!==d.profileId||response.headers.get(INSTANCE_HEADERS.pid)!==String(d.pid)||
+      const authenticated = response.headers.get(INSTANCE_HEADERS.instance) === d.instanceId &&
+        response.headers.get(INSTANCE_HEADERS.profile) === d.profileId && response.headers.get(INSTANCE_HEADERS.pid) === String(d.pid);
+      if (response.status !== 200) throw failure(response.status, body, authenticated);
+      if (!authenticated ||
         !record(body)||body.ok!==true||!record(body.instance)||body.instance.pid!==d.pid||body.instance.instanceId!==d.instanceId||body.instance.profileId!==d.profileId||!Object.hasOwn(body,'result'))
         throw new ControlError('invalid-response','The control response does not belong to the discovered running profile.');
       return body as ControlReply;
@@ -98,8 +102,8 @@ export class LocalControlClient{
       throw new ControlError('invalid-response', 'The host returned an invalid queue outcome.');
     return reply;
   }
-  async library(text = '', cursor?: string): Promise<ControlReply> {
-    const params = new URLSearchParams({ q: text, ...(cursor === undefined ? {} : { cursor }) });
+  async library(text = '', cursor?: string, limit?: string): Promise<ControlReply> {
+    const params = new URLSearchParams({ q: text, ...(cursor === undefined ? {} : { cursor }), ...(limit === undefined ? {} : { limit }) });
     parseControlLibraryQuery(params);
     const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
     if (!(capabilities.result as { reads: string[] }).reads.includes('library'))
@@ -124,8 +128,8 @@ export class LocalControlClient{
     const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
     const actions = (capabilities.result as { operations?: unknown }).operations;
     if (!Array.isArray(actions) || !actions.includes(value.operation))
-      throw new ControlError('unsupported', value.operation.startsWith('playback.') && value.operation !== 'playback.status'
-        ? 'Enable show changes in Local API and CLI preferences, or update KaraBooth.' : 'This desktop does not provide that operation. Update KaraBooth and try again.');
+      throw new ControlError('unsupported', CONTROL_PLAYBACK_OPERATIONS.some(name => name === value.operation)
+        ? 'Enable playback control in Local API and CLI preferences, or update KaraBooth.' : 'This desktop does not provide that operation. Update KaraBooth and try again.');
     return this.request(d, '/v1/operations', value);
   }
   async room(action?: ControlRoomAction): Promise<ControlReply> {

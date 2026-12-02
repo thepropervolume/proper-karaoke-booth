@@ -18,9 +18,9 @@ test('a bundled standalone Node CLI reaches the real loopback adapter using nati
   const server=new LocalControlServer({profileDirectory:profile,enabled:true,adapter:{getState:()=>({showId:'compiled-cli-synthetic'}),getSettings:()=>DEFAULT_SETTINGS,getShortcuts:()=>DEFAULT_SHORTCUTS,openSettings:()=>{opened++;}}});
   try{
     await server.start();
-    const state=await exec(process.execPath,[entry,'--profile-dir',profile,'state'],{windowsHide:true,timeout:15000});
+    const state=await exec(process.execPath,[entry,'--json','--profile-dir',profile,'state'],{windowsHide:true,timeout:15000});
     assert.equal(JSON.parse(state.stdout).result.showId,'compiled-cli-synthetic');assert.equal(state.stderr,'');
-    const openedResult=await exec(process.execPath,[entry,'--profile-dir',profile,'--settings'],{windowsHide:true,timeout:15000});
+    const openedResult=await exec(process.execPath,[entry,'--json','--profile-dir',profile,'--settings'],{windowsHide:true,timeout:15000});
     assert.deepEqual(JSON.parse(openedResult.stdout).result,{action:'settings',opened:true});assert.equal(opened,1);
   }finally{await server.stop();}
 }));

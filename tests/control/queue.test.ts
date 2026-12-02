@@ -28,7 +28,7 @@ test('queue control is opt-in and retries return the original policy-checked res
     assert.equal((await post({ ...body, command: { ...body.command, path: '/ignored' } })).status, 400);
 
     const out: string[] = [], errors: string[] = [];
-    const cli = (...args: string[]) => runControlCli(['--profile-dir', discovery.profileDirectory, ...args], {
+    const cli = (...args: string[]) => runControlCli(['--json','--profile-dir', discovery.profileDirectory, ...args], {
       access: fixtureAccess, out: line => out.push(line), err: line => errors.push(line), input: Readable.from([JSON.stringify(body)]),
     });
     assert.equal(await cli('queue', 'command', JSON.stringify(body)), 0);
@@ -40,14 +40,17 @@ test('queue control is opt-in and retries return the original policy-checked res
       status: 'pending', title: 'Synthetic Song', artist: 'Sample Artist', singer: '' }]);
 
     const accept = { ...body, commandId: randomUUID(), command: { type: 'accept', requestId: 'request-1' } };
-    assert.equal(await cli('queue', 'command', JSON.stringify(accept)), 5);
+    assert.equal(await cli('queue', 'command', JSON.stringify(accept)), 75);
     assert.equal(JSON.parse(errors.at(-1)!).result.code, 'REVISION_CONFLICT');
     assert.equal(await cli('queue', 'command', JSON.stringify({ ...accept, commandId: randomUUID(), expectedRevision: 1 })), 0);
     assert.equal(current.requests[0].status, 'accepted');
     assert.equal(current.playback, null);
     assert.equal((await post({ ...body, hostEpoch: 'expired-epoch' })).status, 200);
+    assert.equal(await cli('queue', 'edit', 'request-1', 'song-1'), 0);
+    assert.equal(await cli('queue', 'reset-order'), 0);
+    assert.equal(current.requests[0].versionId, 'song-1');
     enabled = false;
-    assert.equal(await cli('queue', 'command', JSON.stringify(body)), 6);
+    assert.equal(await cli('queue', 'command', JSON.stringify(body)), 69);
     assert.equal(current.requests.length, 1);
   }, { adapter: {
     getState: () => current, getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,

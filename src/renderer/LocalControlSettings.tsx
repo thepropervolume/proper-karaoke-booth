@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { SettingsHelp } from './SettingsHelp';
 
 export type LocalControlUiStatus = { enabled: boolean; status: 'disabled' | 'stopped' | 'ready' | 'failed'; port?: number; message?: string };
-export function LocalControlSettings({ enabled, queueEnabled, onChange, onQueueChange }:
-  { enabled: boolean; queueEnabled: boolean; onChange: (enabled: boolean) => void; onQueueChange: (enabled: boolean) => void }) {
+export function LocalControlSettings({ enabled, queueEnabled, playbackEnabled, onChange, onQueueChange, onPlaybackChange }:
+  { enabled: boolean; queueEnabled: boolean; playbackEnabled: boolean; onChange: (enabled: boolean) => void; onQueueChange: (enabled: boolean) => void; onPlaybackChange: (enabled: boolean) => void }) {
   const [status, setStatus] = useState<LocalControlUiStatus | null>(null);
   const [error, setError] = useState('');
   const [installing, setInstalling] = useState(false);
@@ -28,7 +28,11 @@ export function LocalControlSettings({ enabled, queueEnabled, onChange, onQueueC
     </div>
     <div className="settings-control-help">
       <label className="settings-check"><input type="checkbox" checked={enabled && queueEnabled} disabled={!enabled} onChange={event => onQueueChange(event.target.checked)} /> Allow Local API to change the queue</label>
-      <SettingsHelp label="Local queue control help" text="Allow local scripts to add, moderate and reorder requests. The host still controls playback." />
+      <SettingsHelp label="Local queue control help" text="Allow trusted local scripts to submit, moderate and reorder requests." />
+    </div>
+    <div className="settings-control-help">
+      <label className="settings-check"><input type="checkbox" checked={enabled && playbackEnabled} disabled={!enabled} onChange={event => onPlaybackChange(event.target.checked)} /> Allow Local API to control playback</label>
+      <SettingsHelp label="Local playback control help" text="Allow trusted local scripts to start, pause, seek, skip or stop playback in this workspace." />
     </div>
     <div className="settings-inline-help">
       <code>karabooth-cli --help</code>

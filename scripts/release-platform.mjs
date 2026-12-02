@@ -73,7 +73,7 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
       await zipPayload(join(release, `Proper-Karaoke-Booth-${version}-win-x64.zip`), hashes, require);
       const cliHelp = run(join(unpacked, 'karabooth-cli.exe'), ['--help'], { encoding: 'utf8', stdio: 'pipe' });
       assert.match(cliHelp, /Usage: karabooth-cli /);
-      const malformed = spawnSync(join(unpacked, 'karabooth-cli.exe'), ['queue', 'command', '-'],
+      const malformed = spawnSync(join(unpacked, 'karabooth-cli.exe'), ['--json', 'queue', 'command', '-'],
         { input: '{malformed', encoding: 'utf8', timeout: 30_000, windowsHide: true });
       assert.equal(malformed.status, 2);
       assert.equal(malformed.stdout, '');
