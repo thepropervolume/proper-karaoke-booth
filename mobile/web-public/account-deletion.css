@@ -1,0 +1,9 @@
+:root { color-scheme: light dark; font: 100%/1.55 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 36rem; margin: 0 auto; padding: clamp(1.5rem, 5vw, 3rem); }
+h1 { line-height: 1.15; }
+ol { padding-inline-start: 1.4rem; }
+li + li { margin-block-start: .5rem; }
+a { text-underline-offset: .2em; }
+.action { display: inline-block; padding: .7rem 1rem; background: #131457; color: #fff; border-radius: .65rem; }
+.action:focus-visible { outline: .18rem solid #ed0d63; outline-offset: .18rem; }
