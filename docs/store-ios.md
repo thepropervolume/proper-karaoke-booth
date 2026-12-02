@@ -148,6 +148,14 @@ assignment. A group count of zero records the absence of a reported group
 attachment. Check individual invitation and eligibility in App Store Connect.
 [Apple internal testing states](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
 
+For a requested invitation, set `TPV_TESTFLIGHT_INVITE_EMAIL` as a secret in
+the protected `testflight` environment and enable **send_invitation** for
+the requested build. Remove the secret after the run. The check requires an
+eligible build and an exact existing tester in an internal group for this app.
+It grants individual build access when needed, then sends Apple's invitation.
+An unconfirmed assignment or invitation requires checking App Store Connect
+before retrying. [Apple invitation API](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betatesterinvitations)
+
 ## Review and device checks before submission
 
 - Exercise room host and join, song requests, reconnect, local video import and

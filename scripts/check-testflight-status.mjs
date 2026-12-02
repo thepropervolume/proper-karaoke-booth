@@ -3,7 +3,7 @@ import { appendFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { iosAppId } from './ios-release-targets.mjs';
-import { readAppStoreConnect } from './provision-testflight.mjs';
+import { assignTestFlightTester, readAppStoreConnect, sendTestFlightInvitation } from './provision-testflight.mjs';
 
 const resourceId = /^[A-Za-z0-9-]{1,72}$/;
 const versionPattern = /^[0-9]{1,4}(?:\.[0-9]{1,4}){1,2}$/;
@@ -20,9 +20,56 @@ function resourceList(response, type) {
   return response.data;
 }
 
-export async function readTestFlightStatus({ version, build, auth, fetcher }) {
+async function inviteExistingTester({ appId, buildId, email, attachedGroups, request, auth, fetcher }) {
+  let step = 'VERIFY_TESTER';
+  try {
+    const testerFilter = '/v1/betaTesters?filter[apps]=' + appId + '&filter[email]=' + encodeURIComponent(email);
+    const matches = resourceList(await request(testerFilter +
+      '&fields[betaTesters]=email,betaGroups&include=betaGroups&fields[betaGroups]=isInternalGroup&limit=2'), 'betaTesters');
+    if (matches.length !== 1 || matches[0].attributes?.email?.toLowerCase() !== email) {
+      return 'EXACT_EXISTING_TESTER_REQUIRED';
+    }
+
+    // The app and the existing tester must have a common internal group.
+    const internalGroups = resourceList(await request('/v1/betaGroups?filter[app]=' + appId +
+      '&filter[isInternalGroup]=true&fields[betaGroups]=isInternalGroup&limit=100'), 'betaGroups');
+    const memberships = matches[0].relationships?.betaGroups?.data;
+    if (!Array.isArray(memberships)) return 'INTERNAL_TESTER_REQUIRED';
+    const internalMemberships = internalGroups.filter(group => group.attributes?.isInternalGroup === true &&
+      memberships.some(member => member?.type === 'betaGroups' && member.id === group.id));
+    if (!internalMemberships.length) return 'INTERNAL_TESTER_REQUIRED';
+
+    const testerId = matches[0].id;
+    const groupAccess = internalMemberships.some(group => attachedGroups.some(attached => attached.id === group.id));
+    if (!groupAccess) {
+      const buildAccess = resourceList(await request(testerFilter + '&filter[builds]=' + buildId +
+        '&fields[betaTesters]=email&limit=2'), 'betaTesters');
+      if (buildAccess.length && (buildAccess.length !== 1 || buildAccess[0].id !== testerId)) {
+        return 'BUILD_ACCESS_UNCERTAIN';
+      }
+      if (!buildAccess.length) {
+        step = 'ASSIGN_TESTER';
+        await assignTestFlightTester(buildId, testerId, auth, fetcher);
+      }
+    }
+    step = 'SEND_INVITATION';
+    await sendTestFlightInvitation(appId, testerId, auth, fetcher);
+    return 'SENT';
+  } catch {
+    // An unconfirmed POST may already have changed the store. Do not retry it here.
+    return step + '_UNCONFIRMED';
+  }
+}
+
+export async function readTestFlightStatus({ version, build, auth, fetcher, inviteEmail }) {
   if (!versionPattern.test(version) || !/^[1-9][0-9]{0,3}$/.test(build)) {
     throw new Error('Expected a marketing version and a positive 1–4 digit build number.');
+  }
+  if (inviteEmail !== undefined) {
+    inviteEmail = inviteEmail.trim().toLowerCase();
+    if (inviteEmail.length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9.-]+\.[a-z0-9-]+$/.test(inviteEmail)) {
+      throw new Error('The protected tester address is missing or invalid.');
+    }
   }
   const request = path => readAppStoreConnect(path, auth, fetcher);
   const apps = resourceList(await request('/v1/apps?filter[bundleId]=' + iosAppId + '&fields[apps]=bundleId&limit=2'), 'apps');
@@ -36,7 +83,7 @@ export async function readTestFlightStatus({ version, build, auth, fetcher }) {
     '&include=buildBetaDetail&fields[buildBetaDetails]=internalBuildState&limit=2'
   );
   const builds = resourceList(buildResponse, 'builds');
-  if (!builds.length) return { version, build, found: false };
+  if (!builds.length) return { version, build, found: false, ...(inviteEmail ? { invitation: 'BUILD_NOT_FOUND' } : {}) };
   if (builds.length !== 1 || builds[0].attributes?.version !== build) {
     throw new Error('Apple did not return one exact build.');
   }
@@ -55,16 +102,19 @@ export async function readTestFlightStatus({ version, build, auth, fetcher }) {
     buildAudience: buildAudiences.includes(attributes.buildAudienceType) ? attributes.buildAudienceType : null,
     expired: typeof attributes.expired === 'boolean' ? attributes.expired : null,
     expiresAt: Number.isFinite(expiration) ? new Date(expiration).toISOString() : null,
-    minimumIos: versionPattern.test(attributes.minOsVersion ?? '') ? attributes.minOsVersion : null,
+    minimumIos: typeof attributes.minOsVersion === 'string' && versionPattern.test(attributes.minOsVersion)
+      ? attributes.minOsVersion : null,
     usesNonExemptEncryption: typeof attributes.usesNonExemptEncryption === 'boolean'
       ? attributes.usesNonExemptEncryption : null,
     internalGroupCount: null,
   };
+  let attachedGroups = [];
   try {
     const response = await request('/v1/betaGroups?filter[app]=' + apps[0].id +
       '&filter[builds]=' + id + '&filter[isInternalGroup]=true&fields[betaGroups]=isInternalGroup&limit=100');
     const groups = resourceList(response, 'betaGroups');
     if (groups.every(group => group.attributes?.isInternalGroup === true)) {
+      attachedGroups = groups;
       const total = response.meta?.paging?.total;
       if (Number.isSafeInteger(total) && total >= groups.length) report.internalGroupCount = total;
       else if (!response.links?.next) report.internalGroupCount = groups.length;
@@ -72,12 +122,20 @@ export async function readTestFlightStatus({ version, build, auth, fetcher }) {
   } catch {
     // A group permission or service failure still leaves the build status useful.
   }
+  if (inviteEmail) {
+    const available = report.processingState === 'VALID' && report.expired === false &&
+      ['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(report.internalState);
+    report.invitation = available ? await inviteExistingTester({
+      appId: apps[0].id, buildId: id, email: inviteEmail, attachedGroups, request, auth, fetcher
+    }) : 'BUILD_NOT_READY';
+  }
   return report;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    const { ASC_PRIVATE_KEY, ASC_KEY_ID, ASC_ISSUER_ID, TPV_TESTFLIGHT_VERSION, TPV_TESTFLIGHT_BUILD_NUMBER } = process.env;
+    const { ASC_PRIVATE_KEY, ASC_KEY_ID, ASC_ISSUER_ID, TPV_TESTFLIGHT_VERSION, TPV_TESTFLIGHT_BUILD_NUMBER,
+      TPV_TESTFLIGHT_SEND_INVITATION, TPV_TESTFLIGHT_INVITE_EMAIL } = process.env;
     if (!ASC_PRIVATE_KEY || ASC_PRIVATE_KEY.length > 4096 || !/^[A-Z0-9]{10}$/.test(ASC_KEY_ID ?? '') ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ASC_ISSUER_ID ?? '')) {
       throw new Error('Missing or invalid Apple Team API credentials.');
@@ -88,7 +146,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     }
     const report = await readTestFlightStatus({
       version: TPV_TESTFLIGHT_VERSION, build: TPV_TESTFLIGHT_BUILD_NUMBER,
-      auth: { key, keyId: ASC_KEY_ID, issuerId: ASC_ISSUER_ID }
+      auth: { key, keyId: ASC_KEY_ID, issuerId: ASC_ISSUER_ID },
+      inviteEmail: TPV_TESTFLIGHT_SEND_INVITATION === 'true' ? TPV_TESTFLIGHT_INVITE_EMAIL ?? '' : undefined,
     });
     console.log('TestFlight status ' + JSON.stringify(report));
     if (process.env.GITHUB_STEP_SUMMARY) {

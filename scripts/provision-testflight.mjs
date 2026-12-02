@@ -43,7 +43,7 @@ function requestToken(key, keyId, issuerId, scope) {
   return body + '.' + signature.toString('base64url');
 }
 
-async function apiRequest(fetcher, auth, method, path, body) {
+async function apiRequest(fetcher, auth, method, path, body, expectedStatus = method === 'POST' ? 201 : 200) {
   const url = new URL(path, appleOrigin);
   check(url.origin === appleOrigin, 'Invalid Apple API destination.');
   let response;
@@ -58,13 +58,13 @@ async function apiRequest(fetcher, auth, method, path, body) {
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     if (method === 'DELETE' && (response.status === 204 || response.status === 404)) return null;
-    const expectedStatus = method === 'POST' ? 201 : 200;
     if (response.status !== expectedStatus) {
       const reason = response.status === 401 || response.status === 403 ? 'access was denied' :
         response.status === 409 ? 'Apple reported a signing-resource conflict or quota' :
         response.status === 429 ? 'Apple rate-limited the request' : 'Apple rejected the request';
       throw new ProvisioningError('Apple provisioning request failed: ' + reason + '.');
     }
+    if (expectedStatus === 204) return null;
     let size = 0;
     const chunks = [];
     for await (const chunk of response.body) {
@@ -85,6 +85,25 @@ async function apiRequest(fetcher, auth, method, path, body) {
 
 export function readAppStoreConnect(path, auth, fetcher = fetch) {
   return apiRequest(fetcher, auth, 'GET', path);
+}
+
+export function assignTestFlightTester(buildId, testerId, auth, fetcher = fetch) {
+  check(idPattern.test(buildId) && idPattern.test(testerId), 'Invalid Apple build or tester identifier.');
+  return apiRequest(fetcher, auth, 'POST', '/v1/builds/' + buildId + '/relationships/individualTesters',
+    { data: [{ type: 'betaTesters', id: testerId }] }, 204);
+}
+
+export function sendTestFlightInvitation(appId, testerId, auth, fetcher = fetch) {
+  check(idPattern.test(appId) && idPattern.test(testerId), 'Invalid Apple app or tester identifier.');
+  return apiRequest(fetcher, auth, 'POST', '/v1/betaTesterInvitations', {
+    data: {
+      type: 'betaTesterInvitations',
+      relationships: {
+        app: { data: { type: 'apps', id: appId } },
+        betaTester: { data: { type: 'betaTesters', id: testerId } },
+      },
+    },
+  });
 }
 
 async function readScratchFile(scratch, input, maxBytes) {

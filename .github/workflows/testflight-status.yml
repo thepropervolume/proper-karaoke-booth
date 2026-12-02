@@ -11,6 +11,11 @@ on:
         description: iOS build number
         required: true
         type: string
+      send_invitation:
+        description: Send a TestFlight invitation to the tester configured in the protected environment
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,4 +42,6 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           TPV_TESTFLIGHT_VERSION: ${{ inputs.version }}
           TPV_TESTFLIGHT_BUILD_NUMBER: ${{ inputs.build_number }}
+          TPV_TESTFLIGHT_SEND_INVITATION: ${{ inputs.send_invitation }}
+          TPV_TESTFLIGHT_INVITE_EMAIL: ${{ inputs.send_invitation && secrets.TPV_TESTFLIGHT_INVITE_EMAIL || '' }}
         run: node scripts/check-testflight-status.mjs
