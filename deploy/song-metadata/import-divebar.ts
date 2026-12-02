@@ -2,7 +2,7 @@ import { createPool, type Pool, type PoolConnection, type RowDataPacket } from '
 import { lstatSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { DIVEBAR_IDENTITY_NAMESPACE, divebarPathIdentity, parseDivebarCsv } from './divebar-csv';
-import { readMetadataTargetConfiguration } from './seed';
+import { readMetadataTargetConfiguration } from './metadata-config';
 
 type Snapshot = ReturnType<typeof parseDivebarCsv>;
 type Observation = Snapshot['rows'][number];

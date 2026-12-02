@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { parseCommunityCatalog, type CommunityCatalog } from './karaokenerds';
 import type { CatalogMetadata } from './karaokenerds-http';
+import { parseProducerCodeManifest, planProducerCodes, type ProducerCodeBatchResult } from './producer-code-manifest';
 import { validateSQLiteExport, type CatalogMigrationExport } from './karaokenerds-migration-schema';
 
 const DAY = 86_400_000;
@@ -10,7 +11,7 @@ const LOCK_NAME = 'tpv-karaoke-community-refresh-v1';
 const SCHEMA_TABLES = ['tpv_kn_version', 'tpv_kn_state', 'tpv_kn_brands', 'tpv_kn_videos', 'tpv_kn_dates'];
 type DbTime = string | number | null;
 type StateRow = RowDataPacket & { snapshot: unknown | null; last_attempt_ms: DbTime; last_success_ms: DbTime; now_ms: DbTime;
-  attempt_token: string | null; import_sha256: string | null; sqlite_retired_ms: DbTime };
+  attempt_token: string | null; import_sha256: string | null; sqlite_retired_ms: DbTime; revision: string };
 export type SeededRefreshHandoff = { seedSha256: string; quiescenceVerifiedAtMs: number };
 export type MySqlRefreshStatus = {
   status: 'updated' | 'not-due' | 'not-initialized' | 'in-progress' | 'recovery-required' | 'failed';
@@ -64,20 +65,20 @@ export function parseCatalogRefreshGate(value: unknown): SeededRefreshHandoff | 
 // UTC_TIMESTAMP is independent of the session time zone, including DST folds.
 // TIMESTAMPDIFF compares UTC DATETIME values without interpreting local time.
 const CLOCK = "CAST(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(3)) DIV 1000 AS UNSIGNED)";
-const STATE = `SELECT snapshot, last_attempt_ms, last_success_ms, attempt_token, import_sha256, sqlite_retired_ms, ${CLOCK} AS now_ms FROM tpv_kn_state WHERE id = 1`;
+const STATE = `SELECT snapshot, last_attempt_ms, last_success_ms, attempt_token, import_sha256, sqlite_retired_ms, CAST(revision AS CHAR) AS revision, ${CLOCK} AS now_ms FROM tpv_kn_state WHERE id = 1`;
 async function queryState(connection: PoolConnection, lock = false): Promise<StateRow> {
   const [rows] = await connection.query<StateRow[]>(`${STATE}${lock ? ' FOR UPDATE' : ''}`);
   if (rows.length !== 1) throw new Error('Catalog state is unavailable.');
   return rows[0];
 }
-async function mutate<T>(pool: Pool, work: (connection: PoolConnection) => Promise<T>): Promise<T> {
+async function mutate<T>(pool: Pool, work: (connection: PoolConnection, state: StateRow) => Promise<T>, changed: (value: T) => boolean = () => true): Promise<T> {
   const connection = await pool.getConnection(); let transaction = false, destroy = false;
   try {
     await connection.beginTransaction(); transaction = true;
     const state = await queryState(connection, true);
     if (state.snapshot === null) throw new Error('Catalog is not initialized.');
-    const value = await work(connection);
-    await connection.query('UPDATE tpv_kn_state SET revision = revision + 1 WHERE id = 1');
+    const value = await work(connection, state);
+    if (changed(value)) await connection.query('UPDATE tpv_kn_state SET revision = revision + 1 WHERE id = 1');
     await connection.commit(); transaction = false;
     return value;
   } catch (error) { if (transaction) try { await connection.rollback(); } catch { destroy = true; } throw error; }
@@ -262,6 +263,34 @@ export class MySqlCommunityCatalogStore {
         if (!matches.length) await connection.execute('INSERT INTO tpv_kn_videos (youtube_id, brand_slug) VALUES (?,?)', [id, mapping.slug]);
       }
     });
+  }
+
+  /** Publish explicitly reviewed exact-video codes through the catalog writer's state lock. */
+  async reviewedProducerCodes(input: unknown, apply = false): Promise<ProducerCodeBatchResult> {
+    const manifest = parseProducerCodeManifest(input);
+    if (!apply) return planProducerCodes(manifest, await this.searchSnapshot()).summary;
+    return mutate<ProducerCodeBatchResult>(this.pool, async (connection, state) => {
+      if (state.attempt_token !== null) throw new Error('Catalog refresh is active or requires recovery.');
+      const [brands] = await connection.query<(RowDataPacket & SharedCatalogSnapshot['brandMappings'][number])[]>(
+        'SELECT slug, upstream_brand AS upstreamBrand FROM tpv_kn_brands');
+      const [videos] = await connection.query<(RowDataPacket & SharedCatalogSnapshot['videoMetadata'][number])[]>(
+        'SELECT youtube_id AS youtubeId, brand_slug AS brandSlug, producer_track_code AS producerTrackCode, code_source AS codeSource FROM tpv_kn_videos');
+      const { summary, writes } = planProducerCodes(manifest, {
+        revision: state.revision, catalog: decodeSnapshot(state.snapshot), brandMappings: brands, videoMetadata: videos,
+      });
+      if (!writes.length) return summary;
+      for (const row of writes) {
+        const [result] = row.createMapping
+          ? await connection.execute<ResultSetHeader>(
+            'INSERT INTO tpv_kn_videos (youtube_id, brand_slug, producer_track_code, code_source) VALUES (?,?,?,?)',
+            [row.youtubeId, row.brandSlug, row.catalogNumber, row.source])
+          : await connection.execute<ResultSetHeader>(
+            'UPDATE tpv_kn_videos SET producer_track_code = ?, code_source = ? WHERE youtube_id = ? AND brand_slug = ? AND producer_track_code IS NULL AND code_source IS NULL',
+            [row.catalogNumber, row.source, row.youtubeId, row.brandSlug]);
+        if (result.affectedRows !== 1) throw new Error('Producer code ownership changed during the batch.');
+      }
+      return { ...summary, status: 'applied', revision: String(BigInt(state.revision) + 1n) };
+    }, result => result.status === 'applied');
   }
 
   async saveProducerTrackCode(youtubeId: string, code: string, source: 'host-confirmed' | 'creator-catalog'): Promise<void> {

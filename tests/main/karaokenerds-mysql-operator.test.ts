@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,6 +28,33 @@ test('raw read-only seed rejects missing, relative, public and malformed snapsho
       const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/karaokenerds-mysql.ts', 'seed-readonly'], { env, encoding: 'utf8', timeout: 10_000 });
       assert.equal(result.status, 1); assert.equal(result.stdout, ''); assert.equal(result.stderr.includes(marker), false);
       assert.equal(result.stderr.includes(dir), false); assert.match(result.stderr, /Catalog operation failed/);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test('producer-code commands require a reviewed private manifest and redact evidence on failure', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tpv-reviewed-producer-'));
+  const secret = 'synthetic-private-manifest-unprinted';
+  try {
+    const file = path.join(dir, 'reviewed.json');
+    const valid = JSON.stringify({ version: 1, revision: '1', rows: [{ youtubeId: 'abcdefghijk', feedId: 0,
+      upstreamBrand: 'PVOL', brandSlug: 'TheProperVolume', catalogNumber: 'PVOL-0042',
+      source: 'host-confirmed', evidenceSha256: createHash('sha256').update(secret).digest('hex'),
+    }] });
+    const checksum = createHash('sha256').update(valid).digest('hex');
+    writeFileSync(file, valid, { mode: 0o600 });
+    const env = { ...process.env, TPV_KN_PRODUCER_CODE_MANIFEST_FILE: file, TPV_KN_PRODUCER_CODE_MANIFEST_SHA256: checksum,
+      TPV_KN_MYSQL_SOCKET: path.join(dir, 'fixture-no-server.sock'),
+      TPV_KN_MYSQL_DATABASE: 'fixture', TPV_KN_MYSQL_USER: 'fixture', TPV_KN_MYSQL_PASSWORD_FILE: '' };
+    for (const command of ['plan-producer-codes', 'apply-producer-codes']) {
+      const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/karaokenerds-mysql.ts', command], {
+        env: { ...env, TPV_KN_PRODUCER_CODE_MANIFEST_SHA256: '0'.repeat(64) }, encoding: 'utf8', timeout: 10_000,
+      });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.ok(!result.stderr.includes(checksum) && !result.stderr.includes(dir) && !result.stderr.includes(secret));
+      assert.match(result.stderr, /Catalog operation failed/);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

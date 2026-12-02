@@ -193,3 +193,21 @@ stop any already-running refresh separately before recovery or migration.
 Build the catalog operator from the same source as the reader. With the scoped reader profile, run `plan-brand-names` and capture its JSON in a private file. It uses the stored snapshot and public community brand pages. Review missing and conflicting codes before applying a plan.
 
 Save a database backup. With the scoped writer profile, set `TPV_KN_BRAND_MAPPING_FILE` to the absolute path of the reviewed plan and run `apply-brand-names`. It checks the catalog revision and adds the names in one transaction. It leaves existing mappings and per-video cache paths in place. Verify the new revision, `brandName`, and `dateAdded` through the public read endpoint. The daily authenticated feed refresh uses its existing schedule.
+
+## Publish verified producer catalog numbers
+
+Keep the reviewed JSON manifest and supporting evidence in an operator-only directory. Each evidence artifact must explicitly pair an exact YouTube video ID with that recording's full producer catalog number. A creator catalog can supply that pairing, or the host can attest to the exact pairing. A title, filename, date, brand prefix or matching song in an import inventory cannot establish it.
+
+Use a UTF-8 JSON manifest with `version: 1`, the catalog `revision` as a decimal string, and a `rows` array of up to 250 entries. Each entry has exactly these fields.
+
+- `youtubeId` and `feedId` are the exact YouTube ID and Karaoke Nerds item ID from the reviewed stored snapshot.
+- `upstreamBrand` and `brandSlug` are the exact stored feed code and the corresponding existing verified brand slug.
+- `catalogNumber` is the full uppercase producer number, with its original leading zeros.
+- `source` is `creator-catalog` or `host-confirmed`.
+- `evidenceSha256` is the lowercase SHA-256 of the reviewed creator source or host attestation retained privately by the operator.
+
+Pin the reviewed manifest's raw SHA-256 in `TPV_KN_PRODUCER_CODE_MANIFEST_SHA256`. Set `TPV_KN_PRODUCER_CODE_MANIFEST_FILE` to its absolute path. The operator requires a regular file with private permissions on Linux. With the scoped reader credentials, run `catalog-operator.cjs plan-producer-codes` and review the aggregate counts. Back up the dedicated catalog. Switch to the scoped writer credentials and run `catalog-operator.cjs apply-producer-codes` with the same pinned manifest.
+
+The writer checks the current stored feed and existing brand mapping under the catalog state lock, adds a per-video row when needed, and publishes the batch in one transaction and revision. Conflicting IDs, brand mappings, or full-code ownership reject the entire batch. A stale manifest cannot write. When every row is still valid and already matches the saved code and provenance, replay returns `already-applied` without advancing the revision. If the catalog changed before writing, review a fresh manifest. Wait for any active catalog refresh to finish before applying.
+
+The reader exposes only the validated full number and existing public track fields. The manifest, evidence hashes, evidence files, credentials and private paths stay out of the database and public reader output. The catalog database retains the per-video producer code and its approved source type. Confirm after applying that the expected public search returns the new revision and `catalogNumber`. No upstream feed call or schema migration is required.
