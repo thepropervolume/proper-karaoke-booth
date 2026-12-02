@@ -170,7 +170,7 @@ The host queue shows approximate waits only during valid, actively playing, auto
 
 ## 5. Requests, rotation and singer fairness
 
-For a Karaoke Nerds recording whose full producer catalog number was recently verified by the host, an uncached request can resolve to a single available imported video with that exact number and matching artist and title. Resolve before saving the request, preserve the original request identity on retries, and apply source visibility and show policy to both recordings. Keep an available remote download or the ordinary remote preparation path whenever eligibility or identity is uncertain.
+For an uncached Karaoke Nerds recording with a verified full producer catalog number from a recent catalog lookup, a request can resolve to a single available imported video with that exact number and matching artist and title. Resolve before saving the request, preserve the original request identity on retries, and apply source visibility and show policy to both recordings. Keep an available remote download or the ordinary remote preparation path whenever eligibility or identity is uncertain.
 
 ### Applause, show points and shared photos
 
