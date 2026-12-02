@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { unifiedSongResults, RESULT_PROVIDER_COLORS } from '../../src/renderer/unified-song-results';
 import type { KaraFunSearchReply } from '../../src/domain/karafun';
+import { createInitialState } from '../../src/domain';
+import { unifiedLibrary, type LibraryCatalogTrack } from '../../src/domain/unified-library';
 import type { ProviderCatalogSearchResult } from '../../src/domain/provider-catalog';
 import { emptyYouTubeSearchCounts, type YouTubeSearchResult, type YouTubeKaraokeSong } from '../../src/domain/youtube-search';
 const reply: KaraFunSearchReply = { status: 'ok', searchId: 'receipt', songs: [
@@ -149,4 +151,25 @@ test('the older result remains when the newer revision is absent, missing, filte
   assert.deepEqual(unifiedSongResults(library, saved, { ...revisionSearch, filenames: {
     newer: 'PVOL-8888 - Lola Young - Conceited.mp4',
   } }).map(row => row.id), ['older', 'newer']);
+});
+
+
+test('Karaoke Nerds revisions participate only with a verified complete producer catalog number', () => {
+  const state = { ...createInitialState('show', 'epoch'), versions: [olderConceited] };
+  const saved = new Set(state.versions.map(row => row.id));
+  const brand = { artist: 'Lola Young', title: 'Conceited', brandSlug: 'TheProperVolume', brandCode: 'PVOL' };
+  const older = { ...brand, youtubeId: 'olderKN0001', catalogNumber: 'PVOL-0086' };
+  const newer = { ...brand, youtubeId: 'newerKN0001', catalogNumber: 'PVOL-0303' };
+  const unknown = { ...brand, youtubeId: 'otherKN0001' };
+  const conflicting = { ...brand, youtubeId: 'otherKN0002', brandSlug: 'CapitalKaraoke', brandCode: 'CK', catalogNumber: 'PVOL-0303' };
+  const search = (remote: LibraryCatalogTrack[]) => unifiedSongResults(
+    unifiedLibrary(state, 'Conceited', {}, 'import-oldest', 'all', remote), saved, revisionSearch,
+  ).map(row => row.id);
+
+  assert.deepEqual(search([older, newer, unknown, conflicting]), [
+    'catalog:youtube:newerKN0001', 'catalog:youtube:otherKN0001', 'catalog:youtube:otherKN0002',
+  ]);
+  assert.deepEqual(search([unknown, conflicting]), [
+    'older', 'catalog:youtube:otherKN0001', 'catalog:youtube:otherKN0002',
+  ]);
 });
