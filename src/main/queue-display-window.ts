@@ -114,6 +114,7 @@ export class QueueDisplayWindow {
     window.on('move', () => {
       if (!this.protectSingerOutput() && !this.moving) this.rememberPlacement(window);
     });
+    window.on('close', () => this.rememberPlacement(window));
     window.webContents.on('render-process-gone', () => {
       if (!window.isDestroyed()) window.destroy();
     });
@@ -209,7 +210,8 @@ export class QueueDisplayWindow {
       if (!target) throw new Error('That display is no longer available for the queue.');
       window.setBounds(boundsFor(target));
       // A window manager can apply placement asynchronously or leave it to the user.
-      await new Promise<void>(resolve => setTimeout(resolve, 250));
+      if (screen.getDisplayMatching(window.getBounds()).id !== target.id)
+        await new Promise<void>(resolve => setTimeout(resolve, 250));
       if (this.closed || window.isDestroyed()) return;
       this.rememberPlacement(window);
       if (this.displayId !== target.id) this.options.notice('Drag the Queue Display to the selected monitor to place it there.');

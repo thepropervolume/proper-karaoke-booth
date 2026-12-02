@@ -79,6 +79,7 @@ async function launch() {
   assert.equal(await app.evaluate(({ app }) => app.isPackaged), !!executable);
   if (executable) await app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    dialog.showMessageBox = async (_window, options) => ({ response: options.title === 'Move Queue Display' ? 0 : (options.cancelId ?? 0), checkboxChecked: false });
   }, fixture);
   const host = await waitForHostWindow(app);
   await waitForHostCondition(host, async () => !!(await window.tpv.getSettings()).path);
@@ -204,11 +205,24 @@ try {
   assert.equal(paused.playback.generationId, generation);
 
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
-  if (await app.evaluate(({ screen }) => screen.getAllDisplays().length === 1)) {
+  let assignedMonitor;
+  if (process.platform === 'win32') {
     step = 'reject a native fullscreen collision on the singer monitor';
     await menu(['Window', 'Open Singer Display']);
     await waitForHostCondition(app, ({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
       .some(window => window.webContents.getURL().includes(path) && window.isVisible()), lyricsPath);
+    const monitors = await app.evaluate(({ BrowserWindow, screen }, paths) => {
+      const windows = BrowserWindow.getAllWindows();
+      const lyricsWindow = windows.find(window => window.webContents.getURL().includes(paths.lyricsPath));
+      const queueWindow = windows.find(window => window.webContents.getURL().includes(paths.queuePath));
+      const singer = screen.getDisplayMatching(lyricsWindow.getBounds());
+      const { x, y } = singer.workArea;
+      queueWindow.setPosition(x + 20, y + 20);
+      return { singer: singer.id, target: screen.getAllDisplays().find(display => display.id !== singer.id)?.id ?? null };
+    }, { queuePath, lyricsPath });
+    await waitForHostCondition(app, ({ BrowserWindow, screen }, { path, monitor }) => BrowserWindow.getAllWindows()
+      .some(window => window.webContents.getURL().includes(path) && screen.getDisplayMatching(window.getBounds()).id === monitor),
+    { path: queuePath, monitor: monitors.singer });
     await app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
       .find(window => window.webContents.getURL().includes(path)).setFullScreen(true), queuePath);
     await waitForHostCondition(app, ({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
@@ -217,6 +231,19 @@ try {
     await waitForHostCondition(app, ({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
       .some(window => window.webContents.getURL().includes(path) && window.isVisible()), queuePath);
     console.log('Same-monitor native fullscreen was rejected and the queue reopened windowed.');
+    if (monitors.target !== null) {
+      step = 'move the queue to another Windows monitor';
+      await menu(labels.move);
+      await waitForHostCondition(app, ({ BrowserWindow, screen }, { paths, monitors }) => {
+        const windows = BrowserWindow.getAllWindows();
+        const queueWindow = windows.find(window => window.webContents.getURL().includes(paths.queuePath));
+        const lyricsWindow = windows.find(window => window.webContents.getURL().includes(paths.lyricsPath));
+        return screen.getDisplayMatching(queueWindow.getBounds()).id === monitors.target &&
+          screen.getDisplayMatching(lyricsWindow.getBounds()).id === monitors.singer;
+      }, { paths: { queuePath, lyricsPath }, monitors });
+      assignedMonitor = monitors.target;
+      console.log('The native Move to Display menu moved only the queue window.');
+    }
   }
   step = 'close the queue display without interrupting playback';
   const before = await lyrics.locator('#video').evaluate(video => video.currentTime);
@@ -241,6 +268,10 @@ try {
   assert.equal(await intermission.locator('.sq-total').count(), 0, 'Venue totals must not publish to the intermission screen.');
   await menu(labels.open);
   queue = await waitForWindow(queuePath);
+  if (assignedMonitor !== undefined) await waitForHostCondition(app,
+    ({ BrowserWindow, screen }, { path, monitor }) => BrowserWindow.getAllWindows()
+      .some(window => window.webContents.getURL().includes(path) && screen.getDisplayMatching(window.getBounds()).id === monitor),
+    { path: queuePath, monitor: assignedMonitor });
   await queue.getByText('Jamie Queue QA', { exact: true }).first().waitFor();
   assert.match(await queue.locator('body').innerText(), /points/i);
 
