@@ -22,6 +22,7 @@ export interface AccountStore {
   session(tokenHash: string, now: number): Promise<BoothAccount | null>;
   addSession(account: BoothAccount, session: AccountSession, now: number): Promise<boolean>;
   removeSession(tokenHash: string): Promise<void>;
+  deleteAccount(tokenHash: string, now: () => number): Promise<boolean>;
   addLink(tokenHash: string, link: AccountLink, now: number): Promise<void>;
   removeLink(tokenHash: string): Promise<void>;
   link(tokenHash: string, now: number): Promise<AccountLink | null>;
@@ -110,6 +111,12 @@ export class MobileAccounts {
       if (!bearer || !sameKeys(input, '')) return fault(401, 'UNAUTHORIZED');
       await this.store.removeSession(hash(bearer));
       return reply(200, { ok: true });
+    }
+    if (action === 'delete') {
+      if (!bearer || !PROOF.test(bearer)) return fault(401, 'UNAUTHORIZED');
+      if (!sameKeys(input, 'confirmation') || input.confirmation !== 'DELETE') return fault(400, 'INVALID_CONFIRMATION');
+      return await this.store.deleteAccount(hash(bearer), () => this.now())
+        ? reply(200, { ok: true }) : fault(401, 'UNAUTHORIZED');
     }
     if (action === 'site/redeem') {
       if (!this.site || !this.store.redeemSite) return fault(503, 'ACCOUNT_UNAVAILABLE');

@@ -86,6 +86,18 @@ export async function signOut(token: string): Promise<void> {
   await mobileJson(root + 'logout', {}, { token });
 }
 
+export async function supportsBoothAccountDeletion(signal: AbortSignal): Promise<boolean> {
+  const status = await mobileJson(root + 'status', undefined, { signal }) as {
+    enabled?: unknown; capabilities?: { deleteAccount?: unknown };
+  } | null;
+  return status?.enabled === true && status.capabilities?.deleteAccount === true;
+}
+
+export async function deleteBoothAccount(token: string, confirmation: string): Promise<void> {
+  const result = await mobileJson(root + 'delete', { confirmation }, { token }) as { ok?: boolean } | null;
+  if (result?.ok !== true) throw new Error('Invalid account deletion response.');
+}
+
 export async function requestAccountLink(email: string, purpose: 'signin' | 'reset'): Promise<void> {
   await mobileJson(root + 'link', { email, purpose });
 }
