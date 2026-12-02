@@ -103,3 +103,50 @@ test('source filter limits the view before fallback matching and keeps exact pro
   assert.deepEqual(unifiedSongResults(local, new Set(['local']), { ...input, sourceFilters: ['youtube'], sourceVisibility: { youtube: false } }), []);
   assert.deepEqual(unifiedSongResults(local, new Set(['local']), { ...input, sourceFilters: ['local', 'youtube'] }).map(row => row.id), ['local']);
 });
+
+const conceited = { artist: 'Lola Young', title: 'Conceited', rating: 'clean' as const };
+const olderConceited = { ...conceited, id: 'older', djCode: 'PVOL', trackNumber: '0086' };
+const newerConceited = { ...conceited, id: 'newer', djCode: 'PVOL-0303' };
+const revisionSearch = { karaFunConnected: false, sort: 'import-oldest' as const };
+
+test('the newer verified TPV revision wins independently of display order and import timestamps', () => {
+  const older = { ...olderConceited, dateAdded: '2026-11-01' };
+  const newer = { ...newerConceited, dateAdded: '2026-01-01' };
+  const saved = new Set([older.id, newer.id]);
+  for (const rows of [[older, newer], [newer, older]]) {
+    const results = unifiedSongResults(rows, saved, revisionSearch);
+    assert.deepEqual(results.map(row => row.id), [newer.id]);
+    assert.deepEqual(rows.map(row => row.dateAdded).sort(), ['2026-01-01', '2026-11-01']);
+  }
+});
+
+test('revisions fall back to exact imported MP4 basenames and preserve unknown matches and alternate arrangements', () => {
+  const older = { ...conceited, id: 'older' }, newer = { ...conceited, id: 'newer' };
+  const unrelatedPVOL = { ...conceited, id: 'unverified', djCode: 'PVOL-1111' };
+  const differentBrand = { ...conceited, id: 'other-brand', djCode: 'CK-0303' };
+  const altInstrumental = { ...newerConceited, id: 'instrumental' };
+  const altKey = { ...olderConceited, id: 'new-key', metadataFields: [{ name: 'Key', value: 'C major' }] };
+  const altVocals = { ...olderConceited, id: 'backing', metadataFields: [{ name: 'Vocal Mix', value: 'Backing vocals' }] };
+  const altDuet = { ...olderConceited, id: 'duet', isDuet: true };
+  const differentTitle = { ...olderConceited, id: 'tagged-title', title: 'Conceited (Lower Key)' };
+  const otherArtist = { ...olderConceited, id: 'cover', artist: 'Another Artist' };
+  const library = [older, newer, unrelatedPVOL, differentBrand, altInstrumental, altKey, altVocals, altDuet, differentTitle, otherArtist];
+  const filenames = {
+    older: 'PVOL-0086 - Lola Young - Conceited.mp4',
+    newer: 'pvol-0303 - lola young - conceited.MP4',
+    instrumental: 'PVOL-0303 - Lola Young - Conceited (Instrumental).mp4',
+  };
+
+  assert.deepEqual(unifiedSongResults(library, new Set(library.map(row => row.id)), { ...revisionSearch, filenames })
+    .map(row => row.id), ['newer', 'unverified', 'other-brand', 'instrumental', 'new-key', 'backing', 'duet', 'tagged-title', 'cover']);
+});
+
+test('the older result remains when the newer revision is absent, missing, filtered out or has conflicting identity', () => {
+  const library = [olderConceited, newerConceited], saved = new Set(library.map(row => row.id));
+  assert.deepEqual(unifiedSongResults([olderConceited], saved, revisionSearch).map(row => row.id), ['older']);
+  assert.deepEqual(unifiedSongResults(library, saved, { ...revisionSearch, missingMedia: new Set(['newer']) }).map(row => row.id), ['older', 'newer']);
+  assert.deepEqual(unifiedSongResults(library, saved, { ...revisionSearch, matches: row => row.id !== 'newer' }).map(row => row.id), ['older']);
+  assert.deepEqual(unifiedSongResults(library, saved, { ...revisionSearch, filenames: {
+    newer: 'PVOL-8888 - Lola Young - Conceited.mp4',
+  } }).map(row => row.id), ['older', 'newer']);
+});

@@ -7,6 +7,7 @@ import type { LibrarySort } from '../domain/library-view';
 import { songSearchIdentity as songKey } from '../domain/song-identity';
 import { sourceForVersion } from '../domain/source-visibility';
 import type { LibraryResultMetadata } from '../domain/library-result-fields';
+import { showNewestVerifiedRevisions } from './recording-revisions';
 
 export type SongResultProvider = 'local' | 'youtube' | 'karaokenerds' | ProviderCatalogId;
 export type SongResult = LibrarySearchVersion & LibraryResultMetadata & {
@@ -35,6 +36,8 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   sourceVisibility?: Partial<Record<SongResultProvider, boolean>>;
   sourceFilters?: readonly SongResultProvider[];
   matches?: (row: SongResult) => boolean;
+  filenames?: Readonly<Record<string, string>>;
+  missingMedia?: ReadonlySet<string>;
   catalogs?: readonly ProviderCatalogSearchResult[] | null; karaFunConnected: boolean; sort: LibrarySort;
 }): SongResult[] {
   const rows: SongResult[] = [], seen = new Set<string>();
@@ -102,7 +105,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   });
   const priority = (row: SongResult) => row.resultProvider !== 'youtube' ? 0 : discovery(row) ? 2 : 1;
   const compare = (a: string, b: string) => a.localeCompare(b, 'en-US', { sensitivity: 'base', numeric: true });
-  return visible.sort((a, b) => priority(a) - priority(b) ||
+  return showNewestVerifiedRevisions(visible, input.filenames, input.missingMedia).sort((a, b) => priority(a) - priority(b) ||
     (input.sort.startsWith('title-') ? (input.sort === 'title-desc' ? -1 : 1) * (compare(a.title, b.title) || compare(a.artist, b.artist)) :
       input.sort.startsWith('artist-') ? (input.sort === 'artist-desc' ? -1 : 1) * (compare(a.artist, b.artist) || compare(a.title, b.title)) : 0));
 }
