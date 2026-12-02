@@ -1,10 +1,15 @@
 # Prepare Booth for TestFlight and the App Store
 
-The owner enrolled **SIMPLE DIGITAL, LLC** in the Apple Developer Program.
-Start with an internal TestFlight build. The public development downloads
-currently offer an unsigned iOS Simulator app. An iPhone build requires Apple
-signing and an app record in App Store Connect. Coordinate public iOS and Android
-delivery through the [mobile store release process](releasing.md#coordinate-ios-and-android-store-releases).
+KaraBooth uses the **SIMPLE DIGITAL, LLC** Apple Developer team and bundle ID
+`com.thepropervolume.karaoke`. Coordinate public iOS and Android delivery through
+the [mobile store release process](releasing.md#coordinate-ios-and-android-store-releases).
+
+The [November 26 upload](https://github.com/thepropervolume/proper-karaoke-booth/actions/runs/45771240361)
+delivered **0.10.20 (24)** to Apple as a TestFlight Internal Only build. Verify
+its processing, compliance and tester-group status in App Store Connect. The
+[0.10.29 development download](https://release.thepropervolume.com/booth/v0.10.29/)
+is an unsigned iOS Simulator app. A current signed iPhone build needs a separate
+archive and upload.
 
 For an additional unsigned compiler check, manually run the **Verify unsigned
 iOS device build** GitHub workflow. It builds an `iphoneos` Release app and
@@ -64,14 +69,18 @@ configuration. The Organizer archive should contain an `iphoneos` device app;
 inspect the signing, entitlements, bundle ID and versions before distribution.
 Save the archive in an owner-controlled location, outside public downloads.
 
-For the first beta, use Xcode Organizer → **Distribute App → App Store Connect**
-and validate the signed archive before uploading to the app's TestFlight tab.
-Use standard App Store Connect distribution if the build may later advance to
-external testing or App Review. An upload marked TestFlight Internal Only is
-restricted to internal testers. Once processing and any export-compliance
-questions are complete, add the build to an internal TestFlight group.
+Use Xcode Organizer → **Distribute App → App Store Connect** to validate and
+upload a candidate for external TestFlight or App Review. Choose standard App
+Store Connect distribution and use an unused build number. External testing
+requires TestFlight test information and the first build must clear TestFlight
+App Review. Public distribution requires a separate App Store review submission.
+A TestFlight Internal Only upload stays restricted to internal testers. Once
+processing and any export-compliance questions are complete, assign it to an
+internal TestFlight group.
 [Apple upload guide](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/) ·
-[internal TestFlight groups](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
+[internal TestFlight groups](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/) ·
+[external TestFlight testing](https://developer.apple.com/testflight/) ·
+[App Store review submission](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app).
 
 A development build can also run on a registered iPhone or iPad for device
 verification. Keep signed archives and signing material in the owner's
@@ -113,6 +122,12 @@ In GitHub **Settings → Environments**, create `testflight`. Restrict deploymen
 
 The Account Holder requests App Store Connect API access. An Account Holder or Admin can create a dedicated **Team** key. Team keys apply across the account, so choose the narrowest role that can provision and upload for your team. Apple allows Developer, App Manager, Admin, and Account Holder roles to upload. Cloud-managed signing and Certificates, Identifiers & Profiles access are separate permissions. Individual API keys lack provisioning access. Store the signing key in the protected environment. Revoke a temporary key after TestFlight confirms delivery. [Team API keys](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) · [Cloud-managed signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/) · [Upload roles](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)
 
+The November 26 upload used the reusable distribution identity. The workflow
+expects `TPV_DISTRIBUTION_P12_BASE64`, `TPV_DISTRIBUTION_P12_PASSWORD` and
+`TPV_DISTRIBUTION_CERTIFICATE_ID` together as protected environment secrets
+when reusing an identity. Confirm the identity and profiles remain valid for
+both the app and the Live Activity extension before a new signed upload.
+
 1. Review the exact pushed commit and run **Verify paired mobile store candidate** on it. Find the highest build number already uploaded for the version in App Store Connect.
 2. Run **Upload an internal iOS beta to TestFlight** against `main`. Enter the full reviewed SHA and an unused build number between 1 and 9999 that is at least as high as the checked-in number. If a reviewer is configured, approve the deployment after confirming the commit and inputs.
 3. The job builds the locked mobile web assets and resolves the pinned Swift packages before exposing signing credentials. It uses Xcode automatic signing with `-allowProvisioningUpdates` and the App Store Connect Team key flags `-authenticationKeyPath`, `-authenticationKeyID`, and `-authenticationKeyIssuerID`. It verifies the archive's Apple team, bundle ID, version, and iPhoneOS arm64 binary before using Xcode's `app-store-connect` upload mode and the Internal Only flag. The key, archive, and signing logs stay on the ephemeral runner.
@@ -124,24 +139,28 @@ Apple retains the issued certificate and profile after provisioning. Keep them a
 
 ## Review and device checks before submission
 
-- Exercise local video import/playback, resume without autoplay, rotation,
-  requests, optional photos, room join/host, permission denial, backgrounding,
-  reconnect, small screens and accessibility on real iPhone and iPad hardware.
-  The native app depends on the hosted public YouTube player document for online
-  playback; check it and any required catalog/relay connectivity.
-- Verify the local-network purpose string and Bonjour service declarations,
-  photo/file-picker permissions as actually used, device entitlements and the
-  Xcode privacy report for the archive. The repository includes Capacitor SDK
-  privacy manifests; determine whether the app target also uses any required
-  reason APIs and include accurate declarations where required.
-- Assess singer-submitted images and other user content against Apple's
-  filtering, reporting, blocking and contact requirements. Confirm content and
-  provider permissions for the intended distribution and storefronts. Avoid
-  advertising subscription providers or features the mobile app cannot use.
-- Prepare an accurate privacy policy URL, an accessible in-app policy link,
-  App Privacy answers covering the app and third parties, age rating, support
-  details, real-device screenshots and usable App Review instructions. Determine
-  the encryption export-compliance answers rather than guessing.
+- Exercise room host and join, song requests, reconnect, local video import and
+  playback, permission denial, and background/resume on an iPhone and iPad.
+  Check rotation and accessibility, the native YouTube player, the catalog
+  and the relay. Verify the local-network and Bonjour declarations, the media
+  picker, the app and extension entitlements, and required-reason API
+  declarations against the signed archive's privacy report.
+- Validate the account-deletion work against the deployed relay and native
+  candidate before relying on it in review. Apple requires people who can
+  create an account to be able to initiate deletion from the app. Verify the
+  confirmation flow, what happens to linked website identities, and the
+  deletion of sessions and profile data. Document any data retained elsewhere.
+  [Apple account-deletion guidance](https://developer.apple.com/go/?id=ar-ad-support)
+- Review singer names, song requests, rooms and photos against Apple's
+  requirements for filtering objectionable material, reporting, timely
+  responses, blocking abusive users and accessible contact details. Confirm
+  provider and content permissions for the mobile features and storefronts
+  described in the listing. [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
+- Complete the Booth privacy policy and its in-app link, App Privacy answers
+  covering the released app and each integrated provider, age rating, support
+  URL, screenshots, and export-compliance answers. Give App Review working
+  instructions to join and exercise a representative room, with test access
+  for any feature that requires sign-in.
 
 See [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/),
 [App Privacy](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-app-privacy/),
