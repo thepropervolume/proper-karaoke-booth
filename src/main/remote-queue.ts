@@ -27,6 +27,8 @@ export type RemoteApplause = (singerId: string, eventId: string, showId: string,
 export type RemotePhoto = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   dataUrl: string, stillAuthorized: () => boolean) => Promise<Outcome>;
 export type RemoteStageTelemetry = () => { timeline: PlaybackTimelineState; preparingVersionIds: ReadonlySet<string>; applause?: { id: string; atMs: number; generation: string } };
+/** Host lookup returns a saved local version only for a verified recording match. */
+export type RemoteQueueLocalRecording = (remote: Version, state: ShowState) => string | undefined;
 const secret = () => randomBytes(32).toString('base64url');
 const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 const validSecret = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
@@ -67,7 +69,7 @@ export class RemoteQueue {
     private readonly assertAuthority: (cleanup?: boolean) => void = () => {},
     private readonly onUncertainCommit: () => void = () => {},
     private readonly onApplause?: RemoteApplause, private readonly onPhoto?: RemotePhoto, private readonly remoteCatalog?: RemoteCatalog,
-    private readonly stageTelemetry?: RemoteStageTelemetry) {
+    private readonly stageTelemetry?: RemoteStageTelemetry, private readonly localRecordingFor?: RemoteQueueLocalRecording) {
     db.exec(`CREATE TABLE IF NOT EXISTS remote_invitations (token_hash TEXT PRIMARY KEY, show_id TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS remote_guests (id TEXT PRIMARY KEY, singer_id TEXT NOT NULL, show_id TEXT NOT NULL, resume_hash TEXT NOT NULL UNIQUE, resume_expires INTEGER NOT NULL, join_id TEXT NOT NULL UNIQUE, join_name TEXT NOT NULL, join_revision INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS remote_invitation_scopes (token_hash TEXT PRIMARY KEY, scope_id TEXT NOT NULL);
@@ -653,9 +655,16 @@ export class RemoteQueue {
         if (!addition.outcome.ok) return reject(addition.outcome);
         staged = addition.state;
       }
+      const selected = online?.version ?? version;
+      const localId = sameState && selected?.source && this.localRecordingFor && isVersionAllowed(staged, selected.id, preferences)
+        ? this.localRecordingFor(selected, staged) : undefined;
+      const local = localId ? staged.versions.find(item => item.id === localId) : undefined;
+      const versionId = local && !local.source && sourceIsVisible(local, preferences.sourceVisibility) &&
+        (!this.remoteCatalog || this.remoteCatalog.sources().includes('local')) && isVersionAllowed(staged, local.id, preferences)
+        ? local.id : selected?.id ?? request.versionId;
       const applied = applyCommand(staged, { commandId, showId: request.showId, hostEpoch: request.hostEpoch,
         expectedRevision: online ? staged.revision : request.expectedRevision, actor: { role: 'singer', id: guest.singerId },
-        command: { type: 'request', requestId: commandId, singerId: guest.singerId, versionId: online?.version.id ?? request.versionId } }, preferences, this.now(),
+        command: { type: 'request', requestId: commandId, singerId: guest.singerId, versionId } }, preferences, this.now(),
         { songSeenBefore: version => songSeenBefore(this.db, version) });
       if (staged !== state && !applied.outcome.ok) return reject({ ...applied.outcome, revision: state.revision });
       recordQueuedSongs(this.db, state, applied.state);
