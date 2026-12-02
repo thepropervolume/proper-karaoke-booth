@@ -1,5 +1,6 @@
 /** Explicit server-side operator commands. Credentials are read from private files, never argv. */
-import { lstatSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { createPool, type PoolOptions } from 'mysql2/promise';
 import { planMissingBrandNames } from '../src/catalog/karaokenerds-public-client';
@@ -13,6 +14,34 @@ function privateFile(name: string, maxBytes: number): string {
   if (!info.isFile() || info.isSymbolicLink() || info.size < 1 || info.size > maxBytes || (process.platform !== 'win32' && (info.mode & 0o077) !== 0))
     throw new Error('Invalid private configuration.');
   return readFileSync(file, 'utf8');
+}
+
+function reviewedProducerManifest(): unknown {
+  const expected = process.env.TPV_KN_PRODUCER_CODE_MANIFEST_SHA256;
+  const path = process.env.TPV_KN_PRODUCER_CODE_MANIFEST_FILE;
+  const limit = 256 * 1024;
+  if (!expected || !/^[a-f0-9]{64}$/.test(expected) || !path || !isAbsolute(path) || /[\x00-\x1f\x7f]/.test(path))
+    throw new Error('Require a private producer code manifest and its reviewed SHA-256.');
+  const before = lstatSync(path);
+  if (!before.isFile() || before.size < 1 || before.size > limit ||
+      (process.platform !== 'win32' && (before.mode & 0o077) !== 0)) throw new Error('Invalid private manifest.');
+  const file = openSync(path, constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK));
+  try {
+    const opened = fstatSync(file);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size ||
+        (process.platform !== 'win32' && (opened.mode & 0o077) !== 0)) throw new Error('Private manifest changed.');
+    const data = Buffer.alloc(opened.size + 1);
+    let size = 0;
+    while (size < data.length) {
+      const length = readSync(file, data, size, data.length - size, null);
+      if (length === 0) break;
+      size += length;
+    }
+    const bytes = data.subarray(0, size);
+    if (size !== opened.size || createHash('sha256').update(bytes).digest('hex') !== expected)
+      throw new Error('Private manifest differs from the reviewed file.');
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+  } finally { closeSync(file); }
 }
 
 function mysqlConfig(): PoolOptions {
@@ -30,8 +59,9 @@ function mysqlConfig(): PoolOptions {
 
 async function main(): Promise<void> {
   const operation = process.argv[2];
-  if (process.argv.length !== 3 || !['initialize', 'import', 'seed-readonly', 'status', 'refresh', 'recover-refresh', 'plan-brand-names', 'apply-brand-names'].includes(operation)) throw new Error('Invalid operation.');
+  if (process.argv.length !== 3 || !['initialize', 'import', 'seed-readonly', 'status', 'refresh', 'recover-refresh', 'plan-brand-names', 'apply-brand-names', 'plan-producer-codes', 'apply-producer-codes'].includes(operation)) throw new Error('Invalid operation.');
   if (operation === 'seed-readonly' && process.env.TPV_KN_REFRESH_DISABLED !== 'yes') throw new Error('Read-only snapshot seeding requires disabled refresh.');
+  const manifest = operation === 'plan-producer-codes' || operation === 'apply-producer-codes' ? reviewedProducerManifest() : undefined;
   const pool = createPool(mysqlConfig());
   try {
     if (operation === 'initialize') {
@@ -73,6 +103,8 @@ async function main(): Promise<void> {
         }
         await store.saveBrandNames(plan.mappings, snapshot.revision);
         console.log(JSON.stringify({ status: 'brand-names-saved', count: plan.mappings.length }));
+      } else if (operation === 'plan-producer-codes' || operation === 'apply-producer-codes') {
+        console.log(JSON.stringify(await store.reviewedProducerCodes(manifest, operation === 'apply-producer-codes')));
       } else if (operation === 'status') {
         const data = await store.read();
         console.log(JSON.stringify({ status: data ? 'available' : 'not-initialized', records: data?.Items.length ?? 0, ...await store.status() }));

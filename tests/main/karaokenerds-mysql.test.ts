@@ -188,6 +188,26 @@ test('MySQL 8 catalog import, daily gate, cross-connection lock and failure rete
     assert.equal((await second.status()).recoveryRequired, false);
     assert.equal((await second.refresh(async () => { calls++; return payload.snapshot; })).status, 'not-due');
 
+    const beforeCodes = (await first.searchMetadata()).revision;
+    const reviewed = { version: 1, revision: beforeCodes, rows: ['abcdefghij3', 'abcdefghij4'].map((youtubeId, index) => ({
+      youtubeId, feedId: 0, upstreamBrand: 'SYN', brandSlug: 'SyntheticBrand',
+      catalogNumber: ['SYN-00010', 'SYN-00011'][index], source: 'host-confirmed', evidenceSha256: 'a'.repeat(64),
+    })) };
+    assert.deepEqual(await first.reviewedProducerCodes(reviewed), { status: 'dry-run', revision: beforeCodes,
+      rows: 2, added: 2, unchanged: 0, newVideoMappings: 2 });
+    assert.equal((await second.searchMetadata()).revision, beforeCodes);
+    await assert.rejects(first.reviewedProducerCodes({ ...reviewed, rows: [reviewed.rows[0], {
+      ...reviewed.rows[1], feedId: 17,
+    }] }, true), /conflicts/);
+    assert.equal((await first.videoMetadata()).length, 2, 'rejecting the second row writes neither row');
+    const applied = await Promise.all([first.reviewedProducerCodes(reviewed, true), second.reviewedProducerCodes(reviewed, true)]);
+    assert.deepEqual(applied.map(result => result.status).sort(), ['already-applied', 'applied']);
+    assert.equal((await first.searchMetadata()).revision, String(BigInt(beforeCodes) + 1n));
+    const publicTracks = (await reader.search({ ...request, limit: 10 })).items;
+    assert.deepEqual(publicTracks.filter(track => reviewed.rows.some(row => row.youtubeId === track.youtubeId)).map(track => track.catalogNumber),
+      ['SYN-00010', 'SYN-00011']);
+    assert.doesNotMatch(JSON.stringify(publicTracks), /evidenceSha256|host-confirmed/);
+
     // The observed real feed is roughly ten MB. Verify transport and JSON storage
     // with synthetic rows of a comparable size, never the real private snapshot.
     const [settings] = await pool.query<(RowDataPacket & { bytes: string | number })[]>('SELECT @@max_allowed_packet AS bytes');
