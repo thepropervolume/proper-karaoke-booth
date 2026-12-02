@@ -87,6 +87,10 @@ node --import tsx deploy/song-metadata/divebar-crosswalk.ts --apply "$csv_sha256
 node --import tsx --test deploy/song-metadata/divebar-crosswalk.test.ts
 ```
 
+Pass `--verified-brand-mappings` as the final argument to both commands to use verified Karaoke Nerds brand names along with the packaged aliases. The same private configuration needs a separate `source` connection with SELECT on `tpv_kn_state` and `tpv_kn_brands`. The source must still be at the target seed revision during preview and apply. The operator reads a consistent, read-only snapshot and records its hash and number of mappings as `verifiedBrandMapping` in the plan and receipt. An already saved receipt can be replayed with the same option after the source moves forward.
+
+Verified display names match normalized labels and the exact combination of that name, a hyphen separator and its explicit upstream code. A label that matches two upstream codes or conflicts with a packaged alias stays unmatched. Other packaged aliases remain available. Producer codes, provider slugs and playback authorization continue to use their verified video-specific paths.
+
 The preview and apply require a complete current snapshot from each source. A newer import between preview and apply requires a new preview. Replaying a saved hash returns its existing receipt, including when the source has advanced. The transactional write stores the source CSV hash, seed run, both unchanged entity IDs and a state of `candidate` or `ambiguous`. A candidate indicates exactly one observed match in the two pinned snapshots. It still requires review. A row can have several ambiguity flags.
 
 | Bit | Evidence that needs review |

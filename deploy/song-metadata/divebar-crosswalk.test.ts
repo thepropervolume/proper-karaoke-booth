@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createPool, type Pool, type RowDataPacket } from 'mysql2/promise';
+import { loadVerifiedBrandSnapshot, makeVerifiedBrandSnapshot } from './divebar-verified-brands';
 import { CROSSWALK_FLAG, createDivebarCrosswalk, planDivebarCrosswalk, type DivebarObservation, type KaraokeNerdsObservation } from './divebar-crosswalk';
 import { parseDivebarCsv } from './divebar-csv';
 import { importDivebar } from './import-divebar';
@@ -41,6 +42,47 @@ test('exact brand and song evidence becomes a candidate, with ambiguous editions
   assert.notEqual(planDivebarCrosswalk({ ...pins, karaokeNerdsRevision: '13' }, locals, remotes).planSha256, plan.planSha256);
   assert.notEqual(planDivebarCrosswalk({ ...pins, divebarSha256: '3'.repeat(64) }, locals, remotes).planSha256, plan.planSha256);
   assert.doesNotMatch(JSON.stringify(plan), /Example Artist|Example \(Instrumental\)|PVOL-0086|PVOL-0303/);
+});
+
+test('optional verified names resolve exact labels, preserve aliases, and omit collisions', () => {
+  const mappings = [
+    { displayName: 'Cloud Eleven Karaoke', upstreamBrand: 'C11K' },
+    { displayName: 'Another Brand', upstreamBrand: 'AB' },
+    { displayName: ' another   brand ', upstreamBrand: 'ZZ' },
+    { displayName: 'The Proper Volume', upstreamBrand: 'WRONG' },
+    { displayName: 'Collision Label', upstreamBrand: 'FIRST' },
+    { displayName: 'Collision Label - FIRST', upstreamBrand: 'SECOND' },
+  ];
+  const snapshot = makeVerifiedBrandSnapshot('12', mappings);
+  const locals = [
+    local('1', 'Solo', 'C11K-012', { brand: ' cloud eleven   karaoke - c11k ' }),
+    local('2', 'Same Song', 'PVOL-002', { brand: 'TheProperVolume' }),
+    local('3', 'Same Song', 'WRONG-002', { brand: 'The Proper Volume' }),
+    local('4', 'Solo', 'AB-012', { brand: 'Another Brand' }),
+    local('5', 'Solo', 'FIRST-012', { brand: 'Collision Label - FIRST' }),
+    local('6', 'Solo', 'C11K-012', { brand: 'CloudEleven Karaoke' }),
+    local('7', 'Another Song', 'C11K-022', { brand: 'Cloud Eleven Karaoke' }),
+    local('8', 'Unrelated', 'C11K-123', { brand: 'Cloud Eleven Karaoke' }),
+  ];
+  const remotes = [
+    remote('11', 'Solo', { brand: 'C11K' }), remote('12', 'Same Song'), remote('13', 'Same Song', { brand: 'WRONG' }),
+    remote('14', 'Solo', { brand: 'AB' }), remote('15', 'Solo', { brand: 'FIRST' }), remote('16', 'Solo', { brand: 'SECOND' }),
+    remote('17', 'Another Song', { brand: 'C11K' }), remote('18', 'Unrelated', { brand: 'c11k' }),
+  ];
+  assert.deepEqual(planDivebarCrosswalk(pins, locals, remotes).candidates.map(row => row.divebarId), ['2', '3']);
+  const verified = planDivebarCrosswalk(pins, locals, remotes, snapshot);
+  assert.deepEqual(verified.candidates, [
+    { divebarId: '1', karaokeNerdsId: '11', flags: 0 },
+    { divebarId: '2', karaokeNerdsId: '12', flags: 0 },
+    { divebarId: '7', karaokeNerdsId: '17', flags: 0 },
+  ]);
+  assert.deepEqual(verified.verifiedBrandMapping, { sha256: snapshot.sha256, rows: 6 });
+  assert.equal(makeVerifiedBrandSnapshot('12', [...mappings].reverse()).sha256, snapshot.sha256);
+  const changed = makeVerifiedBrandSnapshot('12', [...mappings, { displayName: 'Unused', upstreamBrand: 'UNUSED' }]);
+  const replan = planDivebarCrosswalk(pins, locals, remotes, changed);
+  assert.deepEqual(replan.candidates, verified.candidates);
+  assert.notEqual(replan.planSha256, verified.planSha256);
+  assert.throws(() => planDivebarCrosswalk(pins, locals, remotes, makeVerifiedBrandSnapshot('13', mappings)), /revision differs/);
 });
 
 test('a very large ambiguous edition group fails instead of silently truncating a reviewed plan', () => {
@@ -113,9 +155,9 @@ test('isolated MySQL candidate receipts preserve separate imported identities an
     const preview = await createDivebarCrosswalk(target, selectedPins);
     assert.equal(preview.status, 'dry-run');
     assert.deepEqual(preview.counts, { divebar: 2, karaokeNerds: 1, eligibleDivebar: 2, unmatchedDivebar: 0, candidates: 2, ambiguous: 2 });
-    const readReview = async () => (await target.query<RowDataPacket[]>(`SELECT CAST(divebar_entity_id AS CHAR) AS divebar,
+    const readReview = async (hash = preview.planSha256) => (await target.execute<RowDataPacket[]>(`SELECT CAST(divebar_entity_id AS CHAR) AS divebar,
       CAST(karaoke_nerds_entity_id AS CHAR) AS remote, state, ambiguity_flags AS flags
-      FROM tpv_sm_divebar_crosswalk ORDER BY divebar_entity_id`))[0];
+      FROM tpv_sm_divebar_crosswalk WHERE plan_sha256=UNHEX(?) ORDER BY divebar_entity_id`, [hash]))[0];
     assert.deepEqual(await readReview(), []);
     const concurrent = await Promise.all([
       createDivebarCrosswalk(target, selectedPins, preview.planSha256), createDivebarCrosswalk(target, selectedPins, preview.planSha256),
@@ -126,6 +168,28 @@ test('isolated MySQL candidate receipts preserve separate imported identities an
       ['52', 'ambiguous', CROSSWALK_FLAG.divebarEdition]]);
     assert.notEqual(saved[0].divebar, saved[1].divebar);
     assert.equal(Number((await target.query<RowDataPacket[]>('SELECT COUNT(*) AS total FROM tpv_sm_assertion'))[0][0].total), 0);
+
+    // Use a separate pool for the source reader. The disposable fixture keeps both schemas
+    // on the same isolated server; the real CLI requires distinct source and target databases.
+    await deploy.query(`
+      CREATE TABLE tpv_kn_state (id TINYINT PRIMARY KEY, revision BIGINT UNSIGNED, snapshot JSON);
+      CREATE TABLE tpv_kn_brands (display_name VARCHAR(200), upstream_brand VARCHAR(200));
+      INSERT INTO tpv_kn_state VALUES (1,12,JSON_OBJECT());
+      INSERT INTO tpv_kn_brands VALUES ('The Proper Volume', 'PVOL');
+    `);
+    const verified = await loadVerifiedBrandSnapshot(deploy, '12');
+    await assert.rejects(loadVerifiedBrandSnapshot(deploy, '11'), /revision differs/);
+    const previewVerified = await createDivebarCrosswalk(target, selectedPins, undefined, () => loadVerifiedBrandSnapshot(deploy, '12'));
+    assert.notEqual(previewVerified.planSha256, preview.planSha256);
+    assert.deepEqual(previewVerified.verifiedBrandMapping, { sha256: verified.sha256, rows: 1 });
+    const savedVerified = await createDivebarCrosswalk(target, selectedPins, previewVerified.planSha256, () => loadVerifiedBrandSnapshot(deploy, '12'));
+    assert.equal(savedVerified.status, 'saved');
+    assert.deepEqual(await readReview(previewVerified.planSha256), saved);
+    await assert.rejects(createDivebarCrosswalk(target, selectedPins, previewVerified.planSha256), /differs from the reviewed plan/);
+    await deploy.execute('UPDATE tpv_kn_state SET revision=13');
+    const replayVerified = await createDivebarCrosswalk(target, selectedPins, previewVerified.planSha256, () => loadVerifiedBrandSnapshot(deploy, '12'));
+    assert.equal(replayVerified.status, 'already-saved');
+    assert.deepEqual(replayVerified.verifiedBrandMapping, savedVerified.verifiedBrandMapping);
 
     // An incomplete newer seed must neither change an old receipt nor become a valid plan.
     await target.execute(`INSERT INTO tpv_sm_seed_run (run_id,source_key,source_revision,source_record_count,seeded_count,content_sha256)

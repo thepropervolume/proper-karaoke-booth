@@ -10,13 +10,17 @@ CREATE TABLE IF NOT EXISTS tpv_sm_divebar_crosswalk_batch (
   unmatched_divebar INT UNSIGNED NOT NULL,
   candidate_count INT UNSIGNED NOT NULL,
   ambiguous_count INT UNSIGNED NOT NULL,
+  verified_brand_sha256 BINARY(32),
+  verified_brand_rows SMALLINT UNSIGNED,
   created_at DATETIME(3) NOT NULL,
   FOREIGN KEY (divebar_sha256) REFERENCES tpv_sm_divebar_batch(content_sha256),
   FOREIGN KEY (karaoke_nerds_run_id) REFERENCES tpv_sm_seed_run(run_id),
   CHECK (planner_version > 0),
   CHECK (eligible_divebar <= divebar_rows),
   CHECK (unmatched_divebar <= eligible_divebar),
-  CHECK (ambiguous_count <= candidate_count)
+  CHECK (ambiguous_count <= candidate_count),
+  CHECK ((verified_brand_sha256 IS NULL) = (verified_brand_rows IS NULL)),
+  CHECK (verified_brand_rows <= 2000)
 ) ENGINE=InnoDB;
 
 -- A private review queue. Neither state asserts equivalence or authorizes playback.
