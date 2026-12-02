@@ -230,8 +230,27 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   await freshKaraFun.getByText('KaraFun Search Song', { exact: true }).waitFor();
   await freshKaraFun.click({ button: 'right' });
   assert.equal(await host.getByRole('menuitem', { name: 'Play Song Now', exact: true }).isEnabled(), true);
+  await host.keyboard.press('Escape');
+  const filter = host.getByRole('combobox', { name: 'Filter songs', exact: true });
+  for (const value of ['clean', 'explicit', 'unrated', 'uncertain', 'review', 'missing-artist', 'duets']) {
+    await filter.selectOption(value);
+    await freshKaraFun.waitFor({ state: 'detached' });
+    assert.equal(await search.inputValue(), '', 'Filtering keeps the current browse.');
+    await filter.selectOption('all');
+    await freshKaraFun.waitFor();
+  }
   await search.click();
   await search.fill('Search Song');
+  await search.fill('Search');
+  const publicSunfly = songs.locator('[data-provider="sunfly"]').filter({ hasText: 'sunfly Search Song' });
+  await publicSunfly.click({ button: 'right' });
+  await host.getByRole('menuitem', { name: 'From the Same Brand', exact: true }).click();
+  assert.equal(await search.inputValue(), '');
+  await publicSunfly.waitFor();
+  await filter.selectOption('unrated');
+  await publicSunfly.waitFor({ state: 'detached' });
+  await filter.selectOption('all');
+  await publicSunfly.waitFor();
   await search.fill('Search');
   const communityRow = songs.locator('[data-provider="karaokenerds"]').filter({ hasText: 'Community Search Song 01' });
   await communityRow.getByRole('button', { name: 'Browse songs from QA', exact: true }).click();

@@ -540,13 +540,13 @@ function App() {
     JSON.stringify([providerCatalogScope, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]));
   const retained = browseSession?.brandResults?.scope === providerCatalogScope ? browseSession.brandResults : null;
   const filtered = useMemo(() => unifiedSongResults(libraryRows, new Set(state?.versions.map(row => row.id)), {
-    karaFun: retained?.karaFun ?? karaFunSearch.result,
-    partyTyme: retained?.partyTyme ?? partyTymeSearch.result, partyTymeConnected: partyTymeAccount.state === 'connected',
-    youtube: youtubeSearch.result, catalogs: retained?.catalogs ?? providerSearch.results,
+    karaFun: libraryFilter === 'all' || duetsOnly ? retained?.karaFun ?? karaFunSearch.result : null,
+    partyTyme: libraryFilter === 'all' ? retained?.partyTyme ?? partyTymeSearch.result : null, partyTymeConnected: partyTymeAccount.state === 'connected',
+    youtube: youtubeSearch.result, catalogs: libraryFilter === 'all' ? retained?.catalogs ?? providerSearch.results : null,
     karaFunConnected: karaFunAccount.state === 'connected', sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters,
     matches: row => (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
       (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
-  }).filter(row => !blacklist.isBlocked(row)), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymeAccount.state, youtubeSearch.result, providerSearch.results, retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values, activeLibraryTag, duetsOnly]);
+  }).filter(row => !blacklist.isBlocked(row)), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymeAccount.state, youtubeSearch.result, providerSearch.results, retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values, activeLibraryTag, libraryFilter, duetsOnly]);
 
   function clearLibraryBrowse() {
     ++browseIntent.current;
