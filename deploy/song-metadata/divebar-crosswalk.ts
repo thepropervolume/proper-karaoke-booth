@@ -4,7 +4,7 @@ import { createPool, type Pool, type RowDataPacket } from 'mysql2/promise';
 import { fullProducerCatalogNumber, parseProducerCatalogNumber } from '../../src/catalog/producer-track-code';
 import { songIdentity } from '../../src/domain/song-identity';
 import { DIVEBAR_IDENTITY_NAMESPACE } from './divebar-csv';
-import { readMetadataTargetConfiguration, readSeedConfiguration } from './seed';
+import { readMetadataTargetConfiguration, readSeedConfiguration } from './metadata-config';
 import { loadVerifiedBrandSnapshot, resolveCrosswalkBrands, type VerifiedBrandSnapshot } from './divebar-verified-brands';
 
 const PLANNER_VERSION = 2;
