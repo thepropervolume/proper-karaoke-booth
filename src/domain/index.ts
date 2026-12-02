@@ -21,7 +21,8 @@ export type Policy = { ageRestricted: boolean; includeVersionIds: string[] | nul
 export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'completed' | 'skipped' | 'removed' | 'rejected' | 'withdrawn';
 // null means a song has no assigned person. Do not create a shared "anonymous"
 // singer: that would accidentally share request limits and fair-rotation turns.
-export type SongRequest = { id: string; singerId: string | null; coSingerId?: string | null; versionId: string; status: RequestStatus; round: number | null; order: number | null };
+export type SongRequest = { id: string; singerId: string | null; coSingerId?: string | null; versionId: string; status: RequestStatus; round: number | null; order: number | null;
+  catalogRequestVideoId?: string };
 export type Playback = { requestId: string; generationId: string; status: 'playing' | 'paused' };
 export type Command =
   | { type: 'addVersion'; version: Version }
@@ -182,10 +183,11 @@ function permitted(actor: Actor, command: Command): boolean {
 }
 
 export type PointsHistoryContext = { songSeenBefore(version: Version): boolean };
+export type LocalRecordingFor = (remote: Version, state: ShowState) => string | undefined;
 
 // This is the pure decision layer: validate the actor/revision, deduplicate the
 // command, and return a new state. The main process persists it before replying.
-export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext): CommandResult {
+export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext, localRecordingFor?: LocalRecordingFor): CommandResult {
   const fail = (code: string, message: string): Outcome => ({ ok: false, code, message, revision: original.revision });
   // These checks are deliberately before receipt lookup: untrusted callers must not
   // learn stored outcomes or occupy command IDs. The service still authenticates actors.
@@ -200,6 +202,14 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   let state: ShowState = JSON.parse(JSON.stringify(original));
   const blacklist = blacklistMatcher(settings);
   const versionAllowed = (versionId: string) => allowedVersion(state, state.versions.find(version => version.id === versionId), blacklist);
+  const useLocalRecording = (versionId: string, coSingerId?: string | null): string => {
+    if (!localRecordingFor) return versionId;
+    const remote = original.versions.find(version => version.id === versionId);
+    if (!remote?.source) return versionId;
+    const localId = localRecordingFor(remote, original);
+    const local = localId && state.versions.find(version => version.id === localId);
+    return local && !local.source && (!coSingerId || local.isDuet) && allowedVersion(state, local, blacklist) ? local.id : versionId;
+  };
   const error: { value: { code: string; message: string } | null } = { value: null };
   const reject = (code: string, message: string) => { error.value = { code, message }; };
   const cmd = envelope.command;
@@ -295,7 +305,8 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else if (cmd.coSingerId != null && (cmd.singerId === null || cmd.singerId === cmd.coSingerId || !state.singers.some(s => s.id === cmd.coSingerId && !s.archived) || !state.versions.find(v => v.id === cmd.versionId)?.isDuet)) reject('INVALID', 'Choose another singer and mark this song as a duet');
       else if (limitMessage) reject('LIMIT', limitMessage);
       else {
-        const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId, ...(cmd.coSingerId ? { coSingerId: cmd.coSingerId } : {}), versionId: cmd.versionId, status: 'pending', round: null, order: null };
+        const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId, ...(cmd.coSingerId ? { coSingerId: cmd.coSingerId } : {}),
+          versionId: useLocalRecording(cmd.versionId, cmd.coSingerId), status: 'pending', round: null, order: null };
         state.requests.push(request);
         if (settings.autoApprove) acceptRequest(state, request);
       }
@@ -383,7 +394,11 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         const limit = changingSinger && singerRequestLimit(state, cmd.singerId, settings.maxFutureRequestsPerSinger, nowMs);
         if (limit) reject('LIMIT', limit);
         else {
-          request.versionId = cmd.versionId;
+          const versionId = useLocalRecording(cmd.versionId, cmd.coSingerId === undefined ? request.coSingerId : cmd.coSingerId);
+          if (request.versionId !== versionId) {
+            delete request.catalogRequestVideoId;
+            request.versionId = versionId;
+          }
           if (cmd.coSingerId !== undefined) request.coSingerId = cmd.coSingerId;
           if (changingSinger) {
             request.singerId = cmd.singerId;
@@ -525,7 +540,8 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         };
         if (cmd.type === 'addSinger') record({ type: 'join', eventId: `join:${envelope.commandId}`, singerId: cmd.singer.id });
         if (cmd.type === 'request') {
-          const version = state.versions.find(item => item.id === cmd.versionId)!;
+          const request = state.requests.find(item => item.id === cmd.requestId)!;
+          const version = state.versions.find(item => item.id === request.versionId)!;
           const matching = original.requests.filter(request => {
             const other = original.versions.find(item => item.id === request.versionId);
             return !!other && sameSong(version, other);

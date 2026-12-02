@@ -98,6 +98,7 @@ import { YouTubeAudioGate } from './youtube-audio-gate';
 import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
+import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
 import { AutomaticBumper } from './automatic-bumper';
 import { ShowAdvance } from './show-advance';
 import { stageNextApproved } from './stage-next';
@@ -176,9 +177,15 @@ let activeKaraFun: { generation: string; versionId: string; media: KaraFunPrepar
 let hostRatings: HostSongRatings;
 let communityBrowser: LocalCommunityBrowser | null = null;
 let sharedCatalog: SharedCatalogConnection | null = null;
+const confirmedCommunityRecordings = new ConfirmedCommunityRecordings();
+function communityRecordingScope(): string {
+  const config = catalogConfigFile();
+  return JSON.stringify([sourceVisibilityRevision, settings.sharedCatalogEnabled, config, existsSync(config)]);
+}
 function filteredCatalogResult(result: LocalCatalogResult): LocalCatalogResult {
   if (result.status !== 'ready') return result;
   const blacklist = compileSongBlacklist(settings);
+  if (result.source !== 'offline-cache') confirmedCommunityRecordings.remember(communityRecordingScope(), result.tracks, Date.now());
   return { ...result, tracks: result.tracks.filter(track => !blacklist.isBlocked(track)) };
 }
 function catalogConfigFile(): string { return settings.sharedCatalogConfigFile || join(app.getPath('userData'), 'catalog-connection.json'); }
@@ -635,6 +642,20 @@ function queueMediaReady(versionId: string): boolean {
   const media = store.media(versionId);
   return !!media && !mediaIsBeingTrashed(media.path) && existsSync(media.path);
 }
+function availableQueueVideo(id: string) {
+  const media = store.media(id);
+  if (!media || !isAbsolute(media.path) || extname(media.path).toLowerCase() !== '.mp4' ||
+      !/^[a-f0-9]{64}$/i.test(media.fingerprint) || mediaIsBeingTrashed(media.path)) return;
+  try {
+    const file = lstatSync(media.path, { throwIfNoEntry: false });
+    if (file?.isFile() && file.size > 0) return media;
+  } catch { /* Let an inaccessible file use the normal remote preparation path. */ }
+}
+function preferExactLocalRecording(remote: Version, snapshot: ShowState): string | undefined {
+  if (remote.source?.provider !== 'youtube') return;
+  const number = confirmedCommunityRecordings.numberFor(communityRecordingScope(), remote, Date.now());
+  return exactLocalRecording(snapshot, remote, settings, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
+}
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
   const queue=queuedDownloads.snapshot();
@@ -951,7 +972,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   const previousGeneration = state.playback?.generationId;
   const expected = control ?? { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision };
   const result = applyCommand(state, { ...expected, actor: { role: actor, id: control ? 'local-cli' : actor }, command }, settings, Date.now(),
-    { songSeenBefore: version => store.songSeenBefore(version) });
+    { songSeenBefore: version => store.songSeenBefore(version) }, preferExactLocalRecording);
   // Returning a saved CLI receipt must not repeat any post-commit effects.
   if (result.state === state) return result.outcome;
   let history: HistoryEntry | undefined;
@@ -984,8 +1005,9 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
 function commitCatalogRequest(input: unknown, discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds') {
     if(shuttingDown)return {ok:false,error:'The application is closing.'};
     const planned=catalogRequest(state,input,settings,{versionId:randomUUID(),commandId:randomUUID()},Date.now(),
-      { songSeenBefore: version => store.songSeenBefore(version) }, discoveryOrigin);
+      { songSeenBefore: version => store.songSeenBefore(version) }, discoveryOrigin, preferExactLocalRecording);
     if(!planned.result.ok)return planned.result;
+    if(planned.state === state)return planned.result;
     store.save(planned.state);installShowState(planned.state);
     let notice:string|undefined;
     try{syncQueuedDownloads();}catch{notice='Queued successfully. Use Download Video / Retry if its download does not appear.';}
@@ -1675,6 +1697,8 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
     else {
       const selection = resolveDiscoveredLibraryVersion(input);
       version = selection.version;
+      const localId = preferExactLocalRecording(version, state);
+      if (localId) return hostPlayNow(localId);
       if (selection.added) {
         store.save(selection.added);
         installShowState(selection.added);
@@ -1683,6 +1707,10 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
     }
     if (!version || !isVersionAllowed(state, version.id, settings))
       return { ok: false, error: 'The song is unavailable under the current show policy.' };
+    if (shortString(input)) {
+      const localId = preferExactLocalRecording(version, state);
+      if (localId) return hostPlayNow(localId);
+    }
     if (queueMediaReady(version.id) || !version.source) return hostPlayNow(version.id);
     const source = version.source.provider;
     let prepared: Promise<void>;
@@ -2291,7 +2319,7 @@ else {
         return { timeline: playbackTimeline.snapshot(), applause: stageApplause, preparingVersionIds: new Set([
           ...downloads.pendingVersionIds, ...(downloads.activeVersionId ? [downloads.activeVersionId] : []),
         ]) };
-      });
+      }, preferExactLocalRecording);
     internetQueue = new InternetQueueClient({ coordinator: remoteAuthority, configurationFile: roomConnectionFile, deviceProof: roomDeviceProof,
       suggestedSlug: () => settings.hostHandle,
       publish: value => {

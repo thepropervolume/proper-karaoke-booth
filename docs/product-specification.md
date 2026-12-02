@@ -170,6 +170,8 @@ The host queue shows approximate waits only during valid, actively playing, auto
 
 ## 5. Requests, rotation and singer fairness
 
+For a Karaoke Nerds recording whose full producer catalog number was recently verified by the host, an uncached request can resolve to a single available imported video with that exact number and matching artist and title. Resolve before saving the request, preserve the original request identity on retries, and apply source visibility and show policy to both recordings. Keep an available remote download or the ordinary remote preparation path whenever eligibility or identity is uncertain.
+
 ### Applause, show points and shared photos
 
 **Experimental, implemented in the current source:** Hosts can enable applause in Audio Controls and singer points in Queue Management; both default to on. Applause Volume defaults to 75%. A setting of 65% matches the previous output at the same global volume, and the global mute still applies. The host's applause button has no credit limit. Six owner-supplied applause recordings, approximately 4 to 11.2 seconds long, cycle in order and mix with playback; each plays for its full duration, and up to three can play at once. Singer participants begin with three applause credits and gain one after completing a song, up to five. Singers cannot applaud their own performance. A failed playback does not spend a credit. The host and authenticated room singers can trigger applause; output routing and sound levels still need physical-device rehearsal.
