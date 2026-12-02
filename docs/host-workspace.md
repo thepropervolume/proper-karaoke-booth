@@ -64,7 +64,9 @@ Set **Preferences → Queue & Rooms → Queue Management → Automatically play 
 
 ## Search the Library
 
-Click an artist in the results or right-click a song and choose **From the Same Artist**. Choose **From the Same Brand** to browse matching versions in the library and Karaoke Nerds when a creator identifier is available. Source switches and show policy still apply.
+Click an **Artist** or **Brand**, or right-click a song and choose **From the Same Artist** or **From the Same Brand**. This clears the song search, tag and song filters. Browse starts across all enabled sources, and the source picker can narrow the current browse. Typing a new search restores your saved source selection. Source availability, account access, and show policy still apply.
+
+Brand browse finds saved recordings and pages through matching Karaoke Nerds recordings when a creator identifier is available. For streaming catalogs that offer text search only, it also keeps matching results from your preceding search.
 
 **DJ Code** shows the prefix only. For imported media, Booth checks the local `CATALOGNUMBER` tag with FFprobe, then the filename template and saved import details. **Brand** shows the recognized name beside it. For example, `PVOL-0123` shows `PVOL` and **The Proper Volume**, while `KV` shows **KaraFun**. Enable **Track Number** to see the recording number, or **Catalog Number** to see a full code such as `KV-12543`. Connected KaraFun catalog recordings can also be found by entering the full code in search. Karaoke Nerds results show the creator prefix, verified brand name and the date the track was added to Karaoke Nerds when available. Click **DJ Code** or **Brand** to browse those recordings. [Brand catalog](karaoke-brands.md)
 

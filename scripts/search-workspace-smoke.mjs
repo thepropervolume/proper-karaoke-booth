@@ -26,6 +26,8 @@ const secondFixture = join(secondDirectory, 'A-002 - A Second Artist - Zulu Sear
 const metadata = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
 const community = Array.from({ length: 20 }, (_, index) => ({ artist: 'Synthetic Artist', title: `Community Search Song ${String(index).padStart(2, '0')}`,
   brandSlug: 'SyntheticBrand', brandCode: 'QA', youtubeId: `knqa${String(index).padStart(7, '0')}`, uploadDate: null }));
+const artistEncore = { artist: 'Synthetic Artist', title: 'Late Night Encore', brandSlug: 'DifferentBrand', brandCode: 'DB', youtubeId: 'knqa0000088', uploadDate: null };
+const brandEncore = { artist: 'Another Performer', title: 'Midnight Finale', brandSlug: 'SyntheticBrand', brandCode: 'QA', youtubeId: 'knqa0000089', uploadDate: null };
 const youtube = Array.from({ length: 5 }, (_, index) => ({ provider: 'youtube', videoId: `ytqa${String(index).padStart(7, '0')}`,
   title: `YouTube Search Song ${index}`, artist: 'Synthetic Artist', videoTitle: `Synthetic Artist - Search Song ${index} Karaoke`,
   watchUrl: `https://www.youtube.com/watch?v=ytqa${String(index).padStart(7, '0')}`, channelId: 'UC' + 'A'.repeat(22),
@@ -38,7 +40,7 @@ const catalogs = ['partytyme', 'sunfly', 'stingray'].map(provider => ({ provider
 const mocks = {
   auth: 'exports.authenticateKaraFunAccount=async()=>({sessionKey:"synthetic-search-session"});',
   youtube: `exports.YouTubeSearchService=class {async search(query){globalThis.searchWorkspaceQa.youtubeQueries.push(query);return {provider:'youtube',status:'ok',searchId:'synthetic-youtube-search',songs:${JSON.stringify(youtube)},counts:{examined:5,returned:5,invalid:0,duplicate:0,live:0,duration:0,notKaraoke:0,channelNotApproved:0,blockedChannel:0,blockedSong:0,restricted:0},message:'',qualityNote:''};}cancel(){}lookup(){return null;}};`,
-  catalogs: `exports.ProviderCatalogService=class {async status(){return ${JSON.stringify(catalogs)}.map(value=>({provider:value.provider,label:value.label,configured:true,searchAvailable:true,playbackAvailable:false,catalogMode:'public',message:'Synthetic catalog'}));}async search(){return ${JSON.stringify(catalogs)};}url(){return null;}};`,
+  catalogs: `exports.lookupKaraFunCatalogDuets=async()=>new Map();exports.ProviderCatalogService=class {async status(){return ${JSON.stringify(catalogs)}.map(value=>({provider:value.provider,label:value.label,configured:true,searchAvailable:true,playbackAvailable:false,catalogMode:'public',message:'Synthetic catalog'}));}async search(){return ${JSON.stringify(catalogs)};}url(){return null;}};`,
 };
 let app, host;
 const pageErrors = [];
@@ -78,7 +80,14 @@ dialog.showOpenDialog=async()=>{const file=searchWorkspaceQa.nextOpenFile;search
 dialog.showMessageBox=async(_parent,value)=>{searchWorkspaceQa.dialogs.push(value?.message||'');return{response:0};};
 shell.openExternal=async()=>{throw Error('External browsers are disabled in this rehearsal');};
 globalThis.fetch=async(input,options)=>{const url=new URL(String(input));const xml=body=>new Response('<response status="ok">'+body+'</response>',{headers:{'Content-Type':'application/xml'}});
-if(url.origin==='https://catalog.example.test'&&url.pathname==='/v1/catalog/tracks')return new Response(JSON.stringify({items:${JSON.stringify(community)},nextCursor:null,metadata:{revision:'1',lastSuccess:null,lastAttempt:null}}),{headers:{'content-type':'application/json'}});
+if(url.origin==='https://catalog.example.test'&&url.pathname==='/v1/catalog/tracks'){
+  const artist=url.searchParams.get('artist'),brand=url.searchParams.get('brand'),query=url.searchParams.get('q');
+  const catalog=${JSON.stringify(community)};
+  const items=artist?[...catalog,${JSON.stringify(artistEncore)}].filter(item=>item.artist===artist):
+    brand?[...catalog,${JSON.stringify(brandEncore)}].filter(item=>item.brandCode===brand||item.brandSlug===brand):
+    catalog.filter(item=>[item.title,item.artist].some(value=>value.toLowerCase().includes(query.toLowerCase())));
+  return new Response(JSON.stringify({items,nextCursor:null,metadata:{revision:'1',lastSuccess:null,lastAttempt:null}}),{headers:{'content-type':'application/json'}});
+}
 if(url.hostname==='api.karafun.com')switch(url.pathname){case'/session/info':return xml('<session/>');case'/search/top':return xml('<list><song id="6229"/></list>');case'/song/info':return xml('<song id="6229"><title>KaraFun Search Song</title><artist>Synthetic Artist</artist><len>180</len><explicit>0</explicit></song>');case'/song/request':searchWorkspaceQa.downloads++;throw Error('No media downloads are allowed in this rehearsal');}
 searchWorkspaceQa.unexpectedFetches++;throw Error('Unexpected network request blocked');};
 app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_details,callback)=>callback({cancel:true})));
@@ -217,18 +226,39 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   const freshKaraFun = songs.locator('[data-provider="karafun"]').filter({ hasText: 'KaraFun Search Song' });
   await freshKaraFun.getByRole('button', { name: 'Browse songs from KV', exact: true }).click();
   await host.getByText('Brand · KaraFun', { exact: true }).waitFor();
-  assert.equal(await search.inputValue(), 'Search');
+  assert.equal(await search.inputValue(), '');
   await freshKaraFun.getByText('KaraFun Search Song', { exact: true }).waitFor();
   await freshKaraFun.click({ button: 'right' });
   assert.equal(await host.getByRole('menuitem', { name: 'Play Song Now', exact: true }).isEnabled(), true);
+  await host.keyboard.press('Escape');
+  const filter = host.getByRole('combobox', { name: 'Filter songs', exact: true });
+  for (const value of ['clean', 'explicit', 'unrated', 'uncertain', 'review', 'missing-artist', 'duets']) {
+    await filter.selectOption(value);
+    await freshKaraFun.waitFor({ state: 'detached' });
+    assert.equal(await search.inputValue(), '', 'Filtering keeps the current browse.');
+    await filter.selectOption('all');
+    await freshKaraFun.waitFor();
+  }
   await search.click();
   await search.fill('Search Song');
+  await search.fill('Search');
+  const publicSunfly = songs.locator('[data-provider="sunfly"]').filter({ hasText: 'sunfly Search Song' });
+  await publicSunfly.click({ button: 'right' });
+  await host.getByRole('menuitem', { name: 'From the Same Brand', exact: true }).click();
+  assert.equal(await search.inputValue(), '');
+  await publicSunfly.waitFor();
+  await filter.selectOption('unrated');
+  await publicSunfly.waitFor({ state: 'detached' });
+  await filter.selectOption('all');
+  await publicSunfly.waitFor();
   await search.fill('Search');
   const communityRow = songs.locator('[data-provider="karaokenerds"]').filter({ hasText: 'Community Search Song 01' });
   await communityRow.getByRole('button', { name: 'Browse songs from QA', exact: true }).click();
   await host.getByText('Brand · SyntheticBrand', { exact: true }).waitFor();
-  assert.equal(await search.inputValue(), 'Search');
+  assert.equal(await search.inputValue(), '');
   await communityRow.getByText('Community Search Song 01', { exact: true }).waitFor();
+  await songs.getByText('Midnight Finale', { exact: true }).waitFor();
+  assert.equal(await songs.getByText('Late Night Encore', { exact: true }).count(), 0);
   const reset = host.getByRole('button', { name: 'Reset search, filters and sort', exact: true });
   await reset.hover();
   await host.getByRole('tooltip').getByText('Reset all search terms and filters.', { exact: true }).waitFor();
@@ -237,6 +267,40 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   await search.fill('Search');
   await communityRow.getByRole('button', { name: 'Browse songs from SyntheticBrand', exact: true }).click();
   await host.getByText('Brand · SyntheticBrand', { exact: true }).waitFor();
+  assert.equal(await search.inputValue(), '');
+  await songs.getByText('Midnight Finale', { exact: true }).waitFor();
+  await search.fill('Local Search Song');
+  await host.getByRole('combobox', { name: 'Filter songs', exact: true }).selectOption('unrated');
+  await sourceFilter.click();
+  await sourceOptions.getByRole('checkbox', { name: 'Filesystem', exact: true }).click();
+  await host.keyboard.press('Escape');
+  await localRow.getByRole('button', { name: 'Browse songs by Synthetic Artist', exact: true }).click();
+  await host.getByText('Artist · Synthetic Artist', { exact: true }).waitFor();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await host.getByRole('combobox', { name: 'Filter songs', exact: true }).inputValue(), 'all');
+  await songs.getByText('Late Night Encore', { exact: true }).waitFor();
+  await freshKaraFun.getByText('KaraFun Search Song', { exact: true }).waitFor();
+  assert.equal(await songs.getByText('Midnight Finale', { exact: true }).count(), 0);
+  assert.equal(await songs.getByText('Zulu Search Song', { exact: true }).count(), 0);
+  await sourceFilter.click();
+  await sourceOptions.getByRole('checkbox', { name: 'Karaoke Nerds', exact: true }).click();
+  await localRow.waitFor({ state: 'detached' });
+  await host.keyboard.press('Escape');
+  await search.fill('Search');
+  await songs.getByText('Local Search Song', { exact: true }).waitFor();
+  assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).librarySourceFilters, ['local']);
+  assert.equal(await communityRow.count(), 0);
+  await reset.click();
+  await search.fill('Community Search Song 01');
+  await communityRow.click({ button: 'right' });
+  await host.getByRole('menuitem', { name: 'From the Same Brand', exact: true }).click();
+  assert.equal(await search.inputValue(), '');
+  await songs.getByText('Midnight Finale', { exact: true }).waitFor();
+  await search.fill('Community Search Song 01');
+  await communityRow.click({ button: 'right' });
+  await host.getByRole('menuitem', { name: 'From the Same Artist', exact: true }).click();
+  assert.equal(await search.inputValue(), '');
+  await songs.getByText('Late Night Encore', { exact: true }).waitFor();
   await reset.click();
   await search.fill('Search');
   await songs.getByText('KaraFun Search Song', { exact: true }).waitFor();
@@ -423,7 +487,7 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   await host.getByRole('button', { name: 'Library', exact: true }).click();
   await host.getByRole('button', { name: 'Review Missing Files', exact: true }).waitFor();
   assert.deepEqual(pageErrors, []);
-  console.log(`PASS ${metadata.version}: global search, unified providers, source activation, column sorting, multiple sources restored on restart, KaraFun KJ Picks, fixed transport, branding and hidden singer preview. Screenshots: ${screenshots}`);
+  console.log(`PASS ${metadata.version}: global search, unified providers, source activation, artist and brand browsing, column sorting, multiple sources restored on restart, KaraFun KJ Picks, fixed transport, branding and hidden singer preview. Screenshots: ${screenshots}`);
 } catch (error) {
   if (host) { await host.screenshot({ path: join(screenshots, 'failure.png') }).catch(() => {}); console.error((await host.locator('body').ariaSnapshot().catch(() => '')).slice(-12000)); }
   throw error;
