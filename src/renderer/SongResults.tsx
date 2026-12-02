@@ -8,17 +8,17 @@ import { LibraryFieldPicker } from './LibraryFieldPicker';
 import { Tooltip } from './Tooltip';
 import { useLibraryResultMetadata, type LibraryMetadataReader } from './use-library-result-metadata';
 import { brandBrowse, type LibraryBrowse } from './library-browse';
-import { brandForLibraryResult, djCodeForLibraryResult, trackNumberForLibraryResult } from './library-song-code';
+import { brandForLibraryResult, catalogNumberForLibraryResult, djCodeForLibraryResult, trackNumberForLibraryResult } from './library-song-code';
 
 const columnsLayout: Record<BuiltInLibraryResultField, { min: number; flex?: number }> = {
   title: { min: 137, flex: 2 }, artist: { min: 105, flex: 1.45 }, duration: { min: 65 },
-  source: { min: 90, flex: 1 }, code: { min: 88 }, brand: { min: 105, flex: 0.8 }, trackNumber: { min: 105 },
+  source: { min: 90, flex: 1 }, code: { min: 88 }, brand: { min: 105, flex: 0.8 }, trackNumber: { min: 105 }, catalogNumber: { min: 122 },
   bpm: { min: 43 }, key: { min: 43 }, date: { min: 95 },
   filename: { min: 145, flex: 1.5 },
 };
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 const optionalMetadataColumns = new Set<LibraryResultField>(['bpm', 'key']);
-const localMetadataColumns = new Set<LibraryResultField>(['code', 'brand', 'trackNumber', 'duration', 'bpm', 'key', 'date']);
+const localMetadataColumns = new Set<LibraryResultField>(['code', 'brand', 'trackNumber', 'catalogNumber', 'duration', 'bpm', 'key', 'date']);
 
 function localResultIds(rows: readonly SongResult[], filenames: Readonly<Record<string, string>>): string[] {
   return rows.filter(row => row.resultProvider === 'local' && row.persisted && Object.hasOwn(filenames, row.id)).map(row => row.id);
@@ -41,6 +41,7 @@ function resultValue(field: LibraryResultField, row: SongResult, file: string | 
     case 'code': return djCodeForLibraryResult(row, metadata);
     case 'brand': return brandForLibraryResult(row, metadata);
     case 'trackNumber': return trackNumberForLibraryResult(row, metadata);
+    case 'catalogNumber': return catalogNumberForLibraryResult(row, metadata);
     case 'bpm': return libraryBpm(capturedMetadataValue(row.metadataFields, 'bpm')) ?? row.bpm ?? metadata?.bpm;
     case 'key': return libraryMusicalKey(capturedMetadataValue(row.metadataFields, 'key')) ?? row.musicalKey ?? metadata?.musicalKey;
     case 'date': return libraryDate(capturedMetadataValue(row.metadataFields, 'date added')) ?? row.dateAdded ?? metadata?.dateAdded;
@@ -141,8 +142,12 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
       }}>
       {visibleColumns.map(field => {
         const value = cellText(field, valuesFor(field, row));
-        if (field === 'title') return <span className="song-option__title" key={field}><strong title={value}>{value}</strong>
+        if (field === 'title') {
+          const catalogNumber = row.resultProvider === 'karafun' ? catalogNumberForLibraryResult(row) : '';
+          return <span className="song-option__title" key={field}><strong title={catalogNumber ? `${value} · ${catalogNumber}` : value}>{value}</strong>
+          {row.isDuet && <span className="song-option__duet badge">Duet</span>}
           {missing && <span className="song-option__notice">File missing</span>}</span>;
+        }
         if (field === 'artist' && value.trim()) return <button type="button" className="song-option__artist song-option__cell" key={field} data-field={field}
           title={'Browse songs by ' + value} aria-label={'Browse songs by ' + value} onClick={event => { event.stopPropagation(); onBrowseArtist(value); }}
           onDoubleClick={event => event.stopPropagation()}>{value}</button>;

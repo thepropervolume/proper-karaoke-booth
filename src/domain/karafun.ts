@@ -1,4 +1,13 @@
 import type { LibraryResultMetadata } from './library-result-fields';
+import type { KaraFunSource } from './streaming-source';
+
+export function karaFunCatalogSongId(value: string): string | undefined {
+  return /^KV-([1-9]\d{0,11})$/i.exec(value.trim())?.[1];
+}
+
+export function karaFunCatalogNumber(source: KaraFunSource): string | undefined {
+  return source.catalog === 'catalog' ? `KV-${source.songId}` : undefined;
+}
 
 /** Public account/search DTOs never contain account identity, sessions or media URLs. */
 export type KaraFunAccountStatus = {
@@ -10,7 +19,7 @@ export type KaraFunAccountStatus = {
 };
 export type KaraFunSong = LibraryResultMetadata & {
   songId: string; catalog: 'catalog' | 'community'; title: string; artist: string;
-  durationSeconds: number | null; explicit: boolean | null;
+  durationSeconds: number | null; explicit: boolean | null; isDuet?: boolean;
 };
 export type KaraFunSearchReply = { status: 'ok' | 'disconnected' | 'unavailable'; searchId?: string; songs: KaraFunSong[]; message?: string };
 export type KaraFunPreparation = { versionId: string; phase: 'authorizing' | 'downloading' | 'checking' | 'ready' | 'failed'; received: number; total: number | null; message?: string };
@@ -21,7 +30,7 @@ export type KaraFunBridge = {
   retrySavedSignIn(): Promise<KaraFunAccountStatus>;
   signOut(): Promise<KaraFunAccountStatus>;
   search(query: string): Promise<KaraFunSearchReply>;
-  request(input: { searchId: string; songId: string; catalog: 'catalog' | 'community'; singerId: string | null; requestId: string }): Promise<{ ok: boolean; versionId?: string; error?: string; notice?: string }>;
+  request(input: { searchId: string; songId: string; catalog: 'catalog' | 'community'; singerId: string | null; coSingerId?: string; requestId: string }): Promise<{ ok: boolean; versionId?: string; error?: string; notice?: string }>;
   preparations(): Promise<KaraFunPreparation[]>;
   retry(versionId: string): Promise<void>;
   subscribe(callback: (value: KaraFunAccountStatus) => void): () => void;

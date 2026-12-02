@@ -13,6 +13,7 @@ type Dependencies = {
   status?: (provider: 'sunfly' | 'stingray', file: string | undefined) => Promise<ProviderCatalogStatus>;
 };
 const publicCatalog = new KaraFunCatalogClient();
+export const lookupKaraFunCatalogDuets = (ids: readonly string[], signal: AbortSignal) => publicCatalog.lookupDuets(ids, signal);
 const catalogSearch = (provider: ProviderCatalogId, file: string | undefined, query: string) => provider === 'karafun' ? publicCatalog.search(query) : provider === 'partytyme' ? searchPartyTymeCatalog(file, query) : provider === 'sunfly' && !file ? searchSunflyStoreCatalog(query) : searchPartnerCatalog(provider, file, query);
 const publicStatus = (provider: ProviderCatalogId): ProviderCatalogStatus => ({ provider, label: provider === 'sunfly' ? 'Sunfly Store' : PROVIDER_CATALOG_LABELS[provider], configured: true, searchAvailable: true, playbackAvailable: false, catalogMode: 'public', message: provider === 'sunfly' ? 'Public store title/SKU search. Artist search is not verified. Store IDs differ from streaming IDs. No account needed; playback is pending.' : 'Public catalog metadata. No account needed for search. Subscription playback is not connected.' });
 const blocked = (scope: Scope) => !scope.providerCatalogEnabled || scope.policy.ageRestricted || scope.policy.includeVersionIds !== null;

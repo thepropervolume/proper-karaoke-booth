@@ -32,6 +32,8 @@ Acquisition is bounded to 128 MiB per KIT, with at most two prepared entries and
 
 ## Per-Channel Vocal Mix (0.8.0)
 
+In Song Library, choose **Filter → Duets** for tracks with a verified **Duet** badge. Booth uses the account’s metadata and falls back to the official public CSV when possible, matching the same catalog ID. Enable **Catalog Number** in the results header for the full `KV-` code, or enter that code in search. Provider flags are saved with new host selections. Previously saved tracks can be marked using **Edit Metadata**.
+
 **Vocal Mix** beside the host transport exposes every supplied native audio stem, grouped as Instrumental, Backing Vocals, Lead Vocals or Other Audio. Captioned duet and backing parts remain independent. Lead defaults to 0%, others to 100%; Master Volume remains the overall output level. A single mixed audio stem cannot yield separately adjustable voices.
 
 Current-performance levels are held only in memory. Pause, seek and Previous preserve them; Reset This Song, a new performance, Stop and sign-out clear them. Host commands validate exact generation, supplied ID and finite 0–1 volume before broadcasting. Per-stem GainNodes ramp for 15 ms beneath the existing master, without source recreation or clock changes; updates during decode are retained. Nothing in this control bypasses authorization or resumes playback. `scripts/karafun-native-smoke.mjs` validates five real decoded synthetic Ogg stems, keyboard controls, actual gain values, unchanged source count, hidden preview, seek/reset and revoked access. Audible real-recording output is not established by that muted rehearsal.

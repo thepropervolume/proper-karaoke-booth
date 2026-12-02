@@ -6,7 +6,7 @@ type Fields = Partial<Record<Field, string>> & { metadataFields?: CapturedMetada
 export type CapturedMetadataField = { name: string; value: string };
 export const METADATA_TEMPLATE_FIELDS = [
   'Artist', 'Title', 'Track Name', 'DJ Code', 'Track Number', 'Brand', 'Key', 'BPM',
-  'Duration', 'Source', 'Date Added', 'Filename',
+  'Duration', 'Source', 'Date Added', 'Filename', 'Catalog Number',
 ] as const;
 export const MAX_CAPTURED_METADATA_FIELDS = 64;
 export const MAX_FILENAME_METADATA_BATCH = 200;

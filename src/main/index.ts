@@ -113,10 +113,12 @@ import { isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
 import { youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
 import { LocalShowPresence } from './local-show-presence';
+import { ShowReports } from './show-reports';
 import { LocalShowPresenceConsent } from './local-show-presence-consent';
 import { createLocalPresenceTransport } from './local-show-presence-http';
 import { applicationUserData } from './user-data-path';
-import { ProviderCatalogService } from './provider-catalog-service';
+import { ProviderCatalogService, lookupKaraFunCatalogDuets } from './provider-catalog-service';
+import { karaFunRecording } from '../domain/karafun-request';
 import { isProviderCatalogId } from '../domain/provider-catalog';
 import { parseHostPolicy } from './host-policy';
 import { KaraFunAccount } from './karafun-account';
@@ -152,6 +154,16 @@ let store: Store<ShowState>;
 let trackAdjustments: TrackAdjustments;
 let localShowPresence: LocalShowPresence | undefined;
 let localShowPresenceConsent: LocalShowPresenceConsent;
+let showReports: ShowReports | undefined;
+let showReportFailureLogged = false;
+function writeShowReport(write: (reports: ShowReports) => void): void {
+  if (!showReports) return;
+  try { write(showReports); }
+  catch {
+    if (!showReportFailureLogged) diagnostics?.record('show-reports-write-failed');
+    showReportFailureLogged = true;
+  }
+}
 const libraryMediaMetadata = new LibraryMediaMetadata();
 let karaFunAccount: KaraFunAccount;
 let partyTymeAccount: PartyTymeAccount;
@@ -422,6 +434,7 @@ function chooseShowRestore(): Promise<RestoreResult> {
       if (review.response !== 1 || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       if (restoreBusy()) return { status: 'busy' };
       restorePending = candidate;
+      writeShowReport(reports => reports.finish(Date.now()));
       localShowPresence?.stopShow();
       setImmediate(() => app.quit());
       return { status: 'restarting' };
@@ -503,7 +516,10 @@ function timelineState() {
 }
 function publishTimeline(): void {
   const value = timelineState();
-  if (value.seeking || state.playback?.status !== 'playing') localShowPresence?.resetObservation();
+  if (value.seeking || state.playback?.status !== 'playing') {
+    localShowPresence?.resetObservation();
+    writeShowReport(reports => reports.resetObservation());
+  }
   if (host && !host.isDestroyed()) host.webContents.send('host:timeline', value);
 }
 
@@ -852,6 +868,10 @@ function refreshAvailabilityDeadline(): void {
 }
 // Publishing may prepare the next approved turn, but it never arms a new show.
 // Only an existing show's completion/Skip can arm automatic playback.
+function effectiveApplauseVolume(): number {
+  return settings.masterVolume * settings.applauseVolume;
+}
+
 function broadcast(): void {
   if (shuttingDown) return;
   startIntentFence.observe(state, settings, Date.now());
@@ -920,7 +940,7 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -983,8 +1003,7 @@ function discoveredLibraryVersion(input: unknown): Version {
   }
   if (input.kind === 'karafun') {
     const song = karaFunHost.lookup(input.searchId, input.catalog, input.songId);
-    if (song) return { id, title: song.title, artist: song.artist, rating: song.explicit === true ? 'explicit' : song.explicit === false ? 'clean' : 'unrated',
-      source: { provider: 'karafun', catalog: song.catalog, songId: song.songId } };
+    if (song) return karaFunRecording(song, id);
   }
   if (input.kind === 'partytyme') {
     const song = partyTymeHost.lookup(input.searchId, input.videoId);
@@ -1193,7 +1212,11 @@ function refreshApplicationMenu(): void {
 }
 function publishSettings(): void {
   refreshApplicationMenu();
-  if (host && !host.isDestroyed()) host.webContents.send('host:settings', settings);
+  if (!host || host.isDestroyed()) return;
+  const contents = host.webContents;
+  if (Math.round(contents.getZoomFactor() * 100) !== settings.hostZoom)
+    contents.setZoomFactor(settings.hostZoom / 100);
+  contents.send('host:settings', settings);
 }
 function persistSearchSettings(proposed: Settings): void {
   const visibilityChanged = JSON.stringify(settings.sourceVisibility) !== JSON.stringify(proposed.sourceVisibility);
@@ -1333,7 +1356,8 @@ function createHost(): void {
   hostWindowPainted = false;
   host = new BrowserWindow({ width: 1440, height: 900, minWidth: 780, minHeight: 600, title: BOOTH_PRODUCT_NAME, icon: applicationIcon,
     show: !startupSplash,
-    webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } });
+    webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+      zoomMode: 'isolated', zoomFactor: settings.hostZoom / 100 } });
   const window = host;
   restrictWindow(window);
   window.webContents.on('render-process-gone', () => diagnostics?.record('renderer-exited'));
@@ -1519,7 +1543,7 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
         return { ok: false, code: 'STALE_GENERATION', message: 'The song changed before applause started.', revision: state.revision };
       const ready = applyCommand(state, { ...envelope, expectedRevision: state.revision }, settings, Date.now());
       if (!ready.outcome.ok) return ready.outcome;
-      await applauseOutput.play(settings.masterVolume, settings.audioOutputId);
+      await applauseOutput.play(effectiveApplauseVolume(), settings.audioOutputId);
       if (!stillAuthorized() || state.showId !== showId || state.hostEpoch !== hostEpoch || !settings.applauseEnabled)
         return { ok: false, code: 'UNAVAILABLE', message: 'The show or applause setting changed.', revision: state.revision };
       if (!applauseGenerationUnchanged(generation, state.playback))
@@ -1534,6 +1558,7 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
       receipt.fingerprint = originalReceipt.fingerprint;
       store.save(result.state);
       installShowState(result.state);
+      writeShowReport(reports => reports.engagement(showId, 'applause', commandId, Date.now()));
       if (generation) stageApplause = { id: randomUUID(), atMs: Date.now(), generation };
       // Only a committed applause can announce itself on the singer screen.
       if (display && !display.isDestroyed() && displayReady) {
@@ -1585,6 +1610,7 @@ function requestPhoto(singerId: string, commandId: string, showId: string, hostE
       receipt.fingerprint = originalReceipt.fingerprint;
       store.save(result.state);
       installShowState(result.state);
+      writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
       try { broadcast(); } catch { /* The photo award is already committed. */ }
       return result.outcome;
     } catch (error) {
@@ -2128,6 +2154,8 @@ else {
   trackAdjustments = new TrackAdjustments(new TrackAdjustmentDefaults(join(app.getPath('userData'), 'track-adjustment-defaults.json')), publishTrackAdjustments);
   diagnostics = new DiagnosticLog(app.getPath('userData'));
   diagnostics.record('startup');
+  try { showReports = new ShowReports(join(app.getPath('userData'), 'show-reports.sqlite')); }
+  catch { diagnostics.record('show-reports-open-failed'); }
   logoPath = join(app.getPath('userData'), 'singer-display-logo');
   shortcutsPath = join(app.getPath('userData'), 'keybindings.json');
   try { shortcuts = readShortcuts(shortcutsPath); }
@@ -2193,6 +2221,7 @@ else {
     credentialStore: new ProviderCredentialVault(join(app.getPath('userData'), 'karafun-credentials.bin')),
   });
   karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(() => protectedMediaDirectory('karafun')), {
+    lookupCatalogDuets: lookupKaraFunCatalogDuets,
     state: () => state, settings: () => settings, media: id => store.media(id), songSeenBefore: version => store.songSeenBefore(version),
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
@@ -2832,6 +2861,24 @@ else {
     try { await openYouTubePlayer(id); return { ok: true }; }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Could not open the YouTube player.' }; }
   });
+  ipcMain.handle('host:show-report-page', (event, period: unknown, page: unknown) => {
+    guardHost(event.sender.id);
+    if (!showReports || shuttingDown || (period !== 'all' && period !== '30' && period !== '90') ||
+        typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0) throw new Error('Show reports are unavailable.');
+    return showReports.page(period, page, Date.now());
+  });
+  ipcMain.handle('host:show-report-tracks', (event, id: unknown, page: unknown) => {
+    guardHost(event.sender.id);
+    if (!showReports || shuttingDown || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) ||
+        typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0) throw new Error('Show details are unavailable.');
+    return showReports.details(id, page);
+  });
+  ipcMain.handle('host:finish-show-report', event => {
+    guardHost(event.sender.id);
+    if (!showReports || shuttingDown) throw new Error('Show reports are unavailable.');
+    if (state.playback) throw new Error('Stop the current track before ending the show report.');
+    showReports.finish(Date.now());
+  });
   ipcMain.handle('host:get-local-show-presence', event => {
     guardHost(event.sender.id);
     return localShowPresenceConsent.get();
@@ -3134,7 +3181,16 @@ else {
       if (typeof value.position === 'number' && typeof value.duration === 'number' && typeof value.seekable === 'boolean' &&
           playbackTimeline.report(state.playback.generationId, { position: value.position, duration: value.duration, seekable: value.seekable })) {
         if (state.playback.status === 'playing' && !restorePending) {
-          localShowPresence?.observePlayback(state.playback.generationId, playbackTimeline.snapshot().position);
+          const timeline = playbackTimeline.snapshot();
+          localShowPresence?.observePlayback(state.playback.generationId, timeline.position);
+          if (showReports && !timeline.seeking) {
+            const request = state.requests.find(item => item.id === state.playback?.requestId);
+            const version = state.versions.find(item => item.id === request?.versionId);
+            const generation = state.playback.generationId;
+            if (request && version) writeShowReport(reports => reports.observe(state.showId, {
+              generation, version, singerIds: [request.singerId, request.coSingerId],
+            }, timeline.position, Date.now()));
+          }
         }
         publishTimeline();
       }
@@ -3225,11 +3281,13 @@ app.on('before-quit', event => {
   startupSplash?.dismiss();
   startupSplash = null;
   const presenceShutdown = localShowPresence?.shutdown();
+  writeShowReport(reports => reports.close());
+  showReports = undefined;
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
   shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
-  if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0 });
+  if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
   const nativeShutdown = Promise.all([karaFunHost?.shutdown(),partyTymeHost?.shutdown()]);
   void karaFunAccount?.close(); activeKaraFun = null;

@@ -20,6 +20,8 @@ class FakeContext {
   font = ''; strokeStyle = ''; fillStyle = '';
   draws: { text: string; x: number; y: number; color: string; alpha: number; direction: string }[] = [];
   clips: number[][] = []; transforms: number[][] = []; clears: number[][] = []; bars: { color: string; args: number[] }[] = [];
+  circles: { x: number; y: number; radius: number; fill?: string; strokes: string[] }[] = [];
+  currentCircle: FakeContext['circles'][number] | undefined;
   stack: { alpha: number; fill: string; stroke: string }[] = [];
   setTransform(...args: number[]) { this.transforms.push(args); }
   clearRect(...args: number[]) { this.clears.push(args); }
@@ -28,7 +30,14 @@ class FakeContext {
   measureText(text: string) { return { width: text.length * 10 }; }
   strokeText(_text: string, _x: number, _y: number) {}
   fillText(text: string, x: number, y: number) { this.draws.push({ text, x, y, color: this.fillStyle, alpha: this.globalAlpha, direction: this.direction }); }
-  beginPath() {} rect(...args: number[]) { this.clips.push(args); } clip() {}
+  beginPath() { this.currentCircle = undefined; }
+  arc(x: number, y: number, radius: number) {
+    this.currentCircle = { x, y, radius, strokes: [] };
+    this.circles.push(this.currentCircle);
+  }
+  fill() { if (this.currentCircle) this.currentCircle.fill = this.fillStyle; }
+  stroke() { this.currentCircle?.strokes.push(this.strokeStyle); }
+  rect(...args: number[]) { this.clips.push(args); } clip() {}
   fillRect(...args: number[]) { this.bars.push({ color: this.fillStyle, args }); }
   strokeRect(..._args: number[]) {}
 }
@@ -88,12 +97,22 @@ test('high-DPI canvas contains its original aspect ratio and clears the old fram
   assert.equal(context.draws.length, 0); assert.equal(context.clears.length, 2);
 });
 
-test('count-in boxes advance with song time and remain within their supplied bounds', () => {
-  const { context, element } = canvas();
-  paintKaraFunLyrics(element, timing(), 5, { pixelRatio: 1 });
-  assert.equal(context.bars.length, 4);
-  assert.deepEqual(context.bars.map(bar => bar.color), ['#d5167a', '#FFFFFF', '#FFFFFF', '#FFFFFF']);
-  assert.ok(context.bars.every(bar => bar.args[0] >= 200 && bar.args[0] + bar.args[2] <= 300));
+test('count-ins replace wide bars with small centered beat dots and still follow seek positions', () => {
+  const { context, element } = canvas(), value = timing();
+  paintKaraFunLyrics(element, value, 5, { pixelRatio: 1 });
+  assert.equal(context.bars.length, 0);
+  assert.deepEqual(context.circles.map(dot => dot.fill), ['#d5167a', undefined, undefined, undefined]);
+  assert.equal(context.circles[1].strokes.at(-1), '#FFFFFF');
+  assert.ok(context.circles.every(dot => dot.x > 230 && dot.x < 270 && dot.y === 305 && dot.radius < 5));
+  context.circles = [];
+  paintKaraFunLyrics(element, value, 7.5, { pixelRatio: 1 });
+  assert.equal(context.circles.filter(dot => dot.fill).length, 3);
+  context.circles = [];
+  paintKaraFunLyrics(element, value, 8, { pixelRatio: 1 });
+  assert.equal(context.circles.length, 0);
+  paintKaraFunLyrics(element, value, 4.5, { pixelRatio: 1 });
+  assert.equal(context.circles.length, 4);
+  assert.ok(context.circles.every(dot => !dot.fill));
 });
 
 test('the primary singer uses KaraFun pink while another singer retains their provider color', () => {

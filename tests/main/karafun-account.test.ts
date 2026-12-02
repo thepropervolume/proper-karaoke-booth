@@ -30,6 +30,23 @@ test('native account validates its session, enriches bounded search results and 
   await account.disconnect(); assert.equal(account.accountScope(), null);
 });
 
+test('exact catalog number uses the canonical song endpoint and reads a known duet flag', async () => {
+  const requests: URL[] = [];
+  const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input => {
+    const url = new URL(String(input)); requests.push(url);
+    if (url.pathname === '/session/info') return session();
+    assert.equal(url.pathname, '/song/info');
+    assert.equal(url.searchParams.get('song'), '12543');
+    return envelope('<song id="12543" duo="0"><title>Synthetic Song</title><artist>Synthetic Artist</artist></song>' +
+      '<song id="43" duo="1"><title>Unexpected Track</title><artist>Unexpected Artist</artist></song>');
+  } });
+  await account.connect();
+  const songs = await account.search('kv-12543');
+  assert.deepEqual(songs.map(song => [song.songId, song.isDuet]), [['12543', false]]);
+  assert.deepEqual(requests.map(url => url.pathname), ['/session/info', '/song/info']);
+  await account.disconnect();
+});
+
 test('concurrent connect is single-flight and a late sign-in cannot restore credentials after sign-out', async () => {
   const opened = deferred<{ sessionKey: string; dispose(): void }>(); let calls = 0, disposed = 0;
   const account = new KaraFunAccount({ authenticate: () => { calls++; return opened.promise; }, fetch: async () => session() });

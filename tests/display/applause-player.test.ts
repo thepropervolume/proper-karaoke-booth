@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createApplausePlayer } from '../../src/display/applause-player';
+import { DESKTOP_APPLAUSE_REFERENCE, createApplausePlayer } from '../../src/display/applause-player';
 
-function fixture() {
+function fixture(referenceVolume = 1) {
   const sources: { onended: (() => void) | null; stopped: boolean; buffer?: AudioBuffer }[] = [];
   const gains: { gain: { value: number } }[] = [];
   const routes: string[] = [];
@@ -32,7 +32,7 @@ function fixture() {
     },
   };
   const recordings = durations.map((_, index) => `data:audio/mpeg;base64,${Buffer.from([index]).toString('base64')}`);
-  return { player: createApplausePlayer(recordings, () => context as unknown as AudioContext), sources, gains, routes, decoded };
+  return { player: createApplausePlayer(recordings, () => context as unknown as AudioContext, referenceVolume), sources, gains, routes, decoded };
 }
 
 test('applause cycles through six recordings, overlaps three clips, and uses the selected output', async () => {
@@ -64,4 +64,39 @@ test('stopping silences active clips and an output failure does not take a slot'
   assert.equal(f.gains[0].gain.value, 0);
   assert.equal(f.sources[0].stopped, true);
   assert.equal((await f.player.play({ id: 'b', volume: 1, outputId: 'new-output' })).ok, true);
+});
+
+test('desktop 65% matches the old level, 75% raises it, and zero stays silent', async () => {
+  const legacy = fixture();
+  const desktop = fixture(DESKTOP_APPLAUSE_REFERENCE);
+  await legacy.player.play({ id: 'legacy', volume: 1, outputId: '' });
+  await desktop.player.play({ id: 'current', volume: 0.65, outputId: '' });
+  assert.equal(desktop.gains[0].gain.value, legacy.gains[0].gain.value);
+  desktop.player.setVolume(0.75);
+  assert.ok(desktop.gains[0].gain.value > legacy.gains[0].gain.value);
+  desktop.player.setVolume(0);
+  assert.equal(desktop.gains[0].gain.value, 0);
+});
+
+test('desktop only limits peak levels when overlapping applause could clip', async () => {
+  const desktop = fixture(DESKTOP_APPLAUSE_REFERENCE);
+  const request = (id: string) => ({ id, volume: 1, outputId: '' });
+  await desktop.player.play(request('first'));
+  const firstUnshared = desktop.gains[0].gain.value;
+  await desktop.player.play(request('second'));
+  assert.equal(desktop.gains[0].gain.value, firstUnshared);
+  await desktop.player.play(request('third'));
+  const estimatedPeak = desktop.gains.map(({ gain }, index) => gain.value / [2.3, 0.82, 1.35][index] * 0.70)
+    .reduce((total, peak) => total + peak, 0);
+  assert.ok(estimatedPeak <= 0.99 + Number.EPSILON);
+  desktop.sources[2].onended?.();
+  assert.equal(desktop.gains[0].gain.value, firstUnshared);
+});
+
+test('a mute during asynchronous clip preparation applies when audio starts', async () => {
+  const desktop = fixture(DESKTOP_APPLAUSE_REFERENCE);
+  const pending = desktop.player.play({ id: 'pending', volume: 0.75, outputId: '' });
+  desktop.player.setVolume(0);
+  assert.equal((await pending).ok, true);
+  assert.equal(desktop.gains[0].gain.value, 0);
 });

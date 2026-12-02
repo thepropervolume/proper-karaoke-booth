@@ -49,13 +49,16 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   const youtubeMetadata = new Map(input.youtube?.songs.map(song => [song.videoId, song]) ?? []);
   const karaFunMetadata = new Map(input.karaFun?.songs.map(song => [`${song.catalog}:${song.songId}`, song]) ?? []);
   const partyTymeMetadata = new Map(input.partyTyme?.songs.map(song => [song.videoId, song]) ?? []);
+  const storedKaraFun = new Set(library.filter(row => row.source?.provider === 'karafun').map(identity));
   for (const row of library) if ((row.source?.provider !== 'karafun' || input.karaFunConnected) && (row.source?.provider !== 'partytyme' || input.partyTymeConnected)) {
     const resultProvider = sourceForVersion(row);
     const youtube = resultProvider === 'youtube' && row.source?.provider === 'youtube' ? youtubeMetadata.get(row.source.videoId) : undefined;
     const karaFun = row.source?.provider === 'karafun' ? karaFunMetadata.get(`${row.source.catalog}:${row.source.songId}`) : undefined;
     const partyTyme = row.source?.provider === 'partytyme' ? partyTymeMetadata.get(row.source.videoId) : undefined;
+    const isDuet = row.isDuet ?? karaFun?.isDuet;
     append({ ...row, persisted: savedIds.has(row.id), resultProvider, durationSeconds: youtube?.durationSeconds ?? karaFun?.durationSeconds ?? partyTyme?.durationSeconds,
-      channelName: youtube?.channelName, dateAdded: row.dateAdded ?? youtube?.dateAdded ?? karaFun?.dateAdded, bpm: karaFun?.bpm, musicalKey: karaFun?.musicalKey });
+      channelName: youtube?.channelName, dateAdded: row.dateAdded ?? youtube?.dateAdded ?? karaFun?.dateAdded, bpm: karaFun?.bpm, musicalKey: karaFun?.musicalKey,
+      ...(isDuet === undefined ? {} : { isDuet }) });
   }
   if (input.partyTymeConnected && input.partyTyme?.status === 'ok' && input.partyTyme.searchId) for (const song of input.partyTyme.songs) append({
     id: `partytyme-search:consumer:${song.videoId}`, title: song.title, artist: song.artist, rating: 'unrated',
@@ -63,13 +66,17 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
     durationSeconds: song.durationSeconds, partyTymeReceipt: { searchId: input.partyTyme.searchId, videoId: song.videoId },
   });
   // Account state also fences replies received immediately before sign-out.
-  if (input.karaFunConnected && input.karaFun?.status === 'ok' && input.karaFun.searchId) for (const song of input.karaFun.songs) append({
-    id: `karafun-search:${song.catalog}:${song.songId}`, title: song.title, artist: song.artist,
-    source: { provider: 'karafun', catalog: song.catalog, songId: song.songId }, rating: song.explicit === true ? 'explicit' : song.explicit === false ? 'clean' : 'unrated',
-    resultProvider: 'karafun', persisted: false, durationSeconds: song.durationSeconds,
-    dateAdded: song.dateAdded, bpm: song.bpm, musicalKey: song.musicalKey,
-    karaFunReceipt: { searchId: input.karaFun.searchId, songId: song.songId, catalog: song.catalog },
-  });
+  if (input.karaFunConnected && input.karaFun?.status === 'ok' && input.karaFun.searchId) for (const song of input.karaFun.songs) {
+    // A stored override still owns the identity when its row is filtered out.
+    if (storedKaraFun.has(`karafun:${song.catalog}:${song.songId}`)) continue;
+    append({
+      id: `karafun-search:${song.catalog}:${song.songId}`, title: song.title, artist: song.artist,
+      source: { provider: 'karafun', catalog: song.catalog, songId: song.songId }, rating: song.explicit === true ? 'explicit' : song.explicit === false ? 'clean' : 'unrated',
+      resultProvider: 'karafun', persisted: false, durationSeconds: song.durationSeconds,
+      dateAdded: song.dateAdded, bpm: song.bpm, musicalKey: song.musicalKey, ...(song.isDuet === undefined ? {} : { isDuet: song.isDuet }),
+      karaFunReceipt: { searchId: input.karaFun.searchId, songId: song.songId, catalog: song.catalog },
+    });
+  }
   if (input.youtube?.status === 'ok' && input.youtube.searchId) for (const song of input.youtube.songs) append({
     id: `youtube-search:${song.videoId}`, title: song.title, artist: song.artist || '', rating: 'unrated', source: { provider: 'youtube', videoId: song.videoId },
     resultProvider: 'youtube', persisted: false, durationSeconds: song.durationSeconds, channelName: song.channelName, dateAdded: song.dateAdded,

@@ -72,11 +72,11 @@
 }
 @media (max-width: 850px) {
   .app {
-    --stacked-sidebar-row: auto;
+    --stacked-sidebar-row: max-content;
     --stacked-library-row: minmax(160px, 1fr);
     --stacked-right-row: minmax(80px, 23vh);
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto var(--stacked-sidebar-row) var(--stacked-library-row) var(--stacked-right-row) auto;
+    grid-template-rows: max-content var(--stacked-sidebar-row) var(--stacked-library-row) var(--stacked-right-row) max-content;
     overflow-y: auto;
   }
   .app[data-sidebar-hidden] { --stacked-sidebar-row: 0px; }
@@ -88,7 +88,8 @@
   .app > .sidebar { grid-column: 1; grid-row: 2; }
   .app > .main-panel { grid-column: 1; grid-row: 3; }
   .app > .host-queue-panel, .app[data-library-hidden] > .host-queue-panel { grid-column: 1; grid-row: 4; }
-  .app > .transport { grid-column: 1; grid-row: 5; }
+  // Keep controls reachable when the stacked workspace exceeds the viewport.
+  .app > .transport { grid-column: 1; grid-row: 5; position: sticky; bottom: 0; z-index: 2; }
   .app > .sidebar-separator, .app > .queue-separator { display: none; }
   .sidebar:has(.room-share-card) {
     display: grid;

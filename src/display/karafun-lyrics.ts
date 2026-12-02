@@ -108,14 +108,27 @@ export function paintKaraFunLyrics(canvas: HTMLCanvasElement, timing: KaraFunTim
   for (const { cue, progress } of frame.countIns) {
     const cueColor = !cue.activeColor || cue.activeColor.toLowerCase() === primaryProviderColor ? primaryColor : cue.activeColor;
     const box = cue.box ?? { x: timing.bounds.width * .3, y: timing.bounds.height * .8, width: timing.bounds.width * .4, height: timing.bounds.height * .06 };
-    const steps = Math.max(1, Math.min(32, cue.steps || 4)), gap = box.width / steps * .18, stepWidth = box.width / steps;
+    const steps = Math.max(1, Math.min(32, cue.steps || 4));
+    const radius = Math.min(timing.bounds.height * .014, box.height * .24, box.width / steps * .2);
+    if (radius <= 0) continue;
+    const centerX = box.x + box.width / 2;
+    const centerY = box.y + box.height / 2;
     for (let index = 0; index < steps; index++) {
       const active = progress * steps >= index + 1;
-      context.fillStyle = (active ? cueColor : cue.inactiveColor) || (active ? options.activeColor || '#0EB7FF' : options.inactiveColor || '#FFFFF3');
-      context.fillRect(box.x + index * stepWidth + gap / 2, box.y, Math.max(0, stepWidth - gap), box.height);
-      if (cue.borderWidth > 0) {
-        context.strokeStyle = (active ? cue.activeBorderColor : cue.inactiveBorderColor) || options.outlineColor || '#101020';
-        context.lineWidth = cue.borderWidth; context.strokeRect(box.x + index * stepWidth + gap / 2, box.y, Math.max(0, stepWidth - gap), box.height);
+      const x = centerX + (index - (steps - 1) / 2) * radius * 3.5;
+      context.beginPath();
+      context.arc(x, centerY, radius, 0, Math.PI * 2);
+      if (active) {
+        context.fillStyle = cueColor;
+        context.fill();
+      }
+      context.strokeStyle = options.outlineColor || '#101020';
+      context.lineWidth = radius * .44;
+      context.stroke();
+      if (!active) {
+        context.strokeStyle = cue.inactiveColor || options.inactiveColor || '#FFFFF3';
+        context.lineWidth = radius * .2;
+        context.stroke();
       }
     }
   }

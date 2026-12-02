@@ -80,6 +80,11 @@ contextBridge.exposeInMainWorld('tpv', {
     importSubscriptions: () => ipcRenderer.invoke('host:youtube-subscriptions-import'),
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
+  showReports: {
+    page: (period: unknown, page: number) => ipcRenderer.invoke('host:show-report-page', period, page),
+    tracks: (id: string, page: number) => ipcRenderer.invoke('host:show-report-tracks', id, page),
+    finish: () => ipcRenderer.invoke('host:finish-show-report'),
+  },
   localShowPresence: {
     get: () => ipcRenderer.invoke('host:get-local-show-presence'),
     set: (enabled: boolean) => ipcRenderer.invoke('host:set-local-show-presence', enabled),

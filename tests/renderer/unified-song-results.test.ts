@@ -22,6 +22,17 @@ test('exact source identity merges search matches with the host library, preserv
   assert.equal(rows[0].karaFunReceipt, undefined); assert.equal(rows[1].persisted, false);
   assert.deepEqual(rows[1].karaFunReceipt, { searchId: 'receipt', catalog: 'community', songId: '123' });
 });
+test('duet selection preserves exact source, saved host overrides and local markers', () => {
+  const songs = { ...reply, songs: [{ ...reply.songs[0], isDuet: true }, reply.songs[1]] };
+  const saved = { id: 'stored', title: 'Saved title', artist: 'Provider Artist', rating: 'clean' as const,
+    source: { provider: 'karafun' as const, catalog: 'catalog' as const, songId: '123' } };
+  const local = { id: 'imported', title: 'Local duet', artist: 'Local Artist', rating: 'clean' as const, isDuet: true };
+  const options = { karaFun: songs, karaFunConnected: true, sort: 'import-oldest' as const, matches: (row: { isDuet?: boolean }) => row.isDuet === true };
+  assert.deepEqual(unifiedSongResults([local], new Set([local.id]), options).map(row => row.id), ['imported', 'karafun-search:catalog:123']);
+  assert.deepEqual(unifiedSongResults([saved, local], new Set([saved.id, local.id]), options).map(row => row.id), ['stored', 'imported']);
+  assert.deepEqual(unifiedSongResults([{ ...saved, isDuet: false }, local], new Set([saved.id, local.id]), options).map(row => row.id), ['imported']);
+});
+
 test('connected native results replace search-only KaraFun catalog matches; unsupported services stay visible in the same sort', () => {
   const catalogs = [{ provider: 'karafun', status: 'ok', songs: [{ provider: 'karafun', id: '123', title: 'Duplicate', artist: 'A' }] },
     { provider: 'sunfly', status: 'ok', songs: [{ provider: 'sunfly', id: 'SF10', title: 'A First Song', artist: 'Z' }] }] as ProviderCatalogSearchResult[];

@@ -3,18 +3,26 @@ import type { Settings } from './settings';
 import { validStreamingSource, type KaraFunSource } from './streaming-source';
 import { compileSongBlacklist } from './song-blacklist';
 
-export type KaraFunRequestTrack = { songId: string; catalog: 'catalog' | 'community'; title: string; artist: string; explicit?: boolean | null };
+export type KaraFunRequestTrack = { songId: string; catalog: 'catalog' | 'community'; title: string; artist: string; explicit?: boolean | null; isDuet?: boolean };
 type Result = { ok: boolean; versionId?: string; error?: string };
 const text = (value: unknown, empty = false): value is string => typeof value === 'string' && (empty || !!value.trim()) &&
   value.length <= 500 && !/[\x00-\x1f\x7f]/.test(value);
 
+export function karaFunRecording(track: KaraFunRequestTrack, id: string): Version {
+  return { id, title: track.title.trim(), artist: track.artist.trim(),
+    rating: track.explicit === false ? 'clean' : track.explicit === true ? 'explicit' : 'unrated',
+    source: { provider: 'karafun', songId: track.songId, catalog: track.catalog },
+    ...(track.isDuet === undefined ? {} : { isDuet: track.isDuet }) };
+}
+
 /** Only the host's current authenticated-search authority supplies this metadata.
  * Plan the version and request together so a refused request leaves no orphan. */
 export function karaFunRequest(state: ShowState, track: KaraFunRequestTrack, singerId: string | null, requestId: string,
-  settings: Settings, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext): { state: ShowState; result: Result } {
+  settings: Settings, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext, coSingerId?: string): { state: ShowState; result: Result } {
   const refuse = (error: string) => ({ state, result: { ok: false, error } });
-  if (!track || Object.keys(track).some(key => !['songId', 'catalog', 'title', 'artist', 'explicit'].includes(key)) ||
+  if (!track || Object.keys(track).some(key => !['songId', 'catalog', 'title', 'artist', 'explicit', 'isDuet'].includes(key)) ||
       track.explicit !== undefined && track.explicit !== null && typeof track.explicit !== 'boolean' ||
+      track.isDuet !== undefined && typeof track.isDuet !== 'boolean' || coSingerId !== undefined && !text(coSingerId) ||
       !text(track.title) || !text(track.artist, true) || singerId !== null && !text(singerId) || !text(requestId)) return refuse('Choose a valid KaraFun recording and optional singer.');
   const source: KaraFunSource = { provider: 'karafun', songId: track.songId, catalog: track.catalog };
   if (!validStreamingSource(source)) return refuse('The KaraFun recording identity is invalid.');
@@ -25,9 +33,9 @@ export function karaFunRequest(state: ShowState, track: KaraFunRequestTrack, sin
   const existing = matches[0];
   if (existing && !isVersionAllowed(state, existing.id, settings)) return refuse('This recording is unavailable under the current show policy.');
   const repeated = state.requests.find(request => request.id === requestId);
-  if (repeated) return existing && repeated.singerId === singerId && repeated.versionId === existing.id
+  if (repeated) return existing && repeated.singerId === singerId && repeated.versionId === existing.id && (repeated.coSingerId ?? undefined) === coSingerId
     ? { state, result: { ok: true, versionId: existing.id } } : refuse('That request identifier is already in use.');
-  const version: Version = existing ?? { id: ids.versionId, title: track.title.trim(), artist: track.artist.trim(), rating: track.explicit === false ? 'clean' : track.explicit === true ? 'explicit' : 'unrated', source };
+  const version = existing ?? karaFunRecording(track, ids.versionId);
   let next = state;
   const send = (command: Command, suffix: string) => applyCommand(next, { commandId: ids.commandId + suffix,
     showId: next.showId, hostEpoch: next.hostEpoch, expectedRevision: next.revision, actor: { role: 'host', id: 'host' }, command }, settings, now, history);
@@ -36,6 +44,6 @@ export function karaFunRequest(state: ShowState, track: KaraFunRequestTrack, sin
     if (!added.outcome.ok) return refuse(added.outcome.message);
     next = added.state;
   }
-  const queued = send({ type: 'request', singerId, requestId, versionId: version.id }, ':request');
+  const queued = send({ type: 'request', singerId, requestId, versionId: version.id, ...(coSingerId ? { coSingerId } : {}) }, ':request');
   return queued.outcome.ok ? { state: queued.state, result: { ok: true, versionId: version.id } } : refuse(queued.outcome.message);
 }
