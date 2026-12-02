@@ -7,6 +7,11 @@ import { chromium } from 'playwright-core';
 const origin = 'https://queue.thepropervolume.com';
 const accountPath = '/v1/mobile/account/';
 const root = resolve('dist/mobile');
+const apacheMobileConfig = await readFile('deploy/queue-relay/mobile.conf', 'utf8');
+const mobileFiles = apacheMobileConfig.match(/<FilesMatch "([^"]+)">/)?.[1];
+const mobileCsp = apacheMobileConfig.match(/Header always set Content-Security-Policy "([^"]+)"/)?.[1];
+assert(mobileFiles && new RegExp(mobileFiles).test('account-deletion.html'));
+assert(mobileCsp);
 const mediaType: Record<string, string> = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
   '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
@@ -89,7 +94,8 @@ try {
     const asset = resolve(root, url.pathname === '/app/' ? 'index.html' : url.pathname.slice('/app/'.length));
     assert(asset.startsWith(root + sep));
     try {
-      await route.fulfill({ body: await readFile(asset), contentType: mediaType[extname(asset)] ?? 'application/octet-stream' });
+      await route.fulfill({ body: await readFile(asset), contentType: mediaType[extname(asset)] ?? 'application/octet-stream',
+        ...(url.pathname === '/app/account-deletion.html' ? { headers: { 'Content-Security-Policy': mobileCsp } } : {}) });
     } catch { await route.fulfill({ status: 404 }); }
   });
 
@@ -202,6 +208,8 @@ try {
   assert.equal(calls.filter(operation => operation === 'delete').length, 3);
   await page.goto(origin + '/app/account-deletion.html');
   await page.getByRole('heading', { name: 'Delete your Karaoke Booth account' }).waitFor();
+  assert.equal(await page.locator('main').evaluate(main => getComputedStyle(main).maxWidth), '576px',
+    'The deletion page stylesheet must load under the production Content Security Policy.');
   await page.getByRole('link', { name: 'Sign in to Karaoke Booth' }).click();
   await page.getByLabel('Email address').waitFor();
   assert.deepEqual(errors, []);
