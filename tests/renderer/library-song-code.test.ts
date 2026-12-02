@@ -28,7 +28,13 @@ test('online display separates DJ prefixes from canonical catalog numbers and un
   assert.equal(catalogNumberForLibraryResult({ ...karaFun, source: { provider: 'karafun', catalog: 'community', songId: '12543' } }), '');
   assert.equal(djCodeForLibraryResult({ ...karaFun, source: { provider: 'karafun', catalog: 'community', songId: '428' } }), 'KV');
   const videoId = 'a1b2c3d4E5f';
-  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'karaokenerds', catalogBrandCode: 'pvol', source: { provider: 'youtube', videoId } }), 'PVOL');
+  const karaokeNerds: SongResult = { ...local, resultProvider: 'karaokenerds', catalogBrandCode: 'pvol', source: { provider: 'youtube', videoId } };
+  assert.equal(djCodeForLibraryResult(karaokeNerds), 'PVOL');
+  assert.equal(trackNumberForLibraryResult(karaokeNerds), '');
+  assert.equal(catalogNumberForLibraryResult(karaokeNerds), '');
+  const verified = { ...karaokeNerds, catalogNumber: 'PVOL-0123' };
+  assert.equal(trackNumberForLibraryResult(verified), '0123');
+  assert.equal(catalogNumberForLibraryResult(verified), 'PVOL-0123');
   assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'youtube', source: { provider: 'youtube', videoId } }), '');
   assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'partytyme', source: { provider: 'partytyme', catalog: 'consumer', videoId: '428' } }), 'PT');
   assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'sunfly',

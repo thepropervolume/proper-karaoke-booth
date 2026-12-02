@@ -32,6 +32,7 @@ export function brandForLibraryResult(row: SongResult, metadata?: LibraryResultM
 
 export function trackNumberForLibraryResult(row: SongResult, metadata?: LibraryResultMetadata): string {
   if (row.source?.provider === 'karafun' && row.source.catalog === 'catalog') return row.source.songId;
+  if (row.resultProvider === 'karaokenerds') return karaokeTrackCode(row.catalogNumber)?.trackNumber ?? '';
   if (row.resultProvider !== 'local') return '';
   return karaokeTrackCode(metadata?.djCatalogNumber)?.trackNumber ?? metadata?.filenameTrackNumber ??
     karaokeTrackCode(metadata?.filenameDjCode)?.trackNumber ?? row.trackNumber ?? karaokeTrackCode(row.djCode)?.trackNumber ?? '';
@@ -39,6 +40,7 @@ export function trackNumberForLibraryResult(row: SongResult, metadata?: LibraryR
 
 export function catalogNumberForLibraryResult(row: SongResult, metadata?: LibraryResultMetadata): string {
   if (row.source?.provider === 'karafun') return karaFunCatalogNumber(row.source) ?? '';
+  if (row.resultProvider === 'karaokenerds') return row.catalogNumber ?? '';
   if (row.resultProvider !== 'local') return '';
   const explicit = metadata?.djCatalogNumber ?? capturedMetadataValue(row.metadataFields, 'catalog number');
   if (explicit) return explicit;

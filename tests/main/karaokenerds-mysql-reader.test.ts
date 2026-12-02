@@ -213,3 +213,26 @@ test('supports an exact upstream brand code without treating it as a verified vi
   assert.equal((await find('unknown')).items[0]?.brandSlug, '');
   assert.deepEqual((await find('unk')).items, []);
 });
+
+test('exposes full producer codes only from trusted per-video metadata with matching brand and unique video', async () => {
+  const data = snapshot();
+  data.brandMappings = [{ slug: 'TheProperVolume', upstreamBrand: 'PVOL' }];
+  const examples = [
+    { youtubeId: 'abcdefghij1', producerTrackCode: 'pvol-0123', codeSource: 'host-confirmed' },
+    { youtubeId: 'abcdefghij2', producerTrackCode: 'PVOL-00123', codeSource: 'creator-catalog' },
+    { youtubeId: 'abcdefghij3', producerTrackCode: 'PVOL-0123', codeSource: 'yt-dlp' },
+    { youtubeId: 'abcdefghij4', producerTrackCode: 'PVOL', codeSource: 'creator-catalog' },
+    { youtubeId: 'abcdefghij5', producerTrackCode: 'KV-0123', codeSource: 'host-confirmed' },
+    { youtubeId: 'abcdefghij6', producerTrackCode: 'PVOL-0123', codeSource: 'creator-catalog' },
+    { youtubeId: 'abcdefghij7', producerTrackCode: 'PVOL--0123', codeSource: 'creator-catalog' },
+  ];
+  data.catalog.Items = examples.map(example => entry('Example Artist', 'Example Song', 'PVOL', example.youtubeId));
+  data.catalog.Items.push(entry('Example Artist', 'Duplicate', 'PVOL', 'abcdefghij6'));
+  data.videoMetadata = examples.map(example => ({ ...example, brandSlug: 'TheProperVolume' }));
+  const reader = createMySqlCatalogReader({ async searchSnapshot() { return data; } });
+  const { items } = await reader.search({ ...request, limit: 100 });
+  assert.deepEqual(items.map(item => [item.youtubeId, item.catalogNumber]), [
+    ['abcdefghij1', 'PVOL-0123'], ['abcdefghij2', 'PVOL-00123'], ['abcdefghij3', undefined],
+    ['abcdefghij4', undefined], ['abcdefghij5', undefined], ['abcdefghij7', undefined],
+  ]);
+});
