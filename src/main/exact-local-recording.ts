@@ -7,7 +7,7 @@ import { songIdentity } from '../domain/song-identity';
 import { sourceIsVisible } from '../domain/source-visibility';
 
 type CatalogRecording = { youtubeId: string | null; artist: string; title: string; catalogNumber?: string };
-type LibraryFile = { path: string };
+type LibraryFile = { path: string; catalogTag?: string | null };
 const MAX_CONFIRMED_RECORDINGS = 4_000;
 const CONFIRMATION_MS = 15 * 60_000;
 
@@ -48,12 +48,16 @@ export class ConfirmedCommunityRecordings {
 }
 
 function localCatalogNumber(version: Version, file: LibraryFile): string | undefined {
+  if (file.catalogTag === undefined || version.metadataAmbiguous) return;
+  const embedded = localFullNumber(file.catalogTag ?? undefined);
+  if (file.catalogTag !== null && !embedded) return;
   const djCode = version.djCode?.trim();
   const fullDjCode = localFullNumber(djCode);
   const savedTrack = version.trackNumber && /^\d+$/.test(version.trackNumber) ? version.trackNumber : undefined;
   const prefix = fullDjCode?.slice(0, fullDjCode.lastIndexOf('-')) ?? djCode;
   const name = /^([A-Za-z0-9][A-Za-z0-9_-]{0,38}?[- _]\d+) - /.exec(basename(file.path));
   const numbers = new Set([
+    embedded,
     localFullNumber(capturedMetadataValue(version.metadataFields, 'catalog number')),
     fullDjCode,
     prefix && savedTrack ? fullProducerCatalogNumber(`${prefix}-${savedTrack}`) : undefined,
@@ -71,11 +75,13 @@ export function exactLocalRecording(state: ShowState, remote: Version, settings:
   if (!identity) return;
   let match: string | undefined;
   for (const version of state.versions) {
-    if (version.source || version.removedFromLibrary || songIdentity(version) !== identity) continue;
+    if (version.source || version.removedFromLibrary || songIdentity(version) !== identity || !isVersionAllowed(state, version.id, settings)) continue;
     const file = localVideo(version.id);
-    if (!file || localCatalogNumber(version, file) !== catalogNumber) continue;
+    if (!file) continue;
+    if (file.catalogTag === undefined) return;
+    if (localCatalogNumber(version, file) !== catalogNumber) continue;
     if (match) return;
     match = version.id;
   }
-  if (match && isVersionAllowed(state, match, settings)) return match;
+  return match;
 }

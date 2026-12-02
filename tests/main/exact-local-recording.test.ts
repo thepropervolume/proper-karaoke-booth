@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { applyCommand, createInitialState, type Envelope, type Version } from '../../src/domain';
 import { catalogRequest } from '../../src/domain/catalog-request';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { ConfirmedCommunityRecordings, exactLocalRecording } from '../../src/main/exact-local-recording';
+import { LibraryMediaMetadata } from '../../src/main/library-media-metadata';
+import { fingerprintMedia } from '../../src/main/media-verification';
 
 const remote: Version = { id: 'remote', artist: 'Example Artist', title: 'Example Song', rating: 'unrated', djCode: 'PVOL',
   discoveryOrigin: 'karaokenerds', source: { provider: 'youtube', videoId: 'Abcdefghijk' } };
 const local = (id: string, trackNumber: string, additions: Partial<Version> = {}): Version => ({
   id, artist: remote.artist, title: remote.title, rating: 'unrated', djCode: 'PVOL', trackNumber, ...additions,
 });
-const media = (id: string) => ({ path: `${id}.mp4` });
+const media = (id: string) => ({ path: `${id}.mp4`, catalogTag: null });
 
 test('exact local video preserves the full number, title and availability', () => {
   const show = createInitialState('show', 'epoch');
@@ -28,7 +33,7 @@ test('exact local video preserves the full number, title and availability', () =
 test('legacy exact filenames match, conflicting metadata and local policy do not', () => {
   const show = createInitialState('show', 'epoch');
   const candidate: Version = { id: 'legacy', artist: remote.artist, title: remote.title, rating: 'unrated' };
-  const file = () => ({ path: 'PVOL-0303 - Example Artist - Example Song.mp4' });
+  const file = () => ({ path: 'PVOL-0303 - Example Artist - Example Song.mp4', catalogTag: null });
   show.versions = [candidate];
   const resolve = () => exactLocalRecording(show, remote, DEFAULT_SETTINGS, 'PVOL-0303', () => false, file);
   assert.equal(resolve(), 'legacy');
@@ -94,4 +99,49 @@ test('saved desktop and control requests retain the caller receipt and respect p
     DEFAULT_SETTINGS, 1, undefined, () => 'local').state.requests[0].versionId, remote.id);
   show.policy.excludeVersionIds = [remote.id];
   assert.equal(applyCommand(show, command, DEFAULT_SETTINGS, 1, undefined, () => 'local').outcome.ok, false);
+});
+
+test('embedded catalog identity is required and must agree with the claimed local code', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'tpv-catalog-evidence-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, 'PVOL-0303 - Example Artist - Example Song.mp4');
+  await writeFile(path, 'original synthetic recording');
+  const { fingerprint } = await fingerprintMedia(path);
+  const file = { id: 'local', path, fingerprint };
+  const show = { ...createInitialState('show', 'epoch'), versions: [local(file.id, '0303')] };
+  const resolve = async (metadata: LibraryMediaMetadata) => {
+    const evidence = metadata.catalogTagFor(file, await lstat(path));
+    return exactLocalRecording(show, remote, DEFAULT_SETTINGS, 'PVOL-0303', () => false, () => ({ ...file, ...evidence }));
+  };
+  const verify = (metadata: LibraryMediaMetadata) => metadata.verifyCatalogFiles([file], AbortSignal.timeout(2000));
+
+  const mismatch = new LibraryMediaMetadata(async () => ({ format: { tags: { CATALOGNUMBER: 'PVOL-8888' } } }));
+  await verify(mismatch);
+  assert.equal((await lstat(path)).isFile(), true);
+  assert.deepEqual(mismatch.catalogTagFor(file, await lstat(path)), { catalogTag: 'PVOL-8888' });
+  assert.equal(await resolve(mismatch), undefined);
+
+  const unavailable = new LibraryMediaMetadata(async () => { throw new Error('Probe unavailable'); });
+  await verify(unavailable);
+  assert.equal(unavailable.catalogTagFor(file, await lstat(path)), undefined);
+  assert.equal(await resolve(unavailable), undefined);
+
+  const duplicateTags = new LibraryMediaMetadata(async () => ({ format: { tags: { CATALOGNUMBER: 'PVOL-0303', catalognumber: 'PVOL-8888' } } }));
+  await verify(duplicateTags);
+  assert.equal(await resolve(duplicateTags), undefined);
+
+  const absent = new LibraryMediaMetadata(async () => ({ format: {} }));
+  await verify(absent);
+  assert.deepEqual(absent.catalogTagFor(file, await lstat(path)), { catalogTag: null });
+  assert.equal(await resolve(absent), 'local');
+
+  const matching = new LibraryMediaMetadata(async () => ({ format: { tags: { CATALOGNUMBER: 'PVOL-0303' } } }));
+  await verify(matching);
+  assert.equal(await resolve(matching), 'local');
+
+  await writeFile(path, 'different bytes with another size');
+  assert.equal(await resolve(matching), undefined);
+  await verify(matching);
+  assert.equal(matching.catalogTagFor(file, await lstat(path)), undefined);
+  assert.equal(await resolve(matching), undefined);
 });

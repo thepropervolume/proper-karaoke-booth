@@ -99,6 +99,7 @@ import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
 import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
+import { songIdentity } from '../domain/song-identity';
 import { AutomaticBumper } from './automatic-bumper';
 import { ShowAdvance } from './show-advance';
 import { stageNextApproved } from './stage-next';
@@ -182,11 +183,33 @@ function communityRecordingScope(): string {
   const config = catalogConfigFile();
   return JSON.stringify([sourceVisibilityRevision, settings.sharedCatalogEnabled, config, existsSync(config)]);
 }
-function filteredCatalogResult(result: LocalCatalogResult): LocalCatalogResult {
+async function filteredCatalogResult(result: LocalCatalogResult, signal?: AbortSignal): Promise<LocalCatalogResult> {
   if (result.status !== 'ready') return result;
   const blacklist = compileSongBlacklist(settings);
-  if (result.source !== 'offline-cache') confirmedCommunityRecordings.remember(communityRecordingScope(), result.tracks, Date.now());
-  return { ...result, tracks: result.tracks.filter(track => !blacklist.isBlocked(track)) };
+  const tracks = result.tracks.filter(track => !blacklist.isBlocked(track));
+  if (result.source !== 'offline-cache') {
+    const scope = communityRecordingScope();
+    confirmedCommunityRecordings.remember(scope, tracks, Date.now());
+    if (settings.sourceVisibility.local) {
+      const songs = new Set(tracks.filter(track => track.catalogNumber).map(songIdentity).filter(Boolean));
+      const files: StoredMedia[] = [];
+      if (songs.size) for (const version of state.versions) {
+        if (version.source || version.removedFromLibrary || !songs.has(songIdentity(version)) || !isVersionAllowed(state, version.id, settings)) continue;
+        const file = store.media(version.id);
+        if (!file || extname(file.path).toLowerCase() !== '.mp4') continue;
+        files.push(file);
+        if (files.length === 4) break;
+      }
+      if (files.length) {
+        const deadline = AbortSignal.timeout(1_250);
+        const budget = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        await libraryMediaMetadata.verifyCatalogFiles(files, budget);
+      }
+    }
+    signal?.throwIfAborted();
+    if (shuttingDown || scope !== communityRecordingScope()) return { status: 'unavailable', tracks: [], limited: false, lastSuccess: null };
+  }
+  return { ...result, tracks };
 }
 function catalogConfigFile(): string { return settings.sharedCatalogConfigFile || join(app.getPath('userData'), 'catalog-connection.json'); }
 async function searchKaraokeNerds(query: unknown, cursor?: unknown, signal?: AbortSignal, browse?: CatalogBrowseFilter): Promise<LocalCatalogResult> {
@@ -200,16 +223,16 @@ async function searchKaraokeNerds(query: unknown, cursor?: unknown, signal?: Abo
   if (settings.sharedCatalogEnabled && existsSync(config) && sharedCatalog) {
     const result = await sharedCatalog.search(config, query, cursor, signal, browse);
     if (shuttingDown || revision !== sourceVisibilityRevision || !settings.sharedCatalogEnabled || config !== catalogConfigFile()) return { ...unavailable, tracks: [] };
-    return filteredCatalogResult(result);
+    return filteredCatalogResult(result, signal);
   }
   if (settings.sharedCatalogEnabled && sharedCatalog && !settings.sharedCatalogConfigFile) {
     const result = await sharedCatalog.publicSearch(query, cursor, signal, browse);
     if (shuttingDown || revision !== sourceVisibilityRevision || !settings.sharedCatalogEnabled ||
         settings.sharedCatalogConfigFile || existsSync(catalogConfigFile())) return { ...unavailable, tracks: [] };
-    return filteredCatalogResult(result);
+    return filteredCatalogResult(result, signal);
   }
   if (!communityBrowser) throw new Error('Catalog unavailable.');
-  return filteredCatalogResult(communityBrowser.search(query, cursor, browse));
+  return filteredCatalogResult(communityBrowser.search(query, cursor, browse), signal);
 }
 function ratingConfigFile(): string { return settings.ratingProfileConfigFile || join(app.getPath('userData'), 'rating-connection.json'); }
 let activeRatingPath = '';
@@ -648,7 +671,7 @@ function availableQueueVideo(id: string) {
       !/^[a-f0-9]{64}$/i.test(media.fingerprint) || mediaIsBeingTrashed(media.path)) return;
   try {
     const file = lstatSync(media.path, { throwIfNoEntry: false });
-    if (file?.isFile() && file.size > 0) return media;
+    if (file?.isFile() && file.size > 0) return { ...media, ...libraryMediaMetadata.catalogTagFor(media, file) };
   } catch { /* Let an inaccessible file use the normal remote preparation path. */ }
 }
 function preferExactLocalRecording(remote: Version, snapshot: ShowState): string | undefined {
