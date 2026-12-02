@@ -53,10 +53,10 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
     const unpacked = join(release, `${platform}-unpacked`), archive = join(unpacked, 'resources/app.asar');
     const extract = name => asar.extractFile(archive, name.replaceAll('/', process.platform === 'win32' ? '\\' : '/'));
     assert.equal(JSON.parse(extract('package.json').toString()).version, version);
-    for (const entry of ['main', 'preload', 'control']) {
-      const source = entry === 'control' ? 'src/control/entry.ts' : `src/${entry}/index.ts`;
+    for (const entry of ['main/index', 'preload/index', 'preload/queue-display', 'control']) {
+      const source = entry === 'control' ? 'src/control/entry.ts' : `src/${entry}.ts`;
       const result = await build({ entryPoints: [join(repo, source)], bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], write: false });
-      assert.deepEqual(extract(entry === 'control' ? 'dist/control/cli.cjs' : `dist/${entry}/index.cjs`), Buffer.from(result.outputFiles[0].contents));
+      assert.deepEqual(extract(entry === 'control' ? 'dist/control/cli.cjs' : `dist/${entry}.cjs`), Buffer.from(result.outputFiles[0].contents));
     }
     for (const notice of ['LICENSE', 'LICENSING.md', 'TRADEMARKS.md', 'THIRD-PARTY-LICENSES.txt']) {
       assert.ok(extract(notice).length > 0, `Missing packaged notice: ${notice}.`);

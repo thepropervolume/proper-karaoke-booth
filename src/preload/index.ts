@@ -285,6 +285,11 @@ contextBridge.exposeInMainWorld('tpv', {
 
 contextBridge.exposeInMainWorld('tpvDisplay', {
   ready: () => ipcRenderer.send('display:ready'),
+  onQueuePage: (callback: (direction: -1 | 1) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, direction: -1 | 1) => callback(direction);
+    ipcRenderer.on('display:queue-page', listener);
+    return () => ipcRenderer.removeListener('display:queue-page', listener);
+  },
   onOutputRecovery: (callback: (value: unknown) => void) => {
     const listener = (_event: unknown, value: unknown) => callback(value);
     ipcRenderer.on('display:output-recovery', listener);

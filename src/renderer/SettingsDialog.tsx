@@ -15,6 +15,7 @@ import { Icon } from './Icon';
 import { BlacklistSettings } from './BlacklistSettings';
 import { YouTubeSearchSettings } from './YouTubeSearchSettings';
 import { SingerBrandingSettings } from './SingerBrandingSettings';
+import { SingerIntermissionSettings, SingerQueueDisplaySettings } from './SingerQueueSettings';
 import { SettingsHelp } from './SettingsHelp';
 import { Tooltip } from './Tooltip';
 import { MetadataPreview } from './MetadataPreview';
@@ -266,7 +267,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               onBuiltInChange={(includeBuiltInBumpers, autoBumperTrackId) => setDraft({ ...draft, includeBuiltInBumpers, autoBumperTrackId })}
               onAutoChange={(autoBumper, autoBumperTrackId) => setDraft({ ...draft, autoBumper, autoBumperTrackId })} />
           </> },
-        { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay', controls: <>
+        { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay between songs intermission full queue totals points songs sung', controls: <>
           <div className="settings-control-help">
             <label className="settings-check"><input type="checkbox" checked={draft.singerScreenEnabled} onChange={event => setDraft({ ...draft, singerScreenEnabled: event.target.checked })} /> Share the singer screen with browsers on the local network</label>
             <SettingsHelp label="Singer screen sharing help" text="Shares a read-only visual screen in the browser. Sound stays with the host. On Windows, start sharing in Live Queue after each launch." />
@@ -284,9 +285,12 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               <button type="button" onClick={() => { void window.tpv.chooseLyricBackdrop().then(file => { if (file) setDraft(current => ({ ...current, lyricBackdrop: 'custom', lyricBackdropFile: file })); }).catch(reason => setError(String(reason))); }}>Choose Backdrop Video…</button>
             </>}
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showNextSingers} onChange={event => setDraft({ ...draft, showNextSingers: event.target.checked })} /> Show the next singers</label><SettingsHelp label="Next singers help" text="Add upcoming performers to the bottom of the singer display." /></div>
+            <SingerIntermissionSettings value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.singerDisplayFullscreen} onChange={event => setDraft({ ...draft, singerDisplayFullscreen: event.target.checked })} /> Open singer display fullscreen</label><SettingsHelp label="Fullscreen singer display help" text="Open the separate singer window fullscreen on its saved display." /></div>
             <SingerBrandingSettings value={draft} onChange={setDraft} />
-          </> }
+          </> },
+        { id: 'queue-display', title: 'Queue Display', keywords: 'singer venue TV separate window monitor upcoming queue all singers totals show points songs sung larger text cycle pages',
+          controls: <SingerQueueDisplaySettings value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /> }
     ] },
     { id: 'keyboard-shortcuts', title: 'Keyboard Shortcuts', topics: [
         { keywords: 'hotkeys keybindings custom shortcut keyboard binding reset restore defaults edit keys space play pause', controls: <>

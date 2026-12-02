@@ -17,10 +17,14 @@ const INITIAL_LIVE_QUEUE_MENU_CONTEXT: LiveQueueMenuContext = {
   available: false, active: false, busy: false, shareable: false, showQr: true,
 };
 
+export type QueueDisplayAction = 'open' | 'move' | 'toggleFullscreen' | 'previousPage' | 'nextPage';
+export type QueueDisplayMenuContext = { visible: boolean; canMove: boolean; canPage?: boolean };
+const INITIAL_QUEUE_DISPLAY_MENU_CONTEXT: QueueDisplayMenuContext = { visible: false, canMove: false };
+
 export const BOOTH_PRODUCT_NAME = 'The Proper Volume Karaoke Booth';
 export const BOOTH_PUBLISHER_NAME = 'The Proper Volume';
 export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
-  'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction };
+  'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction };
 
 export type WorkspaceMenuContext = {
   busy: boolean;
@@ -50,7 +54,8 @@ export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: 
 
 export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout' | 'hostVisiblePanels'>,
   dispatch: (action: ApplicationMenuAction) => void, platform = process.platform,
-  context = INITIAL_WORKSPACE_MENU_CONTEXT, singerDisplayVisible = false, liveQueue = INITIAL_LIVE_QUEUE_MENU_CONTEXT): MenuItemConstructorOptions[] {
+  context = INITIAL_WORKSPACE_MENU_CONTEXT, singerDisplayVisible = false, liveQueue = INITIAL_LIVE_QUEUE_MENU_CONTEXT,
+  queueDisplay = INITIAL_QUEUE_DISPLAY_MENU_CONTEXT): MenuItemConstructorOptions[] {
   const fileEnabled = !context.busy && !context.modal;
   const preferences: MenuItemConstructorOptions = { label: 'Preferences…', click: () => dispatch('preferences') };
   const about: MenuItemConstructorOptions = { label: 'About', enabled: !context.modal, click: () => dispatch('about') };
@@ -127,6 +132,14 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' },
     { label: 'Open Singer Display', enabled: fileEnabled, click: () => dispatch('singerDisplay') },
     { label: 'Toggle Singer Display Full Screen', enabled: fileEnabled && singerDisplayVisible, click: () => dispatch('toggleFullscreen') },
+    { label: 'Queue Display', enabled: fileEnabled, submenu: [
+      { label: 'Open Queue Display', enabled: fileEnabled, click: () => dispatch({ type: 'queueDisplay', action: 'open' }) },
+      { label: 'Move to Display…', enabled: fileEnabled && queueDisplay.visible && queueDisplay.canMove, click: () => dispatch({ type: 'queueDisplay', action: 'move' }) },
+      { label: 'Toggle Full Screen', enabled: fileEnabled && queueDisplay.visible, click: () => dispatch({ type: 'queueDisplay', action: 'toggleFullscreen' }) },
+      { type: 'separator' },
+      { label: 'Previous Page', enabled: fileEnabled && queueDisplay.canPage === true, click: () => dispatch({ type: 'queueDisplay', action: 'previousPage' }) },
+      { label: 'Next Page', enabled: fileEnabled && queueDisplay.canPage === true, click: () => dispatch({ type: 'queueDisplay', action: 'nextPage' }) },
+    ] },
   ] });
   result.push({ label: 'Help', submenu: [
     { label: 'Documentation', click: () => dispatch('documentation') },

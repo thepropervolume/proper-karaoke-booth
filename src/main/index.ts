@@ -78,6 +78,9 @@ import { InvalidShowBackupError, prepareShowRestore, type PreparedShowRestore, t
 import { HistoryExport } from './history-export';
 import { PlaylistTransfer } from './playlist-transfer';
 import { DisplayFullscreen } from './display-fullscreen';
+import { QueueDisplayWindow } from './queue-display-window';
+import { projectSingerQueue, showFullQueueBetweenSongs } from './singer-queue-projection';
+import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import { selectSingerDisplay } from './display-placement';
 import { readSingerDisplayId, writeSingerDisplayId } from './display-placement-store';
 import { HostTransport, PlaybackPreparationPending, type TransportResult } from './host-transport';
@@ -263,7 +266,9 @@ async function resolveMediaDownloader(selected: string, channel: YtDlpChannel): 
 const startIntentFence = new StartIntentFence();
 // Every durable authority install records the selected turn before callbacks or
 // notifications, even if later work fails. This catches selection ABA changes.
+let queueDisplayResetKey = 0;
 function installShowState(next: ShowState): void {
+  if (state?.showId !== next.showId || state?.hostEpoch !== next.hostEpoch) queueDisplayResetKey++;
   state = next;
   if (settings) startIntentFence.observe(state, settings, Date.now());
 }
@@ -890,6 +895,50 @@ const brandingDirectory = join(app.isPackaged ? process.resourcesPath : join(app
 const applicationIcon = join(brandingDirectory, process.platform === 'win32' ? 'app.ico' : 'app.png');
 const boothReleasePage = 'https://release.thepropervolume.com/booth/';
 
+const queueDisplay = new QueueDisplayWindow({
+  entry: join(uiRoot, 'display/queue.html'),
+  preload: join(__dirname, '../preload/queue-display.cjs'),
+  icon: applicationIcon,
+  placementPath: () => join(app.getPath('userData'), 'queue-display-placement.json'),
+  hostWindow: () => host,
+  singerOutput: () => ({ id: displayId, visible: !!display && !display.isDestroyed() && display.isVisible(),
+    fullscreen: !!display && !display.isDestroyed() && display.isFullScreen() }),
+  restrict: restrictWindow,
+  snapshot: () => queueDisplaySnapshot('venue'),
+  changed: () => { if (!shuttingDown) refreshApplicationMenu(); },
+  notice: queueDisplayNotice,
+});
+
+function queueDisplayNotice(message: string): void {
+  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, 'error');
+}
+
+function intermissionQueueVisible(): boolean {
+  return showFullQueueBetweenSongs(settings.showQueueBetweenSongs, state, playbackTransition);
+}
+
+function queueDisplaySnapshot(surface: 'venue' | 'intermission'): SingerQueueDisplayState {
+  const venue = surface === 'venue';
+  const content = venue ? settings.queueDisplayContent : 'rotation';
+  const showPoints = settings.pointsEnabled && (venue ? settings.showQueueDisplayPoints : settings.showIntermissionPoints);
+  const showSongsSung = venue ? settings.showQueueDisplaySongsSung : settings.showIntermissionSongsSung;
+  const now = Date.now();
+  const queue = projectSingerQueue(state, settings, now, { content, showPoints, showSongsSung }, (id, provider) => {
+    if (provider === 'karafun' && karaFunAccount?.status().state !== 'connected') return false;
+    if (provider === 'partytyme') {
+      const account = partyTymeAccount?.status();
+      if (account?.state !== 'connected' || !account.premium) return false;
+    }
+    return queueMediaReady(id);
+  });
+  return { ...queue, content, showPoints, showSongsSung, largeText: venue && settings.queueDisplayLargeText,
+    autoCycle: settings.queueDisplayAutoCycle, resetKey: queueDisplayResetKey,
+    boothName: settings.boothName, logo: settings.showDisplayLogo ? logoData : null,
+    banner: settings.bannerEnabled && settings.bannerText ? { text: settings.bannerText, position: settings.bannerPosition, expiresAt: settings.bannerExpiresAt } : null,
+    roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, theme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
+    fontFamily: settings.fontFamily };
+}
+
 function senderIsHost(id: number): boolean { return !!host && !host.isDestroyed() && host.webContents.id === id; }
 function senderIsDisplay(id: number): boolean { return !!display && !display.isDestroyed() && display.webContents.id === id; }
 // A method name in preload is not authorization: check the actual sender again
@@ -953,6 +1002,7 @@ function publishDisplay(): void {
   const mix = karaFunMixer.status();
   if (host && !host.isDestroyed()) host.webContents.send('host:karafun-mix', mix);
   if (shuttingDown) return;
+  const showIntermission = intermissionQueueVisible();
   const playback = state.playback;
   const request = state.requests.find(r => r.id === playback?.requestId);
   const version = state.versions.find(v => v.id === request?.versionId);
@@ -969,7 +1019,11 @@ function publishDisplay(): void {
     singer: singer || '',
     tempoSupported: !!media && (!version.source || version.source.provider === 'youtube'),
   } : null);
-  if (!display || display.isDestroyed() || !displayReady) return;
+  if (!display || display.isDestroyed() || !displayReady) {
+    queueDisplay.publish();
+    refreshApplicationMenu();
+    return;
+  }
   const next = settings.showNextSingers ? orderedFuture(state, settings.rotationMode, Date.now())
     .filter(r => r.singerId !== null && singerAvailable(state, r.singerId, Date.now()) && singerAvailable(state, r.coSingerId ?? null, Date.now()) && isVersionAllowed(state, r.versionId, settings)).slice(0, 3)
     .map(r => singerNames([r.singerId, r.coSingerId]) || 'Unknown singer') : [];
@@ -984,10 +1038,12 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
+  queueDisplay.publish();
+  refreshApplicationMenu();
 }
 // The state transition and completion history are committed together. A renderer
 // callback from an older generation must never consume the current singer's turn.
@@ -1227,6 +1283,18 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
     });
     return;
   }
+  if (typeof action === 'object' && action.type === 'queueDisplay') {
+    if (action.action === 'open' || action.action === 'move') {
+      const result = action.action === 'open' ? queueDisplay.open() : queueDisplay.move();
+      void result.catch(error => queueDisplayNotice(error instanceof Error ? error.message : 'Could not open the Queue Display.'));
+    } else if (action.action === 'toggleFullscreen') queueDisplay.toggleFullscreen();
+    else {
+      const direction = action.action === 'previousPage' ? -1 : 1;
+      if (!queueDisplay.page(direction) && intermissionQueueVisible() && displayReady && display && !display.isDestroyed())
+        display.webContents.send('display:queue-page', direction);
+    }
+    return;
+  }
   if (action === 'resetVisiblePanels' || typeof action === 'object') {
     void settingsUpdates.run(() => {
       if (shuttingDown) return;
@@ -1250,9 +1318,11 @@ let lastMenuSignature = '';
 function refreshApplicationMenu(): void {
   const singerDisplayVisible = !!display && !display.isDestroyed() && display.isVisible();
   const liveQueue = currentLiveQueueMenu();
-  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue]);
+  const queueDisplayContext = { visible: queueDisplay.visible(), canMove: queueDisplay.canMove(),
+    canPage: queueDisplay.visible() || displayReady && !!state && intermissionQueueVisible() };
+  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext]);
   if (signature === lastMenuSignature) return;
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue)));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext)));
   lastMenuSignature = signature;
 }
 function publishSettings(): void {
@@ -1498,7 +1568,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false } });
   restrictWindow(display);
   const window = display;
-  window.on('show', refreshApplicationMenu);
+  window.on('show', () => { queueDisplay.protectSingerOutput(); refreshApplicationMenu(); });
   window.on('hide', refreshApplicationMenu);
   refreshApplicationMenu();
   rememberSingerDisplay(target.id);
@@ -1513,7 +1583,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape' && fullscreen.exit()) event.preventDefault();
   });
-  window.on('enter-full-screen', () => { try { fullscreen.changed(true); } catch { /* Window manager rejected the transition. */ } });
+  window.on('enter-full-screen', () => { try { fullscreen.changed(true); queueDisplay.protectSingerOutput(); } catch { /* Window manager rejected the transition. */ } });
   window.on('leave-full-screen', () => { try { fullscreen.changed(false); } catch { /* Window manager rejected the transition. */ } });
   const loseDisplay = () => {
     if (display !== window) return;
@@ -1529,7 +1599,10 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     const previous = displayId;
     displayId = screen.getDisplayMatching(window.getBounds()).id;
     displayOutputIds.add(displayId);
-    if (displayId !== previous) rememberSingerDisplay(displayId);
+    if (displayId !== previous) {
+      rememberSingerDisplay(displayId);
+      queueDisplay.displaysChanged();
+    }
   });
   // The singer renderer is also the preview/audio authority. Hiding the window
   // keeps a single player alive instead of duplicating sound in a preview.
@@ -1909,7 +1982,9 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     const initial = playable(command);
     if (initial) return { ok: false, error: initial };
     automaticBumper.cancel();
+    const wasIntermission = intermissionQueueVisible();
     playbackTransition = true; publishBumper();
+    if (wasIntermission) publishDisplay();
     try {
       const { requestId, versionId } = playbackSelection(command);
       const media = versionId && store.media(versionId);
@@ -1983,7 +2058,10 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (!state.playback) bumper?.karaokeEnded();
       if (error instanceof PlaybackPreparationPending) return { ok: false, preparing: true, error: error.message };
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    } finally { playbackTransition = false; publishBumper(); }
+    } finally {
+      playbackTransition = false; publishBumper();
+      if (intermissionQueueVisible()) publishDisplay();
+    }
   }
   const result = perform(command);
   return result.ok ? { ok: true } : { ok: false, error: result.message };
@@ -3045,7 +3123,13 @@ else {
           });
         });
         return settings;
-      } finally { if (changingOutput) { playbackTransition = false; publishBumper(); } }
+      } finally {
+        if (changingOutput) {
+          playbackTransition = false;
+          publishBumper();
+          if (intermissionQueueVisible()) publishDisplay();
+        }
+      }
     });
   });
   ipcMain.handle('host:cycle-accent-color', event => {
@@ -3155,6 +3239,7 @@ else {
     const result = await requestApplause({ role: 'host', id: 'host' }, randomUUID(), state.showId, state.hostEpoch, state.revision);
     return result.ok ? { ok: true } : { ok: false, error: result.message };
   });
+  ipcMain.on('queue-display:ready', event => queueDisplay.rendererReady(event));
   ipcMain.on('display:ready', event => {
     if (!shuttingDown && senderIsDisplay(event.sender.id)) {
       if (!displayReady) trackAdjustments.outputReady();
@@ -3276,7 +3361,9 @@ else {
       }
     }
   });
+  screen.on('display-added', () => queueDisplay.displaysChanged());
   screen.on('display-removed', (_event, removed) => {
+    queueDisplay.displaysChanged(removed.id);
     if (displayOutputIds.has(removed.id) && display && !display.isDestroyed() && display.isVisible()) {
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
       if (pauseForOutputLoss()) warnDisplayLoss();
@@ -3337,6 +3424,7 @@ app.on('before-quit', event => {
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
   shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
+  queueDisplay.close();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
