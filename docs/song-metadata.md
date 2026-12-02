@@ -63,3 +63,49 @@ node --import tsx --test deploy/song-metadata/divebar-csv.test.ts deploy/song-me
 A source-scoped, binary path hash identifies each recording. The hash uses the complete normalized relative path, including its directories. Original values stay on the private observation, and the date remains the source's calendar day. Empty optional values stay unknown. The importer opens no media, adds no public URLs and makes no link based on a DJ code or an artist/title match.
 
 Applying a previously imported hash returns its existing receipt. A new batch updates only observations with verified identity in this source namespace and preserves their entity IDs. Omitted records remain available for reconciliation. An identity conflict reports its CSV record number and prevents the entire batch from writing. Reviewed assertions, other sources, and host libraries are independent of the imported observations.
+
+## Review diveBar recordings against Karaoke Nerds
+
+The private crosswalk proposes review candidates from the two current imported snapshots. It checks a known brand alias and the complete artist and title. An instrumental, a different key or another mix in the title stays separate. The diveBar file date is an observation, and a full producer number can be reused. Neither establishes that a local video and a YouTube upload are the same recording.
+
+Apply [`divebar-crosswalk-schema.sql`](../deploy/song-metadata/divebar-crosswalk-schema.sql) after the base and diveBar schemas in the dedicated metadata database. Seed Karaoke Nerds and import diveBar first. Use the existing private `TPV_SONG_METADATA_CONFIG` target. Use the metadata writer permission to lock `tpv_sm_version` while reading the two source snapshots. Crosswalk writes require INSERT on the two crosswalk tables. Read the current source pins from their batch receipts.
+
+```sql
+SELECT LOWER(HEX(content_sha256)) AS divebar_sha256, input_count
+FROM tpv_sm_divebar_batch
+WHERE imported_at = (SELECT MAX(imported_at) FROM tpv_sm_divebar_batch);
+SELECT MAX(source_revision) AS karaoke_nerds_revision
+FROM tpv_sm_seed_run
+WHERE source_key = 'karaoke-nerds';
+```
+
+Run a preview with these pins. Check the counts and supply the exact returned `planSha256` to save that review batch.
+
+```sh
+node --import tsx deploy/song-metadata/divebar-crosswalk.ts --dry-run "$csv_sha256" "$karaoke_nerds_revision"
+node --import tsx deploy/song-metadata/divebar-crosswalk.ts --apply "$csv_sha256" "$karaoke_nerds_revision" "$plan_sha256"
+node --import tsx --test deploy/song-metadata/divebar-crosswalk.test.ts
+```
+
+The preview and apply require a complete current snapshot from each source. A newer import between preview and apply requires a new preview. Replaying a saved hash returns its existing receipt, including when the source has advanced. The transactional write stores the source CSV hash, seed run, both unchanged entity IDs and a state of `candidate` or `ambiguous`. A candidate indicates exactly one observed match in the two pinned snapshots. It still requires review. A row can have several ambiguity flags.
+
+| Bit | Evidence that needs review |
+| --- | --- |
+| 1 | More than one diveBar recording has this brand, artist and title. |
+| 2 | More than one Karaoke Nerds video has this brand, artist and title. |
+| 4 | Another diveBar observation under the same brand reuses the complete producer number. |
+| 8 | The complete producer number's prefix conflicts with the mapped brand. |
+| 16 | The diveBar source already marked the row for review. |
+
+Use the private crosswalk table and the stored plan hash to review pairs. The following query excludes raw paths and source metadata.
+
+```sql
+SELECT divebar_entity_id, karaoke_nerds_entity_id, state, ambiguity_flags
+FROM tpv_sm_divebar_crosswalk
+WHERE plan_sha256 = UNHEX('<reviewed plan SHA-256>')
+ORDER BY state, divebar_entity_id, karaoke_nerds_entity_id;
+```
+
+A confirmed link needs independent video-specific evidence, such as a creator's publication record with the exact YouTube ID and the matching full producer number. An unresolved alternate stays separate. This tool does not update source rows, assertions, public search results, verified producer codes, or tracks used for playback. The six unavailable diveBar shortcuts reported for the original snapshot leave coverage incomplete. Treat unmatched counts as snapshot coverage, and keep all unmatched source rows.
+
+For native fixture checks, set `TPV_DIVEBAR_CROSSWALK_TEST_CONFIG` to a private configuration with an empty disposable `tpv_sm_test_*` database. The test installs the three schemas and exercises concurrent replay with synthetic source rows.
