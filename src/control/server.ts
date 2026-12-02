@@ -9,6 +9,7 @@ import { CONTROL_QUEUE_COMMANDS, parseControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { CONTROL_ROOM_ACTIONS, parseControlRoomAction } from './room';
 import { CONTROL_DESKTOP_OPERATIONS, CONTROL_PLAYBACK_OPERATIONS, CONTROL_READ_OPERATIONS, parseControlOperation } from './operations';
+import { CONTROL_SETTINGS_ACTIONS, controlSettingsDefinitions, parseControlSettingsAction } from './settings';
 
 type Lease={controller:AbortController;pending?:Promise<unknown>};
 export type LocalControlStatus={status:'disabled'}|{status:'stopped';pendingOperations:number}|{status:'ready';port:number;instance:ControlInstance;discoveryFile:string};
@@ -76,13 +77,13 @@ export class LocalControlServer{
       if(this.active.size)throw new ControlError('busy','Control API transport stopped, but adapter work did not drain; keep its authority alive until it settles.');
     }
   }
-  private respond(response:ServerResponse,status:number,body:unknown,authenticated=false):void{
+  private respond(response:ServerResponse,status:number,body:unknown,authenticated=false,maxResponseBytes=this.maxResponseBytes):void{
     if(response.destroyed||response.writableEnded)return;
     const d=this.discovery;
     response.statusCode=status;response.setHeader('Content-Type','application/json; charset=utf-8');response.setHeader('Cache-Control','no-store');
     response.setHeader('X-Content-Type-Options','nosniff');response.setHeader('Connection','close');
     if(authenticated&&d){response.setHeader(INSTANCE_HEADERS.instance,d.instanceId);response.setHeader(INSTANCE_HEADERS.profile,d.profileId);response.setHeader(INSTANCE_HEADERS.pid,String(d.pid));}
-    response.end(controlJson(body,this.maxResponseBytes));
+    response.end(controlJson(body,maxResponseBytes));
   }
   private reject(response:ServerResponse,error:ControlError,authenticated=false):void{
     this.respond(response,statusCode[error.code]??503,{ok:false,error:{code:error.code,message:error.message}},authenticated);
@@ -98,17 +99,17 @@ export class LocalControlServer{
       throw new ControlError('unauthorized','Local control authorization is required.');
     return d;
   }
-  private async readJson(request:IncomingMessage,signal:AbortSignal):Promise<unknown>{
+  private async readJson(request:IncomingMessage,signal:AbortSignal,maxRequestBytes=this.maxRequestBytes):Promise<unknown>{
     if(!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type']??'')||request.headers['content-encoding']!==undefined&&request.headers['content-encoding']!=='identity')
       throw new ControlError('invalid-request','Actions require an uncompressed JSON body.');
     const length=request.headers['content-length'];
-    if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>this.maxRequestBytes))throw new ControlError('body-too-large','The control action body is too large.');
+    if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>maxRequestBytes))throw new ControlError('body-too-large','The control action body is too large.');
     const raw=await new Promise<Buffer>((resolve,reject)=>{
       const chunks:Buffer[]=[];let bytes=0;
       const cleanup=()=>{request.removeListener('data',data);request.removeListener('end',end);request.removeListener('error',failed);request.removeListener('aborted',aborted);signal.removeEventListener('abort',aborted);};
       const failed=()=>{cleanup();reject(new ControlError('invalid-request','The action body could not be read.'));};
       const aborted=()=>{cleanup();reject(new ControlError('timed-out','The local control request timed out.'));};
-      const data=(chunk:Buffer)=>{bytes+=chunk.length;if(bytes>this.maxRequestBytes){cleanup();reject(new ControlError('body-too-large','The control action body is too large.'));request.resume();}else chunks.push(chunk);};
+      const data=(chunk:Buffer)=>{bytes+=chunk.length;if(bytes>maxRequestBytes){cleanup();reject(new ControlError('body-too-large','The control action body is too large.'));request.resume();}else chunks.push(chunk);};
       const end=()=>{cleanup();resolve(Buffer.concat(chunks,bytes));};
       request.on('data',data);request.once('end',end);request.once('error',failed);request.once('aborted',aborted);signal.addEventListener('abort',aborted,{once:true});
       if(signal.aborted)aborted();
@@ -127,6 +128,7 @@ export class LocalControlServer{
   }
   private async handle(request:IncomingMessage,response:ServerResponse):Promise<void>{
     let authenticated=false,lease:Lease|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+    let maxResponseBytes=this.maxResponseBytes;
     try{
       const d=this.ingress(request);authenticated=true;
       if(this.active.size>=this.maxConcurrent)throw new ControlError('busy','The local control API is busy.');
@@ -135,6 +137,17 @@ export class LocalControlServer{
       const work=(async()=>{
         if(!request.url||request.url.length>2048||!request.url.startsWith('/')||request.url.startsWith('//'))throw new ControlError('invalid-request','Invalid control API path.');
         const url=new URL(request.url,`http://127.0.0.1:${d.port}`);
+        if(url.pathname==='/v1/settings'){
+          maxResponseBytes=this.options.maxResponseBytes??CONTROL_LIMITS.settingsResponseBytes;
+          if(request.method==='POST'){
+            if(url.search)throw new ControlError('invalid-request','Settings changes do not accept URL parameters.');
+            const {applySettingsChange}=this.options.adapter;
+            if(!applySettingsChange)throw new ControlError('unsupported','This host does not provide settings changes.');
+            const action=parseControlSettingsAction(await this.readJson(request,signal,this.options.maxRequestBytes??CONTROL_LIMITS.settingsRequestBytes));
+            signal.throwIfAborted();
+            return applySettingsChange(action,signal);
+          }
+        }
         if (url.pathname === '/v1/room' && request.method === 'POST') {
           if (url.search) throw new ControlError('invalid-request', 'Room actions do not accept URL parameters.');
           const action = parseControlRoomAction(await this.readJson(request, signal));
@@ -174,14 +187,18 @@ export class LocalControlServer{
         }
         if(request.method!=='GET')throw new ControlError('method-not-allowed','This control resource is read-only.');
         if(request.headers['transfer-encoding']!==undefined||request.headers['content-length']!==undefined&&request.headers['content-length']!=='0')throw new ControlError('invalid-request','Read-only requests do not accept a body.');
-        if(url.pathname!=='/v1/settings'&&url.pathname!=='/v1/library'&&url.search)throw new ControlError('invalid-request','This control resource does not accept URL parameters.');
+        if(url.pathname!=='/v1/settings'&&url.pathname!=='/v1/settings/definitions'&&url.pathname!=='/v1/library'&&url.search)throw new ControlError('invalid-request','This control resource does not accept URL parameters.');
         if(url.pathname==='/v1/capabilities')return{apiVersion:CONTROL_API_VERSION,applicationVersion:this.options.applicationVersion??'unknown',
-          reads:['capabilities','state','settings','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
+          reads:['capabilities','state','settings','settings-definitions','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
+          ...(this.options.adapter.applySettingsChange ? { settingsActions: CONTROL_SETTINGS_ACTIONS } : {}),
           ...(this.options.adapter.applyRoomAction ? { roomActions: CONTROL_ROOM_ACTIONS } : {}),
           ...(this.options.adapter.applyOperation ? { operations: [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS,
             ...(this.options.adapter.isQueueControlEnabled?.() ? CONTROL_PLAYBACK_OPERATIONS : [])] } : {}),
           ...(this.options.adapter.getQueue ? { queueCommands: this.options.adapter.applyQueueCommand && this.options.adapter.isQueueControlEnabled?.() ? CONTROL_QUEUE_COMMANDS : [] } : {}),
-          limits:{requestBytes:this.maxRequestBytes,responseBytes:this.maxResponseBytes,concurrent:this.maxConcurrent,deadlineMs:this.deadlineMs},completeApplicationControl:false};
+          limits:{requestBytes:this.maxRequestBytes,responseBytes:this.maxResponseBytes,
+            settingsRequestBytes:this.options.maxRequestBytes??CONTROL_LIMITS.settingsRequestBytes,
+            settingsResponseBytes:this.options.maxResponseBytes??CONTROL_LIMITS.settingsResponseBytes,concurrent:this.maxConcurrent,deadlineMs:this.deadlineMs},completeApplicationControl:false};
+        if(url.pathname==='/v1/settings/definitions')return controlSettingsDefinitions(url.searchParams,!!this.options.adapter.applySettingsChange);
         if(url.pathname==='/v1/queue'){
           if(!this.options.adapter.getQueue)throw new ControlError('unsupported','This host does not publish a queue view.');
           return this.options.adapter.getQueue(signal);
@@ -207,7 +224,7 @@ export class LocalControlServer{
       void work.finally(()=>{this.active.delete(lease!);}).catch(()=>{});
       const result=await Promise.race([work,expired]);
       if(result===undefined)throw new ControlError('adapter-failed','The host did not provide this control resource.');
-      this.respond(response,200,{ok:true,instance:{pid:d.pid,instanceId:d.instanceId,profileId:d.profileId},result},true);
+      this.respond(response,200,{ok:true,instance:{pid:d.pid,instanceId:d.instanceId,profileId:d.profileId},result},true,maxResponseBytes);
     }catch(error){
       try{this.reject(response,error instanceof ControlError?error:new ControlError('adapter-failed','The host could not complete this control request.'),authenticated);}
       catch{response.destroy();}
