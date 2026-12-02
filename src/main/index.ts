@@ -867,6 +867,10 @@ function refreshAvailabilityDeadline(): void {
 }
 // Publishing may prepare the next approved turn, but it never arms a new show.
 // Only an existing show's completion/Skip can arm automatic playback.
+function effectiveApplauseVolume(): number {
+  return settings.masterVolume * settings.applauseVolume;
+}
+
 function broadcast(): void {
   if (shuttingDown) return;
   startIntentFence.observe(state, settings, Date.now());
@@ -935,7 +939,7 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1534,7 +1538,7 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
         return { ok: false, code: 'STALE_GENERATION', message: 'The song changed before applause started.', revision: state.revision };
       const ready = applyCommand(state, { ...envelope, expectedRevision: state.revision }, settings, Date.now());
       if (!ready.outcome.ok) return ready.outcome;
-      await applauseOutput.play(settings.masterVolume, settings.audioOutputId);
+      await applauseOutput.play(effectiveApplauseVolume(), settings.audioOutputId);
       if (!stillAuthorized() || state.showId !== showId || state.hostEpoch !== hostEpoch || !settings.applauseEnabled)
         return { ok: false, code: 'UNAVAILABLE', message: 'The show or applause setting changed.', revision: state.revision };
       if (!applauseGenerationUnchanged(generation, state.playback))
@@ -3277,7 +3281,7 @@ app.on('before-quit', event => {
   cancelPendingPlayback();
   shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
-  if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0 });
+  if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
   const nativeShutdown = Promise.all([karaFunHost?.shutdown(),partyTymeHost?.shutdown()]);
   void karaFunAccount?.close(); activeKaraFun = null;

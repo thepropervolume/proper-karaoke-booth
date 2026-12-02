@@ -48,7 +48,7 @@ Desktop Preferences provides automatic playback under Queue Management and the 0
 
 One persistent hidden singer renderer supplies the actual preview and audio. Close hides that window; capture stays hidden and never duplicates a player. Booth name, immediate logo-picker preview, logo size 10–85vw and top/bottom scrolling banners with optional expiry/persistence customize the display. Unless persistence is selected, banner display resets on next launch while saved text remains.
 
-Remembered KaraFun sessions are OS-encrypted where safeStorage is usable, validated on restore and retain their opaque account cache scope. Linux plaintext fallback is rejected. Normal quit preserves the session; explicit sign-out forgets it. Fresh start/resume authorization remains required. Primary completed native lyrics use KaraFun pink. Numeric KaraFun catalog/community recording keys are supported for global ratings without SQL changes; the matching production validator is deployed and verified. Community playback itself remains planned.
+Remembered KaraFun sessions are OS-encrypted where safeStorage is usable, validated on restore and retain their opaque account cache scope. Linux plaintext fallback is rejected. Normal quit preserves the session; explicit sign-out forgets it. Fresh start/resume authorization remains required. Primary completed native lyrics use KaraFun pink. KaraFun's timed count-ins show compact beat dots within the provider cue box. Numeric KaraFun catalog/community recording keys are supported for global ratings without SQL changes; the matching production validator is deployed and verified. Community playback itself remains planned.
 
 **Preferences → Library & Sources** controls individual search sources, including YouTube and Karaoke Nerds, and contains the blacklist and rating profile. Connecting an account enables that source. **Audio & Display** can exclude bundled bumper tracks and use a single custom track. **Local API and CLI** links to the built-in guide for `karabooth-cli`. Configuration Files is the final Preferences section.
 
@@ -168,7 +168,7 @@ The host queue shows approximate waits only during valid, actively playing, auto
 
 ### Applause, show points and shared photos
 
-**Experimental, implemented in the current source:** Hosts can enable applause in Audio Controls and singer points in Queue Management; both default to on. The host's applause button has no credit limit. Six owner-supplied applause recordings, approximately 4 to 11.2 seconds long, cycle in order and mix with playback; each plays for its full duration, and up to three can play at once. Singer participants begin with three applause credits and gain one after completing a song, up to five. Singers cannot applaud their own performance. A failed playback does not spend a credit. The host and authenticated room singers can trigger applause; output routing and sound levels still need physical-device rehearsal.
+**Experimental, implemented in the current source:** Hosts can enable applause in Audio Controls and singer points in Queue Management; both default to on. Applause Volume defaults to 75%. A setting of 65% matches the previous output at the same global volume, and the global mute still applies. The host's applause button has no credit limit. Six owner-supplied applause recordings, approximately 4 to 11.2 seconds long, cycle in order and mix with playback; each plays for its full duration, and up to three can play at once. Singer participants begin with three applause credits and gain one after completing a song, up to five. Singers cannot applaud their own performance. A failed playback does not spend a credit. The host and authenticated room singers can trigger applause; output routing and sound levels still need physical-device rehearsal.
 
 **Desktop applause cue:** After audio starts and the host authority commits the applause receipt, the singer screen shows a single badge for about 2.4 seconds. Another accepted clap refreshes the badge. Reduce Motion keeps the badge static. The ordinary singer-screen capture carries the cue to the host preview and enabled mirrors. Cue delivery is independent of audio playback and score persistence.
 
@@ -703,6 +703,7 @@ Maintain the accepted desktop structure: a host workspace and persistent player,
   "toolbar": "Search preferences",
   "rows": [
     "Output Device | Explicit device or system default",
+    "Applause Volume | 75%",
     "Pause Interval | 2 seconds · Automatic next on",
     "Bumper on launch | Enabled",
     "Bumper between songs | Enabled",

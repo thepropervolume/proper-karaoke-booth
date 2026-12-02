@@ -1,7 +1,7 @@
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, matchesShortcut, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
 import { AudioOutputRouter } from './audio-output';
 import { createBumperPlayer, type BumperRequest } from './bumper-player';
-import { createApplausePlayer, type ApplauseRequest } from './applause-player';
+import { DESKTOP_APPLAUSE_REFERENCE, createApplausePlayer, type ApplauseRequest } from './applause-player';
 import { createApplauseOverlay } from './applause-overlay';
 import { createPhotoOverlay } from './photo-overlay';
 import { mediaFailure, playFailure, type MediaFailure } from './media-error';
@@ -18,7 +18,7 @@ type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'pa
 type NativePlayback = PlaybackCommon & { kind: 'karafun'; karaFun: { timing: KaraFunTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun';
-type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment };
+type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment };
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; bumperDeviceChange(): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
@@ -143,7 +143,7 @@ window.tpvDisplay.onBumperCommand(request => bumperPlayer.handle(request));
 let applausePlayer: ReturnType<typeof createApplausePlayer> | null = null;
 export function setApplauseRecordings(recordings: readonly string[]): void {
   applausePlayer?.stop();
-  applausePlayer = createApplausePlayer(recordings);
+  applausePlayer = createApplausePlayer(recordings, undefined, DESKTOP_APPLAUSE_REFERENCE);
 }
 window.tpvDisplay.onApplause?.(request => {
   if (!applausePlayer) { window.tpvDisplay.applauseResult?.({ id: request.id, ok: false, error: 'Applause recordings are unavailable.' }); return; }
@@ -287,7 +287,7 @@ function playerFor(state: PlaybackState): HTMLVideoElement {
 // when its native window is hidden.
 window.tpvDisplay.subscribe(async (view) => {
   bumperPlayer.setVolume(view.bumperVolume);
-  applausePlayer?.setVolume(view.bumperVolume);
+  applausePlayer?.setVolume(view.applauseVolume);
   shortcuts = view.shortcuts;
   const nextFont = appearanceFontStack(view.fontFamily);
   if (fontFamily !== nextFont) {

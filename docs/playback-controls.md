@@ -4,6 +4,8 @@ Version 0.7.0 prepares approved requests automatically. Press **Play/Pause** to 
 
 Natural completion or confirmed Skip automatically starts the next eligible song after the saved gap and required media preparation when automatic advancement is enabled. Pending requests still need acceptance in moderation mode. A positive gap can play bumper music; zero permits a seamless next start. Stop cancels pending advancement and bumper audio even without an active karaoke generation. Pause retains the active turn. Errors and output/display loss require deliberate recovery; launch/restart never starts karaoke. Startup bumper is a separate enabled-by-default preference.
 
+In **Preferences → Audio & Display → Audio Controls**, use **Applause Volume** to set the clapping level. It defaults to 75%. Set it to 65% to match the previous sound level. Global Volume still scales applause and mutes it at zero. Both host- and singer-triggered applause use the same desktop level. Native KaraFun count-ins display compact beat dots that follow the track's timing.
+
 The host's bottom transport includes a playback-position slider, elapsed and remaining time, and Rewind/Forward 10 seconds. Drag the slider or use its arrow, Page Up/Down, Home and End keys. Controls are disabled until the active player reports a finite duration and seekable media.
 
 Seeking a paused performance keeps it paused. Only the current generation may acknowledge a seek; stale events from an earlier performance cannot update the current position. An acknowledged position is saved through the existing authority and is restored paused after restart. Seeking very near the endpoint can still lead naturally to the song ending when it plays.

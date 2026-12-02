@@ -241,6 +241,16 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
         { title: 'Audio Controls', keywords: 'output device speaker headphones sink playback volume gain pause interval seconds gap between songs enable applause clap', controls: <>
           <AudioOutputPicker value={draft.audioOutputId} onChange={audioOutputId => setDraft({ ...draft, audioOutputId })} />
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.applauseEnabled} onChange={event => setDraft({ ...draft, applauseEnabled: event.target.checked })} /> Enable applause</label><SettingsHelp label="Applause help" text="Allows the host and singers to send applause during the show." /></div>
+            <div className="settings-field">
+              <div className="settings-control-help"><label htmlFor="applause-volume">Applause Volume</label>
+                <SettingsHelp label="Applause volume help" text="65% matches the previous level. Playback Volume still controls the overall loudness and can mute applause." /></div>
+              <div className="settings-range">
+                <input id="applause-volume" type="range" min="0" max="100" step="1" disabled={!draft.applauseEnabled}
+                  aria-valuetext={Math.round(draft.applauseVolume * 100) + '%'} value={Math.round(draft.applauseVolume * 100)}
+                  onChange={event => setDraft({ ...draft, applauseVolume: Number(event.target.value) / 100 })} />
+                <output htmlFor="applause-volume">{Math.round(draft.applauseVolume * 100)}%</output>
+              </div>
+            </div>
             <label>Playback Volume <input type="range" aria-label="Playback Volume" min="0" max="100" step="1" value={Math.round(draft.masterVolume * 100)} onChange={event => setDraft({ ...draft, masterVolume: Number(event.target.value) / 100 })} /><span>{Math.round(draft.masterVolume * 100)}%</span></label>
             <div className="settings-field">
               <div className="settings-control-help"><label htmlFor="pause-interval">Pause Interval (seconds)</label>

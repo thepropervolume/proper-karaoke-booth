@@ -19,7 +19,7 @@ const profile = join(temporary, 'profile'), stage = join(temporary, 'stage');
 await mkdir(profile);
 await mkdir(stage);
 await writeFile(join(profile, 'settings.json'), JSON.stringify({
-  settingsVersion: 2, librarySourceFilters: ['local'], sharedCatalogEnabled: false, providerCatalogEnabled: false,
+  settingsVersion: 2, hostHandle: 'qa-applause', hostSetupPending: false, librarySourceFilters: ['local'], sharedCatalogEnabled: false, providerCatalogEnabled: false,
   youtubeSearchEnabled: false, localControlEnabled: false, singerScreenEnabled: false,
   autoBumper: false, bumperOnLaunch: false, autoAdvance: false, masterVolume: 0,
   lyricBackdrop: 'none',
@@ -63,6 +63,14 @@ try {
     bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'],
   })));
   let host = await launch();
+  await host.getByRole('button', { name: 'Preferences', exact: true }).click();
+  await host.locator('summary').filter({ hasText: /^Audio & Display$/ }).click();
+  const applauseVolume = host.getByRole('slider', { name: 'Applause Volume' });
+  assert.equal(await applauseVolume.inputValue(), '75');
+  await applauseVolume.fill('65');
+  assert.equal(await applauseVolume.inputValue(), '65');
+  await host.getByRole('button', { name: 'Save preferences', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.getSettings()).settings.applauseVolume === .65);
   const send = async command => {
     const outcome = await host.evaluate(value => window.tpv.command(value), command);
     assert.equal(outcome.ok, true, JSON.stringify(outcome));
@@ -164,6 +172,7 @@ try {
   app = undefined;
   host = await launch();
   const restored = await host.evaluate(() => window.tpv.getState());
+  assert.equal(await host.evaluate(async () => (await window.tpv.getSettings()).settings.applauseVolume), .65);
   assert.equal(restored.playback.status, 'paused');
   assert.equal(account(restored).points, 115);
   assert.equal(restored.points.accounts.find(row => row.singerId === 'qa-partner').points, 79);
@@ -178,7 +187,7 @@ try {
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
     .find(window => window.webContents.getURL().includes('/display/')).isVisible()), false);
   assert.equal(account(await host.evaluate(() => window.tpv.getState())).points, 115);
-  console.log('PASS: all six recordings played over synthetic video. Applause cues reached captured preview, respected reduced motion, expired, coalesced, and followed the audio limit. Paused restart kept the display hidden and awards intact. Audio muted.');
+  console.log('PASS: all six recordings played over synthetic video. Applause cues reached captured preview, respected reduced motion, expired, coalesced, and followed the audio limit. Applause Volume defaulted to 75% and a saved 65% survived paused restart with the display hidden and awards intact. Audio muted.');
 } finally {
   if (app) await app.close().catch(() => {});
   const actual = await realpath(temporary);
