@@ -52,8 +52,10 @@ async function executable(stage, temp, platform, provenance) {
       '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'], { cwd: stage });
   }
   const checked = run(program, ['--version']);
-  assert.match(checked, /^karabooth-cli /i, 'Packaged CLI is missing its version command.');
-  assert.ok(checked.includes(provenance.version), 'Packaged CLI version does not match its build.');
+  const [versionLine, commitLine, builtLine] = checked.trimEnd().split(/\r?\n/);
+  assert.equal(versionLine, 'karabooth-cli ' + provenance.version, 'Packaged CLI version does not match its build.');
+  assert.equal(commitLine, 'Commit: ' + provenance.commit, 'Packaged CLI commit does not match its build.');
+  assert.equal(builtLine, 'Build date: ' + provenance.builtAt, 'Packaged CLI build date does not match its source provenance.');
   assert.match(run(program, ['--help']), /Usage: karabooth-cli/);
   const completions = join(stage, 'completions');
   await mkdir(completions);

@@ -72,7 +72,7 @@ test('direct install verifies the pinned archive before activation and preserves
     try {
       const mockBin = join(work, 'fixture-bin'), payload = join(work, 'payload'), prefix = join(work, 'install with spaces');
       await mkdir(mockBin); await mkdir(payload);
-      await writeFile(join(payload, 'karabooth-cli'), '#!/bin/sh\nprintf "karabooth-cli 0.10.30\\n"\n', { mode: 0o755 });
+      await writeFile(join(payload, 'karabooth-cli'), '#!/bin/sh\nprintf "karabooth-cli 0.10.30\\nCommit: fixture\\nBuild date: fixture\\n"\n', { mode: 0o755 });
       const archive = join(work, 'fixture.tar.gz');
       execFileSync('tar', ['-czf', archive, '-C', payload, 'karabooth-cli']);
       await writeFile(join(mockBin, 'curl'), ['#!/bin/sh', 'while [ "$#" -gt 1 ]; do',

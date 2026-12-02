@@ -47,7 +47,8 @@ else
   [ -f "$stage/extracted/karabooth-cli" ] && [ ! -L "$stage/extracted/karabooth-cli" ] &&
     [ -x "$stage/extracted/karabooth-cli" ] || fail 'The verified archive does not contain an executable CLI.'
   reported=$("$stage/extracted/karabooth-cli" --version)
-  case "$reported" in "karabooth-cli $version"|"karabooth-cli $version "*) ;; *) fail 'The executable does not report this version.';; esac
+  release_line=$(printf '%s\n' "$reported" | sed -n '1p')
+  [ "$release_line" = "karabooth-cli $version" ] || fail 'The executable does not report this version.'
   printf '%s\n' "$expected" > "$stage/extracted/.archive-sha256"
   mv "$stage/extracted" "$destination"
 fi
