@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { closeSync, constants, fchmodSync, fstatSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { Version } from '../domain';
 import type { ShowReportDetails, ShowReportPage, ShowReportPeriod, ShowReportSummary } from '../domain/show-reports';
@@ -26,6 +27,13 @@ export class ShowReports {
   private tracked: { generation: string; lastProgressAt: number; lastWriteAt: number } | null = null;
 
   constructor(path: string) {
+    if (path !== ':memory:' && process.platform !== 'win32') {
+      const file = openSync(path, constants.O_CREAT | constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+      try {
+        if (!fstatSync(file).isFile()) throw new Error('Expected a local show report database file.');
+        fchmodSync(file, 0o600);
+      } finally { closeSync(file); }
+    }
     this.db = new DatabaseSync(path);
     try {
       this.db.exec(`
