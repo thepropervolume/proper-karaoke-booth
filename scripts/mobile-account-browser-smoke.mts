@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, devices, webkit } from 'playwright-core';
 
 const origin = 'https://queue.thepropervolume.com';
 const accountPath = '/v1/mobile/account/';
@@ -23,18 +23,26 @@ const sessionToken = 's'.repeat(43);
 const verifyToken = 'v'.repeat(43);
 const resetToken = 'r'.repeat(43);
 const loginToken = 'l'.repeat(43);
-const browser = await chromium.launch({
+const useWebKit = process.env.TPV_MOBILE_SMOKE_BROWSER === 'webkit';
+const browser = useWebKit ? await webkit.launch({ headless: true }) : await chromium.launch({
   executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   headless: true,
 });
 try {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const context = await browser.newContext({
+    ...(useWebKit ? devices['iPhone 15'] : { viewport: { width: 390, height: 844 } }),
+    serviceWorkers: 'block',
+  });
   const errors: string[] = [];
   const calls: string[] = [];
   let active = existing;
   let deletionSupported = false;
   let deletionStatus = 503;
-  const profiles = new Map<string, { pronouns: string; bio: string; avatar: string | null }>();
+  let profileSaves = 0;
+  let profileSaveStatus = 200;
+  const profiles = new Map<string, { pronouns: string; bio: string; avatar: string | null }>([
+    [existing.email, { pronouns: 'legacy value', bio: '', avatar: null }],
+  ]);
   await context.route(origin + '/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -71,8 +79,11 @@ try {
       if (operation === 'profile') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
         if (request.method() === 'POST') {
+          profileSaves++;
           assert.deepEqual(Object.keys(input).sort(), ['avatar', 'bio', 'pronouns']);
+          assert.equal(input.pronouns, 'legacy value');
           assert.match(input.avatar, /^data:image\/jpeg;base64,/);
+          if (profileSaveStatus !== 200) return respond(profileSaveStatus, { error: 'ACCOUNT_UNAVAILABLE' });
           profiles.set(active.email, input);
         }
         return respond(200, { profile: profiles.get(active.email) ?? { pronouns: '', bio: '', avatar: null } });
@@ -115,27 +126,50 @@ try {
 
   // Simulate another browser tab replacing the persistent token before this editor opens.
   await page.evaluate(() => localStorage.setItem('tpv-mobile-account-session', 'b'.repeat(43)));
-  await page.getByText('Singing Profile', { exact: true }).click();
-  await page.getByLabel('Pronouns').fill('they/them');
-  await page.getByLabel('Bio', { exact: true }).fill('I like a duet.');
+  const profileToggle = button('Singing Profile');
+  const bio = page.getByLabel('Bio', { exact: true });
+  const editor = page.locator('.singer-profile-details');
+  await profileToggle.click();
+  assert.equal(await editor.count(), 1);
+  assert.equal(await page.getByLabel('Pronouns').count(), 0);
+  await bio.fill('I like a duet.');
   await page.getByLabel('Profile photo', { exact: true }).setInputFiles({
     name: 'profile.png',
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=', 'base64'),
   });
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
+  profileSaveStatus = 503;
   await button('Save Singing Profile').click();
+  await page.getByText('Couldn’t save your profile. Try again.', { exact: true }).waitFor();
+  assert.equal(await bio.inputValue(), 'I like a duet.');
+  assert.equal(await editor.count(), 1);
+  assert.equal(profileSaves, 1);
+
+  profileSaveStatus = 200;
+  await editor.locator('form').evaluate(form => {
+    const profileForm = form as HTMLFormElement;
+    profileForm.requestSubmit();
+    profileForm.requestSubmit();
+  });
   await page.getByText('Profile saved.', { exact: true }).waitFor();
-  assert.equal(profiles.get(existing.email)?.pronouns, 'they/them');
+  assert.equal(profileSaves, 2, 'Submitting twice while saving sends one update.');
+  assert.equal(await editor.count(), 1, 'Saving leaves one Singing Profile section.');
+  assert.equal(await profileToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(profiles.get(existing.email)?.pronouns, 'legacy value');
+  await profileToggle.click();
+  assert(await bio.isHidden());
+  await profileToggle.click();
+  assert.equal(await bio.inputValue(), 'I like a duet.');
   assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('I like a duet.'))), false);
   await page.evaluate(token => localStorage.setItem('tpv-mobile-account-session', token), sessionToken);
 
   await page.reload();
   await accountTab();
   await page.getByText(existing.email, { exact: true }).waitFor();
-  await page.getByText('Singing Profile', { exact: true }).click();
+  await profileToggle.click();
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
-  assert.equal(await page.getByLabel('Bio', { exact: true }).inputValue(), 'I like a duet.');
+  assert.equal(await bio.inputValue(), 'I like a duet.');
   await button('Sign Out').click();
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(newEmail);

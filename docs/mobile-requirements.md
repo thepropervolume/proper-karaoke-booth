@@ -26,7 +26,7 @@ Ionic React and Capacitor share one singer workspace across iOS, Android, and th
 
 - The compact player opens Now Playing with the host’s current song, singer, and progress. Singers can applaud, star the current recording, or add it to a playlist.
 - Rooms can share an internet invitation through the device share sheet. Custom karaoke requests open the existing website form. Photo casting follows the host’s room setting and holds the image in show memory.
-- The private singing profile supports a photo, pronouns and bio after the account schema is applied. Playlists includes completed requests seen on this device. Stage avatars and shared performance history remain open.
+- The private singing profile supports a photo and bio after the account schema is applied. Playlists includes completed requests seen on this device. Stage avatars and shared performance history remain open.
 - Native local alerts can follow queue position, Wi-Fi discovery and availability while Booth receives updates. Android has ongoing status. The separate iOS Live Activity requires signing. APNs and FCM delivery while Booth is suspended remains pending.
 
 ## Planned payments and identity
