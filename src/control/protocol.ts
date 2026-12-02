@@ -4,6 +4,7 @@ import type { Outcome } from '../domain';
 import type { ControlQueueEnvelope, ControlQueueView } from './queue';
 import type { ControlLibraryPage, ControlLibraryQuery } from './library';
 import type { ControlRoomAction, ControlRoomStatus } from './room';
+import type { ControlOperation } from './operations';
 
 export const CONTROL_API_VERSION = 1;
 export const CONTROL_DISCOVERY_NAME = 'control-api.json';
@@ -13,6 +14,7 @@ export type ControlDiscovery = ControlInstance & {format:1;host:'127.0.0.1';port
 export type ControlAction = 'settings' | 'keybindings';
 export type ControlAdapter = {
   getState(signal:AbortSignal):unknown | Promise<unknown>;
+  applyOperation?(operation: ControlOperation, signal: AbortSignal): unknown | Promise<unknown>;
   getSettings(signal:AbortSignal):unknown | Promise<unknown>;
   getShortcuts(signal:AbortSignal):unknown | Promise<unknown>;
   openSettings?(signal:AbortSignal):void | Promise<void>;

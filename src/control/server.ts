@@ -8,6 +8,7 @@ import { CONTROL_API_VERSION, CONTROL_DISCOVERY_NAME, CONTROL_LIMITS, ControlErr
 import { CONTROL_QUEUE_COMMANDS, parseControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { CONTROL_ROOM_ACTIONS, parseControlRoomAction } from './room';
+import { CONTROL_DESKTOP_OPERATIONS, CONTROL_PLAYBACK_OPERATIONS, CONTROL_READ_OPERATIONS, parseControlOperation } from './operations';
 
 type Lease={controller:AbortController;pending?:Promise<unknown>};
 export type LocalControlStatus={status:'disabled'}|{status:'stopped';pendingOperations:number}|{status:'ready';port:number;instance:ControlInstance;discoveryFile:string};
@@ -151,6 +152,17 @@ export class LocalControlServer{
           if(!isQueueControlEnabled())throw new ControlError('unsupported','Queue changes are disabled on this host.');
           return applyQueueCommand(command,signal);
         }
+        if (url.pathname === '/v1/operations') {
+          if (request.method !== 'POST') throw new ControlError('method-not-allowed', 'Use POST for desktop operations.');
+          if (url.search) throw new ControlError('invalid-request', 'Desktop operations do not accept URL parameters.');
+          const operation = parseControlOperation(await this.readJson(request, signal));
+          const { applyOperation, isQueueControlEnabled } = this.options.adapter;
+          signal.throwIfAborted();
+          if (!applyOperation) throw new ControlError('unsupported', 'This host does not provide desktop operations.');
+          if (CONTROL_PLAYBACK_OPERATIONS.some(name => name === operation.operation) && !isQueueControlEnabled?.())
+            throw new ControlError('unsupported', 'Playback changes are disabled on this host.');
+          return applyOperation(operation, signal);
+        }
         if(url.pathname==='/v1/actions'){
           if(request.method!=='POST')throw new ControlError('method-not-allowed','Use POST for navigation actions.');
           if(url.search)throw new ControlError('invalid-request','Navigation actions do not accept URL parameters.');
@@ -166,6 +178,8 @@ export class LocalControlServer{
         if(url.pathname==='/v1/capabilities')return{apiVersion:CONTROL_API_VERSION,applicationVersion:this.options.applicationVersion??'unknown',
           reads:['capabilities','state','settings','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
           ...(this.options.adapter.applyRoomAction ? { roomActions: CONTROL_ROOM_ACTIONS } : {}),
+          ...(this.options.adapter.applyOperation ? { operations: [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS,
+            ...(this.options.adapter.isQueueControlEnabled?.() ? CONTROL_PLAYBACK_OPERATIONS : [])] } : {}),
           ...(this.options.adapter.getQueue ? { queueCommands: this.options.adapter.applyQueueCommand && this.options.adapter.isQueueControlEnabled?.() ? CONTROL_QUEUE_COMMANDS : [] } : {}),
           limits:{requestBytes:this.maxRequestBytes,responseBytes:this.maxResponseBytes,concurrent:this.maxConcurrent,deadlineMs:this.deadlineMs},completeApplicationControl:false};
         if(url.pathname==='/v1/queue'){

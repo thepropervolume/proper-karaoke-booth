@@ -39,6 +39,7 @@ import { makeConfiguration, mergeConfiguration, readConfiguration, saveConfigura
 import { openDocumentationWindow } from './documentation-window';
 import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
+import type { ControlOperation } from '../control/operations';
 import { ControlError } from '../control/protocol';
 import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
@@ -1361,6 +1362,70 @@ function localControlStatus(): LocalControlUiStatus {
   return { enabled: settings.localControlEnabled, status: localControlError ? 'failed' : status?.status ?? (settings.localControlEnabled ? 'stopped' : 'disabled'),
     ...(status?.status === 'ready' ? { port: status.port } : {}), ...(localControlError ? { message: localControlError } : {}) };
 }
+function saveHostShortcuts(value: unknown): Shortcuts {
+  shortcuts = writeShortcuts(shortcutsPath, value);
+  shortcutError = '';
+  host?.webContents.send('host:shortcuts', shortcuts);
+  publishDisplay();
+  return shortcuts;
+}
+
+async function localControlOperation(command: ControlOperation, signal: AbortSignal): Promise<unknown> {
+  signal.throwIfAborted();
+  if (shuttingDown || !settings.localControlEnabled) throw new ControlError('disabled', 'Local control is disabled.');
+  switch (command.operation) {
+    case 'shortcuts.reset':
+    case 'shortcuts.set': {
+      const bindings = command.operation === 'shortcuts.reset' ? DEFAULT_SHORTCUTS[command.action] : command.bindings;
+      try { saveHostShortcuts({ ...shortcuts, [command.action]: bindings }); }
+      catch { throw new ControlError('invalid-request', 'The shortcut could not be saved. Check for a conflicting binding in Keyboard Shortcuts.'); }
+      return { action: command.action, bindings: shortcuts[command.action] };
+    }
+    case 'playback.status':
+      return { ...playbackTimeline.snapshot(), status: state.playback?.status ?? 'idle',
+        stagedRequestId: state.stagedRequestId ?? null };
+    case 'playback.play':
+      if (command.versionId) return hostPlayLibrarySong(command.versionId);
+      return state.playback?.status === 'playing' ? { ok: true } : hostPlayPause();
+    case 'playback.pause':
+      return state.playback?.status === 'playing' ? hostPlayPause() : { ok: true };
+    case 'playback.stop':
+      return executeHostCommand({ type: 'stop' });
+    case 'playback.skip':
+      return state.playback ? executeHostCommand({ type: 'skip', generationId: state.playback.generationId, confirmed: true })
+        : { ok: false, error: 'There is no active song to skip. Run playback status.' };
+    case 'playback.restart':
+      return restartCurrentTrack();
+    case 'playback.seek':
+      if (playbackTransition || !displayReady || !state.playback) return { ok: false, error: 'The player is not ready to seek.' };
+      return playbackTimeline.seek({ generation: state.playback.generationId, position: command.position });
+    case 'cache.status':
+      return cacheUsage({ videos: videoCacheDirectory(), karaFun: retainedProviderCacheDirectory('karafun'),
+        partyTyme: retainedProviderCacheDirectory('partytyme') });
+    case 'providers.status': {
+      const partyTyme = partyTymeAccount?.status();
+      return {
+        karaFun: { state: karaFunAccount?.status().state ?? 'unavailable' },
+        partyTyme: { state: partyTyme?.state ?? 'unavailable', premium: partyTyme?.premium === true },
+        enabledSources: settings.sourceVisibility,
+      };
+    }
+    case 'reports.list':
+    case 'reports.tracks':
+      if (!showReports) throw new ControlError('unsupported', 'Show reports are unavailable in this profile.');
+      return command.operation === 'reports.list' ? showReports.page(command.period, command.page, Date.now())
+        : showReports.details(command.reportId, command.page) ?? { found: false };
+    case 'update.status':
+    case 'update.check':
+    case 'update.download': {
+      if (!desktopUpdates) throw new ControlError('unsupported', 'Desktop updates are unavailable in this package.');
+      const result = command.operation === 'update.status' ? desktopUpdates.status()
+        : command.operation === 'update.check' ? await desktopUpdates.check(true) : await desktopUpdates.download();
+      return { phase: result.phase, message: result.message };
+    }
+  }
+}
+
 async function reconcileLocalControl(): Promise<void> {
   if (!settings.localControlEnabled || shuttingDown) {
     if (localControl) { await localControl.stop(); localControl = null; }
@@ -1371,6 +1436,7 @@ async function reconcileLocalControl(): Promise<void> {
   const available = (signal: AbortSignal) => { signal.throwIfAborted(); if (shuttingDown) throw new Error('The host is closing.'); };
   const service = new LocalControlServer({ enabled: true, profileDirectory: app.getPath('userData'), applicationVersion: app.getVersion(), adapter: {
     getState: signal => { available(signal); return state; },
+    applyOperation: localControlOperation,
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
     getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
     applyRoomAction: controlRoomAction,
@@ -2753,9 +2819,7 @@ else {
   });
   ipcMain.handle('host:save-shortcuts', (event, value: unknown) => {
     guardHost(event.sender.id);
-    shortcuts = writeShortcuts(shortcutsPath, value); shortcutError = '';
-    host?.webContents.send('host:shortcuts', shortcuts); publishDisplay();
-    return shortcuts;
+    return saveHostShortcuts(value);
   });
   ipcMain.handle('host:edit-shortcuts-file', async event => {
     guardHost(event.sender.id);
