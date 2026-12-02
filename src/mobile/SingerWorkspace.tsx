@@ -44,7 +44,7 @@ type WorkspaceProps = {
   accountDashboardRequest?: number;
   onSignIn?: () => void;
   onSignOut?: () => void | Promise<void>;
-  onAccountDeleted?: (token: string) => void;
+  onAccountSessionEnded?: (token: string) => void;
   kioskRoom?: string;
   onKioskDone?: () => void;
 };
@@ -137,7 +137,7 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
   return { pages, more, retry: () => setRetry(value => value + 1) };
 }
 
-export function SingerWorkspace({ accountSession, accountDashboardRequest, onSignIn, onSignOut, onAccountDeleted, kioskRoom, onKioskDone }: WorkspaceProps = {}) {
+export function SingerWorkspace({ accountSession, accountDashboardRequest, onSignIn, onSignOut, onAccountSessionEnded, kioskRoom, onKioskDone }: WorkspaceProps = {}) {
   const account = accountSession?.account;
   const store = useSingerProfile();
   const [tab, setTab] = useState<Screen>('room');
@@ -597,9 +597,10 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
             </label>)}
         </details>
         {account && onSignOut && <IonButton type="button" className="singer-ion-action" fill="outline" expand="block" shape="round" onClick={() => void onSignOut()}>Sign Out</IonButton>}
-        {accountSession && onAccountDeleted && <SingerAccountDeletion key={accountSession.token} session={accountSession} onDeleted={token => {
-          onAccountDeleted(token);
-          setNotice('Booth account deleted.');
+        {accountSession && onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
+          onAccountSessionEnded(token);
+          setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
+            'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
         }} />}
         <IonButton href="https://thepropervolume.com/contact/" target="_blank" rel="noopener noreferrer"
           className="singer-ion-action" fill="outline" expand="block" shape="round">Booth Support</IonButton>

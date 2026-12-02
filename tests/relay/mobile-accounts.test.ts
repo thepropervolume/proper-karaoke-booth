@@ -227,7 +227,9 @@ test('account HTTP routes allow exact native origins without widening the room o
     });
   }
   try {
-    assert.deepEqual(JSON.parse((await call('/v1/mobile/account/status', 'GET')).body), { enabled: true });
+    assert.deepEqual(JSON.parse((await call('/v1/mobile/account/status', 'GET')).body), {
+      enabled: true, capabilities: { deleteAccount: true },
+    });
     assert.equal((await call('/v1/mobile/account/session', 'GET')).status, 401);
     for (const native of ['capacitor://localhost', 'https://localhost']) {
       const preflight = await call('/v1/mobile/account/lookup', 'OPTIONS', native);

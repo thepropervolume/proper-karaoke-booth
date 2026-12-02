@@ -1,18 +1,27 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { IonButton } from '@ionic/react';
-import { deleteBoothAccount, type SignedInAccount } from './account';
+import { deleteBoothAccount, supportsBoothAccountDeletion, type SignedInAccount } from './account';
 import { MobileHttpError } from './api';
 import { SingerSheet } from './SingerSheet';
 
-export function SingerAccountDeletion({ session, onDeleted }: {
+export function SingerAccountDeletion({ session, onFinished }: {
   session: SignedInAccount;
-  onDeleted: (token: string) => void;
+  onFinished: (token: string, outcome: 'deleted' | 'invalid-session') => void;
 }) {
+  const [available, setAvailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void supportsBoothAccountDeletion(controller.signal).then(supported => {
+      if (!controller.signal.aborted) setAvailable(supported);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   async function remove() {
     if (pending.current || confirmation !== 'DELETE') return;
@@ -21,19 +30,22 @@ export function SingerAccountDeletion({ session, onDeleted }: {
     setError('');
     try {
       await deleteBoothAccount(session.token, confirmation);
-      onDeleted(session.token);
+      onFinished(session.token, 'deleted');
     } catch (failure) {
-      setError(failure instanceof MobileHttpError && failure.status === 401
-        ? 'Sign out and sign in again to confirm your Booth account.'
-        : failure instanceof MobileHttpError && failure.status === 429
+      if (failure instanceof MobileHttpError && failure.status === 401) {
+        onFinished(session.token, 'invalid-session');
+      } else {
+        setError(failure instanceof MobileHttpError && failure.status === 429
           ? 'Too many attempts. Wait a moment and try again.'
           : 'Booth could not confirm deletion. Check your connection and try again.');
+      }
     } finally {
       pending.current = false;
       setWorking(false);
     }
   }
 
+  if (!available) return null;
   return <>
     <IonButton type="button" className="singer-ion-action" color="danger" fill="outline" expand="block" shape="round" onClick={() => {
       setConfirmation('');

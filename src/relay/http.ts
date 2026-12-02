@@ -179,7 +179,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           return;
         }
         if (action === 'status' && request.method === 'GET') {
-          respond(response, 200, { enabled: !!options.mobileAccounts });
+          const enabled = !!options.mobileAccounts;
+          respond(response, 200, { enabled, capabilities: { deleteAccount: enabled } });
           return;
         }
         if (!options.mobileAccounts) throw new HttpError(503, 'ACCOUNT_UNAVAILABLE');

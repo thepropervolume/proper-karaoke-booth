@@ -18,7 +18,7 @@ If you have an older Booth password, the app can still ask for it. Booth sends a
 
 ## Delete a Booth Account
 
-In the store distribution candidate, sign in and open **Account → Delete Booth Account**. Review the account email, type **DELETE**, and confirm. Booth removes its profile and ends its sign-in sessions. Manage the separate The Proper Volume website account on the website. Device playlists and show records are managed on the device where they were saved.
+When the account service supports deletion, sign in and open **Account → Delete Booth Account**. Review the account email, type **DELETE**, and confirm. Booth removes its profile and ends its sign-in sessions. Manage the separate The Proper Volume website account on the website. Device playlists and show records are managed on the device where they were saved.
 
 The same flow will be available from the browser account-deletion page after the matching mobile web app and relay are deployed. Choose **Booth Support** in Account for help.
 

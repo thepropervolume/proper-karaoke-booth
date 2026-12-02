@@ -254,7 +254,7 @@ One-time setup on Linode III:
    reviewed relay and mobile web builds. Before restart, check for active rooms
    and preserve the current bundle, static app, and configs in a private backup.
    Restart only when idle. Confirm guest routes, Apache syntax, and
-   `GET /v1/mobile/account/status` with `{"enabled":true}`, then verify actual
+   `GET /v1/mobile/account/status` reports `enabled: true`, then verify actual
    email delivery during an account owner’s authorized test.
 4. Keep the Booth account schema in the private database backup policy. It is
    independent of the existing queue lease dump. Protect account backups as

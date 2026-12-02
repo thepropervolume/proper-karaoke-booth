@@ -27,7 +27,8 @@ try {
   const errors: string[] = [];
   const calls: string[] = [];
   let active = existing;
-  let deletionAvailable = false;
+  let deletionSupported = false;
+  let deletionStatus = 503;
   const profiles = new Map<string, { pronouns: string; bio: string; avatar: string | null }>();
   await context.route(origin + '/**', async route => {
     const request = route.request();
@@ -38,6 +39,8 @@ try {
       calls.push(operation);
       const input = request.method() === 'POST' ? request.postDataJSON() : {};
       const respond = (status: number, json: object) => route.fulfill({ status, json });
+      if (operation === 'status') return respond(200, deletionSupported
+        ? { enabled: true, capabilities: { deleteAccount: true } } : { enabled: true });
       if (operation === 'lookup') return respond(200, { registered: input.email === existing.email });
       if (operation === 'login') {
         assert.deepEqual(input, { email: existing.email, password });
@@ -72,7 +75,7 @@ try {
       if (operation === 'delete') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
         assert.deepEqual(input, { confirmation: 'DELETE' });
-        if (!deletionAvailable) return respond(503, { error: 'ACCOUNT_UNAVAILABLE' });
+        if (deletionStatus !== 200) return respond(deletionStatus, { error: deletionStatus === 401 ? 'UNAUTHORIZED' : 'ACCOUNT_UNAVAILABLE' });
         profiles.delete(active.email);
         return respond(200, { ok: true });
       }
@@ -160,6 +163,13 @@ try {
   await button('Continue').click();
   await page.getByText(existing.email, { exact: true }).waitFor();
   assert(calls.includes('session') && calls.includes('logout') && calls.includes('register') && calls.includes('link'));
+  const legacyStatus = page.waitForResponse(response => response.url() === origin + accountPath + 'status');
+  await page.reload();
+  await accountTab();
+  await legacyStatus;
+  assert.equal(await button('Delete Booth Account').count(), 0, 'A legacy relay must not expose the Delete action.');
+  deletionSupported = true;
+  await page.reload();
   await accountTab();
   await button('Delete Booth Account').click();
   const confirmation = page.getByLabel('Type DELETE to confirm', { exact: true });
@@ -170,12 +180,26 @@ try {
   await button('Permanently Delete').click();
   await page.getByText('Booth could not confirm deletion.', { exact: false }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), sessionToken);
-  deletionAvailable = true;
+  deletionStatus = 401;
+  await button('Permanently Delete').click();
+  await page.getByText('This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), null);
+  assert.equal(await button('Permanently Delete').count(), 0);
+
+  await button('Sign In / Create Account').click();
+  await page.getByLabel('Email address').fill(existing.email);
+  await button('Continue').click();
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await button('Sign In').click();
+  await accountTab();
+  await button('Delete Booth Account').click();
+  await confirmation.fill('DELETE');
+  deletionStatus = 200;
   await button('Permanently Delete').click();
   await page.getByText('Booth account deleted.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), null);
   assert(!profiles.has(existing.email));
-  assert.equal(calls.filter(operation => operation === 'delete').length, 2);
+  assert.equal(calls.filter(operation => operation === 'delete').length, 3);
   await page.goto(origin + '/app/account-deletion.html');
   await page.getByRole('heading', { name: 'Delete your Karaoke Booth account' }).waitFor();
   await page.getByRole('link', { name: 'Sign in to Karaoke Booth' }).click();
