@@ -14,16 +14,22 @@ import { liveQueueQrSvg } from '../domain/live-queue-qr';
 import type { BoothTheme } from '../domain/booth-workspace-settings';
 import { appearanceFontStack, type AppearanceFont } from '../domain/appearance-font';
 import { TRACK_ADJUSTMENT_LIMITS, type DisplayTrackAdjustment } from '../shared/track-adjustments';
+import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
+import { SingerQueueBoard } from './singer-queue';
 type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'paused'; singer: string; title: string; position: number; volume: number; outputId: string };
 type NativePlayback = PlaybackCommon & { kind: 'karafun'; karaFun: { timing: KaraFunTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun';
-type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment };
-declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; bumperDeviceChange(): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
+type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
+declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; bumperDeviceChange(): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
 let lastVideoTempo: { player: HTMLVideoElement; generation: string; revision: number } | null = null;
 const waiting = document.querySelector<HTMLElement>('#waiting')!;
+const intermissionRoot = document.querySelector<HTMLElement>('#singer-queue');
+const intermissionBoard = intermissionRoot ? new SingerQueueBoard(intermissionRoot, true) : undefined;
+const stopQueuePage = window.tpvDisplay.onQueuePage?.(direction => intermissionBoard?.changePage(direction));
+window.addEventListener('beforeunload', () => { stopQueuePage?.(); intermissionBoard?.dispose(); }, { once: true });
 const roomQr = document.querySelector<HTMLElement>('#singer-room-qr');
 const roomQrImage = roomQr?.querySelector<HTMLImageElement>('img');
 let displayedRoomQr: string | null = null;
@@ -205,6 +211,10 @@ navigator.mediaDevices?.addEventListener('devicechange', () => {
 });
 window.addEventListener('keydown', event => {
   if (event.repeat || event.defaultPrevented || event.isComposing || (event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])')) return;
+  if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (direction && intermissionBoard?.changePage(direction)) { event.preventDefault(); return; }
+  }
   const input = { code: event.code, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey };
   const action = SHORTCUT_ACTIONS.find(action => (action.scope === 'application' || action.scope === 'player') && matchesShortcut(shortcuts, action.id, input))?.id;
   if (action) { event.preventDefault(); window.tpvDisplay.shortcut(action); }
@@ -295,6 +305,11 @@ window.tpvDisplay.subscribe(async (view) => {
     document.documentElement.style.setProperty('--booth-font-family', fontFamily ?? '');
   }
   const state = view.playback;
+  const intermission = state || !intermissionBoard ? undefined : view.queue;
+  if (intermissionBoard) {
+    document.body.classList.toggle('queue-intermission', Boolean(intermission));
+    intermissionBoard.update(intermission);
+  }
   updateRoomQr(view.roomQrUrl ?? null, view.roomQrTheme ?? 'night');
   document.body.classList.toggle('idle', !state);
   document.body.classList.toggle('native-karafun', isNative(state));
@@ -309,7 +324,7 @@ window.tpvDisplay.subscribe(async (view) => {
     outputRecoveryGeneration = null; rerouteRequested = false;
     nativeRecovery = null; nativeLoading = null; nativePlayer.stop(); stopNativeVisuals();
     output.invalidate(video); video.removeAttribute('src'); video.load();
-    waiting.hidden = false; caption.textContent = '';
+    waiting.hidden = Boolean(intermission); caption.textContent = '';
     // invalidate() mutes and pauses synchronously before this acknowledgement.
     if (previousGeneration) window.tpvDisplay.event({ type: 'silenced', generation: previousGeneration });
     return;

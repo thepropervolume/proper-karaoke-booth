@@ -87,6 +87,16 @@
   .settings-field { display: grid; gap: .35rem; min-width: 0; }
   .settings-field > input { min-width: 0; }
   .settings-subheading h3 { margin: 0; font-size: 1.1rem; }
+  .settings-singer-intermission {
+    display: grid;
+    gap: .5rem;
+    padding: .65rem .85rem;
+    border-inline-start: 2px solid var(--accent);
+    background: var(--panel-soft);
+    h4 { margin: 0; font-size: .98rem; }
+    > .settings-inline-help { margin-inline-start: 1.8rem; }
+    p { color: var(--muted); font-size: .83rem; }
+  }
   .singer-branding-settings { display: grid; gap: .9rem; }
   .settings-logo-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; }
   .settings-logo-picker__controls { display: grid; gap: .7rem; }

@@ -127,3 +127,33 @@ test('Live Queue actions follow the current room and QR visibility', () => {
   assert.deepEqual(actions.map(action => typeof action === 'object' && action.type === 'liveQueue' && action.action),
     ['toggle', 'toggle', 'copyLink', 'toggleQr', 'openLink', 'copyQr']);
 });
+
+test('Queue Display commands are placed after Singer Display and respect each visible surface', () => {
+  const actions: ApplicationMenuAction[] = [];
+  const dispatch = (action: ApplicationMenuAction) => actions.push(action);
+  const getWindow = (availability: { visible: boolean; canMove: boolean; canPage?: boolean }, modal = false) =>
+    children(named(applicationMenu(DEFAULT_SETTINGS, dispatch, 'win32',
+      { ...INITIAL_WORKSPACE_MENU_CONTEXT, modal }, false, undefined, availability), 'Window'));
+
+  const window = getWindow({ visible: false, canMove: true });
+  const item = named(window, 'Queue Display');
+  assert.equal(window[window.indexOf(item) - 1].label, 'Toggle Singer Display Full Screen');
+  assert.deepEqual(children(item).filter(entry => entry.label).map(entry => [entry.label, entry.enabled]), [
+    ['Open Queue Display', true], ['Move to Display…', false], ['Toggle Full Screen', false], ['Previous Page', false], ['Next Page', false],
+  ]);
+
+  const primary = children(named(getWindow({ visible: false, canMove: false, canPage: true }), 'Queue Display'));
+  assert.equal(named(primary, 'Previous Page').enabled, true);
+  assert.equal(named(primary, 'Next Page').enabled, true);
+  assert.equal(named(primary, 'Move to Display…').enabled, false);
+  assert.equal(named(primary, 'Toggle Full Screen').enabled, false);
+
+  const venue = children(named(getWindow({ visible: true, canMove: true, canPage: true }), 'Queue Display'));
+  for (const command of venue.filter(entry => entry.label)) {
+    assert.equal(command.enabled, true);
+    command.click?.(null as never, null as never, null as never);
+  }
+  assert.deepEqual(actions, ['open', 'move', 'toggleFullscreen', 'previousPage', 'nextPage'].map(action => ({ type: 'queueDisplay', action })));
+  assert.equal(named(children(named(getWindow({ visible: true, canMove: false }), 'Queue Display')), 'Move to Display…').enabled, false);
+  assert.equal(named(getWindow({ visible: true, canMove: true, canPage: true }, true), 'Queue Display').enabled, false);
+});
