@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { productionDependencyNotices } from './production-notices.mjs';
+import { controlCliBuildMetadata, controlCliDefines, writeCliCompletions } from './control-cli-build.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const NODE = '24.15.0';
 const RELEASE_ROOT = 'https://release.thepropervolume.com/booth/cli';
 const SUPPORTED = ['windows-x64', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64'];
-const COMPLETIONS = { bash: 'karabooth-cli.bash', zsh: '_karabooth-cli', fish: 'karabooth-cli.fish', powershell: 'karabooth-cli.ps1' };
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: ROOT, timeout: 120_000, encoding: 'utf8', ...options });
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -25,9 +25,7 @@ async function executable(stage, temp, platform, provenance) {
   const name = windows ? 'karabooth-cli.exe' : 'karabooth-cli';
   const program = join(stage, name), script = join(temp, 'cli.cjs');
   await build({ entryPoints: [join(ROOT, 'src/control/entry.ts')], outfile: script, absWorkingDir: ROOT, bundle: true,
-    platform: 'node', format: 'cjs', target: 'node24', define: {
-      __CONTROL_BUILD_COMMIT__: JSON.stringify(provenance.commit), __CONTROL_BUILD_DATE__: JSON.stringify(provenance.builtAt),
-    } });
+    platform: 'node', format: 'cjs', target: 'node24', define: controlCliDefines(provenance) });
   if (platform.startsWith('macos-')) {
     const runtime = join(stage, 'runtime');
     await mkdir(runtime);
@@ -57,13 +55,7 @@ async function executable(stage, temp, platform, provenance) {
   assert.equal(commitLine, 'Commit: ' + provenance.commit, 'Packaged CLI commit does not match its build.');
   assert.equal(builtLine, 'Build date: ' + provenance.builtAt, 'Packaged CLI build date does not match its source provenance.');
   assert.match(run(program, ['--help']), /Usage: karabooth-cli/);
-  const completions = join(stage, 'completions');
-  await mkdir(completions);
-  for (const [shell, file] of Object.entries(COMPLETIONS)) {
-    const content = run(program, ['completion', shell]).replaceAll('\r\n', '\n');
-    assert.match(content, /karabooth-cli/, 'Packaged CLI did not generate its ' + shell + ' completion.');
-    await writeFile(join(completions, file), content);
-  }
+  await writeCliCompletions(join(stage, 'completions'), shell => run(program, ['completion', shell]));
   await copyFile(join(ROOT, 'LICENSE'), join(stage, 'LICENSE'));
   await copyFile(join(ROOT, 'LICENSING.md'), join(stage, 'LICENSING.md'));
   const nodeRoot = dirname(process.execPath);
@@ -119,10 +111,10 @@ async function packageCli(output, platform) {
   const commit = run('git', ['rev-parse', 'HEAD']).trim();
   assert.match(commit, /^[a-f0-9]{40}$/);
   if (process.env.GITHUB_ACTIONS === 'true') {
-    assert.equal(commit, process.env.GITHUB_SHA, 'The runner must check out the exact workflow source.');
+    assert.equal(commit, (process.env.TPV_CLI_COMMIT || process.env.GITHUB_SHA), 'The runner must check out the exact workflow source.');
     assert.equal(run('git', ['status', '--porcelain']).trim(), '', 'Official builds require an unchanged checkout.');
   }
-  const builtAt = new Date(run('git', ['show', '-s', '--format=%cI', commit]).trim()).toISOString();
+  const { builtAt } = controlCliBuildMetadata(ROOT, commit);
   const provenance = { version, commit, builtAt, node: NODE };
   await mkdir(output, { recursive: true });
   const temp = await mkdtemp(join(tmpdir(), 'karabooth-cli-build-'));

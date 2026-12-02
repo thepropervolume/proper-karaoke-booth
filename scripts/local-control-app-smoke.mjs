@@ -191,7 +191,7 @@ try {
     await host.getByRole('dialog', { name: 'Preferences', exact: true }).waitFor();
     assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
   }
-  console.log(`Local API/CLI: opt-in, private discovery, live reads/navigation, token rotation, restart and no autoplay passed.${queueCommand ? ' Queue opt-in, replay receipt, persistence and epoch fencing passed.' : ''}`);
+  console.log(`Local API/CLI: opt-in, private discovery, live reads/navigation, persisted preferences, token rotation, restart and no autoplay passed.${queueCommand ? ' Queue and playback opt-ins, replay receipt, persistence, epoch fencing, native playback and confirmed tempo passed.' : ''}`);
 } finally {
   if (app) await app.close();
   const actual = await realpath(temp);

@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { sha256, stagePlatform, verifyPlatform } from './release-artifacts.mjs';
+import { CLI_COMPLETION_FILES, controlCliBuildMetadata, controlCliDefines } from './control-cli-build.mjs';
 
 const run = (file, args, options = {}) => execFileSync(file, args, { stdio: 'inherit', windowsHide: true, timeout: 180_000, ...options });
 
@@ -53,9 +54,11 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
     const unpacked = join(release, `${platform}-unpacked`), archive = join(unpacked, 'resources/app.asar');
     const extract = name => asar.extractFile(archive, name.replaceAll('/', process.platform === 'win32' ? '\\' : '/'));
     assert.equal(JSON.parse(extract('package.json').toString()).version, version);
+    const cliProvenance = controlCliBuildMetadata(repo, commit);
     for (const entry of ['main', 'preload', 'control']) {
       const source = entry === 'control' ? 'src/control/entry.ts' : `src/${entry}/index.ts`;
-      const result = await build({ entryPoints: [join(repo, source)], bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], write: false });
+      const result = await build({ entryPoints: [join(repo, source)], bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], write: false,
+        ...(entry === 'control' ? { define: controlCliDefines(cliProvenance) } : {}) });
       assert.deepEqual(extract(entry === 'control' ? 'dist/control/cli.cjs' : `dist/${entry}/index.cjs`), Buffer.from(result.outputFiles[0].contents));
     }
     for (const notice of ['LICENSE', 'LICENSING.md', 'TRADEMARKS.md', 'THIRD-PARTY-LICENSES.txt']) {
@@ -63,9 +66,16 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
     }
     const names = ['resources/app.asar', 'resources/control/cli.cjs', 'resources/backdrops/tpv-karaoke-v3.mp4',
       'resources/bumpers/Zen.ogg',
+      ...Object.values(CLI_COMPLETION_FILES).map(name => `resources/control/completions/${name}`),
       ...(await readdir(join(unpacked, 'resources/branding'))).map(name => `resources/branding/${name}`),
       ...(platform === 'win' ? ['proper-karaoke-booth.exe', 'tpv-karaoke.cmd', 'karabooth-cli.exe', 'tpv-karaoke-booth.exe']
         : ['proper-karaoke-booth', 'tpv-karaoke', 'karabooth-cli', 'tpv-karaoke-booth'])];
+    const bundledCli = join(unpacked, 'resources/control/cli.cjs');
+    const cliOutput = (...args) => run(process.execPath, [bundledCli, ...args], { encoding: 'utf8', stdio: 'pipe' });
+    assert.deepEqual(JSON.parse(cliOutput('--version', '--json')), { version, commit, buildDate: cliProvenance.builtAt });
+    for (const [shell, file] of Object.entries(CLI_COMPLETION_FILES)) {
+      assert.equal(await readFile(join(unpacked, 'resources/control/completions', file), 'utf8'), cliOutput('completion', shell));
+    }
     const hashes = await Promise.all(names.map(async name => [name, await sha256(join(unpacked, name))]));
     assert.equal(new Map(hashes).get('resources/bumpers/Zen.ogg'), await sha256(join(repo, 'assets/audio/bumpers/Zen.ogg')));
     let executable = join(unpacked, platform === 'win' ? 'proper-karaoke-booth.exe' : 'proper-karaoke-booth');

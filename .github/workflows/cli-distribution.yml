@@ -46,6 +46,8 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y rpm
       - name: Build and smoke-test the CLI archive
+        env:
+          TPV_CLI_COMMIT: ${{ inputs.commit || github.sha }}
         run: node scripts/package-control-cli.mjs build ${{ matrix.platform }} release/cli-platform
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

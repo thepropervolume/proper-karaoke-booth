@@ -28,6 +28,8 @@ The Debian package installs FFmpeg as a dependency. For an AppImage, install it 
 
 Open a new terminal after installing KaraBooth and run `karabooth-cli --help`.
 
+Desktop installers bundle completion files in `control/completions` under their application resources. Use `karabooth-cli completion bash`, `zsh`, `fish` or `powershell` to print a copy for your shell. See the [setup examples](local-control-api.md#profiles-configuration-and-completion).
+
 | Package | CLI installation |
 | --- | --- |
 | Windows Setup EXE | **Add karabooth-cli to PATH** is selected by default on fresh installs. The command is in the install folder. Setup updates user PATH for a per-user install or system PATH for a system install. |
