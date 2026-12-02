@@ -203,4 +203,3 @@ export function parseCli(args: string[]) {
     throw invalid(`${key} is unavailable for this command. See karabooth-cli ${path.join(' ')} --help.`);
   return { path, node, values, operands };
 }
-

@@ -89,4 +89,3 @@ export async function loadCliConfig(flags: Record<string, string>, context: Cont
     format: (layers.find(layer => layer.format)?.format ?? 'table') as CliFormat,
   };
 }
-

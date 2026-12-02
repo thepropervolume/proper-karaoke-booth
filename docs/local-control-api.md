@@ -107,7 +107,30 @@ Both config files accept the optional nonempty string keys `profileDir`, `discov
 
 An endpoint override still requires the owner-only discovery file, matching profile, and active PID. The port is assigned anew when the API starts, so remove a pinned endpoint after it changes.
 
-Generate native completions with `karabooth-cli completion bash`, `completion zsh`, `completion fish`, or `completion powershell`. Redirect the output to your shell’s completion directory or load it for the current session. For example, Bash can use `source <(karabooth-cli completion bash)`, and PowerShell can review the generated script and then load it with `Invoke-Expression (karabooth-cli completion powershell | Out-String)`. A fresh shell may be needed after PATH setup.
+Tab completion works with the desktop closed. Load it for the current Bash or Zsh session with the appropriate command. Add the matching line to your shell startup file to keep it. In Zsh, load it after `compinit`.
+
+```sh
+# Bash
+source <(karabooth-cli completion bash)
+# Zsh
+source <(karabooth-cli completion zsh)
+```
+
+Fish loads the generated file automatically in new sessions.
+
+```fish
+mkdir -p "$__fish_config_dir/completions"
+karabooth-cli completion fish > "$__fish_config_dir/completions/karabooth-cli.fish"
+```
+
+Save the generated PowerShell script beside your profile and load it. To keep completion across sessions, add the last line with the full path to your PowerShell profile. Keep the script out of the directory that contains the CLI executable.
+
+```powershell
+$completion = Join-Path (Split-Path -Parent $PROFILE) 'karabooth-cli.completion.ps1'
+New-Item -ItemType Directory -Force (Split-Path -Parent $completion) | Out-Null
+karabooth-cli completion powershell | Set-Content -Encoding utf8 -LiteralPath $completion
+. $completion
+```
 
 ## HTTP contract
 

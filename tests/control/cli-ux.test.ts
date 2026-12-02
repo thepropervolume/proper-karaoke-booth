@@ -149,4 +149,3 @@ test('desktop operations keep playback opt-in separate and reject arbitrary or m
     applyOperation: operation => { operations.push(operation); return { ok: true }; },
   } });
 });
-

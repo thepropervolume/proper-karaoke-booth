@@ -5,4 +5,3 @@ void runControlCli(process.argv.slice(2)).then(code => { process.exitCode = code
   process.stderr.write('Error: The KaraBooth CLI could not start.\n');
   process.exitCode = 1;
 });
-

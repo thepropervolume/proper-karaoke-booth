@@ -229,4 +229,3 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
     return exitFor(failure);
   }
 }
-

@@ -67,4 +67,3 @@ export function parseControlOperation(value: unknown): ControlOperation {
     return { operation } as ControlOperation;
   throw reject();
 }
-

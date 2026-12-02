@@ -52,4 +52,3 @@ export function formatCliOutput(result: unknown, format: CliFormat, color: boole
   if (color && format === 'table' && lines.length) lines[0] = '\x1b[1m' + lines[0] + '\x1b[0m';
   return lines.join('\n') + '\n';
 }
-
