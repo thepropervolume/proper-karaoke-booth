@@ -1,103 +1,176 @@
-# Local control API and CLI
+# KaraBooth local control API and CLI
 
-KaraBooth exposes an authenticated loopback API for library and queue reads, desktop navigation, room controls and optional queue changes. Manage access in **Preferences → Local API and CLI**. Windows setup can enable it for a new profile. The server needs `enabled: true` to open its listener or create a discovery file. API startup failures must leave the show usable.
+The CLI controls a running KaraBooth desktop profile through an authenticated loopback API. Start the desktop, enable **Preferences → Local API and CLI → Enable Local API and CLI**, and save. The same section has separate opt-ins for **Allow Local API to change the queue** and **Allow Local API to control playback**. Both default off. Playback permission also covers tempo changes. The installer can offer the API for new Windows profiles. [Install the CLI](installation.md#install-the-cli)
 
-Windows setup, the Debian package and the macOS PKG provide `karabooth-cli` on PATH by default. Open a new terminal and run `karabooth-cli --help`. The former `tpv-karaoke-booth` command is a compatibility alias. [Install the CLI](installation.md#install-the-cli)
+The desktop bundles a launcher. A separately installed CLI can also talk to a compatible running desktop on the same computer. Both clients use the same profile discovery, permissions, and command contract. [Standalone distribution](installation.md#standalone-cli-distribution)
 
-For a Windows ZIP, macOS drag-and-drop install or a user PATH repair, use **Preferences → Local API and CLI → Install CLI to PATH**. The Debian package's verified system command is ready to use at `/usr/bin/karabooth-cli`. Other supported Linux and macOS installations can create a user launcher and add it to Bash or Zsh startup files. The installer uses `~/.local/bin` if it is owner-controlled, or `~/.karabooth-cli/bin` when the standard location is shared or linked. Other shells and a custom Zsh `ZDOTDIR` receive manual instructions. The Windows preference registers the current user's PATH. Windows setup offers to enable the authenticated local API for new profiles. Choose **Preferences → Local API and CLI** to change the setting on any platform. `--help` works with the API disabled.
+## CLI usage
 
-After upgrading a Debian installation from 0.10.7 or earlier to 0.10.8, run **Install CLI to PATH** again if you used it before. The launcher needs the new installation path.
-
-The API provides bounded reads, desktop navigation and a separate opt-in for queue changes. It delegates changes to the running desktop host and its existing show database writer.
-
-## Routes and adapter
-
-The [OpenAPI 3.1 contract](local-control-openapi.yaml) describes these routes, owner-discovery authentication, response shapes, errors and limits. The raw host-state snapshot remains an internal format.
-
-| Method and route | Behavior |
-| --- | --- |
-| `GET /v1/capabilities` | API version, application version, available reads, navigation capability flags and limits. `completeApplicationControl` is false. |
-| `GET /v1/state` | Authorized host snapshot supplied by `adapter.getState(signal)`. |
-| `GET /v1/settings` | Validated settings, with private configuration/media-tool paths blanked and listed in `redactedFields`. |
-| `GET /v1/settings?includePrivatePaths=true` | Explicit owner-authenticated request to include those setting paths. Credential file contents are never read or returned. |
-| `GET /v1/shortcuts` | Effective validated shortcut bindings from the authority. |
-| `POST /v1/actions` | Only `{"action":"settings"}` or `{"action":"keybindings"}`, and only when the corresponding adapter callback is provided. |
-| `GET /v1/queue` | Show ID, active host epoch, revision, and up to 100 upcoming and pending requests. `truncated` indicates additional entries. |
-| `GET /v1/library` | Saved songs visible in the host library. Search by title, artist, DJ/track code or source. Results are sorted by title and paged without exposing file paths. |
-| `GET /v1/room` | Live Queue state and the public singer link when available. |
-| `POST /v1/room` | Start, stop or toggle Live Queue through the same controls as the desktop toolbar. |
-| `POST /v1/queue/commands` | Revisioned add, approve, reject, remove, move or promote command. Requires **Allow Local API to change the queue**. |
-
-`LocalControlServer` accepts `getState`, `getSettings` and `getShortcuts` callbacks, plus optional `openSettings` and `openKeybindings`. Callbacks receive an abort signal. Navigation callbacks should check the signal before dispatching their named desktop action. A successful navigation response confirms callback completion, not a screenshot or proof that a window was painted. No arbitrary IPC channel, shell command, SQL statement, path action or caller-supplied command name is exposed.
-
-Success responses are `{"ok":true,"instance":{"pid":123,"instanceId":"…","profileId":"…"},"result":…}`. Errors are `{"ok":false,"error":{"code":"…","message":"…"}}` with safe static messages. Raw adapter exceptions, request data and credential contents are not logged or returned. Accidentally supplied credential-named fields are redacted during bounded response serialization. Adapters must still supply intentional host projections rather than arbitrary application internals.
-
-The raw state is currently unpaginated. A large library may exceed the response limit and return `response-too-large`. Use the smaller queue view for request operations.
-
-## Discovery, authorization and lifecycle
-
-The server binds **only `127.0.0.1` on an ephemeral port**. It has no LAN or internet listener. Each start creates an independent random 256-bit bearer token and 128-bit instance ID. The owner-only `control-api.json` discovery file is stored in the canonical application profile directory and includes format, literal host, port, PID, instance ID, profile-directory hash/path and token. The token is never accepted as a CLI argument, sent to a renderer, included in capabilities or committed to the repository.
-
-Discovery is staged privately, synchronized, and published exclusively without overwriting an existing live-PID owner. The server serializes start/stop operations and removes only the discovery inode/instance it published. A verified dead-PID discovery can be replaced; a live PID is treated conservatively, including possible PID reuse. The CLI reports stale/mismatched discovery and does not delete files automatically. Confirm the host has stopped before manually reviewing/removing a stale live-PID discovery.
-
-Permission operations are asynchronous, so discovery rechecks the open handle and named inode after the final ACL verification. Publication fences the canonical profile and staged directory before and after protection, write and verification; a changed directory/junction or staged file is rejected before linking. Deletion performs a bounded synchronous inode/version/payload fence immediately before unlinking. Staging cleanup removes only its own file inode and an empty directory; unexpected entries and replacements remain for review. These checks are covered by deterministic native Windows fault injection, including preserving an outside-owned marker and a replacement discovery instance.
-
-On Linux/macOS, discovery must be a regular nonsymlink file owned by the current user with no group/world access. Windows uses a protected ACL allowing the current owner and SYSTEM only. Its native Windows PowerShell permission helper uses matching built-in module paths so a launching PowerShell7 session cannot substitute incompatible modules. Permission checks fail closed. Existing application profile-directory permissions are not rewritten; only newly created control staging/file permissions are set.
-
-The reader verifies bounded UTF-8 JSON, strict fields, stable file identity across reads, canonical profile binding and the active PID. Every authenticated response also carries matching instance/profile/PID headers and JSON identity. The client checks those values before returning host data. Another service on a reused port, a different profile, an old token or a malformed response is not silently accepted or retried anonymously.
-
-## Request boundaries
-
-- The literal `Host` must exactly match `127.0.0.1:<port>`; duplicate Host/Authorization headers and non-loopback peers are rejected.
-- Any `Origin` or browser `Sec-Fetch-Site` header is rejected. There is no CORS support, browser sign-in, proxy-header trust or DNS hostname authority.
-- Every route requires the per-start bearer token. No query-string or cookie authentication is accepted.
-- Defaults: 8-KiB headers, 2-KiB action body, 2-MiB response, five-second request/adapter deadline and four concurrent requests. Navigation bodies must be uncompressed JSON with exactly one allowed action. Response serialization charges the cumulative escaped UTF-8 bytes while walking the snapshot; it rejects early before allocating an oversized JSON result or visiting the remaining repeated entries.
-- A timed-out adapter is signaled to abort and retains its bounded concurrency lease until its promise settles. Stop closes transport/discovery, requests cancellation and waits a bounded drain. If work remains, stop rejects `busy` and status reports `stopped` with `pendingOperations`; it does not pretend the adapter is drained. Restart is refused until those retained promises settle, so stop/start cannot bypass concurrency limits. Callers must retain the server/authority and must not dispose its Store or other dependencies after a failed drain. Current desktop read adapters are synchronous; future asynchronous adapters must honor cancellation and the same ownership contract.
-- The CLI does not automatically replay commands. Retain the original queue command JSON until you get a result. An identical retry within the same host epoch returns the saved outcome. A new epoch requires a fresh queue view and a review of existing requests before submitting new commands.
-
-## CLI
-
-Development entry:
-
-```sh
-npx tsx src/control/entry.ts --help
-npx tsx src/control/entry.ts --profile-dir /path/to/app-profile capabilities
-npx tsx src/control/entry.ts --profile-dir /path/to/app-profile settings
-npx tsx src/control/entry.ts --profile-dir /path/to/app-profile open settings
+```text
+Usage:
+  karabooth-cli [COMMAND [ARGS...]] [OPTIONS]
+  karabooth-cli [COMMAND [SUBCOMMAND]] --help
+  karabooth-cli --version [--json]
+  karabooth-cli completion (bash | zsh | fish | powershell)
 ```
 
-The packaged CLI reuses the included Electron runtime. It reads the owner-only discovery file and checks the advertised API identity and capabilities. The running host handles show reads and writes. `--discovery /path/to/control-api.json` is an alternative to `--profile-dir`.
+Square brackets indicate optional arguments, parentheses group alternatives, and `|` separates choices. Run the CLI without a command for `status`. Use `COMMAND --help` for subcommands, or `COMMAND SUBCOMMAND --help` for the exact operands. Help, version information, and completion generation work without a running host or a discovery file.
 
-Commands are `status`, `capabilities`, `state`, `queue`, `queue command JSON`, `settings`, `shortcuts`, `open settings`, and `open keybindings`. `--settings` and `--keybindings` are navigation aliases. `settings --include-private-paths` explicitly asks for private setting paths. JSON is the default output. Errors use stderr. `--help` reads no discovery or credential file.
-
-Use `karabooth-cli room status`, `room start [CODE]`, `room stop`, and `room toggle` to run Live Queue. The authenticated `GET /v1/room` returns room status and the public singer link. `POST /v1/room` accepts `{"action":"start","slug":"my-room"}`, `{"action":"start"}`, `{"action":"stop"}`, or `{"action":"toggle"}`. Successful submission returns the initial transition. Check status for `online` after starting or `stopped` after closing. Enabling queue writes is only required for editing requests. Guest details, screen-link secrets, and host credentials are omitted from the room result.
-
-Use `karabooth-cli library "Oasis Wonderwall"` to find the exact saved recording ID for a request. For more results, pass the same query plus the returned `nextCursor`. The CLI returns 50 entries per page. If the show or its visible results change, start the search again without its cursor.
-
-For a queue change, enable the separate queue preference and save it. Copy `showId`, `hostEpoch`, and `revision` from `karabooth-cli queue`. Set `expectedRevision` to that revision and assign a new lowercase v4 UUID to `commandId`. The `command` field can contain `{"type":"removeRequest","requestId":"your-request-id"}`. See the OpenAPI schema for the other command shapes. Save the envelope as UTF-8 JSON and pipe it to `karabooth-cli queue command -` (on PowerShell, `Get-Content -Raw queue-command.json | karabooth-cli queue command -`). A domain rejection returns exit code 5 and the original result in `result`. Check `result.code` before preparing a fresh command, especially after `REVISION_CONFLICT` or `STALE_SHOW`.
-
-Without a selector, the CLI uses the established profile name `proper-karaoke-booth` under Windows APPDATA, macOS Application Support, or Linux XDG_CONFIG_HOME/`.config`. A separately launched profile requires its matching selector. The desktop executable's existing `--settings` and `--keybindings` launch/single-instance flags remain independent of this API and should continue working when it is disabled.
-
-| Exit code | Meaning |
+| Command | Function |
 | --- | --- |
-| 0 | Success or help |
-| 2 | Invalid usage/request |
-| 3 | Disabled, absent or dead-PID host |
-| 4 | Authorization, owner-permission or discovery-access failure |
-| 5 | Transport, timeout, busy or host-operation failure |
-| 6 | Capability not implemented by this host |
-| 7 | Invalid/incompatible or mismatched response |
+| `status`, `capabilities`, `state` | Verify the running desktop profile, inspect advertised operations, or read its current show snapshot. |
+| `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
+| `singers [list] [--page N]` | Find current show singer IDs, 100 per page. The first page is zero. |
+| `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--co-singer SINGER_ID]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |
+| `queue edit REQUEST_ID VERSION_ID [--singer SINGER_ID] [--co-singer SINGER_ID]` | Set a request’s recording and singer assignments. Omitting the singer clears the assignment. |
+| `queue (accept \| reject \| remove \| promote) REQUEST_ID`, `queue move REQUEST_ID [--before REQUEST_ID]`, `queue reset-order` | Change an existing request or return the queue to automatic order. Omit `--before` to move a request to the end. |
+| `queue command (JSON \| -)` | Send an exact revisioned queue envelope and retain the original command ID for receipt recovery. `-` reads UTF-8 JSON from standard input. |
+| `room [status]`, `room start [CODE]`, `room (stop \| toggle)` | Manage Live Queue. `live-queue` is an alias. Poll `room status` for `online` or `stopped` after a transition is accepted. |
+| `settings [list]`, `settings get KEY`, `settings explain [KEY]` | Read saved settings and see types, defaults, choices, and restrictions. List and get accept `--include-private-paths` as an explicit owner request. |
+| `settings set KEY VALUE`, `settings toggle KEY` | Save a validated preference or invert a writable Boolean. Use literal text for strings and JSON for numbers, booleans, arrays, and objects. |
+| `shortcuts [list]`, `shortcuts get ACTION`, `shortcuts explain [ACTION]` | Inspect effective bindings and defaults. Shortcut explanations are available offline. |
+| `shortcuts set ACTION (BINDINGS \| none)`, `shortcuts reset ACTION` | Replace a shortcut with comma-separated bindings, disable it with `none`, or restore its defaults. |
+| `playback [status]`, `playback play [VERSION_ID]`, `playback (pause \| stop \| skip \| restart)`, `playback seek SECONDS` | Read playback or use the existing host transport. Play without an ID starts or resumes. Seek uses a nonnegative position on the current track. |
+| `tempo [status]`, `tempo set PERCENT [--generation ID]`, `tempo (reset \| check) [--generation ID]`, `tempo save [--scope track\|singer] [--generation ID]` | Inspect playback adjustments, change or check the current performance’s tempo, or save the confirmed tempo as a default for the track or its singer. |
+| `cache [status]`, `providers [status]` | Read cache counts and bytes or provider connection state. These results omit filesystem paths and credentials. |
+| `reports [list] [--period all\|30\|90] [--page N]`, `reports tracks SHOW_ID [--page N]` | Read reports and tracks stored on the desktop. Pages start at zero. |
+| `update [status]`, `update (check \| download)` | Inspect desktop update status or submit a check or download. Poll status for the outcome. The desktop handles installation. |
+| `open (settings \| keybindings)` | Open the requested desktop view. The legacy `--settings` and `--keybindings` shortcuts remain available. |
 
-## Validation and remaining integration
+```sh
+karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
+karabooth-cli singers list --page 0
+karabooth-cli queue add VERSION_ID --singer SINGER_ID
+karabooth-cli settings get hostZoom
+karabooth-cli settings explain sourceVisibility.karaokenerds
+karabooth-cli settings toggle sourceVisibility.karaokenerds
+karabooth-cli settings set hostZoom 120
+karabooth-cli settings set librarySourceFilters '["local","karaokenerds"]'
+karabooth-cli room start my-room
+karabooth-cli room status
+karabooth-cli tempo status
+karabooth-cli tempo set 95 --generation GENERATION_ID
+karabooth-cli reports list --period 30 --page 0 --json
+```
 
-The focused Windows run passed 29 tests with one POSIX symlink skip. It covers default-disabled behavior, native owner-only protection and broadened-permission rejection, discovery profile/PID binding and asynchronous replacement/junction races, strict Host/Origin/auth handling, cumulative response budgeting and path redaction, action allowlists, body/header limits, adapter errors, retained hung callbacks across stop/restart, truthful publication status, client identity checks, CLI exit codes, and a compiled standalone Node CLI against the real loopback adapter. Independent reviewers reproduced and then confirmed the cleanup, directory-junction, staged-file, lease and cumulative-budget fixes. Tests use synthetic adapters and private temporary profiles.
+Use IDs from `library search`, `singers list`, `queue list`, and `reports list` for the corresponding commands. An explicit room code must be 3–48 lowercase letters, digits, or internal hyphens. Reserved codes are rejected. Live Queue returns its public singer URL, which can differ from the desktop’s custom QR destination.
 
-Windows and Linux packaged wrapper behavior, shutdown and navigation passed the rehearsals below. The macOS 0.4.4 wrapper at `Contents/Resources/control/tpv-karaoke` passed `--help` on macOS 27.0.1 Apple silicon without external Node. These early rehearsals cover the original loopback flow. The current library API supports pagination. Provider mutations, events, user-scoped credentials and non-loopback access are outside the supported contract.
+Tempo uses 75–125 percent in increments of 5. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
 
-The actual Windows app and compiled CLI passed a private-profile rehearsal: default-disabled behavior, Preferences enable/save, native owner-only discovery, all read commands, both navigation actions, restart token rotation, stale-token denial, singer persistence without autoplay, disable and quit cleanup. This is app-source verification; distributed wrapper/package verification is recorded separately in the installation guide.
+### Global options and output
 
-The Windows 0.4.0 package passed the same rehearsal through its real `tpv-karaoke.cmd` wrapper and Electron runtime, with no external Node dependency. Both direct desktop navigation flags focused the same running profile while the API was disabled; cold `--settings` also opened Preferences without autoplay.
+| Option | Effect |
+| --- | --- |
+| `-h`, `--help` | Show help for the selected command. |
+| `-v`, `--version` | Show the CLI build’s version, commit, and build date. Source runs may report unknown build provenance. |
+| `-F FMT`, `--format FMT`, `--output FMT` | Select `table` (default), `text`, `json`, or `tsv`. `--json` is an alias for `--format=json`. |
+| `-q`, `--quiet` | Suppress optional diagnostics. Command output and errors remain available. |
+| `--verbose`, `--debug` | Trace route names, result status, and timing to standard error. Trace output omits bearer credentials and request arguments. |
+| `--no-color` | Disable terminal color. The CLI also respects `NO_COLOR`. |
+| `--profile-dir DIR` | Select a desktop user-data directory. |
+| `--discovery FILE` | Select an existing `control-api.json` in the corresponding profile. Use one profile selector. |
+| `--endpoint URL` | Require the discovered endpoint to match an explicit `http://127.0.0.1:PORT` value. |
+| `--` | End option parsing so an operand beginning with `-` can be passed literally. |
 
-Linux 0.4.0 AppImage and Debian artifacts had their hashes verified locally. The extracted AppRun passed launch, public-catalog access and private-profile restart. Its LF/0755 wrapper passed with Node absent from PATH: API enable/reads/navigation/disable/quit, same-instance `--settings`/`--keybindings` while the API was off, and cold wrapper `--settings`. All 76 targeted POSIX checks passed without skips. The rehearsal used root/Xvfb and test-only sandbox/GPU flags; it does not establish normal-user desktop sandbox behavior, installation, physical show hardware or CDG conversion on Linux.
+Successful output goes to standard output. Errors and optional tracing go to standard error. Table and text favor readability. Tables can abbreviate long values. TSV renders top-level arrays in columns and objects as key/value rows, serializing nested values. Use JSON for scripts that need the API result envelope or structured errors. Update scripts written for the earlier JSON default to pass `--json` explicitly. The bare `library QUERY`, `queue`, `settings`, and `shortcuts` forms continue to work.
 
-Provider profile paths in `providerCatalogProfiles` follow the same privacy rule as flat configuration paths: default settings reads return empty strings and name the redacted fields; `--include-private-paths` is required to return those paths. Projection does not mutate the running host settings. Provider passwords and API-key contents are never settings values.
+| Code | Meaning |
+| --- | --- |
+| 0 | Success, help, version, or completion output. |
+| 1 | The host could not complete the operation or rejected a change under its current rules. |
+| 2 | Invalid usage, input or request size. |
+| 65 | Invalid, incompatible or oversized host response (sysexits data error). |
+| 69 | Host unavailable, disabled, absent or missing a requested capability (sysexits unavailable). |
+| 75 | Temporary failure such as a busy host, timeout, stale cursor or stale queue revision (sysexits temporary failure). Read current state before retrying. |
+| 77 | Authorization, owner-only file validation, or discovery binding failed (sysexits permission failure). |
+
+Automation written for the earlier CLI should migrate exit checks from the old 3–7 range to the current values above. Use the structured `error.code` or `result.code` for specific recovery decisions.
+
+### Profiles, configuration and completion
+
+Highest to lowest precedence:
+
+1. CLI flags.
+2. Environment variables `KARABOOTH_PROFILE_DIR`, `KARABOOTH_DISCOVERY`, `KARABOOTH_ENDPOINT`, and `KARABOOTH_FORMAT`.
+3. `.karaboothrc` in the current working directory.
+4. User `karabooth/config.json` in Windows `APPDATA` (default `~/AppData/Roaming`), macOS `~/Library/Application Support`, or an absolute Linux `XDG_CONFIG_HOME` (default `~/.config`).
+5. The default desktop profile named `proper-karaoke-booth` in that platform’s configuration directory and table output.
+
+Both config files accept the optional nonempty string keys `profileDir`, `discovery`, `endpoint`, and `format`. Use `profileDir` or `discovery` at each configuration level. The first level in precedence that selects a profile determines the profile. Endpoint and format are resolved independently. Relative paths in a config file are resolved from that file’s directory. Relative flag or environment paths are resolved from the current working directory. Invalid config is reported before connecting. Keep credentials out of both files. Run from a trusted working directory when using a project config.
+
+```json
+{
+  "profileDir": "./booth-test-profile",
+  "format": "json"
+}
+```
+
+An endpoint override still requires the owner-only discovery file, matching profile, and active PID. The port is assigned anew when the API starts, so remove a pinned endpoint after it changes.
+
+Generate native completions with `karabooth-cli completion bash`, `completion zsh`, `completion fish`, or `completion powershell`. Redirect the output to your shell’s completion directory or load it for the current session. For example, Bash can use `source <(karabooth-cli completion bash)`, and PowerShell can review the generated script and then load it with `Invoke-Expression (karabooth-cli completion powershell | Out-String)`. A fresh shell may be needed after PATH setup.
+
+## HTTP contract
+
+The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, request bodies, authorization, and result shapes. Read `GET /v1/capabilities` before using optional actions. The host advertises available reads, navigation actions, setting writes, room actions, queue mutations, and desktop operations. `completeApplicationControl` is false.
+
+| Method and route | Response or change |
+| --- | --- |
+| `GET /v1/capabilities` | API/application versions, capabilities, and limits. |
+| `GET /v1/state` | Authorized show snapshot. Its internal shape can change. |
+| `GET /v1/settings` | Validated settings and `redactedFields`. `?includePrivatePaths=true` returns configured paths to the owner. |
+| `GET /v1/settings/definitions[?key=KEY]` | `definitions` containing key, type, description, default, write/toggle availability, and choices or bounds where applicable. Definitions omit current private values. |
+| `POST /v1/settings` | Exact `{"action":"set","key":"hostZoom","value":120}` or `{"action":"toggle","key":"showRoomQr"}`. Returns `{key,value,changed}` after normal desktop preference validation and application. |
+| `GET /v1/shortcuts` | Effective desktop bindings. |
+| `GET /v1/library` | Saved recording search with `q`, `cursor`, and `limit` from 1–100. Rows omit media paths. |
+| `GET /v1/queue` | Show ID, epoch, revision, and up to 100 pending/upcoming requests. `truncated` indicates more. |
+| `POST /v1/queue/commands` | Revisioned `request`, `editRequest`, `accept`, `rejectRequest`, `removeRequest`, `moveRequest`, `promoteRequest`, or `resetQueueOrder`. Requires the queue opt-in. Request and edit commands accept optional `coSingerId`. |
+| `GET /v1/room`, `POST /v1/room` | Read room status or send `{"action":"start"}` (optional `slug`), `{"action":"stop"}`, or `{"action":"toggle"}`. |
+| `POST /v1/actions` | Exact `{"action":"settings"}` or `{"action":"keybindings"}`, when advertised. |
+| `POST /v1/operations` | Named desktop operations and their exact JSON arguments listed below. |
+
+| Operation | Arguments and effect |
+| --- | --- |
+| `playback.status` | No arguments. Returns status, current generation and timeline, and staged request ID when present. |
+| `playback.play` | Optional `versionId`. Without an ID, starts the staged request or resumes the active one. |
+| `playback.pause`, `playback.stop`, `playback.skip`, `playback.restart` | No arguments. Use the normal desktop playback controls. |
+| `playback.seek` | `position` in seconds, a finite nonnegative number. The active player must be ready. |
+| `tempo.status` | No arguments. Returns current generation, track/singer context, and confirmed key/tempo capability and values. |
+| `tempo.set`, `tempo.reset`, `tempo.check` | `tempo.set` requires a `value` from 75–125 in steps of 5. Each accepts an optional `generation`. Reset requests 100 and check asks the singer player to confirm its state. |
+| `tempo.save` | Requires `scope` of `track` or `singer`. Accepts an optional `generation`. Saves the last confirmed supported tempo as a default for the recording or its singer. |
+| `singers.list` | Zero-based `page`. Returns the current show’s unarchived singers as `{singers,total,nextPage}`, 100 per page. |
+| `shortcuts.set`, `shortcuts.reset` | `action` naming a registered shortcut. Set also accepts a `bindings` array of up to 16 canonical accelerators. An empty array disables it. |
+| `cache.status` | No arguments. Returns `bytes`, `videos`, `lyricKits`, and a `partial` Boolean that indicates incomplete measurement. |
+| `providers.status` | No arguments. Returns KaraFun and Party Tyme connection state and enabled library sources. |
+| `reports.list` | `period` of `all`, `30` or `90`, and zero-based `page`. Returns totals and up to 25 summaries per page with duration, track count, singers, photos, applause, and active state. |
+| `reports.tracks` | `reportId` and zero-based `page`. Returns up to 50 tracks per page. Both report operations accept page numbers through 1,000,000. |
+| `update.status`, `update.check`, `update.download` | No arguments. Check/download schedule the operation and immediately return current status with `phase` and optional `version`, `message`, and `installable`. Poll `update.status` to confirm the outcome. |
+
+For example, `{"operation":"playback.seek","position":30}` is a valid body for `POST /v1/operations`. These routes accept only their listed fields. Playback and tempo changes require the playback opt-in. Settings fields can include dotted keys such as `hostVisiblePanels.queue`. Read the setting definition before writing. The desktop manages private config paths, arbitrary downloader executables, and API authorization preferences. The app maintains its first-run and migration flags.
+
+The success envelope is `{"ok":true,"instance":{"pid":123,"instanceId":"…","profileId":"…"},"result":…}`. HTTP transport errors use `{"ok":false,"error":{"code":"…","message":"…"}}`. A syntactically valid show request can return HTTP 200 with `result.ok:false` when domain rules refuse it. The CLI sends that failure to standard error and exits with the appropriate nonzero code.
+
+For a raw queue mutation, copy `showId`, `hostEpoch`, and `revision` from `queue list --json`. Use that revision for `expectedRevision`, generate a lowercase v4 `commandId`, and include a command such as `{"type":"removeRequest","requestId":"example-request"}`. For reliable recovery after an uncertain reply, keep the original file and retry the identical envelope in the same epoch. The host rejects a reused command ID with different content. The CLI does not automatically replay mutations. After a timeout on other operations, including toggle and playback actions, read current state before issuing another change.
+
+```sh
+karabooth-cli --json queue command - < queue-command.json
+```
+
+```powershell
+Get-Content -Raw queue-command.json | karabooth-cli --json queue command -
+```
+
+## Owner trust and limits
+
+The server binds to literal `127.0.0.1` on an ephemeral port. Every start creates an independent random bearer token and instance ID. `control-api.json` contains the port, token, PID, instance ID, and canonical profile identity. On Linux and macOS the file must be regular, owned by the current user, and inaccessible to group or world. On Windows its protected ACL permits the owner and SYSTEM. The CLI reads and validates it directly. Do not expose it in logs, commands, config, or shared folders.
+
+The HTTP `Host` must match `127.0.0.1:<discovered port>` and the bearer goes in the `Authorization` header. The server rejects browser Origin or Sec-Fetch-Site headers, duplicate Host or Authorization headers, and non-loopback peers. Each authenticated response binds its headers and JSON instance to the same PID and profile. There is no browser CORS, cookie or query-string authorization, anonymous fallback, or LAN and internet listener for this API.
+
+Discovery publication and cleanup are fenced to the owned file and directory. Stopping removes only the active API instance’s discovery. A dead-PID file can be replaced safely. A live-PID mismatch needs the correct profile or a restart of the actual host. Check the host has stopped before reviewing any stale file manually.
+
+The defaults are 8 KiB of request headers, 2 KiB of action JSON, 2 MiB of response, five seconds per request/adapter, and four concurrent requests. Settings writes allow up to 8 MiB of JSON, and settings responses allow up to 8 MiB. Send no body with GET. The server bounds escaped UTF-8 response size and signals cancellation on timeout. A timed-out adapter retains its lease until it settles, including across stop and restart.
+
+Provider sign-in, credential selection, media import and relink, cache cleanup, configuration and session file pickers, and update installation remain desktop workflows. This contract does not expose provider catalog search, raw credentials, databases, general file or process access, event subscriptions, or remote-owner accounts. Host-level reports and settings can contain private show data even when credentials are excluded.
+
+## Historical verification
+
+The original loopback contract passed 29 focused Windows tests with one POSIX symlink skip. A Windows desktop rehearsal exercised authenticated discovery, reads, navigation, token rotation, and cleanup with a private profile. The Windows and Linux 0.4.0 packaged launchers passed the same original flow, and the macOS 0.4.4 Apple silicon launcher passed offline help. These runs apply to the versions and checks named. Current distribution and platform checks are recorded in the installation and CLI distribution guides.

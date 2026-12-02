@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
   title: The Proper Volume Local Control API
-  version: 0.10.7
+  version: '1'
   description: |
     Owner-only loopback API. Enable it in Preferences > Local API and CLI.
-    Queue changes have a separately disabled preference. This contract covers
-    reads, navigation, remote room controls and the listed queue commands.
+    Queue and playback control require separate opt-ins that default off.
+    Clients discover the implemented capability subset before acting.
 
     Read control-api.json from the selected canonical app profile, never from a
     shared or untrusted location. The file must belong to the current user with
@@ -38,6 +38,8 @@ x-tpv-default-limits:
   headerBytes: 8192
   requestBytes: 2048
   responseBytes: 2097152
+  settingsRequestBytes: 8388608
+  settingsResponseBytes: 8388608
   concurrent: 4
   deadlineMs: 5000
   note: Timed-out adapter work retains its lease; stop/restart cannot discard an unsettled lease.
@@ -48,7 +50,7 @@ paths:
       summary: Read the implemented capabilities without invoking show adapters.
       responses:
         '200':
-          description: Current API identity, reads, optional navigation actions and limits.
+          description: Current API identity, reads, optional actions and operations, and limits.
           headers:
             x-tpv-control-instance: {$ref: '#/components/headers/InstanceId'}
             x-tpv-control-profile: {$ref: '#/components/headers/ProfileId'}
@@ -83,12 +85,12 @@ paths:
     get:
       operationId: readSettings
       summary: Read settings, redacting private paths by default.
-      description: This route does not change settings and never reads credential-file contents.
+      description: Reads the effective projection without opening credential files.
       parameters:
         - name: includePrivatePaths
           in: query
           required: false
-          description: Explicit owner request to retain configuration, custom backdrop, cache and executable paths. May occur only once; other query parameters are rejected.
+          description: Explicit owner request to retain private configuration, custom backdrop, cache and executable paths. May occur only once. Other query parameters are rejected.
           schema: {type: boolean, default: false}
       responses:
         '200':
@@ -100,6 +102,49 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/SettingsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/Busy'}
+        default: {$ref: '#/components/responses/ControlFailure'}
+    post:
+      operationId: changeSetting
+      summary: Set a writable preference or toggle a writable Boolean.
+      description: |
+        Uses the desktop's normal validation and preference application path.
+        Read definitions first. API authorization switches, migration state
+        and desktop file-picker settings are read-only here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingsMutation'}
+      responses:
+        '200':
+          description: Effective validated setting and whether it changed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingsMutationResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/Busy'}
+        '501': {$ref: '#/components/responses/Unsupported'}
+        default: {$ref: '#/components/responses/ControlFailure'}
+  /v1/settings/definitions:
+    get:
+      operationId: describeSettings
+      summary: Describe the accepted keys, values and restrictions.
+      parameters:
+        - name: key
+          in: query
+          description: Omit to list all definitions. Specify a single top-level or dotted setting key to select it.
+          schema: {$ref: '#/components/schemas/SettingKey'}
+      responses:
+        '200':
+          description: Setting definitions with defaults and supported controls. Current private values are excluded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingsDefinitionsResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/Busy'}
@@ -166,7 +211,7 @@ paths:
       description: |
         Queue writes must be explicitly enabled. A retry can submit the identical
         envelope in the same host epoch. Reusing an ID with new contents is
-        rejected. There is no automatic replay or playback command.
+        rejected. The queue route performs queue changes only.
       requestBody:
         required: true
         content:
@@ -228,7 +273,7 @@ paths:
     get:
       operationId: readShortcuts
       summary: Read effective default and customized shortcut bindings.
-      description: Empty action arrays mean unassigned. Shortcut modification is not exposed by this API.
+      description: Empty action arrays mean unassigned. Use the advertised shortcuts operations to change bindings.
       responses:
         '200':
           description: Effective bindings, with canonical modifier ordering and conflict validation.
@@ -242,6 +287,32 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/Busy'}
+        default: {$ref: '#/components/responses/ControlFailure'}
+  /v1/operations:
+    post:
+      operationId: runDesktopOperation
+      summary: Run an advertised local desktop operation.
+      description: |
+        Send only the fields allowed for the selected operation. Playback and
+        current-track changes use the explicit playback opt-in. Update checks
+        and downloads return immediately with current update status. Read
+        update.status to confirm the requested update operation's outcome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DesktopOperation'}
+      responses:
+        '200':
+          description: Current state or outcome for the selected operation. Some operations report a desktop rejection in result.ok.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DesktopOperationResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/Busy'}
+        '501': {$ref: '#/components/responses/Unsupported'}
         default: {$ref: '#/components/responses/ControlFailure'}
   /v1/actions:
     post:
@@ -312,7 +383,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     BodyTooLarge:
-      description: HTTP 413; declared or received command body exceeds requestBytes.
+      description: HTTP 413 when the command body exceeds the applicable request size limit.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -371,12 +442,21 @@ components:
           type: array
           uniqueItems: true
           minItems: 4
-          maxItems: 7
-          items: {type: string, enum: [capabilities, state, settings, shortcuts, queue, library, room]}
+          maxItems: 8
+          items: {type: string, enum: [capabilities, state, settings, settings-definitions, shortcuts, queue, library, room]}
+        settingsActions:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [set, toggle]}
+        operations:
+          type: array
+          uniqueItems: true
+          description: Playback and tempo mutations appear only when their desktop opt-in is enabled.
+          items: {$ref: '#/components/schemas/DesktopOperationName'}
         queueCommands:
           type: array
           uniqueItems: true
-          items: {type: string, enum: [request, accept, rejectRequest, removeRequest, moveRequest, promoteRequest]}
+          items: {type: string, enum: [request, accept, rejectRequest, removeRequest, moveRequest, promoteRequest, editRequest, resetQueueOrder]}
         roomActions:
           type: array
           uniqueItems: true
@@ -395,9 +475,77 @@ components:
           properties:
             requestBytes: {type: integer, minimum: 64, maximum: 65536, default: 2048}
             responseBytes: {type: integer, minimum: 256, maximum: 8388608, default: 2097152}
+            settingsRequestBytes: {type: integer, minimum: 64, maximum: 8388608, default: 8388608}
+            settingsResponseBytes: {type: integer, minimum: 256, maximum: 8388608, default: 8388608}
             concurrent: {type: integer, minimum: 1, maximum: 16, default: 4}
             deadlineMs: {type: integer, minimum: 20, maximum: 60000, default: 5000}
         completeApplicationControl: {const: false}
+    SettingKey:
+      type: string
+      minLength: 1
+      description: An advertised top-level or dotted settings key, matched exactly.
+    SettingsMutation:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, key, value]
+          properties:
+            action: {const: set}
+            key: {$ref: '#/components/schemas/SettingKey'}
+            value: {}
+        - type: object
+          additionalProperties: false
+          required: [action, key]
+          properties:
+            action: {const: toggle}
+            key: {$ref: '#/components/schemas/SettingKey'}
+    SettingDefinition:
+      type: object
+      additionalProperties: false
+      required: [key, type, description, writable, togglable, defaultValue]
+      properties:
+        key: {$ref: '#/components/schemas/SettingKey'}
+        type: {type: string, enum: [array, boolean, number, object, string]}
+        description: {type: string}
+        writable: {type: boolean}
+        togglable: {type: boolean}
+        defaultValue: {}
+        reason: {type: string}
+        choices:
+          type: array
+          items: {type: [string, number]}
+        minimum: {type: number}
+        maximum: {type: number}
+    SettingsDefinitionsResponse:
+      allOf:
+        - {$ref: '#/components/schemas/SuccessIdentity'}
+        - type: object
+          required: [result]
+          properties:
+            result:
+              type: object
+              additionalProperties: false
+              required: [definitions]
+              properties:
+                definitions:
+                  type: array
+                  items: {$ref: '#/components/schemas/SettingDefinition'}
+      unevaluatedProperties: false
+    SettingsMutationResponse:
+      allOf:
+        - {$ref: '#/components/schemas/SuccessIdentity'}
+        - type: object
+          required: [result]
+          properties:
+            result:
+              type: object
+              additionalProperties: false
+              required: [key, value, changed]
+              properties:
+                key: {$ref: '#/components/schemas/SettingKey'}
+                value: {}
+                changed: {type: boolean}
+      unevaluatedProperties: false
     RoomAction:
       oneOf:
         - type: object
@@ -445,6 +593,250 @@ components:
     QueueId:
       type: string
       pattern: '^[A-Za-z0-9_.:-]{1,128}$'
+    PageIndex:
+      type: integer
+      minimum: 0
+      maximum: 1000000
+    DesktopOperationName:
+      type: string
+      enum: [playback.status, playback.play, playback.pause, playback.stop, playback.skip, playback.restart, playback.seek, tempo.status, tempo.set, tempo.reset, tempo.save, tempo.check, singers.list, shortcuts.set, shortcuts.reset, cache.status, providers.status, reports.list, reports.tracks, update.status, update.check, update.download]
+    DesktopOperation:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [operation]
+          properties:
+            operation:
+              type: string
+              enum: [playback.status, playback.pause, playback.stop, playback.skip, playback.restart, tempo.status, cache.status, providers.status, update.status, update.check, update.download]
+        - type: object
+          additionalProperties: false
+          required: [operation]
+          properties:
+            operation: {const: playback.play}
+            versionId: {$ref: '#/components/schemas/QueueId'}
+        - type: object
+          additionalProperties: false
+          required: [operation, position]
+          properties:
+            operation: {const: playback.seek}
+            position: {type: number, minimum: 0, description: Position in seconds.}
+        - type: object
+          additionalProperties: false
+          required: [operation, action, bindings]
+          properties:
+            operation: {const: shortcuts.set}
+            action: {$ref: '#/components/schemas/ShortcutAction'}
+            bindings:
+              type: array
+              maxItems: 16
+              description: Bindings use the same modifiers and physical key codes as the returned bindings. The app canonicalizes modifier order and checks conflicts.
+              items: {type: string, maxLength: 128}
+        - type: object
+          additionalProperties: false
+          required: [operation, action]
+          properties:
+            operation: {const: shortcuts.reset}
+            action: {$ref: '#/components/schemas/ShortcutAction'}
+        - type: object
+          additionalProperties: false
+          required: [operation, period, page]
+          properties:
+            operation: {const: reports.list}
+            period: {type: string, enum: [all, '30', '90']}
+            page: {$ref: '#/components/schemas/PageIndex'}
+        - type: object
+          additionalProperties: false
+          required: [operation, reportId, page]
+          properties:
+            operation: {const: reports.tracks}
+            reportId: {type: string, pattern: '^[a-f0-9-]{36}$'}
+            page: {$ref: '#/components/schemas/PageIndex'}
+        - type: object
+          additionalProperties: false
+          required: [operation, page]
+          properties:
+            operation: {const: singers.list}
+            page: {$ref: '#/components/schemas/PageIndex'}
+        - type: object
+          additionalProperties: false
+          required: [operation, value]
+          properties:
+            operation: {const: tempo.set}
+            value: {type: integer, minimum: 75, maximum: 125, multipleOf: 5}
+            generation: {$ref: '#/components/schemas/QueueId'}
+        - type: object
+          additionalProperties: false
+          required: [operation, scope]
+          properties:
+            operation: {const: tempo.save}
+            scope: {type: string, enum: [track, singer]}
+            generation: {$ref: '#/components/schemas/QueueId'}
+        - type: object
+          additionalProperties: false
+          required: [operation]
+          properties:
+            operation: {type: string, enum: [tempo.reset, tempo.check]}
+            generation: {$ref: '#/components/schemas/QueueId'}
+    DesktopOperationResponse:
+      allOf:
+        - {$ref: '#/components/schemas/SuccessIdentity'}
+        - type: object
+          required: [result]
+          properties:
+            result:
+              description: Operation-specific result in the same successful transport envelope. Inspect result.ok when present.
+              anyOf:
+                - {$ref: '#/components/schemas/PlaybackStatus'}
+                - {$ref: '#/components/schemas/TrackAdjustmentSnapshot'}
+                - {$ref: '#/components/schemas/SingerPage'}
+                - {$ref: '#/components/schemas/CacheStatus'}
+                - {$ref: '#/components/schemas/ProviderStatus'}
+                - {$ref: '#/components/schemas/ReportPage'}
+                - {$ref: '#/components/schemas/ReportTracks'}
+                - {$ref: '#/components/schemas/DesktopUpdateStatus'}
+                - type: object
+                  required: [ok]
+                  properties:
+                    ok: {type: boolean}
+                    error: {type: string}
+                - type: object
+                  required: [action, bindings]
+                  properties:
+                    action: {$ref: '#/components/schemas/ShortcutAction'}
+                    bindings: {$ref: '#/components/schemas/Bindings'}
+                - type: object
+                  required: [found]
+                  properties:
+                    found: {const: false}
+      unevaluatedProperties: false
+    PlaybackStatus:
+      type: object
+      required: [generation, position, duration, seekable, seeking, status, stagedRequestId]
+      properties:
+        generation: {type: [string, 'null']}
+        position: {type: number}
+        duration: {type: number}
+        seekable: {type: boolean}
+        seeking: {type: boolean}
+        status: {type: string, enum: [idle, playing, paused]}
+        stagedRequestId: {type: [string, 'null']}
+    TrackAdjustmentValue:
+      type: object
+      required: [state, value, target, reason]
+      properties:
+        state: {type: string, enum: [empty, checking, unavailable, ready, applying, unconfirmed]}
+        value: {type: number}
+        target: {type: [number, 'null']}
+        reason: {type: string}
+    TrackAdjustmentSnapshot:
+      type: object
+      required: [generation, trackTitle, artist, singer, canSaveForSinger, key, tempo]
+      properties:
+        generation: {type: [string, 'null']}
+        trackTitle: {type: string}
+        artist: {type: string}
+        singer: {type: string}
+        canSaveForSinger: {type: boolean}
+        key: {$ref: '#/components/schemas/TrackAdjustmentValue'}
+        tempo: {$ref: '#/components/schemas/TrackAdjustmentValue'}
+    SingerPage:
+      type: object
+      required: [singers, total, nextPage]
+      properties:
+        singers:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              unavailableUntilMs: {type: integer}
+              archived: {type: boolean}
+        total: {type: integer, minimum: 0}
+        nextPage: {type: [integer, 'null'], minimum: 0}
+    CacheStatus:
+      type: object
+      required: [bytes, videos, lyricKits, partial]
+      properties:
+        bytes: {type: integer, minimum: 0}
+        videos: {type: integer, minimum: 0}
+        lyricKits: {type: integer, minimum: 0}
+        partial: {type: boolean}
+    ProviderStatus:
+      type: object
+      required: [karaFun, partyTyme, enabledSources]
+      properties:
+        karaFun:
+          type: object
+          required: [state]
+          properties:
+            state: {type: string}
+        partyTyme:
+          type: object
+          required: [state, premium]
+          properties:
+            state: {type: string}
+            premium: {type: boolean}
+        enabledSources:
+          type: object
+          additionalProperties: {type: boolean}
+    ReportPage:
+      type: object
+      required: [totals, rows, page, pageCount, active]
+      properties:
+        totals:
+          type: object
+          required: [shows, durationMs, tracks]
+          properties:
+            shows: {type: integer, minimum: 0}
+            durationMs: {type: integer, minimum: 0}
+            tracks: {type: integer, minimum: 0}
+        rows:
+          type: array
+          maxItems: 25
+          items:
+            type: object
+            required: [id, startedAt, durationMs, tracks, singers, photos, applause, active]
+            properties:
+              id: {type: string}
+              startedAt: {type: integer, description: Milliseconds since the Unix epoch.}
+              durationMs: {type: integer, minimum: 0}
+              tracks: {type: integer, minimum: 0}
+              singers: {type: integer, minimum: 0}
+              photos: {type: integer, minimum: 0}
+              applause: {type: integer, minimum: 0}
+              active: {type: boolean}
+        page: {type: integer, minimum: 0}
+        pageCount: {type: integer, minimum: 0}
+        active: {type: boolean}
+    ReportTracks:
+      type: object
+      required: [tracks, page, pageCount]
+      properties:
+        tracks:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [id, songId, title, artist]
+            properties:
+              id: {type: string}
+              songId: {type: string}
+              title: {type: string}
+              artist: {type: string}
+        page: {type: integer, minimum: 0}
+        pageCount: {type: integer, minimum: 0}
+    DesktopUpdateStatus:
+      type: object
+      required: [phase]
+      properties:
+        phase: {type: string, enum: [idle, checking, current, available, downloaded, unavailable, error]}
+        version: {type: string}
+        message: {type: string}
+        installable: {type: boolean}
     LibraryPage:
       type: object
       required: [revision, count, nextCursor, items]
@@ -501,11 +893,18 @@ components:
               additionalProperties: false
               required: [type, requestId, versionId, singerId]
               properties:
-                type: {const: request}
+                type: {type: string, enum: [request, editRequest]}
                 requestId: {$ref: '#/components/schemas/QueueId'}
                 versionId: {$ref: '#/components/schemas/QueueId'}
                 singerId:
                   anyOf: [{$ref: '#/components/schemas/QueueId'}, {type: 'null'}]
+                coSingerId:
+                  anyOf: [{$ref: '#/components/schemas/QueueId'}, {type: 'null'}]
+            - type: object
+              additionalProperties: false
+              required: [type]
+              properties:
+                type: {const: resetQueueOrder}
             - type: object
               additionalProperties: false
               required: [type, requestId, beforeRequestId]
@@ -542,7 +941,7 @@ components:
     Settings:
       type: object
       additionalProperties: true
-      description: Current settings fields. The five private path fields may be blanked by projection, independently of their saved mode.
+      description: Selected settings properties are shown here. Read settings definitions for all current fields. Blanked paths can coexist with the saved enabled mode.
       required: [appearance, accentColor, autoApprove, localControlEnabled, rotationMode, maxFutureRequestsPerSinger, layout, metadataFormat, metadataTemplates, masterVolume, audioOutputId, autoBumper, autoBumperTrackId, showNextSingers, showDisplayLogo, singerDisplayFullscreen, lyricBackdrop, lyricBackdropFile, pauseIntervalSeconds, karaokeNerdsCacheDirectory, ytDlpExecutable, sharedCatalogEnabled, sharedCatalogConfigFile, ratingProfileConfigFile, karaokeNerdsAutoCache, karaokeNerdsBrands, karaokeNerdsArtists]
       properties:
         appearance: {type: string, enum: [system, night, day]}
@@ -550,6 +949,7 @@ components:
         autoApprove: {type: boolean}
         localControlEnabled: {type: boolean, default: false}
         localQueueControlEnabled: {type: boolean, default: false}
+        localPlaybackControlEnabled: {type: boolean, default: false}
         rotationMode: {type: string, enum: [singer, fifo]}
         maxFutureRequestsPerSinger: {type: integer, minimum: 0, maximum: 50}
         layout: {type: string, enum: [standard, rotation, library]}
@@ -574,6 +974,15 @@ components:
         sharedCatalogEnabled: {type: boolean}
         sharedCatalogConfigFile: {$ref: '#/components/schemas/LocalPath'}
         ratingProfileConfigFile: {$ref: '#/components/schemas/LocalPath'}
+        khostBridgeConfigFile: {$ref: '#/components/schemas/LocalPath'}
+        providerCatalogProfiles:
+          type: object
+          additionalProperties: false
+          properties:
+            karafun: {$ref: '#/components/schemas/LocalPath'}
+            partytyme: {$ref: '#/components/schemas/LocalPath'}
+            sunfly: {$ref: '#/components/schemas/LocalPath'}
+            stingray: {$ref: '#/components/schemas/LocalPath'}
         karaokeNerdsAutoCache: {type: boolean}
         karaokeNerdsBrands: {$ref: '#/components/schemas/SelectionList'}
         karaokeNerdsArtists: {$ref: '#/components/schemas/SelectionList'}
@@ -586,7 +995,9 @@ components:
         redactedFields:
           type: array
           uniqueItems: true
-          items: {type: string, enum: [sharedCatalogConfigFile, ratingProfileConfigFile, lyricBackdropFile, karaokeNerdsCacheDirectory, ytDlpExecutable]}
+          items:
+            type: string
+            enum: [sharedCatalogConfigFile, ratingProfileConfigFile, khostBridgeConfigFile, lyricBackdropFile, karaokeNerdsCacheDirectory, ytDlpExecutable, providerCatalogProfiles.karafun, providerCatalogProfiles.partytyme, providerCatalogProfiles.sunfly, providerCatalogProfiles.stingray]
     Bindings:
       type: array
       maxItems: 16
@@ -596,6 +1007,9 @@ components:
         type: string
         maxLength: 128
         pattern: '^(Control\+)?(Alt\+)?(Shift\+)?(Meta\+)?(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Space|Enter|Escape|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|Comma|Period|Slash|Backslash|Semicolon|Quote|Backquote|BracketLeft|BracketRight|Minus|Equal|Numpad([0-9]|Add|Subtract|Multiply|Divide|Decimal|Enter))$'
+    ShortcutAction:
+      type: string
+      enum: [search, preferences, keybindings, backupShow, restoreShow, toggleRemoteRoom, toggleHostFullscreen, playPause, previous, stop, skip, seekBackward, seekForward, removeRequest, singerDisplay, toggleFullscreen, importVideo, importDirectory, importCdg, appearance, accentColor, cycleAppearance, cycleAccent, layoutStandard, layoutRotation, layoutLibrary]
     Shortcuts:
       type: object
       additionalProperties: false
@@ -605,6 +1019,7 @@ components:
         preferences: {$ref: '#/components/schemas/Bindings'}
         keybindings: {$ref: '#/components/schemas/Bindings'}
         backupShow: {$ref: '#/components/schemas/Bindings'}
+        restoreShow: {$ref: '#/components/schemas/Bindings'}
         playPause: {$ref: '#/components/schemas/Bindings'}
         previous: {$ref: '#/components/schemas/Bindings'}
         stop: {$ref: '#/components/schemas/Bindings'}
@@ -615,6 +1030,7 @@ components:
         singerDisplay: {$ref: '#/components/schemas/Bindings'}
         toggleFullscreen: {$ref: '#/components/schemas/Bindings'}
         toggleRemoteRoom: {$ref: '#/components/schemas/Bindings'}
+        toggleHostFullscreen: {$ref: '#/components/schemas/Bindings'}
         importVideo: {$ref: '#/components/schemas/Bindings'}
         importDirectory: {$ref: '#/components/schemas/Bindings'}
         importCdg: {$ref: '#/components/schemas/Bindings'}
