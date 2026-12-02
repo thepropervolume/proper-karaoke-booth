@@ -93,10 +93,12 @@ async function queueRequest(client: LocalControlClient, action: string, [id, ver
     const body = await readQueueInput(id, input ?? process.stdin);
     return client.applyQueueCommand(parseControlQueueEnvelope(body));
   }
+  if (flags['--co-singer'] && (!flags['--singer'] || flags['--singer'] === flags['--co-singer']))
+    throw invalid('Supply two different singer IDs for a duet. Run karabooth-cli singers list to find them.');
   const baseline = (await client.get('queue')).result;
   if (!record(baseline)) throw invalidResponse();
   const { revision, showId, hostEpoch } = baseline;
-  const singers = { singerId: flags['--singer'] ?? null, ...(flags['--co-singer'] ? { coSingerId: flags['--co-singer'] } : {}) };
+  const singers = { singerId: flags['--singer'] ?? null, ...(flags['--co-singer'] || action === 'edit' ? { coSingerId: flags['--co-singer'] ?? null } : {}) };
   const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, ...singers }
     : action === 'edit' ? { type: 'editRequest', requestId: id, versionId, ...singers }
     : action === 'reset-order' ? { type: 'resetQueueOrder' }
