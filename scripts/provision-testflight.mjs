@@ -83,6 +83,10 @@ async function apiRequest(fetcher, auth, method, path, body) {
   }
 }
 
+export function readAppStoreConnect(path, auth, fetcher = fetch) {
+  return apiRequest(fetcher, auth, 'GET', path);
+}
+
 async function readScratchFile(scratch, input, maxBytes) {
   const file = resolve(scratch, input);
   check(dirname(file) === scratch, 'Signing inputs must be in the private runner directory.');

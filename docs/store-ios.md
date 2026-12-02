@@ -137,6 +137,17 @@ When a new Apple team has no registered development devices, Xcode first reports
 
 Apple retains the issued certificate and profile after provisioning. Keep them active while the beta is in use. A later runner cannot reuse the discarded private key. Configure reusable signing on a trusted Mac, Xcode Cloud, or register a development device for automatic signing before regular uploads. If Apple does not confirm an upload, check the app's Build Uploads page before retrying or revoking signing assets. [App Store profiles](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/) · [Apple certificate lifecycle](https://developer.apple.com/help/account/certificates/certificates-overview/)
 
+## Check a build in TestFlight
+
+Run **Check iOS TestFlight build status** on `main` with the iOS marketing
+version and build number. It uses the existing App Store Connect Team key from
+the protected `testflight` environment to read Apple's processing state,
+internal testing state, expiration and internal group attachment count. A
+build can pass processing and still require export compliance or tester
+assignment. A group count of zero records the absence of a reported group
+attachment. Check individual invitation and eligibility in App Store Connect.
+[Apple internal testing states](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
+
 ## Review and device checks before submission
 
 - Exercise room host and join, song requests, reconnect, local video import and
