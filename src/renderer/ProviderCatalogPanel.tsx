@@ -11,6 +11,7 @@ export type ProviderCatalogBridge = {
   chooseProviderCatalogProfile(provider: ProviderCatalogId): Promise<ProviderCatalogStatus[]>;
   clearProviderCatalogProfile(provider: ProviderCatalogId): Promise<ProviderCatalogStatus[]>;
   openProviderCatalogSong(input: { provider: ProviderCatalogId; id: string }): Promise<void>;
+  openKaraokeOnDemandCatalog(): Promise<void>;
 };
 
 export function ProviderCatalogResults({ state, openSong }: {
@@ -85,6 +86,11 @@ export function ProviderCatalogPanel({ bridge, enabled, scope, onConfigurationCh
     catch { setFailure('The profile selection could not be cleared. Its credential file was not deleted.'); }
     finally { setChoosing(null); }
   };
+  const openKaraokeOnDemand = async () => {
+    setFailure('');
+    try { await bridge.openKaraokeOnDemandCatalog(); }
+    catch { setFailure('Could not open Karaoke On Demand. Try opening karaokeondemand.com in your browser.'); }
+  };
   return <section className="provider-catalog-panel" aria-label="Third-party service catalogs">
     <h2>Third-Party Services</h2>
     <p>Additional catalog discovery. Connect playable accounts in the sections above.</p>
@@ -97,7 +103,13 @@ export function ProviderCatalogPanel({ bridge, enabled, scope, onConfigurationCh
       <h3>{name} <ProviderConnectionBadge provider={name} connected={connected} /></h3><span className="badge">{sourceVisibility?.[status.provider] === false || !enabled ? 'Search Off' : status.searchAvailable ? 'Catalog Search' : status.configured ? 'Search Unavailable' : 'Not Configured'}</span>
       <p>{connected ? (status.provider === 'partytyme' ? `${partyTymePremium ? 'Premium account connected.' : 'Account connected; Premium required for playback.'} The separate Pro catalog is search only.` : 'Account connected. Search and playback use your KaraFun account.') : status.message}</p><p className="muted">{connected ? 'Connected account' : 'Playback pending'}</p>
       {(status.provider === 'stingray' || status.provider === 'sunfly') ? <><button type="button" disabled={choosing !== null} onClick={() => void choose(status.provider)}>{choosing === status.provider ? 'Choosing…' : 'Choose Developer Profile…'}</button>{status.catalogMode === 'developer' && <button type="button" disabled={choosing !== null} onClick={() => void clear(status.provider)}>{status.provider === 'sunfly' ? 'Use Public Store Search' : 'Remove Profile Selection'}</button>}</> : <p className="muted">Public catalog metadata · No account needed for search</p>}
-    </article>; })}</div>
+    </article>; })}
+      <article className="provider-catalog-card" aria-labelledby="karaoke-on-demand-title">
+        <h3 id="karaoke-on-demand-title">Karaoke On Demand</h3>
+        <p>Browse DigiTrax’s catalog and sign in to play songs on its website.</p>
+        <button type="button" onClick={() => void openKaraokeOnDemand()}>Open Catalog in Browser</button>
+      </article>
+    </div>
     {failure && <p role="alert">{failure}</p>}
     <form className="library-toolbar" onSubmit={event => { event.preventDefault(); if (query.trim().length >= 2) { setSearch(query); setRevision(value => value + 1); } }}>
       <label>Artist or song title<input type="search" aria-label="Search service catalogs" value={query} maxLength={200} onChange={event => { setQuery(event.target.value); if (event.target.value.trim() !== search.trim()) setSearch(''); }} /></label>

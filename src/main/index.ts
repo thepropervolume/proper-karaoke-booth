@@ -2858,6 +2858,10 @@ else {
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
   ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(); });
   ipcMain.handle('host:provider-catalog-search', (event, query: unknown) => { guardHost(event.sender.id); return providerCatalog.search(query); });
+  ipcMain.handle('host:open-karaoke-on-demand-catalog', async event => {
+    guardHost(event.sender.id);
+    await shell.openExternal('https://karaokeondemand.com/catalog');
+  });
   ipcMain.handle('host:provider-catalog-open', async (event, input: unknown) => {
     guardHost(event.sender.id);
     if (!input || typeof input !== 'object' || !isProviderCatalogId((input as any).provider) || typeof (input as any).id !== 'string') throw new Error('Choose a current provider search result.');

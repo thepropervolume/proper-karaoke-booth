@@ -171,6 +171,7 @@ declare global {
       chooseProviderCatalogProfile: (provider: ProviderCatalogId) => Promise<ProviderCatalogStatus[]>;
       clearProviderCatalogProfile: (provider: ProviderCatalogId) => Promise<ProviderCatalogStatus[]>;
       openProviderCatalogSong: (input: { provider: ProviderCatalogId; id: string }) => Promise<void>;
+      openKaraokeOnDemandCatalog: () => Promise<void>;
 
       singerScreens: SingerScreenBridge;
       youtubeSearch: YouTubeSearchBridge;
