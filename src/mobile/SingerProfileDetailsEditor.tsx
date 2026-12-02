@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { IonButton, IonIcon } from '@ionic/react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { IonIcon } from '@ionic/react';
 import { personCircleOutline } from 'ionicons/icons';
 import { EMPTY_SINGER_PROFILE, MAX_PROFILE_AVATAR_BYTES, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import { prepareGuestPhoto } from '../remote/photo';
@@ -14,12 +14,15 @@ function fromServer(result: unknown) {
 }
 
 export function SingerProfileDetailsEditor({ token }: { token: string }) {
+  const formId = useId();
+  const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<SingerProfileDetails>(EMPTY_SINGER_PROFILE);
   const [ready, setReady] = useState(false);
   const [edited, setEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const working = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -36,6 +39,8 @@ export function SingerProfileDetailsEditor({ token }: { token: string }) {
   }, [token, attempt]);
 
   async function selectPhoto(file: File) {
+    if (working.current) return;
+    working.current = true;
     setBusy(true);
     setMessage('');
     try {
@@ -44,48 +49,59 @@ export function SingerProfileDetailsEditor({ token }: { token: string }) {
       setEdited(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Couldn’t prepare your profile photo.');
-    } finally { setBusy(false); }
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (busy || !ready) return;
+    if (working.current || !ready || !edited) return;
+    working.current = true;
     setBusy(true);
     setMessage('');
     try {
+      // The account API still requires the existing legacy value in a full profile update.
       const profile = fromServer(await mobileJson(profilePath, draft, { token }));
       setDraft(profile);
       setEdited(false);
       setMessage('Profile saved.');
     } catch { setMessage('Couldn’t save your profile. Try again.'); }
-    finally { setBusy(false); }
+    finally {
+      working.current = false;
+      setBusy(false);
+    }
   }
 
-  return <details className="singer-profile-details">
-    <summary>Singing Profile</summary>
-    <form onSubmit={event => void save(event)}>
-      <div className="singer-profile-photo">
-        {draft.avatar ? <img src={draft.avatar} alt="Your profile photo" width="64" height="64" /> : <IonIcon icon={personCircleOutline} aria-hidden="true" />}
-        <label>Profile photo<input type="file" accept="image/jpeg,image/png" disabled={!ready || busy} onChange={event => {
-          const file = event.target.files?.item(0);
-          event.target.value = '';
-          if (file) void selectPhoto(file);
-        }} /></label>
-      </div>
-      {draft.avatar && <IonButton type="button" fill="clear" disabled={busy || !ready} onClick={() => {
-        setDraft({ ...draft, avatar: null });
-        setEdited(true);
-      }}>Remove Photo</IonButton>}
-      <label>Pronouns<input value={draft.pronouns} maxLength={32} disabled={busy || !ready}
-        onChange={event => { setDraft({ ...draft, pronouns: event.target.value }); setEdited(true); }} /></label>
-      <label>Bio<input value={draft.bio} maxLength={160} disabled={busy || !ready}
-        onChange={event => { setDraft({ ...draft, bio: event.target.value }); setEdited(true); }} /></label>
-      {ready && <IonButton type="submit" shape="round" disabled={busy || !edited}>Save Singing Profile</IonButton>}
-      {!ready && message && <IonButton type="button" fill="outline" shape="round" onClick={() => {
-        setMessage('');
-        setAttempt(value => value + 1);
-      }}>Try Again</IonButton>}
-      {message && <p role="status">{message}</p>}
-    </form>
-  </details>;
+  return <section className="singer-profile-details">
+    <button type="button" className="singer-profile-toggle" aria-expanded={expanded} aria-controls={formId}
+      onClick={() => setExpanded(open => !open)}>
+      <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> Singing Profile
+    </button>
+    <div id={formId} hidden={!expanded} className="singer-profile-fields">
+      <form onSubmit={event => void save(event)}>
+        <div className="singer-profile-photo">
+          {draft.avatar ? <img src={draft.avatar} alt="Your profile photo" width="64" height="64" /> : <IonIcon icon={personCircleOutline} aria-hidden="true" />}
+          <label>Profile photo<input type="file" accept="image/jpeg,image/png" disabled={!ready || busy} onChange={event => {
+            const file = event.target.files?.item(0);
+            event.target.value = '';
+            if (file) void selectPhoto(file);
+          }} /></label>
+        </div>
+        {draft.avatar && <button type="button" disabled={busy || !ready} onClick={() => {
+          setDraft({ ...draft, avatar: null });
+          setEdited(true);
+        }}>Remove Photo</button>}
+        <label>Bio<input value={draft.bio} maxLength={160} disabled={busy || !ready}
+          onChange={event => { setDraft({ ...draft, bio: event.target.value }); setEdited(true); }} /></label>
+        {ready && <button type="submit" className="mobile-primary" disabled={busy || !edited}>Save Singing Profile</button>}
+        {!ready && message && <button type="button" onClick={() => {
+          setMessage('');
+          setAttempt(value => value + 1);
+        }}>Try Again</button>}
+        {message && <p role="status">{message}</p>}
+      </form>
+    </div>
+  </section>;
 }
