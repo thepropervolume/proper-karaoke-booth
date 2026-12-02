@@ -1,4 +1,5 @@
 assets/cli/tpv-karaoke text eol=lf
+assets/cli/install-karabooth-cli.sh text eol=lf
 assets/branding/**/*.svg text eol=lf
 assets/branding/*.svg text eol=lf
 assets/branding/manifest.json text eol=lf

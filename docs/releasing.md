@@ -68,3 +68,10 @@ its own store history.
 ## Historical GitHub release
 
 The [v0.8.0 GitHub release](https://github.com/thepropervolume/proper-karaoke-booth/releases/tag/v0.8.0) was published on 15 November 2026. New release downloads are hosted on Linode. Past failed mobile artifact uploads to GitHub reflected the old separate workflow and do not establish that a later hosted release is available.
+
+
+## Stage standalone CLI packages
+
+Run [Prepare CLI distribution artifacts](../.github/workflows/cli-distribution.yml) manually on the pinned source revision after the CLI tests pass. Each host builds its native archive with the locked dependencies and pinned Node version. The Linux hosts also build RPMs. The assembly job verifies the platform receipts, archive hashes and source identity, then uploads a short-lived workflow artifact with the package definitions, installer, versioned binaries and `SHA256SUMS`.
+
+Recheck the staged hashes and version after downloading the complete workflow artifact. The generated distribution recipes use the immutable project release path `/booth/cli/vVERSION/`. A publishing operator must stage that directory in full and verify the public hashes before submitting any package-manager definition. Use package managers’ normal validation and review for their publication steps. Debian continues to carry the command in the desktop app package.
