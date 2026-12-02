@@ -47,3 +47,19 @@ node --import tsx --test deploy/song-metadata/seed.test.ts
 The seed never requests the upstream feed. It stores the observed source revision, counts and evidence hash. Importing the same revision and content is a no-op. It rejects a conflicting replay, stale unseen revision or empty searchable projection. Write transactions serialize and a failure rolls back the full target batch. The latest seed marks observations seen in that revision. Previously seen versions and their reviewed assertions stay available for reconciliation. The source catalog and its public reader keep their existing schema.
 
 Set `TPV_SM_TEST_CONFIG` to a private configuration with two empty disposable databases named `tpv_sm_test_*` to also run the native MySQL fixture. The integration test creates all tables and writes only synthetic metadata. Broader ingestion remains operator-controlled. The next coverage increment can add an authorized provider's exact catalog IDs and licensed fields, then independently review matches against work and recording IDs.
+
+## Import diveBar video metadata
+
+Apply [`divebar-schema.sql`](../deploy/song-metadata/divebar-schema.sql) after the base schema in the dedicated metadata database. The offline CSV importer reads a reviewed snapshot with the columns `brand,dj_code,artist,track_name,date_modified,source_path,review`. The configuration uses the existing private target object in `TPV_SONG_METADATA_CONFIG`. The writer needs SELECT, INSERT and UPDATE on the dedicated database. The companion MySQL test uses `TPV_DIVEBAR_TEST_CONFIG` with an empty disposable `tpv_sm_test_*` database.
+
+Run a dry run with the snapshot's reviewed SHA-256 and inspect the insert, update, unchanged and conflict counts. Apply the same file and hash only after the results reconcile.
+
+```sh
+node --import tsx deploy/song-metadata/import-divebar.ts --dry-run "$csv" "$sha256"
+node --import tsx deploy/song-metadata/import-divebar.ts --apply "$csv" "$sha256"
+node --import tsx --test deploy/song-metadata/divebar-csv.test.ts deploy/song-metadata/import-divebar.test.ts
+```
+
+A source-scoped, binary path hash identifies each recording. The hash uses the complete normalized relative path, including its directories. Original values stay on the private observation, and the date remains the source's calendar day. Empty optional values stay unknown. The importer opens no media, adds no public URLs and makes no link based on a DJ code or an artist/title match.
+
+Applying a previously imported hash returns its existing receipt. A new batch updates only observations with verified identity in this source namespace and preserves their entity IDs. Omitted records remain available for reconciliation. An identity conflict reports its CSV record number and prevents the entire batch from writing. Reviewed assertions, other sources, and host libraries are independent of the imported observations.
