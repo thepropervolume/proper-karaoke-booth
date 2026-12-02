@@ -60,6 +60,38 @@ export class MySqlMobileAccountStore implements AccountStore {
     await this.pool.execute('DELETE FROM booth_account_sessions WHERE token_hash=?', [tokenHash]);
   }
 
+  async deleteAccount(tokenHash: string, now: () => number): Promise<boolean> {
+    const owner = await this.session(tokenHash, now());
+    if (!owner) return false;
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      // Link redemption also locks the link before the account. Lock the email
+      // range to cover unclaimed registration links with no account foreign key.
+      await connection.execute('SELECT token_hash FROM booth_account_links WHERE email=? FOR UPDATE', [owner.email]);
+      const [accounts] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM booth_accounts WHERE id=? AND email=? FOR UPDATE', [owner.id, owner.email]);
+      const [sessions] = await connection.execute<(RowDataPacket & { expiresAt: number })[]>(
+        'SELECT expires_at AS expiresAt FROM booth_account_sessions WHERE token_hash=? AND account_id=? FOR UPDATE',
+        [tokenHash, owner.id]);
+      if (!accounts.length || !sessions[0] || sessions[0].expiresAt <= now()) {
+        await connection.rollback();
+        return false;
+      }
+      await connection.execute('DELETE FROM booth_account_links WHERE email=? AND account_id IS NULL', [owner.email]);
+      // Foreign keys remove the account's links, sessions, profile and site linkage.
+      await connection.execute('DELETE FROM booth_accounts WHERE id=?', [owner.id]);
+      await connection.commit();
+      return true;
+    } catch (error) {
+      try { await connection.rollback(); }
+      catch { connection.destroy(); }
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   async addLink(tokenHash: string, link: AccountLink, now: number): Promise<void> {
     await this.pool.execute('DELETE FROM booth_account_links WHERE expires_at<=? LIMIT 100', [now]);
     await this.pool.execute(`INSERT INTO booth_account_links (token_hash,email,kind,name,password_hash,account_id,expires_at)
