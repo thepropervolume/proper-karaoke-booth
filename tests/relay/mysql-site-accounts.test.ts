@@ -49,5 +49,44 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     assert.equal(linked?.id, (await store.account(legacy))?.id);
     assert.equal(linked?.passwordHash, 'legacy-verifier');
     assert.equal((await next())?.id, (await store.account(email))?.id);
+
+    const owner = await store.account(email);
+    assert.ok(owner);
+    assert.ok(linked);
+    const ownerSession = { ...session, tokenHash: hash() }, secondSession = { ...session, tokenHash: hash() };
+    await store.addSession(owner, ownerSession, now);
+    await store.addSession(owner, secondSession, now);
+    const details = { pronouns: '', bio: 'Test description', avatar: null };
+    await store.saveProfileDetails(owner.id, details);
+    await store.saveProfileDetails(linked.id, details);
+    const pendingRegister = hash(), pendingReset = hash(), otherLink = hash();
+    const link = { email, name: null, passwordHash: null, expires: now + 60_000 };
+    await store.addLink(pendingRegister, { ...link, type: 'register', accountId: null }, now);
+    await store.addLink(pendingReset, { ...link, type: 'reset', accountId: owner.id }, now);
+    await store.addLink(otherLink, { ...link, email: linked.email, type: 'reset', accountId: linked.id }, now);
+
+    let clockReads = 0;
+    assert.equal(await store.deleteAccount(ownerSession.tokenHash, () => clockReads++ ? ownerSession.expires : now), false);
+    assert.ok(clockReads >= 2, 'Recheck expiry after locking the session and account.');
+    assert.deepEqual(await store.profileDetails(owner.id), details);
+    assert.ok(await store.link(pendingRegister, now));
+    assert.ok(await store.link(pendingReset, now));
+
+    assert.equal(await store.deleteAccount(ownerSession.tokenHash, () => now), true);
+    assert.equal(await store.deleteAccount(ownerSession.tokenHash, () => now), false);
+    assert.equal(await store.account(email), null);
+    assert.equal(await store.profileDetails(owner.id), null);
+    assert.equal(await store.session(ownerSession.tokenHash, now), null);
+    assert.equal(await store.session(secondSession.tokenHash, now), null);
+    assert.equal(await store.link(pendingRegister, now), null);
+    assert.equal(await store.link(pendingReset, now), null);
+    assert.equal((await store.account(legacy))?.id, linked.id);
+    assert.deepEqual(await store.profileDetails(linked.id), details);
+    assert.ok(await store.link(otherLink, now));
+    assert.equal(await store.redeemSite(claims, { ...session, tokenHash: hash() }, now), null,
+      'Account deletion does not let a spent website assertion be reused.');
+    const rejoined = await next();
+    assert.ok(rejoined);
+    assert.notEqual(rejoined.id, owner.id, 'A new website sign-in can create a fresh Booth account.');
   } finally { await pool.end(); }
 });

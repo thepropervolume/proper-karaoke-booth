@@ -27,6 +27,7 @@ try {
   const errors: string[] = [];
   const calls: string[] = [];
   let active = existing;
+  let deletionAvailable = false;
   const profiles = new Map<string, { pronouns: string; bio: string; avatar: string | null }>();
   await context.route(origin + '/**', async route => {
     const request = route.request();
@@ -68,6 +69,13 @@ try {
         }
         return respond(200, { profile: profiles.get(active.email) ?? { pronouns: '', bio: '', avatar: null } });
       }
+      if (operation === 'delete') {
+        assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
+        assert.deepEqual(input, { confirmation: 'DELETE' });
+        if (!deletionAvailable) return respond(503, { error: 'ACCOUNT_UNAVAILABLE' });
+        profiles.delete(active.email);
+        return respond(200, { ok: true });
+      }
       if (operation === 'session' || operation === 'logout') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
         return respond(200, operation === 'session' ? { account: active } : {});
@@ -90,6 +98,7 @@ try {
   await button('Sign In / Create Account').click();
   assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
   await page.getByLabel('Email address').fill(existing.email);
+  await button('Continue').click();
   await page.getByLabel('Password', { exact: true }).fill(password);
   await button('Sign In').click();
   await accountTab();
@@ -121,10 +130,12 @@ try {
   await button('Sign Out').click();
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(newEmail);
-  await page.getByLabel('Display name', { exact: true }).fill('New Singer');
+  await button('Continue').click();
+  await page.getByLabel('Singer name', { exact: true }).fill('New Singer');
   await page.getByLabel('Create a password').fill(password);
   await button('Create Account').click();
-  await page.getByLabel('Email link', { exact: true }).fill(origin + '/app/?account=1#accountLink=' + verifyToken);
+  await button('Paste the Link Instead').click();
+  await page.getByLabel('Link from your Booth email', { exact: true }).fill(origin + '/app/?account=1#accountLink=' + verifyToken);
   await button('Continue').click();
   await page.getByLabel('Your Booth password').fill(password);
   await button('Continue').click();
@@ -132,9 +143,8 @@ try {
 
   // A link can be handed from the browser URL into the app without echoing its token in the address.
   await page.goto(origin + '/app/?account=1#accountLink=' + resetToken);
-  await page.getByRole('heading', { name: 'Use an Email Link' }).waitFor();
+  await page.getByRole('heading', { name: 'Set Your Password' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
-  await button('Continue').click();
   await page.getByLabel('New password').fill(password);
   await button('Set New Password').click();
   await accountTab();
@@ -143,11 +153,33 @@ try {
 
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(existing.email);
+  await button('Continue').click();
   await button('Email me a sign-in link').click();
-  await page.getByLabel('Email link', { exact: true }).fill(origin + '/app/?account=1#accountLink=' + loginToken);
+  await button('Paste the Link Instead').click();
+  await page.getByLabel('Link from your Booth email', { exact: true }).fill(origin + '/app/?account=1#accountLink=' + loginToken);
   await button('Continue').click();
   await page.getByText(existing.email, { exact: true }).waitFor();
   assert(calls.includes('session') && calls.includes('logout') && calls.includes('register') && calls.includes('link'));
+  await accountTab();
+  await button('Delete Booth Account').click();
+  const confirmation = page.getByLabel('Type DELETE to confirm', { exact: true });
+  await confirmation.fill('delete');
+  assert(await button('Permanently Delete').isDisabled());
+  assert(!calls.includes('delete'), 'Incorrect confirmation must not send a request.');
+  await confirmation.fill('DELETE');
+  await button('Permanently Delete').click();
+  await page.getByText('Booth could not confirm deletion.', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), sessionToken);
+  deletionAvailable = true;
+  await button('Permanently Delete').click();
+  await page.getByText('Booth account deleted.', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), null);
+  assert(!profiles.has(existing.email));
+  assert.equal(calls.filter(operation => operation === 'delete').length, 2);
+  await page.goto(origin + '/app/account-deletion.html');
+  await page.getByRole('heading', { name: 'Delete your Karaoke Booth account' }).waitFor();
+  await page.getByRole('link', { name: 'Sign in to Karaoke Booth' }).click();
+  await page.getByLabel('Email address').waitFor();
   assert.deepEqual(errors, []);
-  console.log('Mobile account smoke passed password, verification, reset, email-link sign-in, profile photo persistence, and sign-out.');
+  console.log('Mobile account smoke passed sign-up, sign-in, recovery, profiles, and app and web account deletion.');
 } finally { await browser.close(); }

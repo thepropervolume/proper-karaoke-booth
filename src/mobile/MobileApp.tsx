@@ -107,10 +107,15 @@ export function MobileApp() {
     if (token) void signOut(token).catch(() => {});
   }
 
+  function accountDeleted(token: string) {
+    if (knownSessionToken() === token) rememberSessionToken(null);
+    setSession(current => current?.token === token ? null : current);
+  }
+
   return <>
     {entered && <div className="intro-hidden" hidden={showAccount} inert={showAccount}>
       <SingerWorkspace accountSession={session} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut}
-        accountDashboardRequest={accountDashboardRequest} />
+        accountDashboardRequest={accountDashboardRequest} onAccountDeleted={accountDeleted} />
     </div>}
     {showAccount
       ? <AccountAccess key={siteReturn && 'code' in siteReturn ? siteReturn.code : linkUsed ? undefined : link}

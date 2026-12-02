@@ -27,6 +27,13 @@ class MemoryAccounts implements AccountStore {
     return true;
   }
   async removeSession(digest: string) { this.sessions.delete(digest); }
+  async deleteAccount(digest: string, now: () => number) {
+    const session = this.sessions.get(digest);
+    if (!session || session.expires <= now() || !this.accounts.delete(session.email)) return false;
+    for (const [hash, entry] of this.sessions) if (entry.email === session.email) this.sessions.delete(hash);
+    for (const [hash, entry] of this.links) if (entry.email === session.email) this.links.delete(hash);
+    return true;
+  }
   async addLink(digest: string, link: AccountLink) { this.links.set(digest, link); }
   async removeLink(digest: string) { this.links.delete(digest); }
   async link(digest: string, now: number) {
@@ -198,11 +205,15 @@ test('account HTTP routes allow exact native origins without widening the room o
   const ownerHash = createHash('sha256').update('owner').digest('hex');
   const siteToken = randomBytes(32).toString('base64url');
   const site = createSiteAccountAuthority(siteToken, randomBytes(32).toString('base64url'), async () => false);
+  const account = { id: 1, name: 'Delete Test', email: 'delete@example.test', passwordHash: SITE_ONLY_PASSWORD };
+  const token = randomBytes(32).toString('base64url');
+  const store = new MemoryAccounts(new Map([[account.email, account]]));
+  await store.addSession(account, { tokenHash: createHash('sha256').update(token).digest('hex'), expires: Date.now() + 60_000 });
   const relay = await startQueueRelayService({ port: 0, publicOrigin: origin, owners: [{ id: randomUUID(), tokenSha256: ownerHash }],
-    staticHandler: async () => false, mobileAccounts: new MobileAccounts(new MemoryAccounts(), async () => {}, Date.now, site), mobileEnabled: true,
+    staticHandler: async () => false, mobileAccounts: new MobileAccounts(store, async () => {}, Date.now, site), mobileEnabled: true,
     broker, closeDependencies: () => roomDb.close() });
-  async function call(path: string, method: string, caller?: string, token?: string) {
-    const body = method === 'POST' ? JSON.stringify({ email: 'new@example.test' }) : undefined;
+  async function call(path: string, method: string, caller?: string, token?: string, input: unknown = { email: 'new@example.test' }) {
+    const body = method === 'POST' ? JSON.stringify(input) : undefined;
     return new Promise<{ status?: number; allow: string | string[] | undefined; body: string }>((resolve, reject) => {
       const message = request({ host: '127.0.0.1', port: relay.port, path, method, headers: { Host: 'queue.example.test',
         ...(body ? { 'Content-Type': 'application/json' } : {}), ...(caller ? { Origin: caller } : {}),
@@ -236,7 +247,52 @@ test('account HTTP routes allow exact native origins without widening the room o
     assert.equal((await call(siteLookup, 'OPTIONS', 'https://localhost', siteToken)).status, 403);
     assert.deepEqual(JSON.parse((await call(siteLookup, 'POST', undefined, siteToken)).body), { registered: false });
     assert.equal((await call('/v1/mobile/account/site/redeem', 'POST')).status, 403);
+    const remove = '/v1/mobile/account/delete', confirmation = { confirmation: 'DELETE' };
+    assert.equal((await call(remove, 'OPTIONS', 'capacitor://localhost')).status, 204);
+    assert.equal((await call(remove, 'POST', 'https://elsewhere.example.test', token, confirmation)).status, 403);
+    assert.equal((await call(remove, 'POST', origin, undefined, confirmation)).status, 401);
+    assert.equal((await call(remove, 'POST', origin, token, { confirmation: 'CANCEL' })).status, 400);
+    assert.equal(await store.account(account.email), account);
+    const deleted = await call(remove, 'POST', 'https://localhost', token, confirmation);
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.allow, 'https://localhost');
+    assert.deepEqual(JSON.parse(deleted.body), { ok: true });
+    assert.equal(await store.account(account.email), null);
   } finally { await relay.stop(); }
+});
+
+test('account deletion validates the active bearer and confirmation, and revokes only its account', async () => {
+  const token = () => randomBytes(32).toString('base64url');
+  const digest = (proof: string) => createHash('sha256').update(proof).digest('hex');
+  const owner = { id: 1, email: 'owner@example.test', name: 'Owner', passwordHash: SITE_ONLY_PASSWORD };
+  const other = { id: 2, email: 'other@example.test', name: 'Other', passwordHash: SITE_ONLY_PASSWORD };
+  const store = new MemoryAccounts(new Map([[owner.email, owner], [other.email, other]]));
+  const now = 5000, first = token(), second = token(), expired = token(), unrelated = token(), pending = token();
+  for (const [account, proof, expires] of [[owner, first, now + 1], [owner, second, now + 1],
+    [owner, expired, now], [other, unrelated, now + 1]] as const) {
+    await store.addSession(account, { tokenHash: digest(proof), expires });
+  }
+  await store.addLink(digest(pending), { type: 'reset', email: owner.email, accountId: owner.id,
+    name: null, passwordHash: null, expires: now + 1 });
+  const service = new MobileAccounts(store, async () => { throw new Error('No mail expected'); }, () => now);
+  const remove = (bearer?: string, body = { confirmation: 'DELETE' }, allow = true) =>
+    service.handle('delete', 'POST', body, bearer, 'loopback', () => allow);
+  assert.equal((await remove(undefined)).status, 401);
+  assert.equal((await remove(expired)).status, 401);
+  assert.equal((await remove(first, { confirmation: 'delete' })).status, 400);
+  const withUnrelatedEmail = { confirmation: 'DELETE', email: other.email };
+  assert.equal((await remove(first, withUnrelatedEmail)).status, 400);
+  assert.equal((await remove(first, { confirmation: 'DELETE' }, false)).status, 429);
+  assert.equal(await store.account(owner.email), owner);
+  assert.equal(await store.session(digest(second), now), owner);
+  assert.deepEqual(await remove(first), { status: 200, body: { ok: true } });
+  assert.equal((await remove(first)).status, 401);
+  assert.equal(await store.account(owner.email), null);
+  assert.equal(await store.session(digest(first), now), null);
+  assert.equal(await store.session(digest(second), now), null);
+  assert.equal(await store.link(digest(pending), now), null);
+  assert.equal(await store.account(other.email), other);
+  assert.equal(await store.session(digest(unrelated), now), other);
 });
 test('extended profile reads and photo updates require the owning authenticated account', async () => {
   const who = { id: 92, name: 'Singer', email: 'singer@example.test', passwordHash: 'fixture' };

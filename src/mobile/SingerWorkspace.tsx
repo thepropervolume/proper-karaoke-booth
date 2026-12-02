@@ -21,6 +21,7 @@ import { SingerNotificationSettings, useSingerNotifications } from './SingerNoti
 import { SingerLiveActivitySetting, useSingerLiveActivity } from './SingerLiveActivity';
 import { SingerApplause, useSingerApplause } from './SingerApplause';
 import { SingerProfileDetailsEditor } from './SingerProfileDetailsEditor';
+import { SingerAccountDeletion } from './SingerAccountDeletion';
 import type { SignedInAccount } from './account';
 import '@fontsource/nunito-sans/latin-400.css';
 import '@fontsource/nunito-sans/latin-700.css';
@@ -43,6 +44,7 @@ type WorkspaceProps = {
   accountDashboardRequest?: number;
   onSignIn?: () => void;
   onSignOut?: () => void | Promise<void>;
+  onAccountDeleted?: (token: string) => void;
   kioskRoom?: string;
   onKioskDone?: () => void;
 };
@@ -135,7 +137,7 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
   return { pages, more, retry: () => setRetry(value => value + 1) };
 }
 
-export function SingerWorkspace({ accountSession, accountDashboardRequest, onSignIn, onSignOut, kioskRoom, onKioskDone }: WorkspaceProps = {}) {
+export function SingerWorkspace({ accountSession, accountDashboardRequest, onSignIn, onSignOut, onAccountDeleted, kioskRoom, onKioskDone }: WorkspaceProps = {}) {
   const account = accountSession?.account;
   const store = useSingerProfile();
   const [tab, setTab] = useState<Screen>('room');
@@ -595,6 +597,12 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
             </label>)}
         </details>
         {account && onSignOut && <IonButton type="button" className="singer-ion-action" fill="outline" expand="block" shape="round" onClick={() => void onSignOut()}>Sign Out</IonButton>}
+        {accountSession && onAccountDeleted && <SingerAccountDeletion key={accountSession.token} session={accountSession} onDeleted={token => {
+          onAccountDeleted(token);
+          setNotice('Booth account deleted.');
+        }} />}
+        <IonButton href="https://thepropervolume.com/contact/" target="_blank" rel="noopener noreferrer"
+          className="singer-ion-action" fill="outline" expand="block" shape="round">Booth Support</IonButton>
         {store.storageError && <p role="alert">{store.storageError}</p>}
         <p className="singer-version-label">The Proper Volume Karaoke Booth <span className="mobile-version">{appVersion}</span></p>
       </section>}
