@@ -442,10 +442,6 @@ function App() {
     return () => { alive = false; unsubscribe(); };
   }, []);
 
-  useEffect(() => {
-    document.documentElement.style.zoom = String(settings.hostZoom / 100);
-  }, [settings.hostZoom]);
-
   const theme = resolveBoothTheme(settings.appearance, prefersDark);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 

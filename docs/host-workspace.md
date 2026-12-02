@@ -10,7 +10,7 @@ Select the phone and microphone icon in the toolbar to open your remote room wit
 
 While the room is online, a QR code is centered between the sidebar’s menu groups and shown at the bottom left of the singer display. Day uses TPV dark purple and Night uses the host window color, both on cream. Click the sidebar code to open its destination in your browser. Right-click it for sharing and visibility controls. Press **Escape** while the fullscreen singer window has focus to return it to windowed mode. Use **View → Live Queue** to show or hide the QR without stopping the queue. Set a custom destination in Preferences. Leave it blank to use the active room’s join link.
 
-**View → Zoom In**, **Zoom Out** and **Reset Zoom** adjust the host interface and save its zoom. The singer screen retains its own layout.
+**View → Zoom In**, **Zoom Out** and **Reset Zoom** adjust the host interface and save its zoom. The workspace reflows at larger zoom levels, keeping visible playback controls at the bottom while the workspace scrolls. The singer screen retains its own layout.
 
 Use **File → Save Session As…** and **Load Session…** for complete show snapshots. To move settings instead, use **Export Current Configuration…** and **Import Configuration…**. The JSON includes preferences, shortcuts and local library locations and metadata. It contains paths, so keep it private. Copy media separately. Import replaces preferences and shortcuts, and merges tracks by fingerprint while keeping existing local locations and song IDs.
 

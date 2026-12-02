@@ -1212,7 +1212,11 @@ function refreshApplicationMenu(): void {
 }
 function publishSettings(): void {
   refreshApplicationMenu();
-  if (host && !host.isDestroyed()) host.webContents.send('host:settings', settings);
+  if (!host || host.isDestroyed()) return;
+  const contents = host.webContents;
+  if (Math.round(contents.getZoomFactor() * 100) !== settings.hostZoom)
+    contents.setZoomFactor(settings.hostZoom / 100);
+  contents.send('host:settings', settings);
 }
 function persistSearchSettings(proposed: Settings): void {
   const visibilityChanged = JSON.stringify(settings.sourceVisibility) !== JSON.stringify(proposed.sourceVisibility);
@@ -1352,7 +1356,8 @@ function createHost(): void {
   hostWindowPainted = false;
   host = new BrowserWindow({ width: 1440, height: 900, minWidth: 780, minHeight: 600, title: BOOTH_PRODUCT_NAME, icon: applicationIcon,
     show: !startupSplash,
-    webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } });
+    webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+      zoomMode: 'isolated', zoomFactor: settings.hostZoom / 100 } });
   const window = host;
   restrictWindow(window);
   window.webContents.on('render-process-gone', () => diagnostics?.record('renderer-exited'));

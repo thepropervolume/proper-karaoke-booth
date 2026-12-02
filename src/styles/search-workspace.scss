@@ -63,7 +63,6 @@
 .song-option__title, .song-option__cell { min-width: 0; white-space: nowrap; }
 .song-option__title { display: flex; gap: 6px; align-items: center; }
 .song-option__title strong, .song-option__cell { overflow: hidden; text-overflow: ellipsis; }
-.song-option__title strong { font-size: .9rem; }
 .song-option__cell { color: var(--muted); font-size: .8rem; }
 .song-option__cell[data-field='duration'], .song-option__cell[data-field='bpm'] { font-variant-numeric: tabular-nums; }
 .song-option__actions { display: flex; justify-content: flex-end; align-items: center; }
@@ -105,6 +104,9 @@
   font-size: .8rem;
   font-weight: normal;
 }
+.song-option__title strong,
+.song-option .song-option__cell[data-field='artist'] { font-size: .9rem; }
+.song-option .song-option__cell[data-field='artist'] { display: block; }
 .song-option .song-option__artist:hover { background: transparent; text-decoration: underline; }
 .library-results { scroll-padding-block-start: 32px; }
 .library-browse-filter { color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
