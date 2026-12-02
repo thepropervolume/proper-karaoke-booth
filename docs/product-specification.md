@@ -140,7 +140,9 @@ The **Artist** and **Brand** links and song context menu start an exact artist o
 
 **Brand display:** DJ Code presents a prefix only. The default Brand column shows the friendly name using the bundled versioned mapping. The optional Track Number column shows the recording number. Catalog Number shows the full prefix and number for local media and official KaraFun tracks, and the latter can be found by typing their full code. The mapping includes `PVOL` for The Proper Volume and `KV` for Karaoke Version, displayed as KaraFun. Provider playback identities and verified Karaoke Nerds slugs remain separate. The [brand catalog](karaoke-brands.md) includes a shared MySQL seed path for web integrations.
 
-**Planned:** source selection and precedence across embedded tags, filename/path patterns and manual overrides; safe preview, rescan and batch review; alias indexing; version grouping without losing the exact chosen recording; source confidence and provenance; folder watch and duplicate review; and optional regular-expression parsing if a validated design is chosen. Template priority and ambiguous matches must be clear; no silent guess may overwrite an existing host correction.
+**Verified recording revisions:** Desktop library discovery hides an older revision when a visible and available newer revision from the same verified recording group is present. These groups require verified catalog numbers and arrangement equivalence. Both saved identities remain available to existing playlists and requests. Different arrangements and unknown relationships stay separate.
+
+**Planned:** source selection and precedence across embedded tags, filename/path patterns and manual overrides; safe preview, rescan and batch review; alias indexing; broader verified revision coverage; source confidence and provenance; folder watch and duplicate review; and optional regular-expression parsing if a validated design is chosen. Template priority and ambiguous matches must be clear; no silent guess may overwrite an existing host correction.
 
 **Confirmed requirement, not implemented:** each metadata edit lets the host choose whether to also write supported embedded file tags. The default is local-only. Import, rescan and ordinary edits never silently change media or filenames. If an explicitly requested write is unsupported or fails, preserve the local edit and clearly report the file outcome. A safe implementation needs source-change checks, format support, backup/recovery, updating the whole-file fingerprint and tests for interruption, permissions and conflicting tags. See the metadata write-back design in the repository.
 
@@ -169,6 +171,8 @@ The host queue shows approximate waits only during valid, actively playing, auto
 **Tempo and key discovery:** the [playback design](tempo-key-design.md) covers independent adjustments, per-performance state and source-specific verification.
 
 ## 5. Requests, rotation and singer fairness
+
+For an uncached Karaoke Nerds recording with a verified full producer catalog number from a recent catalog lookup, a request can resolve to a single available imported video with that exact number and matching artist and title. Resolve before saving the request, preserve the original request identity on retries, and apply source visibility and show policy to both recordings. Keep an available remote download or the ordinary remote preparation path whenever eligibility or identity is uncertain.
 
 ### Applause, show points and shared photos
 

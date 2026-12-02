@@ -206,3 +206,21 @@ test('exact bulk lookups use the selected filter and neither populate nor use of
   assert.equal(ready(await client.search(query)).source, 'cache');
   assert.equal((await client.search(query, undefined, true)).status, 'unavailable');
 }));
+
+test('shared catalog replies and their cache preserve valid numbers with a matching mapped brand', async () => fixture(async folder => {
+  const options = { baseUrl, token, cacheFile: join(folder, 'cache.json'), now: () => now };
+  const branded = { ...track, brandCode: 'PVOL' };
+  const online = new SharedCatalogClient({ ...options, fetch: async () => json(body({ items: [
+    { ...branded, catalogNumber: 'PVOL-0042' },
+    { ...branded, brandSlug: '', catalogNumber: 'PVOL-0042' },
+    { ...branded, catalogNumber: 'PVOL-0042\n' },
+    { ...branded, catalogNumber: 'KV-0042' },
+    { ...branded, catalogNumber: 'PVOL' },
+  ] })) });
+  const expected = [{ ...branded, catalogNumber: 'PVOL-0042' }, { ...branded, brandSlug: '' }, branded, branded, branded];
+  assert.deepEqual(ready(await online.search({ query: 'nada' })).items, expected);
+  const offline = new SharedCatalogClient({ ...options, fetch: async () => { throw new Error('offline'); } });
+  const cached = ready(await offline.search({ query: 'nada' }));
+  assert.equal(cached.source, 'cache');
+  assert.deepEqual(cached.items, expected);
+}));

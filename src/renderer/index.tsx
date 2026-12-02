@@ -544,9 +544,12 @@ function App() {
     partyTyme: libraryFilter === 'all' ? retained?.partyTyme ?? partyTymeSearch.result : null, partyTymeConnected: partyTymeAccount.state === 'connected',
     youtube: youtubeSearch.result, catalogs: libraryFilter === 'all' ? retained?.catalogs ?? providerSearch.results : null,
     karaFunConnected: karaFunAccount.state === 'connected', sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters,
-    matches: row => (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
+    filenames: libraryFilenames, missingMedia: missingLocalMedia,
+    matches: row => !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
       (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
-  }).filter(row => !blacklist.isBlocked(row)), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymeAccount.state, youtubeSearch.result, providerSearch.results, retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values, activeLibraryTag, libraryFilter, duetsOnly]);
+  }), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymeAccount.state, youtubeSearch.result, providerSearch.results,
+    retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values,
+    activeLibraryTag, libraryFilter, duetsOnly, libraryFilenames, missingLocalMedia]);
 
   function clearLibraryBrowse() {
     ++browseIntent.current;

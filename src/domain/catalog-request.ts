@@ -1,4 +1,4 @@
-import { applyCommand, isVersionAllowed, type PointsHistoryContext, type ShowState, type Version } from './index';
+import { applyCommand, isVersionAllowed, type LocalRecordingFor, type PointsHistoryContext, type ShowState, type Version } from './index';
 import type { Settings } from './settings';
 import { compileSongBlacklist } from './song-blacklist';
 import { libraryDate } from './library-result-fields';
@@ -31,7 +31,8 @@ export function catalogRecording(track: CatalogRequestTrack, id: string, discove
 }
 
 /** Plan the library addition and request together; the authority saves once. */
-export function catalogRequest(state: ShowState, value: unknown, settings: Settings, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext, discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds'): { state: ShowState; result: CatalogRequestResult } {
+export function catalogRequest(state: ShowState, value: unknown, settings: Settings, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext,
+  discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds', localRecordingFor?: LocalRecordingFor): { state: ShowState; result: CatalogRequestResult } {
   const fail = (error: string) => ({state,result:{ok:false,error}});
   if (!record(value) || Object.keys(value).some(key => !['track','singerId','requestId'].includes(key)) || value.singerId !== null && !text(value.singerId) || !text(value.requestId) || !record(value.track)) return fail('Choose a valid song and optional singer.');
   const track = value.track;
@@ -43,16 +44,29 @@ export function catalogRequest(state: ShowState, value: unknown, settings: Setti
   const existing = matches[0];
   if (existing && !isVersionAllowed(state,existing.id,settings)) return fail('This recording is unavailable under the current host and show policy.');
   const repeated = state.requests.find(item => item.id === value.requestId);
-  if (repeated) return existing && repeated.singerId === value.singerId && repeated.versionId === existing.id ? {state,result:{ok:true,versionId:existing.id}} : fail('That request identifier is already in use.');
+  if (repeated) {
+    const sameRecording = repeated.catalogRequestVideoId !== undefined ? repeated.catalogRequestVideoId === track.youtubeId : repeated.versionId === existing?.id;
+    return sameRecording && repeated.singerId === value.singerId ?
+      { state, result: { ok: true, versionId: repeated.versionId } } : fail('That request identifier is already in use.');
+  }
   const version = existing ?? catalogRecording(track, ids.versionId, discoveryOrigin);
+  const candidateId = localRecordingFor && isVersionAllowed(existing ? state : { ...state, versions: [...state.versions, version] }, version.id, settings)
+    ? localRecordingFor(version, state) : undefined;
+  const local = candidateId ? state.versions.find(item => item.id === candidateId && !item.source) : undefined;
+  const substitute = local && isVersionAllowed(state, local.id, settings) ? local : undefined;
   let next = state;
   const command = (input: Parameters<typeof applyCommand>[1]['command'], suffix: string) => applyCommand(next, {commandId:ids.commandId + suffix,showId:next.showId,hostEpoch:next.hostEpoch,expectedRevision:next.revision,actor:{role:'host',id:'host'},command:input},settings,now,history);
-  if (!existing) {
+  if (!existing && !substitute) {
     const added = command({type:'addVersion',version},':catalog');
     if (!added.outcome.ok) return fail(added.outcome.message);
     next = added.state;
   }
-  const requested = command({type:'request',requestId:value.requestId,singerId:value.singerId,versionId:version.id},':request');
+  const requested = command({type:'request',requestId:value.requestId,singerId:value.singerId,versionId:substitute?.id ?? version.id},':request');
   if (!requested.outcome.ok) return fail(requested.outcome.message);
+  if (substitute) {
+    const request = requested.state.requests.find(item => item.id === value.requestId)!;
+    request.catalogRequestVideoId = track.youtubeId;
+    return { state: requested.state, result: { ok: true, versionId: substitute.id, notice: 'Queued the matching local video.' } };
+  }
   return {state:requested.state,result:{ok:true,versionId:version.id}};
 }

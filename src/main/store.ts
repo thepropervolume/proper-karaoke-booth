@@ -6,7 +6,7 @@ import type { PlaylistDestination } from '../domain/playlist-transfer';
 import type { ShowState } from '../domain';
 import { Collections } from './collections';
 import { addImportedPlaylistItem } from './imported-playlists';
-import { RemoteQueue, type RemoteApplause, type RemotePhoto, type RemoteQueueSettings, type RemoteStageTelemetry } from './remote-queue';
+import { RemoteQueue, type RemoteApplause, type RemotePhoto, type RemoteQueueLocalRecording, type RemoteQueueSettings, type RemoteStageTelemetry } from './remote-queue';
 import type { RemoteCatalog } from './remote-catalog';
 import { migrateShowSchema } from './schema-migrations';
 import { openHostShowDatabase } from './show-upgrade';
@@ -167,7 +167,8 @@ export class Store<T> {
   /** Same SQLite connection as host writes; creates no network listener. */
   openRemoteQueue(this: Store<ShowState>, settings: () => RemoteQueueSettings,
     installCommitted: (state: ShowState) => void, now: () => number = Date.now, onAuthorityFailure: () => void = () => {},
-    onApplause?: RemoteApplause, onPhoto?: RemotePhoto, remoteCatalog?: RemoteCatalog, stageTelemetry?: RemoteStageTelemetry): RemoteQueue {
+    onApplause?: RemoteApplause, onPhoto?: RemotePhoto, remoteCatalog?: RemoteCatalog, stageTelemetry?: RemoteStageTelemetry,
+    localRecordingFor?: RemoteQueueLocalRecording): RemoteQueue {
     this.assertRemoteAuthority();
     if (this.remoteQueueOpened) throw new Error('Remote queue authority is already open.');
     const failAuthority = () => {
@@ -194,7 +195,7 @@ export class Store<T> {
         failAuthority();
         throw new Error('Show authority needs recovery. Restart the application before making further changes.');
       }
-    }, now, (cleanup?: boolean) => { if (cleanup) this.assertAuthority(); else this.assertRemoteAuthority(); }, failAuthority, onApplause, onPhoto, remoteCatalog, stageTelemetry);
+    }, now, (cleanup?: boolean) => { if (cleanup) this.assertAuthority(); else this.assertRemoteAuthority(); }, failAuthority, onApplause, onPhoto, remoteCatalog, stageTelemetry, localRecordingFor);
     this.remoteQueueOpened = true;
     return queue;
   }

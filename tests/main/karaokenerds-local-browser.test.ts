@@ -73,3 +73,27 @@ test('limits results and reports unusable databases without exposing paths', () 
     assert.equal(browser.search('nada').status, 'unavailable');
   } finally { browser.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('reads a verified producer overlay from the offline catalog and withholds ambiguous or wrong-brand IDs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tpv-local-catalog-'));
+  const path = join(dir, 'catalog.sqlite');
+  const db = new DatabaseSync(path);
+  const browser = new LocalCommunityBrowser(path);
+  try {
+    db.exec(`CREATE TABLE community_catalog (id INTEGER PRIMARY KEY, snapshot TEXT, last_success INTEGER);
+      CREATE TABLE community_brand_mappings (upstream_brand TEXT, display_name TEXT, slug TEXT);
+      CREATE TABLE community_video_metadata (youtube_id TEXT PRIMARY KEY, brand_slug TEXT, producer_track_code TEXT, code_source TEXT)`);
+    const rows = [1, 2, 3].map(id => ({ ...item(id), Brand: 'PVOL', Watch: 'https://www.youtube.com/watch?v=abcdefghij' + id }));
+    db.prepare('INSERT INTO community_catalog VALUES (1, ?, NULL)').run(JSON.stringify({ Items: [...rows, { ...rows[2], Id: 4 }] }));
+    db.prepare('INSERT INTO community_brand_mappings VALUES (?, ?, ?)').run('PVOL', 'The Proper Volume', 'TheProperVolume');
+    const insert = db.prepare('INSERT INTO community_video_metadata VALUES (?, ?, ?, ?)');
+    insert.run('abcdefghij1', 'TheProperVolume', 'PVOL-0042', 'creator-catalog');
+    insert.run('abcdefghij2', 'AnotherBrand', 'PVOL-0042', 'creator-catalog');
+    insert.run('abcdefghij3', 'TheProperVolume', 'PVOL-0042', 'host-confirmed');
+    assert.deepEqual(browser.search('popular').tracks.map(track => [track.id, track.catalogNumber]), [
+      [1, 'PVOL-0042'], [2, undefined], [3, undefined],
+    ]);
+    db.prepare('UPDATE community_video_metadata SET code_source = ? WHERE youtube_id = ?').run('unverified', 'abcdefghij1');
+    assert.equal(browser.search('popular').tracks[0]?.catalogNumber, undefined);
+  } finally { browser.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
+});

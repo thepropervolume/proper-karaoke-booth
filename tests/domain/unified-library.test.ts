@@ -56,3 +56,13 @@ test('requesting a catalog-only row queues through one authority call and local 
   await requestLibrarySong(imported, 'singer', 'another', bridge);
   assert.deepEqual(calls, [['catalog', { track: other, singerId: 'singer', requestId: 'request' }], ['local', { type: 'request', versionId: 'saved', singerId: 'singer', requestId: 'another' }]]);
 });
+
+test('search rows carry the exact catalog number without putting it on the renderer request track', () => {
+  const mapped = { ...other, brandCode: 'PVOL', catalogNumber: 'PVOL-0042' };
+  const row = project(fixture(), [mapped]).find(item => item.catalogTrack);
+  assert.equal(row?.catalogNumber, 'PVOL-0042');
+  assert.equal(row?.catalogTrack && 'catalogNumber' in row.catalogTrack, false);
+  for (const candidate of [{ ...mapped, brandSlug: '' }, { ...mapped, catalogNumber: 'KV-0042' }]) {
+    assert.equal(project(fixture(), [candidate]).find(item => item.catalogTrack)?.catalogNumber, undefined);
+  }
+});

@@ -69,6 +69,7 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
   if (value.points !== undefined && !validPoints(value.points, value.showId, singers)) return false;
   if (!value.requests.every(request => record(request) && id(request.id) && (allowUnassigned && request.singerId === null || singers.has(request.singerId)) && versions.has(request.versionId) &&
       (request.coSingerId === undefined || request.coSingerId === null || (singers.has(request.coSingerId) && request.coSingerId !== request.singerId && request.singerId !== null)) &&
+      (request.catalogRequestVideoId === undefined || typeof request.catalogRequestVideoId === 'string' && /^[\w-]{11}$/.test(request.catalogRequestVideoId)) &&
       ['pending', 'accepted', 'staged', 'playing', 'completed', 'skipped', 'removed', 'rejected', 'withdrawn'].includes(String(request.status)) &&
       (request.round === null || whole(request.round)) && (request.order === null || whole(request.order)))) return false;
   const requests = value.requests as Record<string, unknown>[];

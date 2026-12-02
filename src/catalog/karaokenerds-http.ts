@@ -2,9 +2,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { parseProducerCatalogNumber } from './producer-track-code';
 
 export type CatalogSearch = { query: string; artist: string; brandSlug: string; cursor: string | null; limit: number };
-export type CatalogTrack = { artist: string; title: string; brandSlug: string; youtubeId: string; uploadDate: string | null; brandCode?: string; brandName?: string; dateAdded?: string; publicationDate?: string };
+export type CatalogTrack = { artist: string; title: string; brandSlug: string; youtubeId: string; uploadDate: string | null; brandCode?: string; brandName?: string; catalogNumber?: string; dateAdded?: string; publicationDate?: string };
 export type CatalogMetadata = { revision: string; lastAttempt: number | null; lastSuccess: number | null };
 export type CatalogStatus = CatalogMetadata & { recordCount: number; searchableCount: number };
 export type CatalogSearchResult = { items: readonly CatalogTrack[]; nextCursor: string | null; metadata?: CatalogMetadata };
@@ -57,10 +58,11 @@ function projectTrack(input: CatalogTrack): CatalogTrack {
       (input.brandCode !== undefined && !plain(input.brandCode, 200)) ||
       (input.brandName !== undefined && !plain(input.brandName, 200)) || (input.dateAdded !== undefined && (!input.dateAdded || !validDate(input.dateAdded))) ||
       (input.publicationDate !== undefined && (!input.publicationDate || !validDate(input.publicationDate)))) throw new Error('Invalid catalog result.');
+  const catalogNumber = input.brandSlug ? parseProducerCatalogNumber(input.catalogNumber, input.brandCode) : undefined;
   // Return only explicitly approved fields, even if the database row contains secrets or paths.
   return { artist: input.artist, title: input.title, brandSlug: input.brandSlug, youtubeId: input.youtubeId, uploadDate: input.uploadDate,
     ...(input.brandCode === undefined ? {} : { brandCode: input.brandCode }),
-    ...(input.brandName ? { brandName: input.brandName } : {}), ...(input.dateAdded ? { dateAdded: input.dateAdded } : {}),
+    ...(input.brandName ? { brandName: input.brandName } : {}), ...(catalogNumber ? { catalogNumber } : {}), ...(input.dateAdded ? { dateAdded: input.dateAdded } : {}),
     ...(input.publicationDate ? { publicationDate: input.publicationDate } : {}) };
 }
 function projectMetadata(input: CatalogMetadata): CatalogMetadata {

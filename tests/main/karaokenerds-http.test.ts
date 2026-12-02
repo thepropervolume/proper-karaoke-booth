@@ -194,3 +194,18 @@ test('one IP-free public bucket bounds both routes while private reads remain un
     assert.equal(calls, 63);
   }, { publicReadEnabled: true, now: () => now });
 });
+
+test('the public response allows a valid catalog number without exposing the source metadata', async () => {
+  const branded = { ...item, brandSlug: 'TheProperVolume', brandCode: 'PVOL' };
+  await withServer({ async search() {
+    return { items: [
+      { ...branded, catalogNumber: 'PVOL-0042', codeSource: 'internal' },
+      { ...branded, brandSlug: '', catalogNumber: 'PVOL-0042' },
+      { ...branded, catalogNumber: 'KV-0042' },
+    ], nextCursor: null };
+  } }, async origin => {
+    const response = await fetch(origin + '/v1/catalog/public/tracks');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { items: [{ ...branded, catalogNumber: 'PVOL-0042' }, { ...branded, brandSlug: '' }, branded], nextCursor: null });
+  }, { publicReadEnabled: true });
+});

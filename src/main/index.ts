@@ -98,6 +98,8 @@ import { YouTubeAudioGate } from './youtube-audio-gate';
 import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
+import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
+import { songIdentity } from '../domain/song-identity';
 import { AutomaticBumper } from './automatic-bumper';
 import { ShowAdvance } from './show-advance';
 import { stageNextApproved } from './stage-next';
@@ -176,10 +178,38 @@ let activeKaraFun: { generation: string; versionId: string; media: KaraFunPrepar
 let hostRatings: HostSongRatings;
 let communityBrowser: LocalCommunityBrowser | null = null;
 let sharedCatalog: SharedCatalogConnection | null = null;
-function filteredCatalogResult(result: LocalCatalogResult): LocalCatalogResult {
+const confirmedCommunityRecordings = new ConfirmedCommunityRecordings();
+function communityRecordingScope(): string {
+  const config = catalogConfigFile();
+  return JSON.stringify([sourceVisibilityRevision, settings.sharedCatalogEnabled, config, existsSync(config)]);
+}
+async function filteredCatalogResult(result: LocalCatalogResult, signal?: AbortSignal): Promise<LocalCatalogResult> {
   if (result.status !== 'ready') return result;
   const blacklist = compileSongBlacklist(settings);
-  return { ...result, tracks: result.tracks.filter(track => !blacklist.isBlocked(track)) };
+  const tracks = result.tracks.filter(track => !blacklist.isBlocked(track));
+  if (result.source !== 'offline-cache') {
+    const scope = communityRecordingScope();
+    confirmedCommunityRecordings.remember(scope, tracks, Date.now());
+    if (settings.sourceVisibility.local) {
+      const songs = new Set(tracks.filter(track => track.catalogNumber).map(songIdentity).filter(Boolean));
+      const files: StoredMedia[] = [];
+      if (songs.size) for (const version of state.versions) {
+        if (version.source || version.removedFromLibrary || !songs.has(songIdentity(version)) || !isVersionAllowed(state, version.id, settings)) continue;
+        const file = store.media(version.id);
+        if (!file || extname(file.path).toLowerCase() !== '.mp4') continue;
+        files.push(file);
+        if (files.length === 4) break;
+      }
+      if (files.length) {
+        const deadline = AbortSignal.timeout(1_250);
+        const budget = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        await libraryMediaMetadata.verifyCatalogFiles(files, budget);
+      }
+    }
+    signal?.throwIfAborted();
+    if (shuttingDown || scope !== communityRecordingScope()) return { status: 'unavailable', tracks: [], limited: false, lastSuccess: null };
+  }
+  return { ...result, tracks };
 }
 function catalogConfigFile(): string { return settings.sharedCatalogConfigFile || join(app.getPath('userData'), 'catalog-connection.json'); }
 async function searchKaraokeNerds(query: unknown, cursor?: unknown, signal?: AbortSignal, browse?: CatalogBrowseFilter): Promise<LocalCatalogResult> {
@@ -193,16 +223,16 @@ async function searchKaraokeNerds(query: unknown, cursor?: unknown, signal?: Abo
   if (settings.sharedCatalogEnabled && existsSync(config) && sharedCatalog) {
     const result = await sharedCatalog.search(config, query, cursor, signal, browse);
     if (shuttingDown || revision !== sourceVisibilityRevision || !settings.sharedCatalogEnabled || config !== catalogConfigFile()) return { ...unavailable, tracks: [] };
-    return filteredCatalogResult(result);
+    return filteredCatalogResult(result, signal);
   }
   if (settings.sharedCatalogEnabled && sharedCatalog && !settings.sharedCatalogConfigFile) {
     const result = await sharedCatalog.publicSearch(query, cursor, signal, browse);
     if (shuttingDown || revision !== sourceVisibilityRevision || !settings.sharedCatalogEnabled ||
         settings.sharedCatalogConfigFile || existsSync(catalogConfigFile())) return { ...unavailable, tracks: [] };
-    return filteredCatalogResult(result);
+    return filteredCatalogResult(result, signal);
   }
   if (!communityBrowser) throw new Error('Catalog unavailable.');
-  return filteredCatalogResult(communityBrowser.search(query, cursor, browse));
+  return filteredCatalogResult(communityBrowser.search(query, cursor, browse), signal);
 }
 function ratingConfigFile(): string { return settings.ratingProfileConfigFile || join(app.getPath('userData'), 'rating-connection.json'); }
 let activeRatingPath = '';
@@ -635,6 +665,20 @@ function queueMediaReady(versionId: string): boolean {
   const media = store.media(versionId);
   return !!media && !mediaIsBeingTrashed(media.path) && existsSync(media.path);
 }
+function availableQueueVideo(id: string) {
+  const media = store.media(id);
+  if (!media || !isAbsolute(media.path) || extname(media.path).toLowerCase() !== '.mp4' ||
+      !/^[a-f0-9]{64}$/i.test(media.fingerprint) || mediaIsBeingTrashed(media.path)) return;
+  try {
+    const file = lstatSync(media.path, { throwIfNoEntry: false });
+    if (file?.isFile() && file.size > 0) return { ...media, ...libraryMediaMetadata.catalogTagFor(media, file) };
+  } catch { /* Let an inaccessible file use the normal remote preparation path. */ }
+}
+function preferExactLocalRecording(remote: Version, snapshot: ShowState): string | undefined {
+  if (remote.source?.provider !== 'youtube') return;
+  const number = confirmedCommunityRecordings.numberFor(communityRecordingScope(), remote, Date.now());
+  return exactLocalRecording(snapshot, remote, settings, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
+}
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
   const queue=queuedDownloads.snapshot();
@@ -951,7 +995,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   const previousGeneration = state.playback?.generationId;
   const expected = control ?? { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision };
   const result = applyCommand(state, { ...expected, actor: { role: actor, id: control ? 'local-cli' : actor }, command }, settings, Date.now(),
-    { songSeenBefore: version => store.songSeenBefore(version) });
+    { songSeenBefore: version => store.songSeenBefore(version) }, preferExactLocalRecording);
   // Returning a saved CLI receipt must not repeat any post-commit effects.
   if (result.state === state) return result.outcome;
   let history: HistoryEntry | undefined;
@@ -984,8 +1028,9 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
 function commitCatalogRequest(input: unknown, discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds') {
     if(shuttingDown)return {ok:false,error:'The application is closing.'};
     const planned=catalogRequest(state,input,settings,{versionId:randomUUID(),commandId:randomUUID()},Date.now(),
-      { songSeenBefore: version => store.songSeenBefore(version) }, discoveryOrigin);
+      { songSeenBefore: version => store.songSeenBefore(version) }, discoveryOrigin, preferExactLocalRecording);
     if(!planned.result.ok)return planned.result;
+    if(planned.state === state)return planned.result;
     store.save(planned.state);installShowState(planned.state);
     let notice:string|undefined;
     try{syncQueuedDownloads();}catch{notice='Queued successfully. Use Download Video / Retry if its download does not appear.';}
@@ -1675,6 +1720,8 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
     else {
       const selection = resolveDiscoveredLibraryVersion(input);
       version = selection.version;
+      const localId = preferExactLocalRecording(version, state);
+      if (localId) return hostPlayNow(localId);
       if (selection.added) {
         store.save(selection.added);
         installShowState(selection.added);
@@ -1683,6 +1730,10 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
     }
     if (!version || !isVersionAllowed(state, version.id, settings))
       return { ok: false, error: 'The song is unavailable under the current show policy.' };
+    if (shortString(input)) {
+      const localId = preferExactLocalRecording(version, state);
+      if (localId) return hostPlayNow(localId);
+    }
     if (queueMediaReady(version.id) || !version.source) return hostPlayNow(version.id);
     const source = version.source.provider;
     let prepared: Promise<void>;
@@ -2291,7 +2342,7 @@ else {
         return { timeline: playbackTimeline.snapshot(), applause: stageApplause, preparingVersionIds: new Set([
           ...downloads.pendingVersionIds, ...(downloads.activeVersionId ? [downloads.activeVersionId] : []),
         ]) };
-      });
+      }, preferExactLocalRecording);
     internetQueue = new InternetQueueClient({ coordinator: remoteAuthority, configurationFile: roomConnectionFile, deviceProof: roomDeviceProof,
       suggestedSlug: () => settings.hostHandle,
       publish: value => {
