@@ -30,14 +30,11 @@ const cli = async (...args) => {
   try {
     let executable = process.execPath, parameters = [join(repo, 'dist/control/cli.cjs'), '--json', '--profile-dir', canonicalProfile, ...args];
     if (packagedExecutable) {
-      const wrapper = join(dirname(packagedExecutable), process.platform === 'win32' ? 'tpv-karaoke.cmd' : 'tpv-karaoke');
+      const executableDir = dirname(packagedExecutable);
+      executable = process.platform === 'win32' ? join(executableDir, 'karabooth-cli.exe')
+        : process.platform === 'darwin' ? join(executableDir, '../Resources/control/karabooth-cli')
+        : join(executableDir, 'karabooth-cli');
       parameters = ['--json', '--profile-dir', canonicalProfile, ...args];
-      if (process.platform === 'win32') {
-        executable = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
-        const quote = value => "'" + value.replaceAll("'", "''") + "'";
-        const command = `& ${[wrapper, ...parameters].map(quote).join(' ')}; exit $LASTEXITCODE`;
-        parameters = ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')];
-      } else executable = wrapper;
     }
     const result = await run(executable, parameters, { windowsHide: true, timeout: 20000, maxBuffer: 3 * 1024 * 1024 });
     return { code: 0, out: result.stdout, err: result.stderr };
@@ -66,6 +63,16 @@ const toggle = async (page, value, queueEnabled = false, playbackEnabled = false
 };
 try {
   let host = await launch();
+  if (packagedExecutable) {
+    const setup = host.getByRole('dialog', { name: 'Set up KaraBooth', exact: true });
+    await setup.waitFor();
+    await setup.getByLabel('DJ or brand name').fill('CLI Rehearsal');
+    await setup.getByLabel('Host handle').fill('cli-rehearsal');
+    const initialApi = setup.getByRole('checkbox', { name: 'Enable the authenticated local API and CLI' });
+    if (await initialApi.count()) await initialApi.setChecked(false);
+    await setup.getByRole('button', { name: 'Continue', exact: true }).click();
+    await setup.waitFor({ state: 'hidden' });
+  }
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
   await preferences.locator('summary').filter({ hasText: /^Local API and CLI$/ }).click();
@@ -74,7 +81,7 @@ try {
   await preferences.getByRole('button', { name: 'Local API and CLI documentation', exact: true }).click();
   const help = await helpWindow;
   await help.waitForURL('**/index.html#local-control-api', { waitUntil: 'domcontentloaded' });
-  await help.locator('article').getByRole('heading', { name: /Local .*CLI/ }).first().waitFor();
+  await help.locator('article').getByRole('heading', { name: /local .*CLI/i }).first().waitFor();
   await help.close();
   await preferences.getByRole('button', { name: 'Close preferences' }).click();
   await preferences.waitFor({ state: 'hidden' });
@@ -172,7 +179,8 @@ try {
   assert.equal((await cli('status')).code, 69);
   if (packagedExecutable) {
     // The desktop launch aliases must also work while the control API is off.
-    const wrapper = join(dirname(packagedExecutable), process.platform === 'win32' ? 'tpv-karaoke.cmd' : 'tpv-karaoke');
+    const wrapper = join(dirname(packagedExecutable), process.platform === 'win32' ? 'tpv-karaoke.cmd'
+      : process.platform === 'darwin' ? '../Resources/control/tpv-karaoke' : 'tpv-karaoke');
     for (const flag of ['--settings', '--keybindings']) {
       const args = [flag, `--user-data-dir=${canonicalProfile}`, '--mute-audio'];
       if (process.platform === 'win32') {
@@ -183,7 +191,8 @@ try {
       } else await run(wrapper, args, { timeout: 20000 });
       await host.getByRole('dialog', { name: 'Preferences', exact: true }).waitFor();
       if (flag === '--keybindings') assert.equal(await host.locator('[data-settings-section="keyboard-shortcuts"]').evaluate(element => element.open), true);
-      assert.equal((await app.windows()).length, 1, 'Navigation must focus the original host.');
+      const workspaces = app.windows().filter(window => /\/renderer\/index\.html(?:[?#]|$)/.test(window.url()));
+      assert.deepEqual(workspaces, [host], 'Navigation must focus the original host workspace.');
       await host.getByRole('button', { name: 'Cancel', exact: true }).click();
     }
     await app.close(); app = undefined;
