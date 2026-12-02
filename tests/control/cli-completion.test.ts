@@ -16,10 +16,14 @@ const grammar: ControlCompletionNode = {
   ],
   commands: {
     completion: { arguments: [CONTROL_COMPLETION_SHELLS] },
-    library: { commands: { list: {}, search: { arguments: [null] } } },
-    room: { commands: { status: {}, start: { arguments: [null] }, stop: {}, toggle: {} } },
+    library: { defaultAction: 'search', implicitOperands: true, commands: {
+      list: {},
+      search: { arity: [0, 1], options: [{ names: ['--cursor'], value: [] }] },
+    } },
+    room: { defaultAction: 'status', commands: { status: {}, start: { arity: [0, 1] }, stop: {}, toggle: {} } },
     queue: { commands: { command: { arguments: [['-']] }, list: {} } },
-    settings: { commands: {
+    settings: { defaultAction: 'list', commands: {
+      list: { options: [{ names: ['--include-private-paths'] }] },
       get: { arguments: [['audio.volume', 'theme']] },
       set: { arguments: [['audio.volume', 'theme'], null], options: [{ names: ['--dry-run'] }] },
     } },
@@ -46,6 +50,26 @@ test('completion keeps global options and consumes their values without treating
   assert.equal(complete('--quiet', '-q'), '');
   assert.equal(complete('--verbose', 'room', '--verb'), '--verbose\n');
   assert.equal(complete('room', '--dry'), '');
+});
+
+test('completion handles inline options, implicit actions, free operands and the end of options', () => {
+  const complete = (...words: string[]) => formatControlCompletions(grammar, words);
+  assert.equal(complete('--format=json', 'ro'), 'room\n');
+  assert.equal(complete('--format=json', '--ou'), '');
+  assert.equal(complete('--format=j'), '--format=json\n');
+  assert.equal(complete('room', 'start', '-F=t'), '-F=table\n-F=text\n');
+  assert.equal(complete('--profile-dir=Unfinished'), '@directory=--profile-dir=\n');
+  assert.equal(complete('--discovery=some file.json', 'ro'), 'room\n');
+  assert.equal(complete('--discovery=Unfinished'), '@file=--discovery=\n');
+  assert.equal(complete('--quiet=false', 'ro'), '');
+  assert.equal(complete('settings', '--include'), '--include-private-paths\n');
+  assert.equal(complete('settings', '--include-private-paths', '--include'), '');
+  assert.equal(complete('library', 'The song', '--cur'), '--cursor\n');
+  assert.equal(complete('room', 'start', 'my-room', '--ou'), '--output\n');
+  assert.equal(complete('room', 'my-room', '--ou'), '');
+  assert.equal(complete('--', 'ro'), 'room\n');
+  assert.equal(complete('library', '--', '-Song', '--out'), '');
+  assert.equal(complete('queue', 'command', '--', '-'), '-\n');
 });
 
 test('completion preserves empty cursor words and delegates safe file and directory paths to the shell', () => {
