@@ -6,7 +6,7 @@ export const PROVIDER_CATALOG_LABELS: Record<ProviderCatalogId, string> = {
 };
 export type ProviderCatalogSong = {
   provider: ProviderCatalogId; id: string; title: string; artist: string | null;
-  providerSku?: string | null; explicit?: boolean | null; durationSeconds: number | null; language: string | null; webUrl: string | null; playbackAvailable: false;
+  providerSku?: string | null; explicit?: boolean | null; isDuet?: boolean; durationSeconds: number | null; language: string | null; webUrl: string | null; playbackAvailable: false;
 };
 export type ProviderCatalogStatus = {
   provider: ProviderCatalogId; label: string; configured: boolean; searchAvailable: boolean;

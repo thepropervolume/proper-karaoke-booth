@@ -68,6 +68,7 @@
 .song-option__actions { display: flex; justify-content: flex-end; align-items: center; }
 .song-option .song-star { display: grid; place-items: center; min-height: 28px; min-width: 30px; padding: 0 4px; font-size: 1.15rem; line-height: 1; }
 .song-option .song-star[aria-pressed='true'] { color: var(--accent); }
+.song-option .song-option__duet { flex: 0 0 auto; padding: 1px 5px; font-size: .7rem; }
 .song-option__notice { color: var(--muted); font-size: .73rem; }
 .song-option[data-missing='true'] { color: var(--muted); background: var(--panel-soft); }
 .missing-song-request { font-size: .8rem; max-height: 35%; overflow: auto; }

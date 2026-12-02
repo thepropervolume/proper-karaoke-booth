@@ -60,6 +60,8 @@ export function parseSettings(value: unknown): Settings {
   if (original.settingsVersion !== SETTINGS_VERSION && Array.isArray(original.libraryResultFields) &&
       original.libraryResultFields.includes('code') && !original.libraryResultFields.includes('brand'))
     input.libraryResultFields = [...original.libraryResultFields, 'brand'];
+  if (input.libraryDefaultSort === 'custom:catalog number-asc') input.libraryDefaultSort = 'catalogNumber-asc';
+  if (input.libraryDefaultSort === 'custom:catalog number-desc') input.libraryDefaultSort = 'catalogNumber-desc';
   const unknown = Object.keys(input).filter(key => !Object.hasOwn(DEFAULT_SETTINGS, key));
   if (unknown.length) throw new Error(`Unknown settings: ${unknown.join(', ')}`);
   const merged = { ...DEFAULT_SETTINGS, ...input };

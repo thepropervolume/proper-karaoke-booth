@@ -13,7 +13,7 @@ async function until(check: () => boolean): Promise<void> { for (let attempt = 0
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
 const song: KaraFunSong = { catalog: 'catalog', songId: '6229', title: 'Synthetic title', artist: 'Synthetic artist', durationSeconds: 20, explicit: false };
 const firstScope = 'a'.repeat(64), secondScope = 'b'.repeat(64), hash = 'c'.repeat(32);
-function fixture() {
+function fixture(lookupCatalogDuets?: (ids: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, boolean>>) {
   let state: ShowState = createInitialState('show', 'epoch'), settings: Settings = structuredClone(DEFAULT_SETTINGS);
   state.singers.push({ id: 's', name: 'Synthetic singer' });
   let revision = 1, scope = firstScope, connected = true, commitError = false;
@@ -53,7 +53,7 @@ function fixture() {
     disk.set(diskKey, prepared); return prepared;
   } } as unknown as KaraFunMediaCache;
   const host = new KaraFunHost(account as never, cache, {
-    state: () => state, settings: () => settings, media: id => media.get(id), changed: () => {},
+    state: () => state, settings: () => settings, media: id => media.get(id), changed: () => {}, lookupCatalogDuets,
     commit: (next, updates = []) => { if (commitError) throw new Error('Durable save failed.'); commits++; state = next; for (const update of updates) media.set(update.id, update); },
   });
   const request = async (requestId = 'r') => {
@@ -99,6 +99,32 @@ test('native host can queue an unassigned recording without a synthetic singer o
   assert.equal(f.host.request(input).ok, true); assert.equal(f.state().requests.length, 1, 'the same null-owner receipt is idempotent');
   assert.equal(f.host.request({ ...input, requestId: 'forged', songId: '9999' }).ok, false);
 });
+test('native discovery enriches exact canonical duets and atomically queues a partner', async t => {
+  const f = fixture(async ids => {
+    assert.deepEqual(ids, [song.songId]);
+    return new Map([[song.songId, true], ['50', true]]);
+  });
+  t.after(() => f.host.shutdown());
+  f.state().singers.push({ id: 'partner', name: 'Second singer' });
+  f.setSearch(async () => [
+    song,
+    { ...song, songId: '50', isDuet: false },
+    { ...song, catalog: 'community' },
+  ]);
+  const found = await f.host.search('Synthetic');
+  assert.deepEqual(found.songs.map(track => track.isDuet), [true, false, undefined]);
+  const selection = { searchId: found.searchId, catalog: 'catalog', songId: song.songId, singerId: 's', requestId: 'duet' };
+  assert.equal(f.host.request({ ...selection, coSingerId: 's' }).ok, false);
+  assert.equal(f.state().versions.length, 0);
+  assert.equal(f.host.request({ ...selection, coSingerId: 'partner' }).ok, true);
+  assert.equal(f.state().versions[0].isDuet, true);
+  assert.equal(f.state().requests[0].coSingerId, 'partner');
+  assert.equal(f.host.request({ ...selection, coSingerId: 'partner' }).ok, true);
+  assert.equal(f.host.request(selection).ok, false);
+  assert.equal(f.state().requests.length, 1);
+  await f.host.waitForPreparation();
+});
+
 test('native receipts reject forged metadata, stale searches, expiry and account changes', async t => {
   const f = fixture(); t.after(() => f.host.shutdown());
   const first = await f.host.search('Synthetic'); assert.ok(first.searchId);

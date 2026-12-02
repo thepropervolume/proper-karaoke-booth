@@ -1,4 +1,5 @@
 import type { LibraryResultMetadata } from '../domain/library-result-fields';
+import { karaFunCatalogNumber } from '../domain/karafun';
 import { karaokeBrand, karaokeTrackCode } from '../domain/karaoke-brand';
 import { capturedMetadataValue } from '../domain/metadata';
 import type { SongResult, SongResultProvider } from './unified-song-results';
@@ -30,7 +31,17 @@ export function brandForLibraryResult(row: SongResult, metadata?: LibraryResultM
 }
 
 export function trackNumberForLibraryResult(row: SongResult, metadata?: LibraryResultMetadata): string {
+  if (row.source?.provider === 'karafun' && row.source.catalog === 'catalog') return row.source.songId;
   if (row.resultProvider !== 'local') return '';
   return karaokeTrackCode(metadata?.djCatalogNumber)?.trackNumber ?? metadata?.filenameTrackNumber ??
     karaokeTrackCode(metadata?.filenameDjCode)?.trackNumber ?? row.trackNumber ?? karaokeTrackCode(row.djCode)?.trackNumber ?? '';
+}
+
+export function catalogNumberForLibraryResult(row: SongResult, metadata?: LibraryResultMetadata): string {
+  if (row.source?.provider === 'karafun') return karaFunCatalogNumber(row.source) ?? '';
+  if (row.resultProvider !== 'local') return '';
+  const explicit = metadata?.djCatalogNumber ?? capturedMetadataValue(row.metadataFields, 'catalog number');
+  if (explicit) return explicit;
+  const prefix = djCodeForLibraryResult(row, metadata), number = trackNumberForLibraryResult(row, metadata);
+  return prefix && number ? `${prefix}-${number}` : '';
 }

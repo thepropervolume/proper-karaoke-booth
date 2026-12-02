@@ -2,7 +2,7 @@ import { metadataFieldKey, validMetadataFieldName, type CapturedMetadataField } 
 
 export const LIBRARY_RESULT_FIELDS = {
   title: 'Name / Title', artist: 'Artist', duration: 'Duration', source: 'Source',
-  code: 'DJ Code', brand: 'Brand', trackNumber: 'Track Number',
+  code: 'DJ Code', brand: 'Brand', trackNumber: 'Track Number', catalogNumber: 'Catalog Number',
   bpm: 'BPM', key: 'Key', date: 'Date Added', filename: 'Filename',
 } as const;
 export type BuiltInLibraryResultField = keyof typeof LIBRARY_RESULT_FIELDS;
@@ -61,13 +61,14 @@ export function isLibraryResultField(value: unknown): value is LibraryResultFiel
 }
 
 export function parseLibraryResultFields(value: unknown): LibraryResultField[] {
-  if (!Array.isArray(value) || value.length > MAX_LIBRARY_RESULT_FIELDS ||
-      !value.every(isLibraryResultField) || !value.includes('title') || new Set(value).size !== value.length)
+  const columns = Array.isArray(value) ? value.map(field => field === 'custom:catalog number' ? 'catalogNumber' : field) : [];
+  if (columns.length > MAX_LIBRARY_RESULT_FIELDS || !columns.every(isLibraryResultField) ||
+      !columns.includes('title') || new Set(columns).size !== columns.length)
     throw new Error('Invalid library result fields. Keep the title field and list each field once.');
-  return [...builtInColumnIds.filter(field => value.includes(field)),
+  return [...builtInColumnIds.filter(field => columns.includes(field)),
     // Brand is a new default next to DJ Code. Preserve older preferences that
     // predate Brand through the settings migration, rather than forcing it here.
-    ...value.filter(isCustomLibraryResultField)];
+    ...columns.filter(isCustomLibraryResultField)];
 }
 
 export function activeLibrarySort(sort: string): { field: LibraryResultField; direction: 'asc' | 'desc' } | null {

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { BrowserWindow } from 'electron';
-import type { KaraFunAccountStatus, KaraFunSong } from '../domain/karafun';
+import { karaFunCatalogSongId, type KaraFunAccountStatus, type KaraFunSong } from '../domain/karafun';
 import { libraryBpm, libraryDate, libraryMusicalKey } from '../domain/library-result-fields';
 import type { KaraFunSource } from '../domain/streaming-source';
 import { karaFunElements, karaFunEnvelopeOk, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
@@ -241,9 +241,14 @@ export class KaraFunAccount {
   search(query: string, signal?: AbortSignal): Promise<KaraFunSong[]> {
     if (typeof query !== 'string' || query.trim().length < 2 || query.length > 200 || /[\x00-\x1f\x7f]/.test(query)) return Promise.reject(failure('invalid-request'));
     return this.operation(async context => {
-      const results = await this.read('search/top', { query: query.trim(), offset: '0' }, context.material.sessionKey, signal); this.assertCurrent(context);
-      const list = karaFunElements(results, 'list')[0];
-      const ids = [...new Set((list?.children ?? []).filter(node => node.name === 'song').map(node => node.attributes.id).filter(songId))].slice(0, 20);
+      const exactId = karaFunCatalogSongId(query);
+      let ids = exactId ? [exactId] : [];
+      if (!exactId) {
+        const results = await this.read('search/top', { query: query.trim(), offset: '0' }, context.material.sessionKey, signal);
+        this.assertCurrent(context);
+        const list = karaFunElements(results, 'list')[0];
+        ids = [...new Set((list?.children ?? []).filter(node => node.name === 'song').map(node => node.attributes.id).filter(songId))].slice(0, 20);
+      }
       if (!ids.length) return [];
       const records = await this.read('song/info', { song: ids.join(',') }, context.material.sessionKey, signal); this.assertCurrent(context);
       const songs: KaraFunSong[] = [], seen = new Set<string>();
@@ -254,8 +259,10 @@ export class KaraFunAccount {
         const bpm = libraryBpm(karaFunValue(node, 'bpm'));
         const musicalKey = libraryMusicalKey(karaFunValue(node, 'key') ?? karaFunValue(node, 'initialkey'));
         const dateAdded = libraryDate(karaFunValue(node, 'date_added') ?? karaFunValue(node, 'added'));
+        const duo = (karaFunValue(node, 'duo') ?? karaFunValue(node, 'duet'))?.trim().toLowerCase();
+        const isDuet = duo === '1' || duo === 'true' ? true : duo === '0' || duo === 'false' ? false : undefined;
         songs.push({ songId: id, catalog: 'catalog', title: title.trim(), artist: artist.trim(), durationSeconds: Number.isFinite(seconds) && seconds > 0 && seconds <= 86400 ? seconds : null,
-          ...(bpm ? { bpm } : {}), ...(musicalKey ? { musicalKey } : {}), ...(dateAdded ? { dateAdded } : {}),
+          ...(bpm ? { bpm } : {}), ...(musicalKey ? { musicalKey } : {}), ...(dateAdded ? { dateAdded } : {}), ...(isDuet === undefined ? {} : { isDuet }),
           explicit: explicit === '1' || explicit?.toLowerCase() === 'true' ? true : explicit === '0' || explicit?.toLowerCase() === 'false' ? false : null }); seen.add(id);
       }
       return songs;

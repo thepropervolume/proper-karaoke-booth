@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { KaraFunCatalogClient, parseKaraFunCatalog } from '../../src/main/karafun-catalog-client';
 
 const page = '<a href="/cl/123/0123456789abcdef0123456789abcdef/">Available in CSV format</a>';
-const csv = 'Id;Title;Artist;Year;Duo;Explicit;"Date Added";Styles;Languages\r\n1;"A; Title";"Café Artist";2020;0;0;2020-01-01;Rock;English\r\n2;"A ""Quoted"" Title";Second Artist;2021;0;1;2021-01-01;Pop;French\r\n';
+const csv = 'Id;Title;Artist;Year;Duo;Explicit;"Date Added";Styles;Languages\r\n1;"A; Title";"Café Artist";2020;0;0;2020-01-01;Rock;English\r\n2;"A ""Quoted"" Title";Second Artist;2021;1;1;2021-01-01;Pop;French\r\n';
 function reply(body: string, type = 'text/csv') { return new Response(body, { headers: { 'content-type': type } }); }
 test('KaraFun preserves exact provider identity, quoted metadata and advisory flags', async () => {
   const songs = await parseKaraFunCatalog('\ufeff' + csv);
   assert.equal(songs.length, 2); assert.equal(songs[0].id, '1'); assert.equal(songs[0].title, 'A; Title');
   assert.equal(songs[1].title, 'A "Quoted" Title'); assert.equal(songs[1].explicit, true);
+  assert.deepEqual(songs.map(s => s.isDuet), [false, true]);
   assert.ok(songs.every(s => s.provider === 'karafun' && s.playbackAvailable === false && s.webUrl === null));
   for (const bad of [csv.replace('Id;Title', 'Title;Id'), csv + '1;Duplicate;Artist;2020;0;0;x;x;English\n', csv + '3;"Unfinished', csv.replace(';0;0;', ';0;maybe;')]) await assert.rejects(parseKaraFunCatalog(bad));
 });
@@ -20,6 +21,9 @@ test('KaraFun catalog loads once for concurrent queries and refreshes after a da
   } });
   const [a, b] = await Promise.all([client.search('cafe'), client.search('quoted')]);
   assert.equal(calls, 2); assert.equal(a.status, 'ok'); assert.equal(a.songs[0].artist, 'Café Artist'); assert.equal(b.songs[0].id, '2');
+  assert.deepEqual((await client.search('kv-2')).songs.map(song => song.id), ['2']);
+  assert.deepEqual(await client.lookupDuets(['2', '999', '1']), new Map([['2', true], ['1', false]]));
+  assert.equal(calls, 2, 'exact metadata lookups use the same cached export');
   a.songs[0].title = 'Changed'; assert.equal((await client.search('cafe')).songs[0].title, 'A; Title');
   now = 86_400_001; await client.search('artist'); assert.equal(calls, 4);
 });

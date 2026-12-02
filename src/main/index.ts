@@ -117,7 +117,8 @@ import { ShowReports } from './show-reports';
 import { LocalShowPresenceConsent } from './local-show-presence-consent';
 import { createLocalPresenceTransport } from './local-show-presence-http';
 import { applicationUserData } from './user-data-path';
-import { ProviderCatalogService } from './provider-catalog-service';
+import { ProviderCatalogService, lookupKaraFunCatalogDuets } from './provider-catalog-service';
+import { karaFunRecording } from '../domain/karafun-request';
 import { isProviderCatalogId } from '../domain/provider-catalog';
 import { parseHostPolicy } from './host-policy';
 import { KaraFunAccount } from './karafun-account';
@@ -1002,8 +1003,7 @@ function discoveredLibraryVersion(input: unknown): Version {
   }
   if (input.kind === 'karafun') {
     const song = karaFunHost.lookup(input.searchId, input.catalog, input.songId);
-    if (song) return { id, title: song.title, artist: song.artist, rating: song.explicit === true ? 'explicit' : song.explicit === false ? 'clean' : 'unrated',
-      source: { provider: 'karafun', catalog: song.catalog, songId: song.songId } };
+    if (song) return karaFunRecording(song, id);
   }
   if (input.kind === 'partytyme') {
     const song = partyTymeHost.lookup(input.searchId, input.videoId);
@@ -2221,6 +2221,7 @@ else {
     credentialStore: new ProviderCredentialVault(join(app.getPath('userData'), 'karafun-credentials.bin')),
   });
   karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(() => protectedMediaDirectory('karafun')), {
+    lookupCatalogDuets: lookupKaraFunCatalogDuets,
     state: () => state, settings: () => settings, media: id => store.media(id), songSeenBefore: version => store.songSeenBefore(version),
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },

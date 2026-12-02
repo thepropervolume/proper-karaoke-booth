@@ -9,6 +9,9 @@ test('settings have validated defaults and reject malformed or misspelled values
   assert.equal(parseSettings({ settingsVersion: 4 }).libraryDefaultSort, 'date-desc');
   assert.equal(parseSettings({ libraryDefaultSort: 'filename-asc' }).libraryDefaultSort, 'filename-asc');
   assert.equal(parseSettings({ libraryDefaultSort: 'custom:album-side-desc' }).libraryDefaultSort, 'custom:album-side-desc');
+  const catalog = parseSettings({ libraryDefaultSort: 'custom:catalog number-desc', libraryResultFields: ['title', 'custom:catalog number'] });
+  assert.equal(catalog.libraryDefaultSort, 'catalogNumber-desc');
+  assert.deepEqual(catalog.libraryResultFields, ['title', 'catalogNumber']);
   for (const sort of ['date', 'unknown-desc', 'artist-sideways', null]) {
     assert.throws(() => parseSettings({ libraryDefaultSort: sort }), /Invalid default library sort/);
   }
