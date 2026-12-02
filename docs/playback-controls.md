@@ -18,7 +18,7 @@ Developer notes: `PlaybackTimeline` validates finite positions and duration, ser
 
 ## Queue Display
 
-Open **Window → Queue Display → Open Queue Display** for a separate, silent audience window. Use **Move to Display…**, **Toggle Full Screen**, or drag the window to its monitor. Escape exits fullscreen. If the queue monitor disconnects, reopen the queue from the Window menu after reconnecting it. The Queue Display has its own remembered placement and fullscreen state. Opening or closing it leaves the singer player running.
+Open **Window → Queue Display → Open Queue Display** for a separate, silent audience window. Use **Move to Display…**, **Toggle Full Screen**, or drag the window to its monitor. Use a separate monitor for fullscreen when the Singer Display is open. Escape exits fullscreen. If the queue monitor disconnects, reopen the queue from the Window menu after reconnecting it. The Queue Display has its own remembered placement and fullscreen state. Opening or closing it leaves the singer player running.
 
 In **Preferences → Audio & Display → Queue Display**, choose **Upcoming queue** or **All Singers**. All Singers includes active people with nothing queued. **Show points** and **Show songs sung** are opt-in and cover the current show. Points come from show participation. Songs sung counts completed performances and gives each duet partner one completion. Use the Window menu or the focused display’s Left and Right arrow keys to page. **Larger TV text** fits fewer rows per page. **Cycle pages automatically** rotates both queue views every 15 seconds and respects reduced motion.
 

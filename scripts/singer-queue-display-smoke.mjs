@@ -204,6 +204,21 @@ try {
   assert.equal(paused.playback.generationId, generation);
 
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
+  if (await app.evaluate(({ screen }) => screen.getAllDisplays().length === 1)) {
+    step = 'reject a native fullscreen collision on the singer monitor';
+    await menu(['Window', 'Open Singer Display']);
+    await waitForHostCondition(app, ({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
+      .some(window => window.webContents.getURL().includes(path) && window.isVisible()), lyricsPath);
+    await app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
+      .find(window => window.webContents.getURL().includes(path)).setFullScreen(true), queuePath);
+    await waitForHostCondition(app, ({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
+      .some(window => window.webContents.getURL().includes(path) && !window.isFullScreen() && !window.isVisible()), queuePath);
+    await menu(labels.open);
+    await waitForHostCondition(app, ({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
+      .some(window => window.webContents.getURL().includes(path) && window.isVisible()), queuePath);
+    console.log('Same-monitor native fullscreen was rejected and the queue reopened windowed.');
+  }
+  step = 'close the queue display without interrupting playback';
   const before = await lyrics.locator('#video').evaluate(video => video.currentTime);
   await app.evaluate(({ BrowserWindow }, path) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes(path)).close(), queuePath);
   await waitForHostCondition(app, ({ BrowserWindow }, path) => !BrowserWindow.getAllWindows().some(window => window.webContents.getURL().includes(path) && window.isVisible()), queuePath);

@@ -5,6 +5,7 @@ import { selectSingerDisplay } from './display-placement';
 import { readDisplayPlacement, writeDisplayPlacement } from './display-placement-store';
 
 type SingerOutput = { id: number | null; visible: boolean; fullscreen: boolean };
+const separateFullscreenMessage = 'Use a separate monitor for Queue Display fullscreen while the Singer Display is open.';
 type Options = {
   entry: string;
   preload: string;
@@ -71,8 +72,10 @@ export class QueueDisplayWindow {
     const existing = this.window;
     if (existing && !existing.isDestroyed()) {
       if (!this.ready) return;
-      if (this.sharesVisibleSinger(existing) && this.options.singerOutput().fullscreen) existing.showInactive();
-      else { existing.show(); existing.focus(); }
+      if (this.sharesVisibleSinger(existing) && this.options.singerOutput().fullscreen) {
+        throw new Error(separateFullscreenMessage);
+      }
+      existing.show(); existing.focus();
       return;
     }
     const host = this.options.hostWindow();
@@ -80,6 +83,8 @@ export class QueueDisplayWindow {
     const saved = readDisplayPlacement(this.options.placementPath());
     const target = selectSingerDisplay(this.destinations(), host.getBounds(), saved?.displayId);
     if (!target) throw new Error('No connected display is available for the queue.');
+    const singer = this.options.singerOutput();
+    if (target.id === singer.id && singer.visible && singer.fullscreen) throw new Error(separateFullscreenMessage);
     this.displayId = target.id;
     this.ready = false;
     this.lastPlacement = '';
@@ -95,14 +100,20 @@ export class QueueDisplayWindow {
       () => this.options.notice('Could not change Queue Display fullscreen. Try the window controls.'),
     );
     this.fullscreen = fullscreen;
-    window.on('enter-full-screen', () => { fullscreen.changed(true); this.rememberPlacement(window); });
+    window.on('enter-full-screen', () => {
+      fullscreen.changed(true);
+      if (this.protectSingerOutput()) this.options.notice(separateFullscreenMessage);
+      else this.rememberPlacement(window);
+    });
     window.on('leave-full-screen', () => { fullscreen.changed(false); this.rememberPlacement(window); });
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && fullscreen.exit()) event.preventDefault();
     });
     window.on('show', () => this.options.changed());
     window.on('hide', () => this.options.changed());
-    window.on('move', () => { if (!this.moving) this.rememberPlacement(window); });
+    window.on('move', () => {
+      if (!this.protectSingerOutput() && !this.moving) this.rememberPlacement(window);
+    });
     window.webContents.on('render-process-gone', () => {
       if (!window.isDestroyed()) window.destroy();
     });
@@ -118,8 +129,12 @@ export class QueueDisplayWindow {
     try {
       await window.loadFile(this.options.entry);
       if (window.isDestroyed() || this.closed) return;
-      if (this.sharesVisibleSinger(window) && this.options.singerOutput().fullscreen) window.showInactive();
-      else window.show();
+      if (this.sharesVisibleSinger(window) && this.options.singerOutput().fullscreen) {
+        window.destroy();
+        this.options.notice(separateFullscreenMessage);
+        return;
+      }
+      window.show();
       this.rememberPlacement(window);
       if (saved?.fullscreen && !this.sharesVisibleSinger(window)) fullscreen.set(true);
       this.options.changed();
@@ -151,7 +166,7 @@ export class QueueDisplayWindow {
     const window = this.window;
     if (!window || window.isDestroyed() || this.moving) return;
     if (!window.isFullScreen() && this.sharesVisibleSinger(window)) {
-      this.options.notice('Move the Queue Display to another monitor before making it fullscreen.');
+      this.options.notice(separateFullscreenMessage);
       return;
     }
     this.fullscreen?.toggle();
@@ -205,9 +220,13 @@ export class QueueDisplayWindow {
     }
   }
 
-  protectSingerOutput(): void {
+  protectSingerOutput(): boolean {
     const window = this.window;
-    if (window && !window.isDestroyed() && this.sharesVisibleSinger(window) && this.fullscreen?.exit()) window.hide();
+    if (!window || window.isDestroyed() || !this.sharesVisibleSinger(window)) return false;
+    const leavingFullscreen = this.fullscreen?.exit();
+    if (!leavingFullscreen && !this.options.singerOutput().fullscreen) return false;
+    window.hide();
+    return true;
   }
 
   displaysChanged(removedId?: number): void {
