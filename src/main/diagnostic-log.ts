@@ -2,7 +2,7 @@ import { appendFileSync, lstatSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LIMIT = 1024 * 1024;
-type EventCode = 'startup' | 'startup-failed' | 'renderer-exited' | 'room-start-failed' | 'room-online' | 'room-ended' | 'media-error' | 'media-tool-prepare-failed' | 'configuration-failed';
+type EventCode = 'startup' | 'startup-failed' | 'renderer-exited' | 'room-start-failed' | 'room-online' | 'room-ended' | 'media-error' | 'media-tool-prepare-failed' | 'configuration-failed' | 'show-reports-open-failed' | 'show-reports-write-failed';
 
 /** Store fixed event labels only. Paths, URLs, names and exception text stay out of the log. */
 export class DiagnosticLog {

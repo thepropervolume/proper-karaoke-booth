@@ -113,6 +113,7 @@ import { isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
 import { youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
 import { LocalShowPresence } from './local-show-presence';
+import { ShowReports } from './show-reports';
 import { LocalShowPresenceConsent } from './local-show-presence-consent';
 import { createLocalPresenceTransport } from './local-show-presence-http';
 import { applicationUserData } from './user-data-path';
@@ -152,6 +153,16 @@ let store: Store<ShowState>;
 let trackAdjustments: TrackAdjustments;
 let localShowPresence: LocalShowPresence | undefined;
 let localShowPresenceConsent: LocalShowPresenceConsent;
+let showReports: ShowReports | undefined;
+let showReportFailureLogged = false;
+function writeShowReport(write: (reports: ShowReports) => void): void {
+  if (!showReports) return;
+  try { write(showReports); }
+  catch {
+    if (!showReportFailureLogged) diagnostics?.record('show-reports-write-failed');
+    showReportFailureLogged = true;
+  }
+}
 const libraryMediaMetadata = new LibraryMediaMetadata();
 let karaFunAccount: KaraFunAccount;
 let partyTymeAccount: PartyTymeAccount;
@@ -422,6 +433,7 @@ function chooseShowRestore(): Promise<RestoreResult> {
       if (review.response !== 1 || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       if (restoreBusy()) return { status: 'busy' };
       restorePending = candidate;
+      writeShowReport(reports => reports.finish(Date.now()));
       localShowPresence?.stopShow();
       setImmediate(() => app.quit());
       return { status: 'restarting' };
@@ -503,7 +515,10 @@ function timelineState() {
 }
 function publishTimeline(): void {
   const value = timelineState();
-  if (value.seeking || state.playback?.status !== 'playing') localShowPresence?.resetObservation();
+  if (value.seeking || state.playback?.status !== 'playing') {
+    localShowPresence?.resetObservation();
+    writeShowReport(reports => reports.resetObservation());
+  }
   if (host && !host.isDestroyed()) host.webContents.send('host:timeline', value);
 }
 
@@ -1534,6 +1549,7 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
       receipt.fingerprint = originalReceipt.fingerprint;
       store.save(result.state);
       installShowState(result.state);
+      writeShowReport(reports => reports.engagement(showId, 'applause', commandId, Date.now()));
       if (generation) stageApplause = { id: randomUUID(), atMs: Date.now(), generation };
       // Only a committed applause can announce itself on the singer screen.
       if (display && !display.isDestroyed() && displayReady) {
@@ -1585,6 +1601,7 @@ function requestPhoto(singerId: string, commandId: string, showId: string, hostE
       receipt.fingerprint = originalReceipt.fingerprint;
       store.save(result.state);
       installShowState(result.state);
+      writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
       try { broadcast(); } catch { /* The photo award is already committed. */ }
       return result.outcome;
     } catch (error) {
@@ -2128,6 +2145,8 @@ else {
   trackAdjustments = new TrackAdjustments(new TrackAdjustmentDefaults(join(app.getPath('userData'), 'track-adjustment-defaults.json')), publishTrackAdjustments);
   diagnostics = new DiagnosticLog(app.getPath('userData'));
   diagnostics.record('startup');
+  try { showReports = new ShowReports(join(app.getPath('userData'), 'show-reports.sqlite')); }
+  catch { diagnostics.record('show-reports-open-failed'); }
   logoPath = join(app.getPath('userData'), 'singer-display-logo');
   shortcutsPath = join(app.getPath('userData'), 'keybindings.json');
   try { shortcuts = readShortcuts(shortcutsPath); }
@@ -2832,6 +2851,24 @@ else {
     try { await openYouTubePlayer(id); return { ok: true }; }
     catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Could not open the YouTube player.' }; }
   });
+  ipcMain.handle('host:show-report-page', (event, period: unknown, page: unknown) => {
+    guardHost(event.sender.id);
+    if (!showReports || shuttingDown || (period !== 'all' && period !== '30' && period !== '90') ||
+        typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0) throw new Error('Show reports are unavailable.');
+    return showReports.page(period, page, Date.now());
+  });
+  ipcMain.handle('host:show-report-tracks', (event, id: unknown, page: unknown) => {
+    guardHost(event.sender.id);
+    if (!showReports || shuttingDown || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) ||
+        typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0) throw new Error('Show details are unavailable.');
+    return showReports.details(id, page);
+  });
+  ipcMain.handle('host:finish-show-report', event => {
+    guardHost(event.sender.id);
+    if (!showReports || shuttingDown) throw new Error('Show reports are unavailable.');
+    if (state.playback) throw new Error('Stop the current track before ending the show report.');
+    showReports.finish(Date.now());
+  });
   ipcMain.handle('host:get-local-show-presence', event => {
     guardHost(event.sender.id);
     return localShowPresenceConsent.get();
@@ -3134,7 +3171,16 @@ else {
       if (typeof value.position === 'number' && typeof value.duration === 'number' && typeof value.seekable === 'boolean' &&
           playbackTimeline.report(state.playback.generationId, { position: value.position, duration: value.duration, seekable: value.seekable })) {
         if (state.playback.status === 'playing' && !restorePending) {
-          localShowPresence?.observePlayback(state.playback.generationId, playbackTimeline.snapshot().position);
+          const timeline = playbackTimeline.snapshot();
+          localShowPresence?.observePlayback(state.playback.generationId, timeline.position);
+          if (showReports && !timeline.seeking) {
+            const request = state.requests.find(item => item.id === state.playback?.requestId);
+            const version = state.versions.find(item => item.id === request?.versionId);
+            const generation = state.playback.generationId;
+            if (request && version) writeShowReport(reports => reports.observe(state.showId, {
+              generation, version, singerIds: [request.singerId, request.coSingerId],
+            }, timeline.position, Date.now()));
+          }
         }
         publishTimeline();
       }
@@ -3225,6 +3271,8 @@ app.on('before-quit', event => {
   startupSplash?.dismiss();
   startupSplash = null;
   const presenceShutdown = localShowPresence?.shutdown();
+  writeShowReport(reports => reports.close());
+  showReports = undefined;
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
   shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();

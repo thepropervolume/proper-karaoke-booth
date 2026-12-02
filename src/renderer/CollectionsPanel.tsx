@@ -5,6 +5,7 @@ import { historyView } from '../domain/history-view';
 import type { HistoryExportResult } from '../main/history-export';
 import { PlaylistTransferPanel } from './PlaylistTransferPanel';
 import { ImportedPlaylists } from './ImportedPlaylists';
+import { ShowReportsPanel } from './ShowReportsPanel';
 
 type Props = {
   data: CollectionsSnapshot;
@@ -19,7 +20,7 @@ type Props = {
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
 export function CollectionsPanel({ data, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion }: Props) {
-  const [view, setView] = useState<'playlists' | 'imported' | 'kj' | 'artists' | 'genres' | 'history'>('playlists');
+  const [view, setView] = useState<'playlists' | 'imported' | 'kj' | 'artists' | 'genres' | 'history' | 'reports'>('playlists');
   const [playlistId, setPlaylistId] = useState('');
   const [playlistSearch, setPlaylistSearch] = useState('');
   const [ownerId, setOwnerId] = useState('');
@@ -83,7 +84,7 @@ export function CollectionsPanel({ data, singers, versions, selectedVersionId, b
   return <section aria-label="Library collections">
     <h2>Collections</h2>
     <nav className="collections-nav" aria-label="Collection views">
-      {([['playlists', 'Singer Playlists'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['genres', 'Genres'], ['artists', 'Artists'], ['history', 'History']] as const).map(([id, label]) =>
+      {([['playlists', 'Singer Playlists'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['genres', 'Genres'], ['artists', 'Artists'], ['history', 'History'], ['reports', 'Show Reports']] as const).map(([id, label]) =>
         <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
     </nav>
     {view === 'imported' && <ImportedPlaylists data={data.imported} versions={versions} busy={busy} mutate={mutate} selectVersion={selectVersion} />}
@@ -118,6 +119,7 @@ export function CollectionsPanel({ data, singers, versions, selectedVersionId, b
       {!artists.length && <p className="empty">No artist metadata is available.</p>}
     </>}
     {view === 'genres' && <p className="empty">Genre metadata is not available in this library yet.</p>}
+    {view === 'reports' && <ShowReportsPanel bridge={window.tpv.showReports} />}
     {view === 'history' && <><p className="muted">Shows completed and skipped performances recorded since history became available; earlier performances are not included.</p>
       <label>Search history<input type="search" value={historySearch} maxLength={200} placeholder="Singer, artist or title" onChange={e => setHistorySearch(e.target.value)} /></label>
       <label>Filter by singer<select value={historySinger} onChange={e => setHistorySinger(e.target.value)}><option value="">All singers</option>{singers.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label>

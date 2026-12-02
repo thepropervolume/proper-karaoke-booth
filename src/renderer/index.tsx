@@ -97,6 +97,7 @@ import type { ImportProgress } from '../domain/import-job';
 import type { BackupResult } from '../main/show-backup';
 import type { RestoreResult } from '../main/show-restore';
 import type { HistoryExportResult } from '../main/history-export';
+import type { ShowReportsBridge } from './ShowReportsPanel';
 import '../styles/main.scss';
 import '../styles/tooltip.scss';
 import '../styles/import-panel.scss';
@@ -151,6 +152,7 @@ declare global {
       discardPlaylistPreview: (token: string) => Promise<void>;
       applyPlaylist: (token: string, destination: PlaylistDestination) => Promise<PlaylistApplyResult>;
       retryPlaylistExportCleanup: () => Promise<PlaylistExportResult>;
+      showReports?: ShowReportsBridge;
       exportHistory: (filter: { query: string; singerId: string }) => Promise<HistoryExportResult>;
       historyExportStatus: () => Promise<{ cleanupNeeded: boolean; published: boolean }>;
       retryHistoryExportCleanup: () => Promise<HistoryExportResult>;

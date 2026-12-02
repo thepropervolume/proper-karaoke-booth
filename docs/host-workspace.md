@@ -258,3 +258,11 @@ For an imported local MP4, right-click the song and open **Edit Song Details →
 Before migrating an older show database, KaraBooth verifies a standalone copy in `show-upgrade-backups` in the app-data directory. If the backup cannot be created or validated, the upgrade stops; check free space and folder access before reopening. The copy contains the database. Back up media and settings separately. On Windows the copy inherits the parent directory's permissions. Use **File → Load Session…** with a compatible version to restore a backup. [Backup and restore](show-database-safety.md)
 
 During active playback with automatic advance enabled, eligible queue rows show an approximate wait. The calculation uses the current song's remaining time, the configured gap, and four minutes plus a gap per earlier ready song, rounded up to a minute. It assumes uninterrupted playback and playable files. Paused/stopped playback, disabled automatic advance, missing or changing timeline information, or an unready singer/song can make an estimate and following estimates unavailable. Actual waits vary.
+
+## Show Reports
+
+Open **Playlists → Show Reports** for total shows, minutes and tracks across all time or the last 30 or 90 days. Open any report to see the recording IDs, titles and artists. Each show row lists distinct performers, displayed photos and the applause count.
+
+A report starts when karaoke playback actually advances. Its duration runs from first playback to the last confirmed playback, including the breaks between tracks. A 90-minute gap starts a new report when the next track plays. Use **End Current Report** after stopping the last track to separate shows on the same computer. **Refresh** updates the report view during a show.
+
+Reports are stored on this computer in `show-reports.sqlite` in the app data folder. They persist across app updates and session loads. To back them up, close KaraBooth and copy that file separately from a show snapshot. Earlier playback history has no show-by-show metrics.
