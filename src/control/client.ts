@@ -3,6 +3,7 @@ import { ownerOnlyDiscoveryAccess, processIsRunning, readControlDiscovery, type 
 import type { ControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { parseControlRoomAction, type ControlRoomAction } from './room';
+import { parseControlHomeAssistantStatus } from './home-assistant';
 
 export type ControlReply={ok:true;instance:ControlInstance;result:unknown};
 type FetchFn=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
@@ -14,6 +15,7 @@ const messages:Partial<Record<ControlError['code'],string>>={
   'busy':'The local control API is busy.', 'timed-out':'The local control API did not respond in time.', 'adapter-failed':'The host could not complete the control operation.',
   'body-too-large':'The control request exceeds the host limit.', 'response-too-large':'The host snapshot exceeds the control API response limit.',
   'stale-cursor':'The library changed. Repeat the search without its previous cursor.',
+  'unsafe-discovery':'The private profile resource could not be verified.',
 };
 function failure(status:number,value:unknown):ControlError{
   const code=record(value)&&record(value.error)&&typeof value.error.code==='string'&&Object.hasOwn(messages,value.error.code)?value.error.code as ControlError['code']:
@@ -104,5 +106,15 @@ export class LocalControlClient{
     if (action && (!Array.isArray(actions) || !actions.includes(action.action)))
       throw new ControlError('unsupported', 'This host does not support that room action.');
     return this.request(d, '/v1/room', action && parseControlRoomAction(action));
+  }
+  async homeAssistant(includeToken = false): Promise<ControlReply> {
+    const discovery = await this.discover();
+    const capabilities = await this.capabilitiesFor(discovery);
+    if (!(capabilities.result as {reads: string[]}).reads.includes('home-assistant')) {
+      throw new ControlError('unsupported', 'This host does not publish Home Assistant bridge settings.');
+    }
+    const suffix = includeToken ? '?includeToken=true' : '';
+    const reply = await this.request(discovery, `/v1/home-assistant${suffix}`);
+    return { ...reply, result: parseControlHomeAssistantStatus(reply.result, includeToken) };
   }
 }

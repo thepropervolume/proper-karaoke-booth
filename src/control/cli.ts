@@ -5,6 +5,7 @@ import { CONTROL_DISCOVERY_NAME, CONTROL_LIMITS, ControlError, controlJson } fro
 import type { DiscoveryAccess } from './discovery';
 import { parseControlQueueEnvelope } from './queue';
 import { parseControlRoomAction } from './room';
+import { controlHomeAssistantTokenJson } from './home-assistant';
 
 export const CONTROL_CLI_EXIT={ok:0,usage:2,notRunning:3,access:4,service:5,unsupported:6,invalidResponse:7} as const;
 export const CONTROL_CLI_HELP=`The Proper Volume local control CLI
@@ -21,6 +22,7 @@ Commands:
   room start [CODE]   Start a remote room with the saved or supplied code
   room stop           End a remote room
   room toggle         Switch a remote room on or off
+  home-assistant status  Read the registered Home Assistant bridge URL and device ID
   settings            Read settings with private paths redacted
   shortcuts           Read effective keyboard shortcuts
   open settings       Open Preferences if the running host provides that action
@@ -28,6 +30,7 @@ Commands:
 
 Options:
   --include-private-paths  Explicitly include local paths with settings
+  --include-token          Export the Home Assistant bridge token with its status
   --settings              Alias for open settings (requires enabled API)
   --keybindings           Alias for open keybindings (requires enabled API)
   --json                  Structured JSON is already the default
@@ -75,13 +78,17 @@ export async function runControlCli(args:string[],io:CliIO={}):Promise<number>{
   const out=io.out??(value=>process.stdout.write(value)),err=io.err??(value=>process.stderr.write(value));
   if(args.includes('--help')||args.includes('-h')){out(CONTROL_CLI_HELP);return CONTROL_CLI_EXIT.ok;}
   try{
-    let profile:string|undefined,discovery:string|undefined,privatePaths=false,alias:string|undefined;const commands:string[]=[];
+    let profile:string|undefined,discovery:string|undefined,privatePaths=false,includeToken=false,alias:string|undefined;const commands:string[]=[];
     for(let i=0;i<args.length;i++){
       const value=args[i];
       if(value==='--profile-dir'||value==='--discovery'){
         const path=args[++i];if(!path||path.startsWith('--'))throw new ControlError('invalid-request','A profile or discovery option needs its path.');
         if(value==='--profile-dir'){if(profile)throw new ControlError('invalid-request','Provide the profile directory once.');profile=resolve(path);}else{if(discovery)throw new ControlError('invalid-request','Provide the discovery file once.');discovery=resolve(path);}
       }else if(value==='--include-private-paths')privatePaths=true;
+      else if(value==='--include-token'){
+        if(includeToken)throw new ControlError('invalid-request','Provide --include-token once.');
+        includeToken=true;
+      }
       else if(value==='--settings'||value==='--keybindings'){if(alias)throw new ControlError('invalid-request','Choose one navigation action.');alias=value.slice(2);}
       else if(value==='--json')continue;
       else if(value.startsWith('-')&&!(value==='-'&&commands.length===2&&commands[0]==='queue'&&commands[1]==='command'))throw new ControlError('invalid-request','Unknown CLI option. Use --help.');
@@ -96,8 +103,15 @@ export async function runControlCli(args:string[],io:CliIO={}):Promise<number>{
     const queue=command.length===3&&command[0]==='queue'&&command[1]==='command';
     const library=command[0]==='library'&&command.length<=3;
     const room=command[0]==='room'&&(command.length===2&&['status','start','stop','toggle'].includes(command[1])||command.length===3&&command[1]==='start');
-    if(!read&&!open&&!queue&&!library&&!room||privatePaths&&command[0]!=='settings')throw new ControlError('invalid-request','Unknown command or incompatible option. Use --help.');
+    const homeAssistant=command.length===2&&command[0]==='home-assistant'&&command[1]==='status';
+    if(!read&&!open&&!queue&&!library&&!room&&!homeAssistant||privatePaths&&command[0]!=='settings'||includeToken&&!homeAssistant)throw new ControlError('invalid-request','Unknown command or incompatible option. Use --help.');
     const client=new LocalControlClient(selected,{access:io.access,fetch:io.fetch,isRunning:io.isRunning});
+    if(homeAssistant){
+      const result=await client.homeAssistant(includeToken);
+      const serialized=includeToken?controlHomeAssistantTokenJson(result.instance,result.result,CONTROL_LIMITS.responseBytes):controlJson(result);
+      out(serialized+'\n');
+      return CONTROL_CLI_EXIT.ok;
+    }
     if(queue){
       const input=await readQueueInput(command[2],io.input??process.stdin);
       let value:unknown;

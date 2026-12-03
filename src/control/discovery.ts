@@ -4,7 +4,7 @@ import { constants, closeSync, fstatSync, linkSync, lstatSync, openSync, readSyn
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { CONTROL_DISCOVERY_NAME, ControlError, type ControlDiscovery } from './protocol';
+import { CONTROL_DISCOVERY_NAME, HOME_ASSISTANT_DISCOVERY_NAME, ControlError, type ControlDiscovery } from './protocol';
 
 export type DiscoveryAccess = {protect(path:string,directory:boolean):Promise<void>;verify(path:string):Promise<void>};
 const exec=promisify(execFile);
@@ -92,10 +92,23 @@ function unlinkChecked(profile: Profile, path: string, expected: Stamp, raw: Buf
   } catch { return false; }
   finally { if (fd !== undefined) closeSync(fd); }
 }
-async function readChecked(profileDirectory: string, access: DiscoveryAccess): Promise<{value: ControlDiscovery; raw: Buffer; stamp: Stats}> {
+async function readProfileFile(
+  profileDirectory: string,
+  name: typeof CONTROL_DISCOVERY_NAME | typeof HOME_ASSISTANT_DISCOVERY_NAME,
+  access: DiscoveryAccess,
+): Promise<{profile: string; raw: Buffer; stamp: Stats} | undefined> {
+  const profile = await realpath(profileDirectory);
+  const path = join(profile, name);
+  let before: Stats;
   try {
-    const profile = await realpath(profileDirectory), path = join(profile, CONTROL_DISCOVERY_NAME), before = await lstat(path);
-    if (!before.isFile() || before.isSymbolicLink() || before.size < 1 || before.size > 8192) throw Error();
+    before = await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  if (!before.isFile() || before.isSymbolicLink() || before.size < 1 || before.size > 8192) throw unsafe();
+  const ownerProfile = {path: profile, identity: await lstat(profile)};
+  try {
     await access.verify(path);
     const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); let raw: Buffer, stamp: Stats;
     try {
@@ -110,8 +123,20 @@ async function readChecked(profileDirectory: string, access: DiscoveryAccess): P
       stamp = fileFence(path, file.fd, start);
       raw = buffer.subarray(0, count);
     } finally { await file.close(); }
+    profileFence(ownerProfile);
     const final = lstatSync(path);
     if (final.isSymbolicLink() || !same(stamp, final)) throw Error();
+    return {profile, raw, stamp};
+  } catch (error) {
+    if (error instanceof ControlError) throw error;
+    throw unsafe();
+  }
+}
+async function readChecked(profileDirectory: string, access: DiscoveryAccess): Promise<{value: ControlDiscovery; raw: Buffer; stamp: Stats}> {
+  try {
+    const entry = await readProfileFile(profileDirectory, CONTROL_DISCOVERY_NAME, access);
+    if (!entry) throw new ControlError('not-running', 'No enabled local control API was discovered for this profile.');
+    const {profile, raw, stamp} = entry;
     const value = parse(JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(raw)));
     if (value.profileDirectory !== profile || value.profileId !== profileIdentity(profile)) throw Error();
     return {value, raw, stamp};
@@ -123,6 +148,17 @@ async function readChecked(profileDirectory: string, access: DiscoveryAccess): P
 }
 export async function readControlDiscovery(profileDirectory: string, access: DiscoveryAccess = ownerOnlyDiscoveryAccess): Promise<ControlDiscovery> {
   return (await readChecked(profileDirectory, access)).value;
+}
+
+export async function readHomeAssistantDiscovery(profileDirectory: string, access = ownerOnlyDiscoveryAccess): Promise<unknown> {
+  try {
+    const entry = await readProfileFile(profileDirectory, HOME_ASSISTANT_DISCOVERY_NAME, access);
+    if (!entry) return undefined;
+    if (entry.profile !== profileDirectory) throw unsafe();
+    return JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(entry.raw)) as unknown;
+  } catch {
+    throw new ControlError('unsafe-discovery', 'The private Home Assistant bridge registration could not be verified.');
+  }
 }
 
 /** Atomic exclusive publication. Existing live-PID discovery is never replaced. */

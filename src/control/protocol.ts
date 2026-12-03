@@ -4,9 +4,11 @@ import type { Outcome } from '../domain';
 import type { ControlQueueEnvelope, ControlQueueView } from './queue';
 import type { ControlLibraryPage, ControlLibraryQuery } from './library';
 import type { ControlRoomAction, ControlRoomStatus } from './room';
+import type { ControlHomeAssistantStatus } from './home-assistant';
 
 export const CONTROL_API_VERSION = 1;
 export const CONTROL_DISCOVERY_NAME = 'control-api.json';
+export const HOME_ASSISTANT_DISCOVERY_NAME = 'home-assistant.json';
 export const CONTROL_LIMITS = { requestBytes: 2048, responseBytes: 2 * 1024 * 1024, concurrent: 4, deadlineMs: 5000 } as const;
 export type ControlInstance = { pid:number;instanceId:string;profileId:string };
 export type ControlDiscovery = ControlInstance & {format:1;host:'127.0.0.1';port:number;token:string;profileDirectory:string};
@@ -20,6 +22,7 @@ export type ControlAdapter = {
   getQueue?(signal: AbortSignal): ControlQueueView;
   getLibrary?(query: ControlLibraryQuery, signal: AbortSignal): ControlLibraryPage;
   getRoom?(signal: AbortSignal): ControlRoomStatus;
+  getHomeAssistant?(profileDirectory: string, includeToken: boolean, signal: AbortSignal): Promise<ControlHomeAssistantStatus>;
   applyRoomAction?(command: ControlRoomAction, signal: AbortSignal): ControlRoomStatus;
   isQueueControlEnabled?(): boolean;
   applyQueueCommand?(command: ControlQueueEnvelope, signal: AbortSignal): Outcome;
