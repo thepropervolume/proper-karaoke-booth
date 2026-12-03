@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { SingerWorkspace } from './SingerWorkspace';
 import { AccountAccess, Welcome } from './MobileOnboarding';
 import { MobileHttpError } from './api';
@@ -6,7 +7,6 @@ import {
   accountLinkToken, knownSessionToken, readAccount, rememberSessionToken, signOut,
   type SignedInAccount,
 } from './account';
-import { takeWebsiteAccountReturn, takeWebsiteLaunch } from './website-sign-in';
 
 const enteredKey = 'tpv-mobile-welcome-complete';
 
@@ -22,20 +22,17 @@ function entersRooms(): boolean {
 
 /** Read a mail link once and remove its credential from the browser address bar. */
 function takeAccountLink(): string | undefined {
-  if (!location.hash.startsWith('#accountLink=')) return;
+  if (Capacitor.isNativePlatform() || !location.hash.startsWith('#accountLink=')) return;
   const token = accountLinkToken(location.href);
   history.replaceState(null, '', location.pathname + location.search);
   return token ?? undefined;
 }
 
 export function MobileApp() {
-  const [siteReturn, setSiteReturn] = useState(takeWebsiteAccountReturn);
-  const [siteLaunch, setSiteLaunch] = useState(takeWebsiteLaunch);
   const [link, setLink] = useState(takeAccountLink);
   const [entered, setEntered] = useState(() => entersRooms() || welcomeComplete());
-  const [showAccount, setShowAccount] = useState(() => !!link || !!siteReturn || siteLaunch ||
+  const [showAccount, setShowAccount] = useState(() => !!link ||
     location.pathname === '/app/' && new URLSearchParams(location.search).get('account') === '1');
-  const [linkUsed, setLinkUsed] = useState(false);
   const [session, setSession] = useState<SignedInAccount | null>(null);
   const [accountDashboardRequest, setAccountDashboardRequest] = useState(0);
 
@@ -55,18 +52,9 @@ export function MobileApp() {
 
   useEffect(() => {
     const handleLink = () => {
-      const website = takeWebsiteAccountReturn();
-      if (website) {
-        setSiteReturn(website);
-        setShowAccount(true);
-        return;
-      }
       const next = takeAccountLink();
       if (!next) return;
-      setSiteReturn(undefined);
-      setSiteLaunch(false);
       setLink(next);
-      setLinkUsed(false);
       setShowAccount(true);
     };
     window.addEventListener('hashchange', handleLink);
@@ -75,9 +63,7 @@ export function MobileApp() {
 
   function exitAccount() {
     setShowAccount(false);
-    setLinkUsed(true);
-    setSiteLaunch(false);
-    setSiteReturn(undefined);
+    setLink(undefined);
     if (location.pathname === '/app/') {
       const url = new URL(location.href);
       if (url.searchParams.has('account')) {
@@ -118,9 +104,7 @@ export function MobileApp() {
         accountDashboardRequest={accountDashboardRequest} onAccountSessionEnded={endAccountSession} />
     </div>}
     {showAccount
-      ? <AccountAccess key={siteReturn && 'code' in siteReturn ? siteReturn.code : linkUsed ? undefined : link}
-        initialLink={linkUsed ? undefined : link} siteReturn={siteReturn} siteLaunch={siteLaunch}
-        onBack={exitAccount} onGuest={enter} onSignedIn={signedIn} />
+      ? <AccountAccess key={link} initialLink={link} onBack={exitAccount} onGuest={enter} onSignedIn={signedIn} />
       : !entered && <Welcome onGuest={enter} onSignIn={() => setShowAccount(true)} />}
   </>;
 }

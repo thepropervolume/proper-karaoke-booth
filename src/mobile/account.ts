@@ -4,6 +4,7 @@ export type MobileAccount = { email: string; name: string };
 export type SignedInAccount = { token: string; account: MobileAccount };
 
 const root = '/v1/mobile/account/';
+const passwordRoot = root + 'password/';
 const sessionKey = 'tpv-mobile-account-session';
 const isToken = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
 
@@ -46,35 +47,18 @@ export function accountLinkToken(value: string): string | null {
   } catch { return null; }
 }
 
-type AccountRoute = { method: 'new' | 'existing' | 'setup-password' } | { method: 'website'; registered: boolean };
-
-export async function lookupAccount(email: string): Promise<AccountRoute> {
-  let value: unknown;
-  try { value = await mobileJson(root + 'lookup', { email, siteSignIn: true }); }
-  catch (error) {
-    if (!(error instanceof MobileHttpError) || error.status !== 400 || error.code !== 'INVALID_REQUEST') throw error;
-    // Pairing a newer app with an older relay leaves Booth-only sign-in usable.
-    value = await mobileJson(root + 'lookup', { email });
-  }
-  const answer = value as { registered?: unknown; passwordSet?: unknown; method?: unknown } | null;
-  if (typeof answer?.registered !== 'boolean' || answer.passwordSet !== undefined && typeof answer.passwordSet !== 'boolean' ||
-      answer.method !== undefined && answer.method !== 'website')
-    throw new Error('Account lookup unavailable.');
-  if (answer.method === 'website') return { method: 'website', registered: answer.registered };
-  return { method: !answer.registered ? 'new' : answer.passwordSet === false ? 'setup-password' : 'existing' };
-}
-
-export async function redeemWebsiteAccount(code: string, verifier: string, expectedEmail?: string): Promise<SignedInAccount> {
-  return parseSession(await mobileJson(root + 'site/redeem', { code, verifier, expectedEmail }));
+export async function lookupAccount(email: string): Promise<boolean> {
+  const answer = await mobileJson(passwordRoot + 'lookup', { email }) as { registered?: unknown } | null;
+  if (typeof answer?.registered !== 'boolean') throw new Error('Invalid account lookup response.');
+  return answer.registered;
 }
 
 export async function signIn(email: string, password: string): Promise<SignedInAccount> {
-  return parseSession(await mobileJson(root + 'login', { email, password }));
+  return parseSession(await mobileJson(passwordRoot + 'login', { email, password }));
 }
 
-export async function createAccount(email: string, name: string, password: string): Promise<void> {
-  const result = await mobileJson(root + 'register', { email, name, password }) as { pending?: boolean } | null;
-  if (result?.pending !== true) throw new Error('Account creation unavailable.');
+export async function createAccount(email: string, name: string, password: string): Promise<SignedInAccount> {
+  return parseSession(await mobileJson(passwordRoot + 'register', { email, name, password }));
 }
 
 export async function readAccount(token: string, signal: AbortSignal): Promise<MobileAccount> {
@@ -98,19 +82,15 @@ export async function deleteBoothAccount(token: string, confirmation: string): P
   if (result?.ok !== true) throw new Error('Invalid account deletion response.');
 }
 
-export async function requestAccountLink(email: string, purpose: 'signin' | 'reset'): Promise<void> {
-  await mobileJson(root + 'link', { email, purpose });
-}
-
 export async function redeemAccountLink(token: string, password?: string): Promise<SignedInAccount> {
   return parseSession(await mobileJson(root + 'link/redeem', { token, ...(password ? { password } : {}) }));
 }
 
 export function accountError(error: unknown, fallback: string): string {
   if (!(error instanceof MobileHttpError)) return fallback;
-  if (error.code === 'ACCOUNT_MISMATCH') return 'The website used a different email. Switch accounts on the website and try again.';
   if (error.status === 429) return 'Too many attempts. Wait a moment and try again.';
-  if (error.status === 503 || error.status === 404 && error.code !== 'ACCOUNT_NOT_FOUND') return 'Accounts are unavailable. You can still continue as a guest.';
+  if (error.status === 404 && error.code !== 'ACCOUNT_NOT_FOUND') return 'In-app sign-in is not available on this server yet. Try again later or continue as a guest.';
+  if (error.status === 503) return 'The account service is temporarily unavailable. Try again later or continue as a guest.';
   if (error.status === 401) return 'Those sign-in details didn’t match. Check them and try again.';
   if (error.status === 409) return 'This email already has an account. Try signing in.';
   return fallback;
