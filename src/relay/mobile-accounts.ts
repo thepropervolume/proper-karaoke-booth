@@ -12,6 +12,9 @@ const EMAIL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:
 export type BoothAccount = { id: number; email: string; name: string; passwordHash: string };
 /** A website-created profile has no independent Booth password or recovery flow. */
 export const SITE_ONLY_PASSWORD = '#website-account';
+// v2 uses the same scrypt parameters as v1. It marks email chosen at signup
+// without proof of inbox ownership, so it cannot establish a website identity.
+export const isUnverifiedBoothPassword = (hash: string) => hash.startsWith('v2:');
 export type AccountLink = { email: string; type: 'register' | 'signin' | 'reset'; name: string | null;
   passwordHash: string | null; accountId: number | null; expires: number };
 export type AccountSession = { tokenHash: string; expires: number };
@@ -21,6 +24,7 @@ export interface AccountStore {
   account(email: string): Promise<BoothAccount | null>;
   session(tokenHash: string, now: number): Promise<BoothAccount | null>;
   addSession(account: BoothAccount, session: AccountSession, now: number): Promise<boolean>;
+  registerPassword(profile: Omit<BoothAccount, 'id'>, session: AccountSession): Promise<BoothAccount | null>;
   removeSession(tokenHash: string): Promise<void>;
   deleteAccount(tokenHash: string, now: () => number): Promise<boolean>;
   addLink(tokenHash: string, link: AccountLink, now: number): Promise<void>;
@@ -58,13 +62,13 @@ function derive(password: string, salt: Buffer): Promise<Buffer> {
       (error, key) => error ? reject(error) : resolve(key));
   });
 }
-async function encodePassword(password: string): Promise<string> {
+async function encodePassword(password: string, version: 'v1' | 'v2' = 'v1'): Promise<string> {
   const salt = randomBytes(16);
   const derived = await derive(password, salt);
-  return 'v1:' + salt.toString('hex') + ':' + derived.toString('hex');
+  return version + ':' + salt.toString('hex') + ':' + derived.toString('hex');
 }
 async function matchesPassword(password: string, encoded: string): Promise<boolean> {
-  if (!/^v1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(encoded)) throw new Error('Invalid password verifier.');
+  if (!/^v[12]:[0-9a-f]{32}:[0-9a-f]{128}$/.test(encoded)) throw new Error('Invalid password verifier.');
   const [, salt, expected] = encoded.split(':');
   return timingSafeEqual(await derive(password, Buffer.from(salt, 'hex')), Buffer.from(expected, 'hex'));
 }
@@ -155,7 +159,19 @@ export class MobileAccounts {
     if (action === 'site/lookup' && sameKeys(input, 'email')) {
       if (!take('booth-site-lookup:' + ip, 30)) return fault(429, 'RATE_LIMITED');
       const account = await this.store.account(email);
-      return reply(200, { registered: Boolean(account && account.passwordHash !== SITE_ONLY_PASSWORD) });
+      return reply(200, { registered: Boolean(account && account.passwordHash !== SITE_ONLY_PASSWORD &&
+        !isUnverifiedBoothPassword(account.passwordHash)) });
+    }
+    if (action === 'password/lookup' && sameKeys(input, 'email')) {
+      if (!take('booth-lookup:' + ip, 12) || !take('booth-lookup-hour:' + ip, 60, 60 * MINUTE))
+        return fault(429, 'RATE_LIMITED');
+      const account = await this.store.account(email);
+      if (account) return reply(200, { registered: true });
+      try { return reply(200, { registered: await this.site?.lookup(email) ?? false }); }
+      catch { return fault(503, 'ACCOUNT_UNAVAILABLE'); }
+    }
+    if (action === 'password/register' && sameKeys(input, 'email,name,password')) {
+      return this.registerPassword(input, email, identity, ip, take);
     }
     if (action === 'lookup' && (sameKeys(input, 'email') || sameKeys(input, 'email,siteSignIn') && input.siteSignIn === true)) {
       if (!take('booth-lookup:' + ip, 12) || !take('booth-lookup-hour:' + ip, 60, 60 * MINUTE))
@@ -175,12 +191,18 @@ export class MobileAccounts {
       // to prove email ownership before setting their first password.
       return reply(200, { registered: Boolean(account), ...(account && !account.passwordHash ? { passwordSet: false } : {}) });
     }
-    if (action === 'login' && sameKeys(input, 'email,password') && passwordUsable(input.password)) {
+    if ((action === 'login' || action === 'password/login') && sameKeys(input, 'email,password') && passwordUsable(input.password)) {
       if (!take('booth-login-ip:' + ip, 12) || !take('booth-login-email:' + identity, 10, 15 * MINUTE))
         return fault(429, 'RATE_LIMITED');
       const account = await this.store.account(email);
       const verifier = account?.passwordHash !== SITE_ONLY_PASSWORD ? account?.passwordHash : undefined;
-      const verified = await prove(() => matchesPassword(input.password as string, verifier || DUMMY));
+      if (action === 'password/login' && this.site && !(verifier && isUnverifiedBoothPassword(verifier))) {
+        try {
+          if (!verifier || await this.site.lookup(email)) return await this.signInWithWebsitePassword(email, input.password);
+        } catch { return fault(503, 'ACCOUNT_UNAVAILABLE'); }
+      }
+      const password = input.password;
+      const verified = await prove(() => matchesPassword(password, verifier || DUMMY));
       if (verified === null) return fault(429, 'RATE_LIMITED');
       if (!verified || !account || !verifier) return fault(401, 'INVALID_CREDENTIALS');
       const session = issueSession(this.now());
@@ -201,11 +223,42 @@ export class MobileAccounts {
     if (action === 'link' && sameKeys(input, 'email,purpose') && (input.purpose === 'signin' || input.purpose === 'reset')) {
       if (!this.canSend(ip, identity, take)) return fault(429, 'RATE_LIMITED');
       const account = await this.store.account(email);
-      if (account && account.passwordHash !== SITE_ONLY_PASSWORD)
+      if (account && account.passwordHash !== SITE_ONLY_PASSWORD && !isUnverifiedBoothPassword(account.passwordHash))
         await this.send({ email, type: input.purpose, accountId: account.id, name: null, passwordHash: null, expires: now + LINK_LIFETIME }, now);
       return reply(202, { ok: true });
     }
     return fault(400, 'INVALID_REQUEST');
+  }
+
+  private async registerPassword(input: Record<string, unknown>, email: string, identity: string, ip: string, take: Take) {
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (!name || [...name].length > 60 || /[\x00-\x1f\x7f]/.test(name)) return fault(400, 'INVALID_NAME');
+    const password = input.password;
+    if (!passwordValid(password)) return fault(400, 'INVALID_PASSWORD');
+    if (!take('booth-register-ip:' + ip, 8, 60 * MINUTE) ||
+        !take('booth-register-email:' + identity, 4, 60 * MINUTE)) return fault(429, 'RATE_LIMITED');
+    if (await this.store.account(email)) return fault(409, 'EMAIL_REGISTERED');
+    try {
+      if (await this.site?.lookup(email)) return fault(409, 'EMAIL_REGISTERED');
+    } catch { return fault(503, 'ACCOUNT_UNAVAILABLE'); }
+    const passwordHash = await prove(() => encodePassword(password, 'v2'));
+    if (!passwordHash) return fault(429, 'RATE_LIMITED');
+    const session = issueSession(this.now());
+    const account = await this.store.registerPassword({ email, name, passwordHash }, session.record);
+    return account ? reply(200, { token: session.token, account: profile(account) }) : fault(409, 'EMAIL_REGISTERED');
+  }
+
+  private async signInWithWebsitePassword(email: string, password: string) {
+    if (!this.site?.authenticatePassword || !this.store.redeemSite) return fault(503, 'ACCOUNT_UNAVAILABLE');
+    let identity: Awaited<ReturnType<NonNullable<SiteAccountAuthority['authenticatePassword']>>>;
+    try { identity = await this.site.authenticatePassword(email, password, this.now()); }
+    catch { return fault(503, 'ACCOUNT_UNAVAILABLE'); }
+    if (identity === 'rate-limited') return fault(429, 'RATE_LIMITED');
+    if (!identity || identity.email !== email) return fault(401, 'INVALID_CREDENTIALS');
+    const now = this.now();
+    const session = issueSession(now);
+    const account = await this.store.redeemSite(identity, session.record, now);
+    return account ? reply(200, { token: session.token, account: profile(account) }) : fault(401, 'INVALID_CREDENTIALS');
   }
 
   private canSend(ip: string, identity: string, take: Take): boolean {
