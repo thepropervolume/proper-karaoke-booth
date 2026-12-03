@@ -289,6 +289,17 @@ and returns exactly `{"registered":true|false}`. The website can check legacy Bo
 membership with the same lookup token in a server-side `POST` to
 `/v1/mobile/account/site/lookup`. That route rejects browser origins.
 
+Deploy the website's private `/api/booth/password` endpoint and the updated
+loopback bridge before enabling the new mobile client. The bridge uses the
+existing fixed website origin, verified TLS connection and lookup credential.
+The relay checks the authenticated response's website account ID and exact
+email before issuing a Booth session. New Booth signups create the account and
+session together without mail. Their password verifier records that email
+ownership was not verified, and those accounts cannot establish a website
+identity or trigger the earlier email-link flow. No Booth database migration is
+required. After accepting password-only registrations, roll back only to a
+relay build that recognizes these verifiers and retains the website-link guard.
+
 Deploy the compatible mobile build and website sign-in route before enabling
 the integration. The website verifies its public member session and signs the
 short-lived callback for the fixed queue app origin. The browser binds the handoff

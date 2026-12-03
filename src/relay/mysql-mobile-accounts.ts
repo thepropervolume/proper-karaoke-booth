@@ -1,6 +1,6 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { SingerProfileDetails } from '../domain/singer-profile-details';
-import { SITE_ONLY_PASSWORD } from './mobile-accounts';
+import { isUnverifiedBoothPassword, SITE_ONLY_PASSWORD } from './mobile-accounts';
 import type { AccountLink, AccountSession, AccountStore, BoothAccount } from './mobile-accounts';
 import type { VerifiedSiteAccount } from './site-account-proof';
 
@@ -54,6 +54,26 @@ export class MySqlMobileAccountStore implements AccountStore {
     const [result] = await this.pool.execute<ResultSetHeader>(`INSERT INTO booth_account_sessions (token_hash,account_id,expires_at)
       SELECT ?,id,? FROM booth_accounts WHERE id=? AND password_hash=?`, [session.tokenHash, session.expires, account.id, account.passwordHash]);
     return result.affectedRows === 1;
+  }
+
+  async registerPassword(profile: Omit<BoothAccount, 'id'>, session: AccountSession): Promise<BoothAccount | null> {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [account] = await connection.execute<ResultSetHeader>(
+        'INSERT INTO booth_accounts (email,name,password_hash) VALUES (?,?,?)', [profile.email, profile.name, profile.passwordHash]);
+      await connection.execute('INSERT INTO booth_account_sessions (token_hash,account_id,expires_at) VALUES (?,?,?)',
+        [session.tokenHash, account.insertId, session.expires]);
+      await connection.commit();
+      return { id: account.insertId, ...profile };
+    } catch (error) {
+      try { await connection.rollback(); }
+      catch { connection.destroy(); }
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_DUP_ENTRY') return null;
+      throw error;
+    } finally {
+      connection.release();
+    }
   }
 
   async removeSession(tokenHash: string): Promise<void> {
@@ -156,7 +176,7 @@ export class MySqlMobileAccountStore implements AccountStore {
       const [mapped] = await connection.execute<AccountRow[]>(`SELECT ${ACCOUNT_COLUMNS} FROM booth_site_identities i
         INNER JOIN booth_accounts a ON a.id=i.account_id WHERE i.site_subject=? FOR UPDATE`, [identity.subject]);
       const account = mapped[0] ?? await this.linkSiteIdentity(connection, identity);
-      if (account.email !== identity.email) {
+      if (!account || account.email !== identity.email || isUnverifiedBoothPassword(account.passwordHash)) {
         await connection.rollback();
         return null;
       }
@@ -174,10 +194,12 @@ export class MySqlMobileAccountStore implements AccountStore {
     }
   }
 
-  private async linkSiteIdentity(connection: PoolConnection, identity: VerifiedSiteAccount): Promise<BoothAccount> {
+  private async linkSiteIdentity(connection: PoolConnection, identity: VerifiedSiteAccount): Promise<BoothAccount | null> {
     const [existing] = await connection.execute<AccountRow[]>(
       `SELECT ${ACCOUNT_COLUMNS} FROM booth_accounts a WHERE a.email=? FOR UPDATE`, [identity.email]);
     let account: BoothAccount = existing[0];
+    // An email typed at Booth signup is not authority to link a website account.
+    if (account && isUnverifiedBoothPassword(account.passwordHash)) return null;
     if (!account) {
       const [result] = await connection.execute<ResultSetHeader>(
         'INSERT INTO booth_accounts (email,name,password_hash) VALUES (?,?,?)', [identity.email, identity.name, SITE_ONLY_PASSWORD]);
@@ -199,7 +221,7 @@ export class MySqlMobileAccountStore implements AccountStore {
     const [accounts] = await connection.execute<AccountRow[]>(`SELECT ${ACCOUNT_COLUMNS} FROM booth_accounts a WHERE a.id=? AND a.email=? FOR UPDATE`,
       [link.accountId, link.email]);
     const account = accounts[0];
-    if (!account) return null;
+    if (!account || isUnverifiedBoothPassword(account.passwordHash)) return null;
     if (link.type === 'reset') {
       if (!updatedPassword) return null;
       await connection.execute('UPDATE booth_accounts SET password_hash=? WHERE id=?', [updatedPassword, account.id]);

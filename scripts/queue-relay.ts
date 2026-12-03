@@ -27,12 +27,16 @@ function configureSiteAccountAuthority() {
   const { TPV_BOOTH_SITE_LOOKUP_TOKEN_FILE: lookupFile, TPV_BOOTH_SITE_ASSERTION_KEY_FILE: keyFile } = process.env;
   if (!lookupFile && !keyFile) return;
   const lookupToken = privateValue(lookupFile);
-  return createSiteAccountAuthority(lookupToken, privateValue(keyFile), async email => {
-    const response = await fetch('http://127.0.0.1:8770/lookup', { method: 'POST', redirect: 'error',
+  async function askWebsite(path: '/lookup' | '/password', input: Record<string, string>) {
+    const response = await fetch('http://127.0.0.1:8770' + path, { method: 'POST', redirect: 'error',
       signal: AbortSignal.timeout(4500), headers: { Authorization: 'Bearer ' + lookupToken, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }) });
+      body: JSON.stringify(input) });
+    if (path === '/password' && (response.status === 401 || response.status === 429)) {
+      await response.body?.cancel();
+      return response.status === 429 ? 'rate-limited' : null;
+    }
     const type = response.headers.get('content-type') ?? '';
-    if (!response.ok || !/^application\/json(?:;|$)/i.test(type) || !response.body) throw new Error('Website account lookup is unavailable.');
+    if (!response.ok || !/^application\/json(?:;|$)/i.test(type) || !response.body) throw new Error('Website account service is unavailable.');
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let length = 0;
@@ -41,16 +45,19 @@ function configureSiteAccountAuthority() {
         const part = await reader.read();
         if (part.done) break;
         length += part.value.length;
-        if (length > 512) throw new Error('Website account lookup response is invalid.');
+        if (length > 1024) throw new Error('Website account response is invalid.');
         chunks.push(part.value);
       }
     } finally {
       void reader.cancel().catch(() => {});
     }
-    const result = JSON.parse(Buffer.concat(chunks, length).toString('utf8')) as { registered?: unknown } | null;
+    return JSON.parse(Buffer.concat(chunks, length).toString('utf8')) as unknown;
+  }
+  return createSiteAccountAuthority(lookupToken, privateValue(keyFile), async email => {
+    const result = await askWebsite('/lookup', { email }) as { registered?: unknown } | null;
     if (typeof result?.registered !== 'boolean' || Object.keys(result).length !== 1) throw new Error('Website account lookup response is invalid.');
     return result.registered;
-  });
+  }, (email, password) => askWebsite('/password', { email, password }));
 }
 
 async function configureAccounts(socketPath: string): Promise<{ pool: Pool; accounts: MobileAccounts } | undefined> {
