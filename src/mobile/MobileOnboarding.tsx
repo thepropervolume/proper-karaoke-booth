@@ -132,7 +132,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
     creating ? 'Create Account' : 'Sign In';
   const description = priorLink ? (linkPassword === 'reset' ? 'Choose a new password for your KaraBooth account.' :
     linkPassword === 'verify' ? 'Enter the password you chose to finish creating your account.' : 'Checking your account…') :
-    creating ? 'Choose a singer name and a password.' : step === 'sign-in' ? 'Enter your KaraBooth password.' : 'Enter your email to continue.';
+    creating ? 'Choose a singer name and a password.' : step === 'sign-in' ? 'Enter your Booth or Proper Volume password.' : 'Enter your email to continue.';
 
   return <main className="intro-shell intro-auth" aria-labelledby="auth-heading">
     <IonButton shape="round" className="intro-back" type="button" aria-label="Back" disabled={busy} onClick={goBack}>

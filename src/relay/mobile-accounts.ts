@@ -196,15 +196,21 @@ export class MobileAccounts {
         return fault(429, 'RATE_LIMITED');
       const account = await this.store.account(email);
       const verifier = account?.passwordHash !== SITE_ONLY_PASSWORD ? account?.passwordHash : undefined;
-      if (action === 'password/login' && this.site && !(verifier && isUnverifiedBoothPassword(verifier))) {
-        try {
-          if (!verifier || await this.site.lookup(email)) return await this.signInWithWebsitePassword(email, input.password);
-        } catch { return fault(503, 'ACCOUNT_UNAVAILABLE'); }
-      }
       const password = input.password;
+      if (action === 'password/login' && this.site && !verifier) {
+        return this.signInWithWebsitePassword(email, password);
+      }
       const verified = await prove(() => matchesPassword(password, verifier || DUMMY));
       if (verified === null) return fault(429, 'RATE_LIMITED');
-      if (!verified || !account || !verifier) return fault(401, 'INVALID_CREDENTIALS');
+      if (!verified || !account || !verifier) {
+        // An independent legacy Booth password stays usable even if the website is down.
+        if (action === 'password/login' && this.site && verifier && !isUnverifiedBoothPassword(verifier)) {
+          try {
+            if (await this.site.lookup(email)) return await this.signInWithWebsitePassword(email, password);
+          } catch { return fault(503, 'ACCOUNT_UNAVAILABLE'); }
+        }
+        return fault(401, 'INVALID_CREDENTIALS');
+      }
       const session = issueSession(this.now());
       if (!await this.store.addSession(account, session.record, this.now())) return fault(401, 'INVALID_CREDENTIALS');
       return reply(200, { token: session.token, account: profile(account) });

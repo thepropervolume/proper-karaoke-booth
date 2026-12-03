@@ -1,6 +1,6 @@
 # Mobile store data inventory
 
-Reviewed 1 December 2026 against the KaraBooth 0.10.29 source and proposed distribution changes. Confirm the final signed build, production configuration, and provider terms before entering store disclosures.
+Reviewed 2 December 2026 against the KaraBooth 0.10.31 in-app sign-in candidate. Confirm the final signed build, production configuration, and provider terms before entering store disclosures.
 
 ## Candidate data flows
 
