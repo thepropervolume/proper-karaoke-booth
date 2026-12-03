@@ -223,6 +223,11 @@ test('Booth sign-up verifies ownership, link sign-in is single use, reset revoke
   assert.equal(signedIn.status, 200);
   const first = signedIn.body as { token: string; account: { name: string; email: string } };
   assert.deepEqual(first.account, { name, email });
+  const unavailableWebsite = new MobileAccounts(store, async () => { throw new Error('No mail expected'); }, () => now,
+    createSiteAccountAuthority(randomBytes(32).toString('base64url'), randomBytes(32).toString('base64url'),
+      async () => { throw new Error('Website unavailable'); }));
+  assert.equal((await unavailableWebsite.handle('password/login', 'POST', { email, password },
+    undefined, 'loopback', () => true)).status, 200);
   assert.notEqual((await store.account(email))?.passwordHash, password);
   assert.deepEqual((await call('lookup', { email })).body, { registered: true });
   assert.deepEqual((await call('session', undefined, first.token)).body, { account: { name, email } });
