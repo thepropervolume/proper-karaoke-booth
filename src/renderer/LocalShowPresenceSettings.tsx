@@ -5,7 +5,7 @@ export type LocalShowPresenceBridge = {
   set(enabled: boolean): Promise<boolean>;
 };
 
-export function LocalShowPresenceSettings({ bridge }: { bridge?: LocalShowPresenceBridge }) {
+export function LocalShowPresenceSettings({ bridge, learnMore }: { bridge?: LocalShowPresenceBridge; learnMore?: () => Promise<void> }) {
   const description = useId();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -45,7 +45,8 @@ export function LocalShowPresenceSettings({ bridge }: { bridge?: LocalShowPresen
         aria-describedby={description} onChange={event => { void update(event.currentTarget.checked); }} />
       Share local show activity
     </label>
-    <p id={description} className="muted">While this computer is online, KaraBooth reports when a local show is active to the private TPV admin dashboard. Reports omit songs, singers and room links. Hosted Live Queue rooms are tracked separately. This change applies immediately on this device.</p>
+    <p id={description} className="muted">Share when a local show is active to help The Proper Volume understand how KaraBooth is used and improve it. While this computer is online, the private dashboard receives an activity signal without song titles, singer names or room links. Hosted Live Queue rooms are counted separately. Your choice applies immediately on this device.</p>
+    {learnMore && <button type="button" onClick={() => void learnMore().catch(() => setError('Could not open the analytics documentation.'))}>Learn how we process your data</button>}
     {error && <p role="alert">{error}</p>}
     {error && enabled === null && <button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>}
     {!bridge && <p className="muted">Activity sharing is unavailable in this build.</p>}

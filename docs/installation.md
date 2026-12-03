@@ -39,7 +39,7 @@ Windows Setup also selects **Enable the local API for new profiles** by default.
 
 ## Check for updates
 
-Select **Help → Check for Updates** for a manual check. Under **Preferences → Updates**, choose **Notify me on startup**, **Download Only**, **Download and Install** or **Do Nothing**. **Download and Install** applies a prepared update after a normal quit.
+Select **Help → Check for Updates** for a manual check. Under **Preferences → Updates & Support**, choose **Notify me on startup**, **Download Only**, **Download and Install** or **Do Nothing**. **Download and Install** applies a prepared update after a normal quit.
 
 For an installable release, **Upgrade Now** downloads and verifies the update, then starts the upgrade. Finish the show, imports and rooms before upgrading. Windows Setup can restart KaraBooth. A writable AppImage updates in place and relaunches. The DEB and macOS PKG open in the system installer and may require approval. For the Windows portable ZIP, use **Show Download** and extract the update manually.
 

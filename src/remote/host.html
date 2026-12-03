@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <title>KaraBooth Host Controller</title>
+  </head>
+  <body>
+    <main>
+      <header><p>KaraBooth</p><h1>Host Controller</h1></header>
+      <p id="notice" role="status" aria-live="polite"></p>
+      <form id="sign-in" method="post">
+        <label>Username <input name="username" autocomplete="username" required maxlength="64" autocapitalize="none" spellcheck="false"></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+        <button type="submit">Sign In</button>
+      </form>
+      <div id="show" hidden>
+        <section aria-labelledby="now-heading">
+          <h2 id="now-heading">Now Playing</h2>
+          <p id="current"></p>
+          <div class="actions" id="transport">
+            <button type="button" id="play-pause">Play Next</button>
+            <button type="button" id="stop">Stop</button>
+            <button type="button" id="skip">Skip</button>
+          </div>
+        </section>
+        <section aria-labelledby="upcoming-heading">
+          <h2 id="upcoming-heading">Coming Up</h2>
+          <ol id="upcoming"></ol>
+        </section>
+        <section aria-labelledby="requests-heading">
+          <h2 id="requests-heading">Pending Requests</h2>
+          <ul id="pending"></ul>
+        </section>
+        <button type="button" id="sign-out">Sign Out</button>
+      </div>
+    </main>
+    <script type="module" src="./host-controller-page.ts"></script>
+  </body>
+</html>

@@ -1,3 +1,4 @@
+import { validTrackDate } from '../domain/latest-tracks';
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, fstatSync, linkSync, lstatSync, openSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
@@ -26,6 +27,7 @@ function path(value: unknown): value is string {
 function parseRecording(value: unknown): LocalRecording {
   if (!record(value) || !record(value.media) || !record(value.version)) throw new Error('Invalid local recording in configuration.');
   const { version, media } = value;
+  if (!validTrackDate(version.releaseDate) || !validTrackDate(version.localAddedDate)) throw new Error('Invalid local recording dates.');
   const hostAnnotations = parseHostSongAnnotations(version.hostAnnotations);
   if (!text(version.id, 200) || !version.id || media.id !== version.id || !path(media.path) ||
       typeof media.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(media.fingerprint) ||
@@ -38,8 +40,9 @@ function parseRecording(value: unknown): LocalRecording {
       version.hostAnnotations !== undefined && !hostAnnotations ||
       !['metadataAmbiguous', 'isDuet'].every(key => version[key] === undefined || typeof version[key] === 'boolean'))
     throw new Error('Invalid local recording in configuration.');
-  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet } = version as Version;
+  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet, releaseDate, localAddedDate } = version as Version;
   return { version: { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataAmbiguous, isDuet,
+    ...(releaseDate ? { releaseDate } : {}), ...(localAddedDate ? { localAddedDate } : {}),
     ...(metadataFields ? { metadataFields: metadataFields.map(field => ({ ...field })) } : {}),
     ...(hostAnnotations ? { hostAnnotations } : {}) },
     media: { id, path: media.path, fingerprint: media.fingerprint, sourcePath: media.sourcePath as string | undefined } };

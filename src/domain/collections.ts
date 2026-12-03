@@ -5,7 +5,8 @@ export type PlaylistItem = { playlistId: string; versionId: string };
 export type ImportedPlaylist = { id: string; name: string };
 export type ImportedPlaylistsSnapshot = { playlists: ImportedPlaylist[]; items: PlaylistItem[] };
 export type HistoryEntry = { generationId: string; singerId: string | null; singer: string; versionId: string; title: string; artist: string; outcome: 'completed' | 'skipped'; at: string };
-export type CollectionsSnapshot = { playlists: Playlist[]; items: PlaylistItem[]; history: HistoryEntry[]; imported: ImportedPlaylistsSnapshot };
+export type CollectionsSnapshot = { playlists: Playlist[]; items: PlaylistItem[]; history: HistoryEntry[]; imported: ImportedPlaylistsSnapshot;
+  everPlaylistedVersionIds?: string[] };
 export type ImportedPlaylistAction =
   | { type: 'create-imported'; id: string; name: string }
   | { type: 'rename-imported'; playlistId: string; name: string }

@@ -118,7 +118,7 @@ test('schema 9 upgrades existing local paths without moving files or changing KJ
   store = await Store.openForHost(filename);
   try {
     const backups = join(root, 'show-upgrade-backups'), [backup] = await readdir(backups);
-    assert.match(backup, /^show-v9-before-v10-/);
+    assert.match(backup, new RegExp(`^show-v9-before-v${SHOW_SCHEMA_VERSION}-`));
     const previous = new DatabaseSync(join(backups, backup), { readOnly: true });
     try {
       assert.equal(inspectShowSchema(previous), 9);

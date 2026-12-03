@@ -41,6 +41,15 @@ contextBridge.exposeInMainWorld('tpv', {
   updateMenuContext: (value: WorkspaceMenuContext) => ipcRenderer.invoke('host:menu-context', value),
   toggleHostFullscreen: () => ipcRenderer.invoke('host:toggle-host-fullscreen'),
   getLocalControlStatus: () => ipcRenderer.invoke('host:control-status'),
+  showAnalyticsDocumentation: () => ipcRenderer.invoke('host:analytics-documentation'),
+  remoteHostController: {
+    status: () => ipcRenderer.invoke('host:remote-controller-status'),
+    setCredentials: (input: unknown) => ipcRenderer.invoke('host:remote-controller-credentials', input),
+    chooseFile: (kind: unknown) => ipcRenderer.invoke('host:remote-controller-file', kind),
+    start: (input: unknown) => ipcRenderer.invoke('host:remote-controller-start', input),
+    stop: () => ipcRenderer.invoke('host:remote-controller-stop'),
+    open: () => ipcRenderer.invoke('host:remote-controller-open'),
+  },
   showControlDocumentation: () => ipcRenderer.invoke('host:control-documentation'),
   installControlCli: () => ipcRenderer.invoke('host:install-control-cli'),
   showControlCli: () => ipcRenderer.invoke('host:show-control-cli'),
@@ -136,6 +145,7 @@ contextBridge.exposeInMainWorld('tpv', {
   reviewMedia: (id: string) => ipcRenderer.invoke('host:review-media', id),
   cancelMediaReview: (id: string) => ipcRenderer.invoke('host:cancel-media-review', id),
   getSettings: () => ipcRenderer.invoke('host:get-settings'),
+  getLatestCommunityTracks: (cursor?: string) => ipcRenderer.invoke('host:latest-community-tracks', cursor),
   searchCommunityCatalog: (query: string, cursor?: string, filter?: import('../domain/catalog-browse').CatalogBrowseFilter) =>
     ipcRenderer.invoke('host:karaokenerds-search', query, cursor, filter),
   getProviderCatalogStatus: () => ipcRenderer.invoke('host:provider-catalog-status'),

@@ -3,7 +3,7 @@ import type { Stats } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { extname, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
-import { libraryBpm, libraryMusicalKey, type LibraryResultMetadata } from '../domain/library-result-fields';
+import { libraryBpm, libraryDate, libraryMusicalKey, type LibraryResultMetadata } from '../domain/library-result-fields';
 import { metadataFromPath, type MetadataFormat } from '../domain/metadata';
 import { findFfmpegTool } from './media-tool-paths';
 import type { StoredMedia } from './store';
@@ -21,6 +21,7 @@ export function readContainerMetadata(value: unknown): LibraryResultMetadata {
   const seconds = typeof duration === 'string' && /^\d+(?:\.\d+)?$/.test(duration) ? Number(duration) : 0;
   const bpm = libraryBpm(normalized.get('bpm') ?? normalized.get('tbpm') ?? normalized.get('tempo'));
   const musicalKey = libraryMusicalKey(normalized.get('initialkey') ?? normalized.get('tkey') ?? normalized.get('key'));
+  const releaseDate = ['release_date', 'releasedate', 'tdrl', 'date'].map(key => libraryDate(normalized.get(key))).find(day => day !== undefined);
   const catalogNumber = normalized.get('catalognumber');
   const djCatalogNumber = typeof catalogNumber === 'string' && catalogNumber.length <= 100 &&
     catalogNumber.trim() && !/[\x00-\x1f\x7f]/.test(catalogNumber) ? catalogNumber.trim() : undefined;
@@ -29,7 +30,21 @@ export function readContainerMetadata(value: unknown): LibraryResultMetadata {
     ...(bpm === undefined ? {} : { bpm }),
     ...(musicalKey === undefined ? {} : { musicalKey }),
     ...(djCatalogNumber === undefined ? {} : { djCatalogNumber }),
+    ...(releaseDate ? { releaseDate } : {}),
   };
+}
+
+/** Only called for user-selected imports. A missing or unreadable tag is optional. */
+export async function readImportedVideoReleaseDate(path: string, signal?: AbortSignal): Promise<string | undefined> {
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || signal?.aborted) return;
+    const data = await probeContainerFile(path, '.mp4', signal);
+    const current = await lstat(path);
+    if (!signal?.aborted && current.isFile() && current.dev === info.dev && current.ino === info.ino &&
+        current.size === info.size && current.mtimeMs === info.mtimeMs && current.ctimeMs === info.ctimeMs)
+      return readContainerMetadata(data).releaseDate;
+  } catch { return; }
 }
 
 type CatalogEvidence = { catalogTag: string | null };
@@ -120,10 +135,10 @@ export class LibraryMediaMetadata {
   private async read(item: StoredMedia, dateOnly: boolean): Promise<LibraryResultMetadata> {
     if (!isAbsolute(item.path)) return {};
     const file = await lstat(item.path).catch(() => null);
-    if (!file?.isFile()) return {};
-    const dateAdded = file.birthtimeMs > 0 ? file.birthtime.toISOString().slice(0, 10) : undefined;
+    const datedFile = item.sourcePath ? await lstat(item.sourcePath).catch(() => null) : file;
+    const dateAdded = datedFile?.isFile() && datedFile.birthtimeMs > 0 ? libraryDate(datedFile.birthtime.toISOString()) : undefined;
     let details: LibraryResultMetadata = dateAdded ? { dateAdded } : {};
-    if (dateOnly) return details;
+    if (dateOnly || !file?.isFile()) return details;
     const identity = JSON.stringify([item.path, item.fingerprint, file.size, file.mtimeMs, file.birthtimeMs]);
     const cached = this.cache.get(item.id);
     if (cached?.identity === identity) return cached.details;
@@ -148,7 +163,7 @@ async function probeContainerFile(path: string, extension: '.mp4' | '.mp3', sign
   if (!ffprobe || signal?.aborted) return;
   const { stdout } = await probe(ffprobe, [
     '-v', 'error', '-protocol_whitelist', 'file,pipe', ...(extension === '.mp4' ? ['-f', 'mov', '-enable_drefs', '0'] : ['-f', 'mp3']), '-i', path,
-    '-show_entries', 'format=duration:format_tags=bpm,TBPM,initialkey,TKEY,key,tempo,CATALOGNUMBER,catalognumber', '-of', 'json=string_validation=fail',
+    '-show_entries', 'format=duration:format_tags=bpm,TBPM,initialkey,TKEY,key,tempo,CATALOGNUMBER,catalognumber,release_date,releasedate,TDRL,date', '-of', 'json=string_validation=fail',
   ], { timeout: 3500, signal, maxBuffer: 16384, windowsHide: true, killSignal: 'SIGKILL' });
   return JSON.parse(stdout);
 }

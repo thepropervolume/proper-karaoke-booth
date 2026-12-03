@@ -7,7 +7,7 @@ import type { ServerResponse } from 'node:http';
 import { createGuestApiHandler, type GuestAuthority } from './remote-guest-api';
 import type { SingerStaticHandler } from './remote-static';
 
-export type LanTransportOptions = {
+type PrivateHttpsOptions = {
   /** A specific local interface address, never a wildcard. */
   address: string;
   /** Browser-visible hostname covered by the provided certificate. */
@@ -15,7 +15,6 @@ export type LanTransportOptions = {
   port: number;
   cert: string | Buffer;
   key: string | Buffer;
-  authority: GuestAuthority;
   /** Optional prebuilt allowlisted singer page; caller explicitly creates it. */
   staticHandler?: SingerStaticHandler;
   /** Surface unexpected listener failures to its owner. Must not log request credentials. */
@@ -25,6 +24,7 @@ export type LanTransportOptions = {
   maxConnections?: number;
   timeoutMs?: number;
 };
+export type LanTransportOptions = PrivateHttpsOptions & { authority: GuestAuthority };
 export type LanTransport = { origin: string; close: () => Promise<void> };
 
 // Allow a full 100-item page containing worst-case escaped metadata, with a hard ceiling.
@@ -50,7 +50,14 @@ function fail(response: ServerResponse, status: number): void { reply(response, 
 
 /** Opens only the specified interface. Certificate trust/provisioning is the host's responsibility. */
 export async function startLanTransport(options: LanTransportOptions, createServerFn: typeof createServer = createServer): Promise<LanTransport> {
-  const { address, hostname, port, authority } = options;
+  return startPrivateHttps(options, createGuestApiHandler(options.authority), createServerFn);
+}
+
+/** The caller owns its separate application authentication and operation allowlist. */
+export async function startPrivateHttps(options: PrivateHttpsOptions,
+  handleRequest: (request: import('node:http').IncomingMessage, response: ServerResponse) => Promise<unknown>,
+  createServerFn: typeof createServer = createServer): Promise<LanTransport> {
+  const { address, hostname, port } = options;
   const maxRate = options.requestsPerMinute ?? 120;
   const maxConnections = options.maxConnections ?? 64;
   const timeoutMs = options.timeoutMs ?? 10000;
@@ -67,7 +74,6 @@ export async function startLanTransport(options: LanTransportOptions, createServ
   const tls: ServerOptions = { cert: options.cert, key: options.key, minVersion: 'TLSv1.2', handshakeTimeout: timeoutMs,
     connectionsCheckingInterval: Math.max(100, Math.min(1000, timeoutMs)) };
   const limits = new Map<string, { start: number; count: number }>();
-  const guestApi = createGuestApiHandler(authority);
   let origin = '', hostHeader = '';
   const server: Server = createServerFn(tls, async (request, response) => {
     const addressKey = request.socket.remoteAddress ?? '';
@@ -94,7 +100,8 @@ export async function startLanTransport(options: LanTransportOptions, createServ
       fail(response, 404); return;
     }
     if (request.headers.origin !== origin) { fail(response, 403); return; }
-    await guestApi(request, response);
+    try { await handleRequest(request, response); }
+    catch { fail(response, 500); }
   });
   const sockets = new Set<Duplex>();
   server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });

@@ -8,7 +8,7 @@ const guides = [
   ['playback-controls', 'Playback Controls'], ['keyboard-shortcuts', 'Keyboard Shortcuts'],
   ['import-jobs', 'Import Jobs'], ['cdg-import', 'CD+G and LRC Imports'],
   ['metadata-templates', 'Filename Metadata Templates'], ['show-database-safety', 'Show Backups'],
-  ['singer-guide', 'Singer Guide'], ['mobile-app', 'Mobile Guide'], ['local-control-api', 'Local API and CLI'],
+  ['singer-guide', 'Singer Guide'], ['mobile-app', 'Mobile Guide'], ['local-control-api', 'Local API and CLI'], ['internet-sessions', 'Internet Sessions'],
 ] as const;
 const guideIds: ReadonlySet<string> = new Set(guides.map(([id]) => id));
 const moduleId = 'virtual:booth-documentation';

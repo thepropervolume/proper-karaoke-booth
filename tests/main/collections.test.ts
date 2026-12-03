@@ -23,6 +23,7 @@ test('singer playlists and KJ Picks retain valid, unique songs and reject invali
     assert.throws(() => collections.mutate({ type: 'add', playlistId: 'missing', versionId: 'song-a' }, singers, songs));
     collections.mutate({ type: 'remove', playlistId: 'p1', versionId: 'song-a' }, singers, songs);
     assert.deepEqual(collections.snapshot().items, [{ playlistId: 'kj-picks', versionId: 'song-b' }]);
+    assert.deepEqual(new Collections(db).snapshot().everPlaylistedVersionIds?.sort(), ['song-a', 'song-b']);
     assert.deepEqual(new Collections(db).snapshot().playlists, collections.snapshot().playlists);
   } finally { db.close(); }
 });

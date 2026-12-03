@@ -1,3 +1,4 @@
+import { libraryDate } from '../domain/library-result-fields';
 import { MobileRoomBeacon } from './mobile-room-beacon';
 import { TrackAdjustments, TrackAdjustmentDefaults } from './track-adjustments';
 // Application composition root: the host owns durable state; renderers ask for
@@ -19,7 +20,7 @@ import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-
 import { metadataFromPath } from '../domain/metadata';
 import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
-import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH } from './library-media-metadata';
+import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
 import { Store, type StoredMedia, mediaPathKey } from './store';
 import { readSettings, writeSettings } from './settings';
 import { nextAccentColor, type Settings } from '../domain/settings';
@@ -61,7 +62,9 @@ import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { loadOrCreateRoomDeviceKey } from './room-device-key';
-import { createSingerStaticHandler } from './remote-static';
+import { createRemoteHostStaticHandler, createSingerStaticHandler } from './remote-static';
+import { RemoteHostController } from './remote-host-controller';
+import { projectHostControllerShow } from '../domain/remote-host-controller';
 import { fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
 import { inspectMediaLocation, MediaReview } from './media-review';
 import { startPolicyError } from './playback-policy';
@@ -1100,7 +1103,7 @@ function discoveredLibraryVersion(input: unknown): Version {
   if (input.kind === 'karaokenerds' && isCatalogRequestTrack(input.track)) return catalogRecording(input.track, id, input.kind);
   if (input.kind === 'youtube') {
     const song = youtubeSearch.lookup(input.searchId, input.videoId);
-    if (song) return catalogRecording({ youtubeId: song.videoId, title: song.title, artist: song.artist || '' }, id, input.kind);
+    if (song) return catalogRecording({ youtubeId: song.videoId, title: song.title, artist: song.artist || '', dateAdded: song.dateAdded }, id, input.kind);
   }
   if (input.kind === 'karafun') {
     const song = karaFunHost.lookup(input.searchId, input.catalog, input.songId);
@@ -1354,6 +1357,7 @@ function enableConnectedSearch(source: 'karafun' | 'partytyme'): Promise<void> {
   });
 }
 let localControl: LocalControlServer | null = null;
+let remoteController: RemoteHostController;
 function activeRoomClient(): InternetQueueClient {
   if (shuttingDown || !internetQueue) throw new ControlError('unsupported', 'Remote rooms are unavailable.');
   return internetQueue;
@@ -1739,11 +1743,13 @@ function requestPhoto(singerId: string, commandId: string, showId: string, hostE
   void work.finally(() => photoInFlight.delete(commandId)).catch(() => {});
   return work;
 }
-function hostPlayPause(): Promise<TransportResult> {
+function hostPlayPause(authorized = () => true): Promise<TransportResult> {
   showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; autoStageSuspended = false;
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
   const playbackIntent = state.playback ? { ...state.playback } : null;
-  return hostTransport.run('playPause', async current => {
+  return hostTransport.run('playPause', async transportCurrent => {
+    const current = () => authorized() && transportCurrent();
+    if (!current()) return { ok: false, error: 'Playback was cancelled.' };
     if (shuttingDown) return { ok: false, error: 'The application is closing.' };
     if (playbackTimeline.snapshot().seeking) return { ok: false, error: 'Wait for the current seek to finish.' };
     if (playbackIntent?.status === 'playing') {
@@ -2275,6 +2281,43 @@ else {
   app.whenReady().then(async () => {
   app.setName('The Proper Volume Karaoke');
   settingsPath = join(app.getPath('userData'), 'settings.json');
+  remoteController = new RemoteHostController({
+    file: join(app.getPath('userData'), 'remote-host-verifier.json'),
+    staticHandler: () => createRemoteHostStaticHandler(join(__dirname, '../ui')),
+    pickFile: async kind => {
+      if (!host || host.isDestroyed() || shuttingDown) return null;
+      const choice = await dialog.showOpenDialog(host, {
+        title: kind === 'certificate' ? 'Choose Controller TLS Certificate' : 'Choose Controller TLS Private Key',
+        properties: ['openFile'],
+      });
+      return choice.canceled || shuttingDown ? null : choice.filePaths[0] ?? null;
+    },
+    authority: {
+      snapshot: () => projectHostControllerShow(state, settings.rotationMode, Date.now()),
+      async apply(command, authorized) {
+        const current = () => authorized() && !shuttingDown && !restorePending && !restoreRequest &&
+          state.showId === command.showId && state.hostEpoch === command.epoch;
+        if (!current() || state.revision !== command.revision || hostTransport.busy() || playbackTransition) return 'unavailable';
+        let result: TransportResult;
+        switch (command.action) {
+          case 'play-pause': result = await hostPlayPause(current); break;
+          case 'stop':
+            if (!state.playback) return 'unavailable';
+            result = await executeHostCommand({ type: 'stop' }); break;
+          case 'skip':
+            if (!state.playback) return 'unavailable';
+            result = await executeHostCommand({ type: 'skip', generationId: state.playback.generationId, confirmed: true }); break;
+          default: {
+            const request = state.requests.find(item => item.id === command.requestId && item.status === 'pending');
+            if (!request) return 'unavailable';
+            result = await executeHostCommand({ type: command.action === 'approve' ? 'accept' : 'rejectRequest', requestId: request.id });
+          }
+        }
+        return result.ok ? 'applied' : result.preparing ? 'preparing' : 'unavailable';
+      },
+    },
+  });
+  await remoteController.load();
   const roomConnectionFile = join(app.getPath('userData'), 'remote-queue-connection.json');
   const roomDeviceProof = () => loadOrCreateRoomDeviceKey(join(app.getPath('userData'), 'remote-room-device.key'));
   localShowPresenceConsent = new LocalShowPresenceConsent(join(app.getPath('userData'), 'local-show-presence.json'));
@@ -2374,16 +2417,23 @@ else {
     partyTymeHost.accountChanged();
     if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
   });
-  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string }) => {
+  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string }, releaseDate?: string) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
     const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
+    let sourceDate: string | undefined;
+    try {
+      const info = lstatSync(lyrics?.sourcePath ?? path);
+      if (info.isFile() && info.birthtimeMs > 0) sourceDate = libraryDate(info.birthtime.toISOString());
+    } catch { /* The first import date still records when the track entered the library. */ }
+    const now = Date.now();
+    const localAddedDate = sourceDate ?? new Date(now).toISOString().slice(0, 10);
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
-      actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated',
-        ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
-        ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, Date.now());
+      actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated', localAddedDate,
+        ...(releaseDate ? { releaseDate } : {}), ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
+        ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
     store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
     installShowState(result.state);
@@ -2391,7 +2441,12 @@ else {
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
     return { outcome: 'imported' as const, needsReview: parsed.ambiguous };
   };
-  importJob = new ImportJob(commitImported,
+  importJob = new ImportJob(async (path, fingerprint, directory, signal) => {
+    if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' };
+    const releaseDate = await readImportedVideoReleaseDate(path, signal);
+    if (signal?.aborted) throw new KaraokeImportFileError('Import cancelled.');
+    return commitImported(path, fingerprint, directory, undefined, releaseDate);
+  },
     progress => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:import-progress', progress); }, undefined, {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
     async convert(path, signal, directory) {
@@ -2856,6 +2911,15 @@ else {
     return { ok: true };
   });
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
+  ipcMain.handle('host:latest-community-tracks', (event, cursor: unknown) => {
+    guardHost(event.sender.id);
+    if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100)) throw new Error('Invalid latest-tracks cursor.');
+    if (!settings.sourceVisibility.karaokenerds || !settings.latestTrackDays || !communityBrowser || shuttingDown)
+      return { status: 'ready', tracks: [], limited: false, lastSuccess: null };
+    const result = communityBrowser.latest(settings.latestTrackDays, cursor as string | undefined);
+    const blacklist = compileSongBlacklist(settings);
+    return result.status === 'ready' ? { ...result, tracks: result.tracks.filter(row => !blacklist.isBlocked(row)) } : result;
+  });
   ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(); });
   ipcMain.handle('host:provider-catalog-search', (event, query: unknown) => { guardHost(event.sender.id); return providerCatalog.search(query); });
   ipcMain.handle('host:provider-catalog-open', async (event, input: unknown) => {
@@ -3025,6 +3089,21 @@ else {
         'Reporting stopped for this run. The preference could not be saved. Try again before restarting.');
     }
   });
+  ipcMain.handle('host:remote-controller-status', event => { guardHost(event.sender.id); return remoteController.status(); });
+  ipcMain.handle('host:remote-controller-credentials', (event, input: unknown) => { guardHost(event.sender.id); return remoteController.setCredentials(input); });
+  ipcMain.handle('host:remote-controller-file', (event, kind: unknown) => { guardHost(event.sender.id); return remoteController.chooseFile(kind); });
+  ipcMain.handle('host:remote-controller-start', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || restorePending || restoreRequest) throw new Error('Remote host control is unavailable.');
+    return remoteController.start(input);
+  });
+  ipcMain.handle('host:remote-controller-stop', event => { guardHost(event.sender.id); return remoteController.stop(); });
+  ipcMain.handle('host:remote-controller-open', event => {
+    guardHost(event.sender.id);
+    const { url } = remoteController.status();
+    if (!url) throw new Error('Start the host controller first.');
+    return shell.openExternal(url);
+  });
   ipcMain.handle('host:remote-status', event => { guardHost(event.sender.id); return remoteHost.status(); });
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});
   ipcMain.handle('host:internet-start', async (event, input: unknown) => { guardHost(event.sender.id); await startInternetRoom(input); });
@@ -3073,6 +3152,7 @@ else {
   ipcMain.handle('host:desktop-update-download', event => { guardHost(event.sender.id); return desktopUpdates?.download(); });
   ipcMain.handle('host:desktop-update-install', event => { guardHost(event.sender.id); return upgradeDesktopNow(); });
   ipcMain.handle('host:desktop-update-reveal', event => { guardHost(event.sender.id); return desktopUpdates?.reveal(path => shell.showItemInFolder(path)); });
+  ipcMain.handle('host:analytics-documentation', event => { guardHost(event.sender.id); return openDocumentationWindow(host, 'internet-sessions/analytics'); });
   ipcMain.handle('host:control-documentation', event => { guardHost(event.sender.id); return openDocumentationWindow(host, 'local-control-api'); });
   ipcMain.handle('host:save-settings', async (event, value: unknown) => {
     guardHost(event.sender.id);
@@ -3432,6 +3512,7 @@ app.on('before-quit', event => {
   void karaFunAccount?.close(); activeKaraFun = null;
   partyTymeAccount?.close();activePartyTyme=null;
   youtubeSearch.cancel(); singerCapture.stop(); mobileRoomBeacon.close();
+  const remoteControllerShutdown = remoteController?.running() ? remoteController.stop() : undefined;
   const singerScreenWasActive = singerScreenServer.status().state !== 'stopped';
   const singerScreenShutdown = singerScreenServer.stop().then(() => true, () => false);
   const pendingImport = importJob?.snapshot();
@@ -3446,7 +3527,7 @@ app.on('before-quit', event => {
   const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || !!cacheTrashWork;
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
-  const wait = !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
+  const wait = !!remoteControllerShutdown || !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
   const shutdown = remoteHost.shutdown();
   const internetShutdown=internetQueue?.shutdown() ?? Promise.resolve(true);
   const backupShutdown = showBackup.shutdown();
@@ -3463,8 +3544,12 @@ app.on('before-quit', event => {
   const boundedPresence = presenceShutdown && Promise.race([
     presenceShutdown, new Promise<void>(resolve => setTimeout(resolve, 750).unref()),
   ]);
-  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean]) => {
-    if (!singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean) {
+  const boundedRemoteController = remoteControllerShutdown && Promise.race([
+    remoteControllerShutdown.then(() => true, () => false),
+    new Promise<boolean>(resolve => setTimeout(() => resolve(false), 6000).unref()),
+  ]);
+  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence,boundedRemoteController]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean,,controllerClean]) => {
+    if (controllerClean === false || !singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean) {
       // Pending asynchronous room work may still hold the Store. Exit the process
       // without closing it underneath that work; the OS releases it on exit.
       await stopBeforeRestore();
