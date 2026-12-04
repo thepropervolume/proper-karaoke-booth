@@ -70,6 +70,9 @@ verify_archive() {
   local app_bundle="$1/Products/Applications/App.app"
   local plist="$app_bundle/Info.plist"
   [[ -f "$plist" && -f "$app_bundle/App" ]] || fail 'A single iPhoneOS app archive was not built.'
+  [[ "$(plutil -extract UILaunchStoryboardName raw -o - "$plist")" == LaunchScreen &&
+     -d "$app_bundle/Base.lproj/LaunchScreen.storyboardc" && -s "$app_bundle/Assets.car" ]] ||
+    fail 'The signed app archive is missing its compiled launch screen or image catalog.'
 
   [[ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" == com.thepropervolume.karaoke &&
      "$(plutil -extract CFBundlePackageType raw -o - "$plist")" == APPL &&
