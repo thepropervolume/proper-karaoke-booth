@@ -143,6 +143,7 @@ contextBridge.exposeInMainWorld('tpv', {
   chooseProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-choose-profile', provider),
   clearProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-clear-profile', provider),
   openProviderCatalogSong: (input: unknown) => ipcRenderer.invoke('host:provider-catalog-open', input),
+  openKaraokeOnDemandCatalog: () => ipcRenderer.invoke('host:open-karaoke-on-demand-catalog'),
   ratingKeys: (versionIds: string[]) => ipcRenderer.invoke('host:rating-keys', versionIds),
   lookupSongRatings: (keys: string[]) => ipcRenderer.invoke('host:rating-lookup', keys),
   rateSong: (key: string, value: number | null) => ipcRenderer.invoke('host:rating-vote', key, value),
