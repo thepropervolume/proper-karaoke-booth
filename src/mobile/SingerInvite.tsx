@@ -47,7 +47,7 @@ export function CustomSongRequestAction() {
       event.preventDefault();
       setFailed(false);
       void native.catch(() => setFailed(true));
-    }}><IonIcon icon={openOutline} slot="start" aria-hidden="true" /> Request a Custom Song</IonButton>
+    }}><IonIcon icon={openOutline} slot="start" aria-hidden="true" /> Request a Custom Song<span className="singer-visually-hidden"> on The Proper Volume website (opens in a new page)</span></IonButton>
     {failed && <p role="status">Couldn’t open the form. <a href={CUSTOM_REQUEST_URL} target="_blank" rel="noopener noreferrer">Open the TPV request form in your browser.</a></p>}
   </>;
 }

@@ -7,9 +7,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-        window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = TPVBridgeViewController()
-        window?.makeKeyAndVisible()
+        let window = UIWindow(windowScene: windowScene)
+        // Capacitor temporarily makes the WebView transparent while it loads its first page.
+        window.backgroundColor = UIColor(red: 9.0 / 255, green: 14.0 / 255, blue: 24.0 / 255, alpha: 1)
+        window.rootViewController = TPVBridgeViewController()
+        self.window = window
+        window.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }

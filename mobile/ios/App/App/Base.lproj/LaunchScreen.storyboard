@@ -4,6 +4,7 @@
     <dependencies>
         <deployment identifier="iOS"/>
         <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="17105"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
@@ -15,7 +16,7 @@
                         <rect key="frame" x="0.0" y="0.0" width="375" height="667"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="TPVLaunchBackdrop" translatesAutoresizingMaskIntoConstraints="NO" id="TPV-bk-drp">
+                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFill" image="TPVLaunchBackdrop" translatesAutoresizingMaskIntoConstraints="NO" id="TPV-bk-drp">
                                 <rect key="frame" x="0.0" y="0.0" width="375" height="667"/>
                             </imageView>
                             <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="TPVLaunchWordmark" translatesAutoresizingMaskIntoConstraints="NO" id="TPV-lg-mrk">
@@ -26,15 +27,17 @@
                                 </constraints>
                             </imageView>
                         </subviews>
+                        <viewLayoutGuide key="safeArea" id="TPV-lg-saf"/>
                         <color key="backgroundColor" red="0.035294" green="0.054902" blue="0.094118" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                         <constraints>
                             <constraint firstItem="TPV-bk-drp" firstAttribute="top" secondItem="snD-IY-ifK" secondAttribute="top" id="TPV-bk-top"/>
                             <constraint firstItem="TPV-bk-drp" firstAttribute="bottom" secondItem="snD-IY-ifK" secondAttribute="bottom" id="TPV-bk-btm"/>
                             <constraint firstItem="TPV-bk-drp" firstAttribute="leading" secondItem="snD-IY-ifK" secondAttribute="leading" id="TPV-bk-ldg"/>
                             <constraint firstItem="TPV-bk-drp" firstAttribute="trailing" secondItem="snD-IY-ifK" secondAttribute="trailing" id="TPV-bk-tlg"/>
-                            <constraint firstItem="TPV-lg-mrk" firstAttribute="centerX" secondItem="snD-IY-ifK" secondAttribute="centerX" id="TPV-lg-ctr"/>
-                            <constraint firstItem="TPV-lg-mrk" firstAttribute="centerY" secondItem="snD-IY-ifK" secondAttribute="centerY" id="TPV-lg-mid"/>
-                            <constraint firstItem="TPV-lg-mrk" firstAttribute="width" secondItem="snD-IY-ifK" secondAttribute="width" multiplier="0.78" priority="750" id="TPV-lg-wid"/>
+                            <constraint firstItem="TPV-lg-mrk" firstAttribute="centerX" secondItem="TPV-lg-saf" secondAttribute="centerX" id="TPV-lg-ctr"/>
+                            <constraint firstItem="TPV-lg-mrk" firstAttribute="centerY" secondItem="TPV-lg-saf" secondAttribute="centerY" id="TPV-lg-mid"/>
+                            <constraint firstItem="TPV-lg-mrk" firstAttribute="width" secondItem="TPV-lg-saf" secondAttribute="width" multiplier="0.78" priority="900" id="TPV-lg-wid"/>
+                            <constraint firstItem="TPV-lg-mrk" firstAttribute="height" relation="lessThanOrEqual" secondItem="TPV-lg-saf" secondAttribute="height" multiplier="0.40" id="TPV-lg-hgt"/>
                         </constraints>
                     </view>
                 </viewController>

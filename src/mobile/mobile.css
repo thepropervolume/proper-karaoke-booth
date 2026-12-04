@@ -734,13 +734,15 @@ a { color: var(--accent); }
 .singer-screen-heading {
   display: flex;
   align-items: center;
-  gap: .7rem;
+  flex-wrap: wrap;
+  gap: .45rem .7rem;
   min-block-size: 50px;
   margin-block-end: 1rem;
 }
 
 .singer-screen-heading h1 {
-  flex: 1;
+  flex: 1 0 max-content;
+  max-inline-size: 100%;
   margin: 0;
   color: var(--text);
   font-size: clamp(2.2rem, 8vw, 2.85rem);
@@ -759,7 +761,7 @@ a { color: var(--accent); }
   text-transform: uppercase;
 }
 
-.singer-screen-heading > img { inline-size: 2.15rem; block-size: 2.15rem; object-fit: contain; }
+.singer-screen-heading > img { flex: none; inline-size: 2.15rem; block-size: 2.15rem; object-fit: contain; }
 .singer-subheading { margin: 1.15rem 0 .6rem; color: var(--text); font-size: 1.17rem; font-weight: 900; }
 .singer-icon-button {
   flex: none;
@@ -804,51 +806,66 @@ a { color: var(--accent); }
 .singer-room-code button { flex: none; }
 
 .singer-searchbar {
-  --background: var(--panel);
-  --border-radius: .8rem;
-  --box-shadow: none;
-  --clear-button-color: var(--muted);
-  --color: var(--text);
-  --icon-color: var(--accent);
-  --placeholder-color: var(--muted);
-  --placeholder-opacity: 1;
-  min-block-size: 50px;
-  padding: 0;
+  position: relative;
+  display: flex;
+  inline-size: 100%;
+  margin-block: .35rem .7rem;
 }
-/* Ionic's scoped search styles may be replaced by the host document's CSP.
-   Keep icon placement and touch targets in the bundled stylesheet. */
-.singer-searchbar .searchbar-input-container { position: relative; inline-size: 100%; }
-.singer-searchbar input.searchbar-input {
-  min-block-size: 50px;
+.singer-searchbar input[type='search'] {
+  appearance: none;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 52px;
   margin: 0;
-  padding-inline: 2.65rem 2.85rem;
-  border: 1px solid var(--line);
-  border-radius: .8rem;
+  padding: .62rem max(44px, 2.6rem) .62rem 2.55rem;
+  border: 1px solid var(--line-strong);
+  border-radius: .82rem;
   background: var(--panel);
+  font-size: 1rem;
   font-weight: 800;
 }
-.singer-searchbar.searchbar-has-focus input.searchbar-input { border-color: var(--accent); }
-.singer-searchbar .searchbar-search-icon {
+.singer-searchbar input[type='search']:focus { border-color: var(--accent); }
+.singer-searchbar input[type='search']::-webkit-search-cancel-button,
+.singer-searchbar input[type='search']::-webkit-search-decoration { display: none; }
+.singer-search-icon {
   position: absolute;
-  inset: 50% auto auto .83rem;
+  inset: 50% auto auto .8rem;
   translate: 0 -50%;
   color: var(--accent);
   font-size: 1.16rem;
   pointer-events: none;
 }
-.singer-searchbar .searchbar-clear-button {
+.singer-searchbar .singer-search-clear {
   position: absolute;
-  inset: 3px 3px auto auto;
-  display: none;
+  inset: 50% .2rem auto auto;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
   inline-size: 44px;
   block-size: 44px;
   padding: 0;
   border: 0;
+  border-radius: .62rem;
   color: var(--muted);
   background: transparent;
+  font-size: 1.15rem;
 }
-.singer-searchbar.searchbar-has-value.searchbar-should-show-clear .searchbar-clear-button { display: grid; place-items: center; }
-.singer-searchbar .searchbar-clear-icon { font-size: 1.12rem; }
+.singer-search-scope { margin: 0 0 .72rem; }
+.singer-search-help { margin-top: 1rem; }
+.singer-result-count:empty { margin: 0; }
+.singer-connection-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .65rem;
+  margin-block: 0 .8rem;
+  padding: .55rem .75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: .7rem;
+  background: var(--panel);
+}
+.singer-connection-notice p { flex: 1; min-inline-size: min(12rem, 100%); margin: 0; }
+.singer-inline-clear { min-block-size: 44px; }
 .singer-source-chips {
   display: flex;
   align-items: center;
@@ -1001,24 +1018,37 @@ a { color: var(--accent); }
 .singer-now-progress::-webkit-progress-value { background: linear-gradient(90deg,#8857ff,#0eb7ff); }
 .singer-workspace-dock { flex: none; inline-size: 100%; max-inline-size: var(--singer-width); margin-inline: auto; background: var(--bg); }
 .singer-tab-bar {
-  --background: var(--panel);
-  --border: 1px solid var(--line);
-  --color: var(--muted);
-  justify-content: space-around;
-  min-block-size: 3.4rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(44px, 2.75rem), 1fr));
+  align-items: stretch;
+  border-block-start: 1px solid var(--line);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+  background: var(--panel);
 }
-.singer-tab-bar ion-tab-button {
-  --background: transparent;
-  --color: var(--muted);
-  --color-selected: var(--accent);
-  --ripple-color: var(--accent);
-  --padding-top: .15rem;
-  --padding-bottom: .15rem;
+.singer-tab-bar > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .2rem;
+  min-inline-size: 0;
+  min-block-size: max(50px, 3.4rem);
+  padding: .3rem .13rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
   font-family: inherit;
+  font-size: .75rem;
   font-weight: 800;
+  line-height: 1.2;
+  white-space: normal;
 }
-.singer-tab-bar ion-tab-button::part(native):focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
-.singer-tab-bar ion-tab-button ion-icon { font-size: 1.35rem; }
+.singer-tab-bar > button span { max-inline-size: 100%; overflow-wrap: anywhere; text-align: center; }
+.singer-tab-bar > button[aria-selected='true'] { color: var(--accent); background: var(--panel-selected); }
+.singer-tab-bar > button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.singer-tab-bar ion-icon { flex: none; font-size: 1.35rem; }
 
 .singer-player-open { background: radial-gradient(ellipse at 60% 22%, rgb(var(--accent-rgb) / 9%), transparent 57%), var(--bg); }
 .singer-player-open .singer-screen-heading { margin-block-end: .8rem; }
@@ -1184,3 +1214,13 @@ a { color: var(--accent); }
 .singer-sheet .singer-song-star { color: var(--accent); }
 
 @media (max-width: 359px) { .singer-workspace { --singer-pad: .85rem; } }
+
+.singer-avatar-photo { object-fit: cover; }
+.singer-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

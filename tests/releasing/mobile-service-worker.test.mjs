@@ -104,6 +104,7 @@ test('shell navigation falls back to its precached HTML after network errors and
   const navigate = async (path = './') => fixture.fetchEvent(requestFor(path, { mode: 'navigate' }));
   assert.equal(await (await navigate()).text(), 'precache ./');
   assert.equal(await (await navigate('index.html')).text(), 'precache index.html');
+  assert.equal(await (await navigate('./?rooms=1')).text(), 'precache ./');
 
   onlineStatus = 503;
   assert.equal(await (await navigate()).text(), 'precache ./');
@@ -126,6 +127,8 @@ test('only allowlisted assets use the cache and out-of-scope requests flow to th
 
   for (const request of [
     requestFor('./?account=1', { mode: 'navigate' }),
+    requestFor('./?rooms=1&account=1', { mode: 'navigate' }),
+    requestFor('./?room=example', { mode: 'navigate' }),
     requestFor('assets/app-new.js?bypass=1'),
     requestFor('./', { method: 'POST', mode: 'navigate' }),
     requestFor('/v1/mobile/account/session'),
