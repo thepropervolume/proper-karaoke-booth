@@ -40,6 +40,7 @@ import { openDocumentationWindow } from './documentation-window';
 import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
 import { ControlError } from '../control/protocol';
+import { readControlHomeAssistant } from '../control/home-assistant';
 import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
@@ -1465,6 +1466,10 @@ async function reconcileLocalControl(): Promise<void> {
     getState: signal => { available(signal); return state; },
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
     getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
+    getHomeAssistant: (profileDirectory, includeToken, signal) => {
+      available(signal);
+      return readControlHomeAssistant(profileDirectory, includeToken, signal);
+    },
     applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);

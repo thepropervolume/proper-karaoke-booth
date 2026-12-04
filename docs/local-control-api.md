@@ -25,12 +25,14 @@ The [OpenAPI 3.1 contract](local-control-openapi.yaml) describes these routes, o
 | `GET /v1/queue` | Show ID, active host epoch, revision, and up to 100 upcoming and pending requests. `truncated` indicates additional entries. |
 | `GET /v1/library` | Saved songs visible in the host library. Search by title, artist, DJ/track code or source. Results are sorted by title and paged without exposing file paths. |
 | `GET /v1/room` | Live Queue state and the public singer link when available. |
+| `GET /v1/home-assistant` | Registered Home Assistant bridge origin and device ID. |
+| `GET /v1/home-assistant?includeToken=true` | Explicit owner request to include the registered bridge token. |
 | `POST /v1/room` | Start, stop or toggle Live Queue through the same controls as the desktop toolbar. |
 | `POST /v1/queue/commands` | Revisioned add, approve, reject, remove, move or promote command. Requires **Allow Local API to change the queue**. |
 
 `LocalControlServer` accepts `getState`, `getSettings` and `getShortcuts` callbacks, plus optional `openSettings` and `openKeybindings`. Callbacks receive an abort signal. Navigation callbacks should check the signal before dispatching their named desktop action. A successful navigation response confirms callback completion, not a screenshot or proof that a window was painted. No arbitrary IPC channel, shell command, SQL statement, path action or caller-supplied command name is exposed.
 
-Success responses are `{"ok":true,"instance":{"pid":123,"instanceId":"…","profileId":"…"},"result":…}`. Errors are `{"ok":false,"error":{"code":"…","message":"…"}}` with safe static messages. Raw adapter exceptions, request data and credential contents are not logged or returned. Accidentally supplied credential-named fields are redacted during bounded response serialization. Adapters must still supply intentional host projections rather than arbitrary application internals.
+Success responses are `{"ok":true,"instance":{"pid":123,"instanceId":"…","profileId":"…"},"result":…}`. Errors are `{"ok":false,"error":{"code":"…","message":"…"}}` with safe static messages. Errors omit raw exceptions, request data and credentials. General response serialization redacts credential fields. The Home Assistant bridge route is the sole intentional credential export and requires the explicit owner option.
 
 The raw state is currently unpaginated. A large library may exceed the response limit and return `response-too-large`. Use the smaller queue view for request operations.
 
@@ -71,6 +73,10 @@ The packaged CLI reuses the included Electron runtime. It reads the owner-only d
 Commands are `status`, `capabilities`, `state`, `queue`, `queue command JSON`, `settings`, `shortcuts`, `open settings`, and `open keybindings`. `--settings` and `--keybindings` are navigation aliases. `settings --include-private-paths` explicitly asks for private setting paths. JSON is the default output. Errors use stderr. `--help` reads no discovery or credential file.
 
 Use `karabooth-cli room status`, `room start [CODE]`, `room stop`, and `room toggle` to run Live Queue. The authenticated `GET /v1/room` returns room status and the public singer link. `POST /v1/room` accepts `{"action":"start","slug":"my-room"}`, `{"action":"start"}`, `{"action":"stop"}`, or `{"action":"toggle"}`. Successful submission returns the initial transition. Check status for `online` after starting or `stopped` after closing. Enabling queue writes is only required for editing requests. Guest details, screen-link secrets, and host credentials are omitted from the room result.
+
+Use `karabooth-cli home-assistant status` to read the companion's bridge URL and device ID. Add `--include-token` only when manually pairing or exporting to a trusted local consumer. This writes the companion's bridge token to standard output. Keep it out of shared logs and shell transcripts. For a custom Booth profile, use the same `--profile-dir` with the bridge and the CLI. [Companion setup](https://github.com/thepropervolume/ha-karabooth)
+
+The companion opts in to owner retrieval with `serve --register-with-booth`. It supplies a private `home-assistant.json` alongside `control-api.json` in the same canonical profile. It contains exactly `device_id`, `endpoint`, and `token`. Missing registration returns `{"configured":false}`. A valid registration returns `configured: true` with `deviceId` and `endpoint`, plus `token` only when requested. A registration describes the companion address and does not test whether Home Assistant can reach it. The local API remains bound to loopback. Home Assistant discovers and pairs with the companion through its own transport.
 
 Use `karabooth-cli library "Oasis Wonderwall"` to find the exact saved recording ID for a request. For more results, pass the same query plus the returned `nextCursor`. The CLI returns 50 entries per page. If the show or its visible results change, start the search again without its cursor.
 
