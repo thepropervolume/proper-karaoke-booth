@@ -10,13 +10,23 @@ export class QueuedVideoDownloads {
   // Remember attempts for this launch: a failed file must not create an automatic
   // retry loop whenever the queue is republished. Explicit Retry clears the fence.
   private attempted = new Set<string>();
-  private failures = new Map<string,string>();
+  private failures = new Map<string, { message: string; foreground: boolean }>();
   private running: string | null = null;
+  private runningForeground = false;
+  private lastBackgroundVideo: string | null = null;
   private processing: Promise<void> | null = null;
   private closed = false;
   private background: BackgroundDownload | null = null;
   constructor(private readonly acquire: (versionId:string) => Promise<YouTubeDownloadProgress | null>, private readonly changed: () => void = () => {}) {}
-  snapshot() { return {pendingVersionIds:[...this.pending],activeVersionId:this.running,failures:[...this.failures].map(([versionId,message])=>({versionId,message})),blocked:false}; }
+  snapshot() {
+    return { pendingVersionIds: [...this.pending], activeVersionId: this.running,
+      activeBackground: this.running !== null && this.isBackground(this.running),
+      failures: [...this.failures].filter(([id, failure]) => failure.foreground || this.wanted.has(id))
+        .map(([versionId, { message }]) => ({ versionId, message })), blocked: false };
+  }
+  isBackground(id: string): boolean {
+    return !this.wanted.has(id) && (id === this.running ? !this.runningForeground : id === this.lastBackgroundVideo);
+  }
   private publish() { try { this.changed(); } catch {} }
   reconcile(ids: readonly string[]): void {
     if (this.closed) return;
@@ -25,10 +35,21 @@ export class QueuedVideoDownloads {
     for (const id of new Set([...this.wanted,...this.manual])) this.add(id);
     this.pump(); this.publish();
   }
-  enqueue(id: string, retry = false): void {
+  enqueue(id: string, retry = false): boolean {
     if (this.closed) throw new Error('Video downloads are closing.');
-    if (retry && id !== this.running) {this.attempted.delete(id);this.failures.delete(id);}
-    this.manual.add(id);this.add(id);this.pump();this.publish();
+    if (id === this.running) {
+      this.runningForeground = true;
+      this.publish();
+      return true;
+    }
+    if (retry) { this.attempted.delete(id); this.failures.delete(id); }
+    if (this.attempted.has(id)) return false;
+    this.add(id);
+    if (!this.pending.includes(id)) return false;
+    this.manual.add(id);
+    this.pump();
+    this.publish();
+    return true;
   }
   /** A single batch job yields to show requests and interactive downloads. */
   enqueueBackground(versionId: string, signal: AbortSignal): Promise<YouTubeDownloadProgress | null> {
@@ -71,14 +92,22 @@ export class QueuedVideoDownloads {
   }
   private async run(): Promise<void> {
     while (!this.closed && (this.pending.length || this.background)) {
-      const id=this.pending.shift() ?? this.background!.versionId;this.manual.delete(id);this.running=id;this.attempted.add(id);this.publish();
+      const next = this.pending.shift();
+      const id = next ?? this.background!.versionId;
+      this.manual.delete(id);
+      this.running = id;
+      this.runningForeground = next !== undefined;
+      this.attempted.add(id);
+      this.publish();
+      const recordFailure = (message: string) => this.failures.set(id, { message, foreground: this.runningForeground || this.wanted.has(id) });
       let result: YouTubeDownloadProgress | null = null;
       try {
-        result=await this.acquire(id);
-        if(result?.phase==='failed')this.failures.set(id,result.message);
-      } catch(error) {this.failures.set(id,error instanceof Error ? error.message : 'The video could not be downloaded.');}
+        result = await this.acquire(id);
+        if (result?.phase === 'failed') recordFailure(result.message);
+      } catch (error) { recordFailure(error instanceof Error ? error.message : 'The video could not be downloaded.'); }
       finally {
         while (this.failures.size > 100) this.failures.delete(this.failures.keys().next().value!);
+        if (result?.versionId === id) this.lastBackgroundVideo = this.isBackground(id) ? id : null;
         this.running = null;
         if (this.background?.versionId === id) this.background.finish(result);
         this.publish();

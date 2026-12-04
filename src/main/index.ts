@@ -8,7 +8,7 @@ import desktopIdentity from '../../assets/branding/desktop-identity.json';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync } from 'node:fs';
-import { unlink, readFile, lstat, open, rm } from 'node:fs/promises';
+import { unlink, readFile, lstat, mkdir, open, rm } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
@@ -89,7 +89,7 @@ import { projectSingerQueue, showFullQueueBetweenSongs } from './singer-queue-pr
 import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import { selectSingerDisplay } from './display-placement';
 import { readSingerDisplayId, writeSingerDisplayId } from './display-placement-store';
-import { HostTransport, PlaybackPreparationPending, type TransportResult } from './host-transport';
+import { HostTransport, PlaybackPreparationPending, type MediaRecovery, type TransportResult } from './host-transport';
 import { parseCatalogBrowseFilter, type CatalogBrowseFilter } from '../domain/catalog-browse';
 import { LocalCommunityBrowser, type LocalCatalogResult, type LocalCatalogTrack } from './karaokenerds-local-browser';
 import { SharedCatalogConnection } from './shared-catalog-connection';
@@ -577,6 +577,20 @@ function transientMediaRoot(): string {
 function videoCacheDirectory(): string {
   return settings.karaokeNerdsCacheDirectory || join(app.getPath('videos'), 'The Proper Volume Karaoke');
 }
+function videoDownloadDirectory(): string {
+  return settings.retainRemoteMedia ? videoCacheDirectory() : join(transientMediaRoot(), 'videos');
+}
+async function revealDownloadFolder(scope: unknown): Promise<void> {
+  if (scope !== 'downloads' && scope !== 'karaokenerds') throw new Error('Unknown downloads folder.');
+  const queue = queuedDownloads.snapshot();
+  const backgroundDownload = queue.activeBackground && youtubeDownloads?.snapshot()?.versionId === queue.activeVersionId;
+  const root = scope === 'downloads' ? youtubeDownloads?.folder() ?? videoDownloadDirectory() :
+    (backgroundDownload ? youtubeDownloads?.folder() : undefined) ?? videoCacheDirectory();
+  await mkdir(root, { recursive: true });
+  if (scope === 'downloads') return openCacheFolder(root);
+  const nerds = join(root, 'karaokenerds');
+  return openCacheFolder((await lstat(nerds).catch(() => null))?.isDirectory() ? nerds : root);
+}
 async function openCacheFolder(directory: string): Promise<void> {
   if (!(await lstat(directory).catch(() => null))?.isDirectory())
     throw new Error('Download a video first, or choose an existing cache folder in Preferences.');
@@ -691,9 +705,9 @@ function preferExactLocalRecording(remote: Version, snapshot: ShowState): string
 }
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
-  const queue=queuedDownloads.snapshot();
-  return { job: youtubeDownloads?.snapshot() ?? null, cleanupReview: downloadCleanupReviews().snapshot(),
-    bulk: desktopBulkCache.snapshot(), bulkAvailable: desktopBulkCache.available(), preparing: preparingDownload, queue:{...queue,
+  const queue = queuedDownloads.snapshot(), job = youtubeDownloads?.snapshot();
+  return { job: job && !queuedDownloads.isBackground(job.versionId) ? job : null, cleanupReview: downloadCleanupReviews().snapshot(),
+    bulk: desktopBulkCache.snapshot(), bulkAvailable: desktopBulkCache.available(), preparing: preparingDownload && !queue.activeBackground, queue:{...queue,
     waitingVideos:queue.pendingVersionIds.map(versionId=>({versionId,title:state.versions.find(version=>version.id===versionId)?.title ?? 'Video'})),
     failures:queue.failures.map(failure=>({...failure,title:state.versions.find(version=>version.id===failure.versionId)?.title ?? 'Video'}))},
     cachedVersionIds: Object.keys(store.mediaFilenames()).filter(id => sources.has(id) && existsSync(store.media(id)!.path)),
@@ -785,7 +799,7 @@ const showAdvance = new ShowAdvance(() => {
   const version = state?.versions.find(item => item.id === request?.versionId);
   const media = request && store?.media(request.versionId);
   const mediaPresent = !!media && existsSync(media.path);
-  let error: string | undefined;
+  let error: string | undefined, recovery: MediaRecovery | undefined;
   if (request && !isVersionAllowed(state, request.versionId, settings)) error = 'The next song is blocked by the show policy. Review the queue and press Play.';
   if (version?.source?.provider === 'karafun') {
     const failed = karaFunHost?.status().find(item => item.versionId === version.id && item.phase === 'failed');
@@ -799,21 +813,25 @@ const showAdvance = new ShowAdvance(() => {
     else if(media&&!mediaPresent)error='The prepared Party Tyme video is missing. Retry in Sources.';
   } else if (version?.source?.provider === 'youtube') {
     const failed = queuedDownloads.snapshot().failures.find(item => item.versionId === version.id);
-    if (failed) error = 'The next video could not download. Retry it from the song menu, then press Play.';
-    else if (media && !mediaPresent) error = 'The saved video is missing. Use Download Video / Retry from its song menu, then press Play.';
-  } else if (request && (!media || !existsSync(media.path))) error = 'The next song file is missing. Relink it from the song menu, then press Play.';
+    if (failed) error = 'The next video could not download. Retry the download, then press Play.';
+    else if (media && !mediaPresent) error = 'The saved video is missing. Download it again, then press Play.';
+    if (error) recovery = recoveryForMedia(version.id);
+  } else if (request && (!media || !existsSync(media.path))) {
+    error = 'The next song file is unavailable. Relink it, then press Play.';
+    recovery = recoveryForMedia(request.versionId);
+  }
   return { enabled: !!settings?.autoAdvance && !shuttingDown && !outputRecovery,
     playing: !!state?.playback, requestId: request?.id ?? null, notBeforeMs: state?.nextStartAtMs ?? 0,
     ready: !!request && mediaPresent && singerAvailable(state, request.singerId, Date.now()) && singerAvailable(state, request.coSingerId ?? null, Date.now()) && !error,
-    ...(error ? { error } : {}) };
+    ...(error ? { error, mediaRecovery: recovery } : {}) };
 }, async (requestId, current) => {
   const intent = startIntentFence.capture(state, settings, Date.now());
   await ensureSingerDisplayReady(false);
   if (!current() || intent?.requestId !== requestId || !startIntentFence.current(state, settings, Date.now(), intent)) return { ok: false, error: 'The next song changed. Review the queue and press Play.' };
   return executeHostCommand({ type: 'start', generationId: randomUUID() }, false, null, current);
-}, (message, preparing) => {
+}, (message, preparing, recovery) => {
   if (!preparing) { bumperError = message; publishBumper(); }
-  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, preparing ? 'info' : 'error');
+  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, preparing ? 'info' : 'error', recovery);
 });
 async function startLaunchBumper(): Promise<void> {
   if (!startupBumperPending || !displayReady || shuttingDown || settings.hostSetupPending) return;
@@ -852,7 +870,7 @@ async function startYouTubeDownload(versionId: string) {
     if (currentMedia && mediaIsBeingTrashed(currentMedia.path)) return null;
     if (retry && !cachedVideoIdentityMatches(retry.media.path, retry.identity)) throw new Error('The saved video changed after it was checked. Retry after file changes finish.');
     if (!retry && currentMedia && existsSync(currentMedia.path)) return null;
-    const directory = settings.retainRemoteMedia ? videoCacheDirectory() : join(transientMediaRoot(), 'videos');
+    const directory = videoDownloadDirectory();
     const config = JSON.stringify([directory, executable]);
     if (!youtubeDownloads || config !== youtubeDownloadConfig) {
       youtubeDownloads = new YouTubeDownloads(directory, executable, asset => {
@@ -1988,7 +2006,7 @@ function hostPlayNow(versionId: string): Promise<TransportResult> {
   if (shuttingDown || playbackTransition || hostTransport.busy() || playbackTimeline.snapshot().seeking)
     return Promise.resolve({ ok: false, error: 'Wait for the current playback action to finish.' });
   if (!isVersionAllowed(state, versionId, settings)) return Promise.resolve({ ok: false, error: 'The song is unavailable under the current show policy.' });
-  if (!queueMediaReady(versionId)) return Promise.resolve({ ok: false, error: 'Prepare or relink this song before playing it now.' });
+  if (!queueMediaReady(versionId)) return Promise.resolve(fileProblem(versionId, 'The saved song file is unavailable.'));
   showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
   const show = state.showId, epoch = state.hostEpoch, interrupted = state.playback?.generationId;
   return hostTransport.run('playNow', async current => {
@@ -2026,7 +2044,10 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
     if (queueMediaReady(version.id) || !version.source) return hostPlayNow(version.id);
     const source = version.source.provider;
     let prepared: Promise<void>;
-    if (source === 'youtube') { queuedDownloads.enqueue(version.id, true); prepared = queuedDownloads.idle(); }
+    if (source === 'youtube') {
+      if (!queuedDownloads.enqueue(version.id)) return fileProblem(version.id, 'The video is unavailable. Retry the download before playing.');
+      prepared = queuedDownloads.idle();
+    }
     else if (source === 'karafun') { karaFunHost.retry(version.id); prepared = karaFunHost.waitForPreparation(); }
     else if (source === 'partytyme') { partyTymeHost.retry(version.id); prepared = partyTymeHost.waitForPreparation(); }
     else return { ok: false, error: 'Playback is not connected for this service.' };
@@ -2044,7 +2065,7 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
         return { ok: true, versionId: version.id, notice: 'Song saved to the library. Choose Play Song Now again to start it.' };
       if (ready) {
         if (queueMediaReady(version.id)) return hostPlayNow(version.id);
-        return { ok: false, versionId: version.id, error: 'This song could not be prepared. Check its source connection, then try Play Song Now again.' };
+        return { ...fileProblem(version.id, 'This song could not be prepared.'), versionId: version.id };
       }
     }
     return { ok: true, versionId: version.id, notice: 'Preparing this song. Choose Play Song Now again when it is ready.' };
@@ -2116,19 +2137,36 @@ function playbackSelection(command: PlaybackCommand): { requestId: string | null
   const requestId = command.type === 'start' ? state.stagedRequestId : state.playback?.requestId;
   return { requestId, versionId: state.requests.find(request => request.id === requestId)?.versionId };
 }
-function playable(command: PlaybackCommand): string | null {
-  if (youtubeAudioGate.playbackBlocked()) return 'Close the YouTube player before starting or resuming karaoke.';
-  if (youtubeAudioGate.bumperStartPending()) return 'Wait for bumper music to finish starting before starting karaoke.';
+function recoveryForMedia(versionId: string | undefined): MediaRecovery | undefined {
+  const version = state.versions.find(item => item.id === versionId && !item.removedFromLibrary);
+  if (!version) return;
+  const provider = version.source?.provider;
+  const media = store.media(version.id);
+  const filename = media?.path.split(/[\\/]/).pop();
+  const recording = { versionId: version.id, ...(filename ? { filename } : {}) };
+  if (provider === 'youtube') return { kind: 'retry-download', ...recording };
+  if (provider === 'karafun' || provider === 'partytyme') return { kind: 'sources', ...recording };
+  if (!provider && media) return { kind: 'relink', ...recording };
+}
+
+function fileProblem(versionId: string | undefined, error: string): TransportResult {
+  const mediaRecovery = recoveryForMedia(versionId);
+  return { ok: false, error, ...(mediaRecovery ? { mediaRecovery } : {}) };
+}
+
+function playbackBlocker(command: PlaybackCommand): TransportResult | null {
+  if (youtubeAudioGate.playbackBlocked()) return { ok: false, error: 'Close the YouTube player before starting or resuming karaoke.' };
+  if (youtubeAudioGate.bumperStartPending()) return { ok: false, error: 'Wait for bumper music to finish starting before starting karaoke.' };
   const remaining = remainingPauseSeconds(state, Date.now());
-  if (command.type === 'start' && remaining) return `Wait ${remaining} seconds before starting the next song.`;
-  if (!display || display.isDestroyed() || !displayReady) return 'Open the singer display before starting or resuming.';
+  if (command.type === 'start' && remaining) return { ok: false, error: `Wait ${remaining} seconds before starting the next song.` };
+  if (!display || display.isDestroyed() || !displayReady) return { ok: false, error: 'Open the singer display before starting or resuming.' };
   const { versionId } = playbackSelection(command);
   const streaming = state.versions.find(version => version.id === versionId)?.source;
   const media = versionId && store.media(versionId);
-  if (streaming?.provider === 'partytyme' && partyTymeAccount?.status().state !== 'connected') return 'Sign in to Party Tyme in Sources before playing this recording.';
+  if (streaming?.provider === 'partytyme' && partyTymeAccount?.status().state !== 'connected')
+    return fileProblem(versionId, 'Sign in to Party Tyme in Sources before playing this recording.');
   if (streaming?.provider === 'youtube' && !media) return null;
-  if (streaming?.provider === 'youtube' && media && !existsSync(media.path)) return 'The saved video is missing. Right-click the library song and choose Download Video / Retry, or relink the original file.';
-  if (!media || streaming && !existsSync(media.path)) return 'The source file is unavailable. Right-click the song in Song Library and choose Relink File.';
+  if (!media || streaming && !existsSync(media.path)) return fileProblem(versionId, 'The saved song file could not be found.');
   return null;
 }
 function playbackPolicyError(command: Command, requestId?: string | null): string | null {
@@ -2136,14 +2174,14 @@ function playbackPolicyError(command: Command, requestId?: string | null): strin
     return isVersionAllowed(state, command.versionId, settings) ? null : 'The song is unavailable under the current show policy.';
   return startPolicyError(state, command, requestId, settings);
 }
-async function localQueueMediaError(versionId: string): Promise<string | null> {
+async function localQueueMediaError(versionId: string): Promise<TransportResult | null> {
   const version = state.versions.find(item => item.id === versionId);
   if (!version || version.source) return null;
   const media = store.media(versionId);
   const reason = media ? await inspectMediaLocation(media.path) : 'missing';
-  if (shuttingDown) return 'The application is closing.';
-  if (store.media(versionId)?.path !== media?.path) return 'The song link changed. Try adding it again.';
-  return reason === 'missing' || reason === 'invalid' ? 'The source file is unavailable. Right-click the song in Song Library and choose Relink File.' : null;
+  if (shuttingDown) return { ok: false, error: 'The application is closing.' };
+  if (store.media(versionId)?.path !== media?.path) return { ok: false, error: 'The song link changed. Try adding it again.' };
+  return reason === 'missing' || reason === 'invalid' ? fileProblem(versionId, 'The saved song file is unavailable.') : null;
 }
 async function executeHostCommand(command: Command, transportOwned = false, observedRecovery?: { generation: string; revision: number } | null, automaticCurrent?: () => boolean, transportCurrent?: () => boolean): Promise<TransportResult> {
   // Invalidate delayed work at the host's intent, including while an async file
@@ -2173,8 +2211,8 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
   if (command.type === 'request' || command.type === 'editRequest') {
     const { showId, hostEpoch } = state;
     const error = await localQueueMediaError(command.versionId);
-    if (error) return { ok: false, error };
     if (state.showId !== showId || state.hostEpoch !== hostEpoch) return { ok: false, error: 'The show changed. Add the song again in the current show.' };
+    if (error) return error;
   }
   if (command.type === 'start' || command.type === 'resume') {
     const requestId = command.type === 'start' ? state.stagedRequestId : state.playback?.requestId;
@@ -2189,14 +2227,14 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     }
     if (version?.source?.provider === 'youtube' && !store.media(version.id)) {
       try {
-        queuedDownloads.enqueue(version.id,true);
+        if (!queuedDownloads.enqueue(version.id)) return fileProblem(version.id, 'The video is unavailable. Retry the download before playing.');
         return { ok: false, preparing: true, error: 'Preparing the video. Press Play when it’s ready.' };
       } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Could not download this video.' }; }
     }
   }
   if (plays) {
-    const initial = playable(command);
-    if (initial) return { ok: false, error: initial };
+    const initial = playbackBlocker(command);
+    if (initial) return initial;
     automaticBumper.cancel();
     const wasIntermission = intermissionQueueVisible();
     playbackTransition = true; publishBumper();
@@ -2204,7 +2242,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     try {
       const { requestId, versionId } = playbackSelection(command);
       const media = versionId && store.media(versionId);
-      if (!media) return { ok: false, error: 'The source file is unavailable. Relink the song in Song Library.' };
+      if (!media) return fileProblem(versionId, 'The song has no playable file linked.');
       const nativeVersion = state.versions.find(version => version.id === versionId)?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
       const pinned = command.type === 'resume' && activeKaraFun?.generation === state.playback?.generationId && activeKaraFun?.versionId === versionId ? activeKaraFun.media : undefined;
@@ -2221,13 +2259,18 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
         else {
           const checked = await fingerprintPlaybackMedia(media.path, check.signal);
-          if (checked.fingerprint !== media.fingerprint) return { ok: false, error: 'The song file has changed since import. Relink the original file before playing.' };
+          if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+          if (checked.fingerprint !== media.fingerprint) return fileProblem(versionId, 'The saved song file has changed since it was added.');
           sourceIdentity = checked.identity;
         }
-      } catch (error) { return { ok: false, error: current() ? mediaVerificationDetail(error, command.type === 'resume') : 'Playback was cancelled.' }; }
-      finally { mediaChecks.delete(check); }
-      if (shuttingDown || !await mediaIdentityMatches(media.path, sourceIdentity)) return { ok: false, error: 'The song file changed during verification. Check or relink the original file.' };
-      if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+      } catch (error) {
+        if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+        if (!existsSync(media.path)) return fileProblem(versionId, 'The saved song file could not be found.');
+        return fileProblem(versionId, mediaVerificationDetail(error, command.type === 'resume'));
+      } finally { mediaChecks.delete(check); }
+      const verified = await mediaIdentityMatches(media.path, sourceIdentity);
+      if (shuttingDown || !current()) return { ok: false, error: 'Playback was cancelled.' };
+      if (!verified) return fileProblem(versionId, 'The song file changed during verification.');
       if (playbackSelection(command).versionId !== versionId) return { ok: false, error: 'The selected recording changed. Review the queue and press Play.' };
       const policyBeforeBumper = playbackPolicyError(command, requestId);
       if (policyBeforeBumper) return { ok: false, error: policyBeforeBumper };
@@ -2239,12 +2282,15 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (shuttingDown) return { ok: false, error: 'The application is closing.' };
       const stillMatches = await mediaIdentityMatches(media.path, sourceIdentity);
       if (shuttingDown) return { ok: false, error: 'The application is closing.' };
-      const reason = playbackPolicyError(command, requestId) || playable(command);
+      const policyBlock = playbackPolicyError(command, requestId);
+      const blocked = policyBlock ? { ok: false, error: policyBlock } : playbackBlocker(command);
       const currentMedia = versionId && store.media(versionId);
-      if (reason || !currentMedia || currentMedia.path !== media.path || currentMedia.fingerprint !== media.fingerprint || !stillMatches ||
+      if (blocked || !currentMedia || !sameStoredMedia(media, currentMedia) || !stillMatches ||
           playbackSelection(command).versionId !== versionId || !current()) {
         if (!state.playback) bumper?.karaokeEnded();
-        return { ok: false, error: !current() ? 'Playback was cancelled.' : reason || 'The song file changed during verification. Check or relink the original file.' };
+        if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+        if (playbackSelection(command).versionId !== versionId) return { ok: false, error: 'The selected recording changed. Review the queue and press Play.' };
+        return blocked ?? fileProblem(versionId, 'The song file changed during verification.');
       }
       if (command.type === 'resume' && outputRecovery) {
         if (!recoveryAtIntent || recoveryAtIntent.generation !== outputRecovery.generation || recoveryAtIntent.revision !== outputRecovery.revision)
@@ -2463,8 +2509,8 @@ async function serveMedia(request: Request): Promise<Response> {
       try { pauseForOutputLoss(); } catch { /* A faulted authority already requires a restart. */ }
       if (reportedMediaError !== playback.generationId && host && !host.isDestroyed()) {
         reportedMediaError = playback.generationId;
-        void dialog.showMessageBox(host, { type: 'warning', message: 'Song source changed or became unavailable',
-          detail: 'Playback was paused without advancing the turn. Restore access to the original file and press Play. To relink a moved file, Stop to return the request to the queue, then choose Relink File in Song Library.' }).catch(() => {});
+        host.webContents.send('host:show-notice', 'Playback paused because the saved song file changed or became unavailable.', 'error',
+          recoveryForMedia(media.id));
       }
       return new Response(null, { status: 409 });
     }
@@ -2943,6 +2989,10 @@ else {
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
   ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });
   ipcMain.handle('host:youtube-download-status', event => { guardHost(event.sender.id); return downloadStatus(); });
+  ipcMain.handle('host:reveal-download-folder', (event, scope: unknown) => {
+    guardHost(event.sender.id);
+    return revealDownloadFolder(scope);
+  });
   ipcMain.handle('host:youtube-download-view-cleanup', (event, id: unknown) => {
     guardHost(event.sender.id); return downloadCleanupReviews().view(id, path => shell.openPath(path));
   });
@@ -2956,7 +3006,10 @@ else {
     if (typeof versionId !== 'string') throw new Error('Choose a YouTube song.');
     if (!state.versions.some(version=>version.id===versionId && version.source?.provider==='youtube') || !isVersionAllowed(state, versionId, settings)) throw new Error('This video is unavailable.');
     if (shuttingDown) throw new Error('The application is closing.');
-    if (queuedDownloads.snapshot().activeVersionId === versionId) return youtubeDownloads?.snapshot() ?? null;
+    if (queuedDownloads.snapshot().activeVersionId === versionId) {
+      queuedDownloads.enqueue(versionId);
+      return youtubeDownloads?.snapshot() ?? null;
+    }
     const version = state.versions.find(item => item.id === versionId)!;
     if (version.source?.provider !== 'youtube') throw new Error('Choose a YouTube recording to download.');
     const original = store.media(versionId);
@@ -2978,7 +3031,9 @@ else {
     const queue = queuedDownloads.snapshot(), live = new Set([...queue.pendingVersionIds, ...(queue.activeVersionId ? [queue.activeVersionId] : [])]);
     for (const id of explicitVideoRetries.keys()) if (!live.has(id)) explicitVideoRetries.delete(id);
     if (retry) explicitVideoRetries.set(versionId, retry); else explicitVideoRetries.delete(versionId);
-    try { queuedDownloads.enqueue(versionId,true); } catch (error) { explicitVideoRetries.delete(versionId); throw error; }
+    try {
+      if (!queuedDownloads.enqueue(versionId, true)) throw new Error('The download queue is full. Wait for a download to finish and retry.');
+    } catch (error) { explicitVideoRetries.delete(versionId); throw error; }
     return youtubeDownloads?.snapshot() ?? null;
   });
   ipcMain.handle('host:youtube-download-cancel', (event, id: unknown) => {
@@ -3031,7 +3086,8 @@ else {
       state.versions.some(item => item.id === version.id && !item.source && !item.removedFromLibrary);
     relinking = true;
     try {
-      const selection = await dialog.showOpenDialog(window, { title: 'Relink Song Video', properties: ['openFile'], filters: [{ name: 'MP4 video', extensions: ['mp4'] }] });
+      const selection = await dialog.showOpenDialog(window, { title: 'Relink ' + basename(original.path), defaultPath: original.path,
+        properties: ['openFile'], filters: [{ name: 'MP4 video', extensions: ['mp4'] }] });
       if (selection.canceled || !selection.filePaths[0]) return { ok: true, cancelled: true };
       const path = selection.filePaths[0];
       if (!isAbsolute(path) || extname(path).toLowerCase() !== '.mp4') return { ok: false, error: 'Choose an MP4 video file.' };
@@ -3526,7 +3582,8 @@ else {
     if (action === 'toggleFullscreen') { displayFullscreen?.toggle(); return; }
     if (action === 'playPause' || action === 'previous' || action === 'stop') {
       const result = action === 'playPause' ? await hostPlayPause() : action === 'previous' ? await restartCurrentTrack() : await executeHostCommand({ type: 'stop' });
-      if (!result.ok && host && !host.isDestroyed()) void dialog.showMessageBox(host, { type: 'warning', message: result.error || 'The playback action could not finish.' });
+      if (!result.ok && host && !host.isDestroyed()) host.webContents.send('host:show-notice', result.error || 'The playback action could not finish.',
+        result.preparing ? 'info' : 'error', result.mediaRecovery);
       return;
     }
     dispatchHostAction(action as AppAction);
