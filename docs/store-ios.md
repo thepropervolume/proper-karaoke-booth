@@ -137,6 +137,25 @@ When a new Apple team has no registered development devices, Xcode first reports
 
 Apple retains the issued certificate and profile after provisioning. Keep them active while the beta is in use. A later runner cannot reuse the discarded private key. Configure reusable signing on a trusted Mac, Xcode Cloud, or register a development device for automatic signing before regular uploads. If Apple does not confirm an upload, check the app's Build Uploads page before retrying or revoking signing assets. [App Store profiles](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/) · [Apple certificate lifecycle](https://developer.apple.com/help/account/certificates/certificates-overview/)
 
+## Check a build in TestFlight
+
+Run **Check iOS TestFlight build status** on `main` with the iOS marketing
+version and build number. It uses the existing App Store Connect Team key from
+the protected `testflight` environment to read Apple's processing state,
+internal testing state, expiration and internal group attachment count. A
+build can pass processing and still require export compliance or tester
+assignment. A group count of zero records the absence of a reported group
+attachment. Check individual invitation and eligibility in App Store Connect.
+[Apple internal testing states](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate)
+
+For a requested invitation, set `TPV_TESTFLIGHT_INVITE_EMAIL` as a secret in
+the protected `testflight` environment and enable **send_invitation** for
+the requested build. Remove the secret after the run. The check requires an
+eligible build and an exact existing tester in an internal group for this app.
+It grants individual build access when needed, then sends Apple's invitation.
+An unconfirmed assignment or invitation requires checking App Store Connect
+before retrying. [Apple invitation API](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betatesterinvitations)
+
 ## Review and device checks before submission
 
 - Exercise room host and join, song requests, reconnect, local video import and

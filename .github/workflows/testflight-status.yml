@@ -1,0 +1,47 @@
+name: Check iOS TestFlight build status
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: iOS marketing version, for example 0.10.31
+        required: true
+        type: string
+      build_number:
+        description: iOS build number
+        required: true
+        type: string
+      send_invitation:
+        description: Send a TestFlight invitation to the tester configured in the protected environment
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    if: github.repository == 'thepropervolume/proper-karaoke-booth' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: testflight
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Read build and group status from Apple
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          TPV_TESTFLIGHT_VERSION: ${{ inputs.version }}
+          TPV_TESTFLIGHT_BUILD_NUMBER: ${{ inputs.build_number }}
+          TPV_TESTFLIGHT_SEND_INVITATION: ${{ inputs.send_invitation }}
+          TPV_TESTFLIGHT_INVITE_EMAIL: ${{ inputs.send_invitation && secrets.TPV_TESTFLIGHT_INVITE_EMAIL || '' }}
+        run: node scripts/check-testflight-status.mjs
