@@ -149,3 +149,14 @@ jobs:
           IOS_STAGE_ATTEMPT: ${{ needs.mobile.outputs.ios-attempt }}
           PLANNING_STAGE_ATTEMPT: ${{ needs.planning.outputs.stage-attempt }}
         run: node scripts/upload-booth-release.mjs publish
+
+  github-releases:
+    needs: [plan, publish]
+    if: needs.plan.outputs.publish == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/sync-github-release-index.yml
+    with:
+      product: booth
+      expected_version: ${{ needs.plan.outputs.version }}
+      expected_commit: ${{ needs.plan.outputs.commit }}

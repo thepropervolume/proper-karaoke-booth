@@ -1,0 +1,340 @@
+"""Mirror verified TPV download pages into the matching GitHub Releases tab."""
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import time
+from html.parser import HTMLParser
+from urllib.error import HTTPError
+from urllib.parse import quote, urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+SITE = "https://release.thepropervolume.com"
+OWNER = "thepropervolume"
+NAMES = {"booth": "KaraBooth", "studio": "KaraStudio"}
+VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
+COMMIT = r"[a-f0-9]{40}"
+FILE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}"
+START = "<!-- tpv-hosted-downloads:start -->"
+END = "<!-- tpv-hosted-downloads:end -->"
+ARCHIVED = "The original installers have been retired from the download site."
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def request(url, method="GET", headers=None, payload=None, missing=False):
+    data = None if payload is None else json.dumps(payload).encode()
+    headers = {"User-Agent": "TPV GitHub release index", "Accept-Encoding": "identity", **(headers or {})}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    for attempt in range(3):
+        try:
+            with build_opener(NoRedirect()).open(Request(url, data=data, headers=headers, method=method), timeout=20) as response:
+                result = response.read(2_000_001)
+                if len(result) > 2_000_000:
+                    raise ValueError(f"Response exceeded its size bound: {url}")
+                return result, response.headers
+        except HTTPError as error:
+            if missing and error.code == 404:
+                return None, {}
+            if method not in ("GET", "HEAD") or error.code not in (429, 502, 503, 504) or attempt == 2:
+                raise ValueError(f"{method} {url} returned HTTP {error.code}") from None
+            time.sleep(1 + attempt)
+
+
+def json_request(url, **kwargs):
+    content, _ = request(url, **kwargs)
+    return None if content is None else json.loads(content)
+
+
+class DownloadPage(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.links = []
+        self.heading = ""
+        self.heading_parts = None
+        self.anchor = None
+        self.in_strong = False
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("h2", "summary"):
+            self.heading_parts = []
+        if tag == "a":
+            self.anchor = (dict(attrs).get("href") or "", [], [])
+        if tag == "strong":
+            self.in_strong = True
+
+    def handle_data(self, data):
+        if self.heading_parts is not None:
+            self.heading_parts.append(data)
+        if self.anchor is not None:
+            self.anchor[1].append(data)
+            if self.in_strong:
+                self.anchor[2].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("h2", "summary") and self.heading_parts is not None:
+            self.heading = " ".join("".join(self.heading_parts).split())
+            self.heading_parts = None
+        if tag == "strong":
+            self.in_strong = False
+        if tag == "a" and self.anchor is not None:
+            href, text, emphasis = self.anchor
+            label = " ".join("".join(emphasis or text).split())
+            self.links.append((self.heading, href, label))
+            self.anchor = None
+
+
+def numeric(version):
+    return tuple(map(int, version.split(".")))
+
+
+def index_versions(product, html):
+    root = f"{SITE}/{product}/"
+    entries = {}
+    for _, href, _ in DownloadPage(html).links:
+        url = urljoin(root, href)
+        match = re.fullmatch(rf"{re.escape(root)}(archive/)?v({VERSION})/(?:RELEASE_NOTES\.md|release-manifest\.json)?", url)
+        if match:
+            archived, version = match.groups()
+            path = f"{root}{archived or ''}v{version}/"
+            if entries.get(version, path) != path:
+                raise ValueError(f"Conflicting hosted pages for {version}")
+            entries[version] = path
+    return entries
+
+
+def manifest_assets(product, manifest):
+    field, key = ("artifacts", "file") if product == "booth" else ("assets", "name")
+    assets = {}
+    for item in manifest[field]:
+        name, size = item[key], item["bytes"]
+        if (not re.fullmatch(FILE, name) or name in assets or type(size) is not int or size <= 0
+                or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])):
+            raise ValueError("Invalid hosted artifact record.")
+        assets[name] = size
+    if not assets:
+        raise ValueError("Empty hosted release manifest.")
+    return assets
+
+
+def release_links(page_url, html, assets):
+    found = {}
+    for group, href, label in DownloadPage(html).links:
+        url = urljoin(page_url, href)
+        name = urlsplit(url).path.rsplit("/", 1)[-1]
+        if url == page_url + name and name in assets and name not in found:
+            found[name] = (group, label, url, assets[name])
+    return found
+
+
+def studio_fallbacks(html, current, entries):
+    links = []
+    root = f"{SITE}/studio/"
+    for heading, href, label in DownloadPage(html).links:
+        if heading != "Latest builds for other platforms":
+            continue
+        url = urljoin(root, href)
+        match = re.fullmatch(rf"{re.escape(root)}v({VERSION})/({FILE})", url)
+        if match and match[1] != current and match[1] in entries:
+            version, name = match.groups()
+            page = entries[version]
+            manifest = json_request(page + "release-manifest.json")
+            size = manifest_assets("studio", manifest).get(name)
+            if manifest["version"] != version or size is None:
+                raise ValueError(f"Unverified Studio fallback: {name}")
+            links.append((heading, f"{label} (v{version})", url, size))
+    return links
+
+
+def load_release(product, version, page, fallback):
+    raw, _ = request(page + "release-manifest.json")
+    manifest = json.loads(raw)
+    commit = manifest.get("sourceCommit", "")
+    if manifest.get("version") != version or not re.fullmatch(COMMIT, commit):
+        raise ValueError(f"Invalid hosted manifest for {version}")
+    if product == "booth" and manifest.get("tag") != f"v{version}":
+        raise ValueError(f"Unexpected Booth tag for {version}")
+    archived = "/archive/" in page
+    assets = {} if archived else manifest_assets(product, manifest)
+    html, _ = request(page)
+    public = {"release-manifest.json": len(raw), **assets}
+    if not archived:
+        public.setdefault("SHA256SUMS.txt", None)
+    links = release_links(page, html.decode(), public)
+    if set(links) != set(public):
+        raise ValueError(f"Unexpected hosted links for {version}: {sorted(set(public) - set(links))}")
+    notes = ""
+    if product == "booth":
+        data, _ = request(page + "RELEASE_NOTES.md", missing=True)
+        if data is not None:
+            notes = data.decode().strip()
+            if archived:
+                links["RELEASE_NOTES.md"] = ("Release information", "Release notes", page + "RELEASE_NOTES.md", len(data))
+    return commit, archived, notes, [*links.values(), *fallback]
+
+
+def escape_label(text):
+    return re.sub(r"([\\\[\]<>*_])", r"\\\1", text)
+
+
+def download_block(page, archived, links):
+    title = "Release archive" if archived else "Downloads"
+    lines = [START, f"## {title}", "", f"[Official release page]({page})"]
+    if archived:
+        lines += ["", ARCHIVED]
+    group = None
+    for heading, label, url, _ in links:
+        if heading != group:
+            group = heading
+            lines += ["", f"### {escape_label(heading)}"] if heading else [""]
+        lines.append(f"- [{escape_label(label)}]({url})")
+    return "\n".join([*lines, END])
+
+
+def release_body(previous, notes, block):
+    previous = (previous or "").strip()
+    if START not in previous and END not in previous:
+        return "\n\n".join(part for part in (previous or notes, block) if part)
+    if previous.count(START) != 1 or previous.count(END) != 1 or previous.index(END) < previous.index(START):
+        raise ValueError("Malformed managed download section in a GitHub release.")
+    return re.sub(re.escape(START) + r".*?" + re.escape(END), lambda _: block, previous, flags=re.S)
+
+
+class GitHub:
+    def __init__(self, product, token):
+        self.root = f"https://api.github.com/repos/{OWNER}/proper-karaoke-{product}/"
+        self.headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10"}
+        if token:
+            self.headers["Authorization"] = f"Bearer {token}"
+
+    def get(self, path, missing=False):
+        return json_request(self.root + path, headers=self.headers, missing=missing)
+
+    def write(self, method, path, payload):
+        result = json_request(self.root + path, method=method, headers=self.headers, payload=payload)
+        time.sleep(1.1)
+        return result
+
+    def releases(self):
+        result = {}
+        for page in range(1, 21):
+            entries = self.get(f"releases?per_page=100&page={page}")
+            result.update((entry["tag_name"], entry) for entry in entries)
+            if len(entries) < 100:
+                return result
+        raise ValueError("Release inventory exceeded the pagination bound.")
+
+    def tag_commit(self, tag):
+        ref = self.get(f"git/ref/tags/{quote(tag)}", missing=True)
+        if not ref:
+            return None
+        for _ in range(8):
+            obj = ref["object"]
+            if obj["type"] == "commit":
+                return obj["sha"]
+            if obj["type"] != "tag" or not re.fullmatch(COMMIT, obj["sha"]):
+                break
+            ref = self.get(f"git/tags/{obj['sha']}")
+        raise ValueError(f"Invalid GitHub tag target for {tag}.")
+
+
+def verify_link(link):
+    _, _, url, size = link
+    _, headers = request(url, method="HEAD")
+    if size is not None and int(headers.get("Content-Length", -1)) != size:
+        raise ValueError(f"Hosted artifact size changed: {url}")
+
+
+def sync(product, apply, expected_version, expected_commit, token):
+    index, _ = request(f"{SITE}/{product}/")
+    html = index.decode()
+    entries = index_versions(product, html)
+    if not entries:
+        raise ValueError("No published versions found on the download site.")
+    newest = max(entries, key=numeric)
+    if "/archive/" in entries[newest]:
+        raise ValueError("The newest hosted release is already archived.")
+    api = GitHub(product, token)
+    releases = api.releases()
+    versions = set(sorted(entries, key=numeric)[-5:])
+    # Also pick up missed Studio publications and refresh managed Booth entries
+    # when their installers have moved into the archive.
+    managed = [tag[1:] for tag, row in releases.items() if re.fullmatch("v" + VERSION, tag) and START in (row.get("body") or "")]
+    if managed:
+        versions.update(version for version in entries if numeric(version) >= min(map(numeric, managed)) and f"v{version}" not in releases)
+        versions.update(version for version in managed if version in entries and "/archive/" in entries[version]
+                        and ARCHIVED not in (releases[f"v{version}"].get("body") or ""))
+    if expected_version:
+        if expected_version not in entries:
+            raise ValueError("The newly published version is missing from the download index.")
+        versions.add(expected_version)
+    fallback = studio_fallbacks(html, newest, entries) if product == "studio" else []
+    pending = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {version: pool.submit(load_release, product, version, entries[version], fallback if version == newest else [])
+                   for version in versions}
+        for version in sorted(versions, key=numeric):
+            commit, archived, notes, links = futures[version].result()
+            if version == expected_version and commit != expected_commit:
+                raise ValueError(f"The hosted source commit for {version} does not match the release job.")
+            tag = f"v{version}"
+            existing = releases.get(tag)
+            block = download_block(entries[version], archived, links)
+            body = release_body(existing.get("body") if existing else None, notes, block)
+            target = api.tag_commit(tag)
+            if (target and target != commit) or (existing and not target):
+                raise ValueError(f"Existing {tag} does not point to the verified source commit.")
+            if existing and body == existing.get("body"):
+                continue
+            if existing and (existing["draft"] or existing.get("immutable")):
+                raise ValueError(f"Review the existing draft or immutable release before updating {tag}.")
+            if target is None and api.get(f"git/commits/{commit}", missing=True) is None:
+                raise ValueError(f"Release source commit is missing from GitHub: {commit}")
+            pending.append((tag, commit, existing, body, links))
+        list(pool.map(verify_link, {link for *_, links in pending for link in links}))
+
+    for tag, commit, existing, body, _ in pending:
+        print(f"{'Update' if existing else 'Create'} {product} {tag} at {commit}", flush=True)
+        if not apply:
+            continue
+        if existing:
+            api.write("PATCH", f"releases/{existing['id']}", {"body": body})
+        else:
+            version = tag[1:]
+            api.write("POST", "releases", {
+                "tag_name": tag, "target_commitish": commit, "name": f"{NAMES[product]} {tag}", "body": body,
+                "draft": False, "prerelease": version.startswith("0."), "make_latest": "false" if version.startswith("0.") or version != newest else "true",
+            })
+        published = api.get(f"releases/tags/{tag}")
+        if published["body"] != body or published["draft"] or api.tag_commit(tag) != commit:
+            raise ValueError(f"GitHub did not return the planned release and tag for {tag}.")
+    print(f"{product}: {len(pending)} release entries {'published or updated' if apply else 'ready'}, {len(versions) - len(pending)} unchanged.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("product", choices=NAMES)
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--expected-version")
+    parser.add_argument("--expected-commit")
+    args = parser.parse_args()
+    if args.expected_version or args.expected_commit:
+        if not re.fullmatch(VERSION, args.expected_version or "") or not re.fullmatch(COMMIT, args.expected_commit or ""):
+            parser.error("Provide both the expected release version and its full commit SHA.")
+    token = os.environ.get("GITHUB_TOKEN")
+    if args.apply and not token:
+        parser.error("GITHUB_TOKEN with permission to publish releases is required for --apply.")
+    matched_repository = f"{OWNER}/proper-karaoke-{args.product}"
+    if os.environ.get("GITHUB_REPOSITORY", matched_repository) != matched_repository:
+        parser.error("The GitHub workflow repository does not match the requested product.")
+    sync(args.product, args.apply, args.expected_version, args.expected_commit, token)
+
+
+if __name__ == "__main__":
+    main()

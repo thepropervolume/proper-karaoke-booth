@@ -9,7 +9,8 @@ Starting in 0.10.14, the packaged desktop app reads the signed update feed for i
 1. Increase the root and mobile package versions and platform version metadata together. Use semantic `0.x.y` versions; **1.0.0** remains the approved official release target.
 2. Commit and push or merge to the default branch. The workflow compares the package version with the preceding push; unchanged versions skip packaging and downgrades fail.
 3. Windows, Linux, macOS, Android, iOS Simulator and planning jobs build the same commit. Each job stages verified artifacts directly on Linode using the restricted SSH deploy key. The publisher verifies the complete set and publishes it only when every required job for that attempt has passed.
-4. Inspect the workflow and hosted release before announcing availability. Use **Re-run all jobs** after a failed attempt so all staged batches belong to the same run attempt.
+4. After the host publishes, the workflow creates the matching `vVERSION` tag and GitHub release. The GitHub entry links to the versioned installers, notes, checksums, and other listed files on the download site.
+5. Inspect the hosted release and [GitHub Releases](https://github.com/thepropervolume/proper-karaoke-booth/releases) before announcing availability. If packaging or hosting fails, use **Re-run all jobs** to keep staged batches together. If only the GitHub listing fails, run **Sync hosted downloads to GitHub Releases** from the default branch. This sync does not rebuild packages or move existing tags.
 
 Before release, add reviewed notes at `docs/release-notes/vVERSION.md`. The workflow includes that text as `RELEASE_NOTES.md` in the verified release; if the file is absent it uses an explicit no-notes message.
 
@@ -67,7 +68,7 @@ its own store history.
 
 ## Historical GitHub release
 
-The [v0.8.0 GitHub release](https://github.com/thepropervolume/proper-karaoke-booth/releases/tag/v0.8.0) was published on 15 November 2026. New release downloads are hosted on Linode. Past failed mobile artifact uploads to GitHub reflected the old separate workflow and do not establish that a later hosted release is available.
+The [v0.8.0 GitHub release](https://github.com/thepropervolume/proper-karaoke-booth/releases/tag/v0.8.0) retains its original attachments. Newer GitHub entries point to the hosted files. When a mirrored Booth package set is retired, the sync replaces its download links with links to the release archive and available notes. Development releases remain marked as prereleases.
 
 
 ## Stage standalone CLI packages
