@@ -1,4 +1,5 @@
 import type { Song } from '../remote/client';
+import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { isRecordingKey } from '../domain/song-rating';
 import { mobileJson } from './api';
 
@@ -37,7 +38,9 @@ export function parseBrowsePage(value: unknown, source: BrowseSource): BrowsePag
 }
 
 export async function browseCatalog(source: BrowseSource, query: string, cursor: string | null, signal: AbortSignal): Promise<BrowsePage> {
+  const text = normalizeGuestCatalogQuery(query);
+  if (text.length < 2) return { items: [], nextCursor: null };
   // Keep compatibility with the original public Karaoke Nerds first page.
-  const request = source === 'karaokenerds' && cursor === null ? { query } : { query, source, ...(cursor && { cursor }) };
+  const request = source === 'karaokenerds' && cursor === null ? { query: text } : { query: text, source, ...(cursor && { cursor }) };
   return parseBrowsePage(await mobileJson('/v1/mobile/catalog', request, { signal }), source);
 }

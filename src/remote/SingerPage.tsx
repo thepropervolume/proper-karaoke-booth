@@ -21,10 +21,13 @@ export function SingerPage({ client }: { client: SingerClient }) {
   const singerProfile = useSingerProfile(view.snapshot?.singerName);
   useEffect(() => {
     if (!view.joined) return;
-    const timer = window.setInterval(() => void client.refresh(setView), 15000);
-    return () => window.clearInterval(timer);
+    const refresh = () => { if (!document.hidden) void client.refresh(setView); };
+    const timer = window.setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [client, view.joined]);
   const songs = view.songs;
+  const locked = view.busy || view.uncertain || view.connection !== 'live';
   const starred = singerProfile.ready ? starredPlaylist(singerProfile.profile) : undefined;
   const held = view.snapshot?.unavailableUntilMs === SINGER_ON_HOLD;
   const availableIn = Math.ceil(((view.snapshot?.unavailableUntilMs ?? 0) - (view.snapshot?.serverNowMs ?? Date.now())) / 60000);
@@ -39,6 +42,8 @@ export function SingerPage({ client }: { client: SingerClient }) {
       <div className="singer-toolbar"><strong>{view.snapshot ? `Hello, ${view.snapshot.singerName}!` : 'Connecting to the show…'}</strong>
         <button disabled={view.busy} onClick={() => void client.refresh(setView)}>Refresh</button>
         <button disabled={view.busy} onClick={() => void client.reconnect(setView)}>Reconnect</button></div>
+      {view.connection === 'stale' && <p>Room status is out of date. {view.lastUpdatedAt !== null &&
+        <>Last updated <time dateTime={new Date(view.lastUpdatedAt).toISOString()}>{new Date(view.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>.</>}</p>}
       {view.uncertain && <section className="singer-warning"><p>A previous request may have been received. Check its outcome before making another request.</p>
         <button disabled={view.busy} onClick={() => void client.checkOutcome(setView)}>Check request outcome</button>
         {view.retryAvailable && <><p>No outcome was found. You can retry the original action with its existing request ID.</p>
@@ -55,29 +60,29 @@ export function SingerPage({ client }: { client: SingerClient }) {
               .finally(() => setPhotoBusy(false));
           }}>
             <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
-            <button disabled={!photo || photoBusy || view.busy || view.uncertain}>{photoBusy ? 'Preparing photo…' : 'Send to singer display'}</button>
+            <button disabled={!photo || photoBusy || locked}>{photoBusy ? 'Preparing photo…' : 'Send to singer display'}</button>
             {photoError && <p role="alert">{photoError}</p>}
           </form>
         </section>}
         {view.snapshot.applauseEnabled && <section>
           <h2>Applause</h2>
           <p>{view.snapshot.applauseCredits ?? 3} applause credits{view.snapshot.points !== undefined ? ` · ${view.snapshot.points} points` : ''}</p>
-          <button disabled={view.busy || view.uncertain || (view.snapshot.applauseCredits ?? 3) === 0}
+          <button disabled={locked || (view.snapshot.applauseCredits ?? 3) === 0}
             onClick={() => void client.applaud(setView)}>👏 Applaud</button>
         </section>}
         <section><h2>Your availability</h2>
           {held ? <p>On hold. Ask the host to return you to the rotation. Your existing requests stay saved.</p> : <>
             <p>{availableIn > 0 ? `Unavailable · return in about ${availableIn} min at last refresh.` : 'Available for your turn.'} You can keep one upcoming request while unavailable. A timed absence ends automatically.</p>
             <label>Minutes away<input type="number" min="1" max="60" step="1" value={awayMinutes} onChange={event => setAwayMinutes(Number(event.target.value))} /></label>
-            <button disabled={view.busy || view.uncertain || !Number.isInteger(awayMinutes) || awayMinutes < 1 || awayMinutes > 60} onClick={() => void client.setAvailability(awayMinutes, setView)}>Mark me unavailable</button>{' '}
-            <button disabled={view.busy || view.uncertain} onClick={() => void client.setAvailability(0, setView)}>I'm back</button>
+            <button disabled={locked || !Number.isInteger(awayMinutes) || awayMinutes < 1 || awayMinutes > 60} onClick={() => void client.setAvailability(awayMinutes, setView)}>Mark me unavailable</button>{' '}
+            <button disabled={locked} onClick={() => void client.setAvailability(0, setView)}>I'm back</button>
           </>}
         </section>
         <section><h2>Your requests</h2>{view.snapshot.requests.length ? <ul>{view.snapshot.requests.map(request => {
           const song = view.songs.find(item => item.id === request.versionId);
           const title = request.title ?? song?.title ?? 'Song';
           const artist = request.artist ?? song?.artist;
-          return <li key={request.id}>{artist ? `${artist} — ${title}` : title} <strong>{request.status === 'staged' || request.status === 'accepted' ? 'Queued' : request.status}</strong>{['pending', 'accepted', 'staged'].includes(request.status) && <button disabled={view.busy || view.uncertain} onClick={() => void client.withdraw(request.id, setView)}>Withdraw</button>}</li>;
+          return <li key={request.id}>{artist ? `${artist} — ${title}` : title} <strong>{request.status === 'staged' || request.status === 'accepted' ? 'Queued' : request.status}</strong>{['pending', 'accepted', 'staged'].includes(request.status) && <button disabled={locked} onClick={() => void client.withdraw(request.id, setView)}>Withdraw</button>}</li>;
         })}</ul> : <p>You have no current requests.</p>}{view.snapshot.requestsTruncated && <p>Showing up to 50 requests, prioritizing active requests.</p>}</section>
         <section><h2>Song library</h2><label>Search host library<input type="search" disabled={!view.snapshot} maxLength={200} value={query} onChange={event => { const value = event.target.value; setQuery(value); void client.search(value, setView); }} /></label>
           {view.searching ? <p>Searching…</p> : !songs.length && <p>No songs match your search.</p>}
@@ -85,8 +90,8 @@ export function SingerPage({ client }: { client: SingerClient }) {
           <ul className="singer-songs">{songs.map(song => <li key={song.id}><span><strong>{song.title}</strong><br />{song.artist}</span>
             <SingerStarButton store={singerProfile} recording={{ title: song.title, artist: song.artist, source: song.source,
               recordingKey: song.recordingId, roomId: view.snapshot?.showId, id: song.id }} />
-            <button disabled={view.busy || view.uncertain} onClick={() => void client.request(song.id, setView)}>Request</button></li>)}</ul>
-          {view.nextOffset !== null && <button disabled={view.busy} onClick={() => void client.more(setView)}>Load more songs</button>}
+            <button disabled={locked} onClick={() => void client.request(song.id, setView)}>Request</button></li>)}</ul>
+          {view.nextOffset !== null && <button disabled={view.busy || view.connection !== 'live'} onClick={() => void client.more(setView)}>Load more songs</button>}
         </section>
         {starred && <details>
           <summary>{starred.name} ({starred.recordings.length})</summary>
@@ -99,7 +104,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
           <form onSubmit={event => { event.preventDefault(); void client.requestMissing(missingTitle, missingArtist, setView); }}>
             <label>Song title<input value={missingTitle} onChange={event => setMissingTitle(event.target.value)} maxLength={200} required /></label>
             <label>Artist (optional)<input value={missingArtist} onChange={event => setMissingArtist(event.target.value)} maxLength={200} /></label>
-            <button disabled={view.busy || view.uncertain}>Send to host</button>
+            <button disabled={locked}>Send to host</button>
           </form>
         </section>
       </>}

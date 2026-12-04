@@ -227,7 +227,7 @@ try {
   await login.goto(origin + '/app/#accountLink=' + 'p'.repeat(43));
   await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, newSession);
   assert.equal(issuedLinkReads, 1);
-  assert.equal(new URL(login.url()).hash, '');
+  assert.equal(new URLSearchParams(new URL(login.url()).hash.slice(1)).has('accountLink'), false);
   await login.close();
   checks.push('Email and password sign-in and immediate registration stay inside the app and restore the device session after reload.');
   checks.push('An older relay shows a retryable in-app error. An already-issued link can still be used on the web.');
@@ -261,7 +261,7 @@ try {
   const songOptions = (title: string) => exactButton('Options for ' + title);
   await singer.getByRole('searchbox').fill('Oasis');
   const searchBounds = await singer.getByRole('searchbox').boundingBox();
-  const clearBounds = await singer.getByRole('button', { name: 'reset', exact: true }).boundingBox();
+  const clearBounds = await exactButton('Clear search').boundingBox();
   assert.ok(searchBounds && clearBounds && clearBounds.y >= searchBounds.y &&
     clearBounds.y + clearBounds.height <= searchBounds.y + searchBounds.height, 'Search clear control stays inside the field under deployment CSP.');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
@@ -309,13 +309,30 @@ try {
   await exactButton('Star Wonderwall').click();
   await singer.getByRole('button', { name: 'Remove Wonderwall from starred songs', pressed: true }).waitFor();
   assert.equal(show.state().queue.length, 0);
+  await exactButton('Close').click();
+  await roomLaterResult.scrollIntoViewIfNeeded();
+  const roomScroll = singer.locator('.singer-workspace-main');
+  const laterScroll = await roomScroll.evaluate(element => element.scrollTop);
+  assert.ok(laterScroll > 0);
+  await roomLaterResult.click();
+  const laterSheet = singer.getByRole('dialog', { name: 'Room Match 54', exact: true });
+  await laterSheet.waitFor();
+  await exactButton('Add to Queue').waitFor();
+  show.registerSinger(crypto.randomUUID(), 'Another Rehearsal Singer');
+  const refreshed = singer.waitForResponse(response => response.url().endsWith('/guest/snapshot') && response.ok());
+  await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await refreshed;
+  await singer.waitForFunction(() => document.querySelector('.singer-workspace-main')!.querySelectorAll('.singer-result-row').length === 56);
+  assert.ok(await roomScroll.evaluate(element => element.scrollTop) >= laterScroll - 80, 'Room refresh keeps the loaded pages and scroll anchor.');
+  assert.ok(await exactButton('Add to Queue').isEnabled(), 'The page-two song remains queueable after a background refresh.');
   await exactButton('Add to Queue').click();
   await singer.getByText('Request received.', { exact: true }).waitFor();
   assert.equal(show.state().queue.length, 1);
+  assert.equal(show.state().queue[0].songId, 'youtube_RoomTest054');
   await singer.getByText('Your turn · #1', { exact: true }).waitFor();
   await singer.screenshot({ path: resolve(evidence, 'queue.png') });
   const stagePhoto = singer.waitForResponse(response => /playing-photo-.*\.webp$/.test(response.url()) && response.ok());
-  await exactButton('Now Playing: Rehearsal Song').click();
+  await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
   await stagePhoto;
   const background = await singer.locator('.singer-stage-art').evaluate(async element => {
     const match = /url\("([^"]+)"\)/.exec(getComputedStyle(element).backgroundImage);
@@ -340,6 +357,21 @@ try {
   await exactButton('Withdraw').click();
   await singer.getByText('Request withdrawn.', { exact: true }).waitFor();
   assert.equal(await singer.getByText('Your turn · #1', { exact: true }).count(), 0);
+  // A failed snapshot must mark the cached view stale without dropping the singer or replaying a command.
+  await tab('Rooms');
+  const snapshotRoute = '**/guest/snapshot';
+  const offlineSnapshot = (route: import('playwright-core').Route) => route.fulfill({ status: 503, json: { error: 'Room offline' } });
+  await singer.route(snapshotRoute, offlineSnapshot);
+  await exactButton('Refresh').click();
+  await singer.getByText(/Room connection interrupted/).waitFor();
+  assert.equal(await singer.getByText('Connected', { exact: true }).count(), 0);
+  assert.equal(await singer.locator('.singer-badge-live').count(), 0);
+  await singer.getByText(/Last updated at/).waitFor();
+  await singer.unroute(snapshotRoute, offlineSnapshot);
+  await exactButton('Reconnect').click();
+  await singer.getByText('Connected', { exact: true }).waitFor();
+  assert.equal(show.state().queue.filter(entry => ['accepted', 'playing'].includes(entry.status)).length, 0);
+  checks.push('Foreground refresh preserves page-two scroll and the open song grant. Snapshot loss shows stale status and reconnect does not replay requests.');
   announceStage = false;
   await tab('Rooms');
   await exactButton('Refresh').click();

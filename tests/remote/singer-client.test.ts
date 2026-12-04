@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { JoinRevisionConflict, SingerClient, takeInvitation, type GuestSnapshot, type GuestTransport } from '../../src/remote/client';
+import { JoinRevisionConflict, SingerClient, takeInvitation, type GuestSnapshot, type GuestTransport, type GuestView } from '../../src/remote/client';
 import { httpsGuestTransport } from '../../src/remote/transport';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
 
@@ -174,26 +174,111 @@ test('availability uses its own outcome receipt and never repeats an uncertain d
 
 test('server search ignores stale responses, pages current results, and survives refresh', async () => {
   const transport = fake(); const pending = new Map<string,(value: {revision:number;items:{id:string;title:string;artist:string}[];nextOffset:number|null})=>void>();
+  let revision = 4, catalogCalls = 0;
+  transport.snapshot = async () => ({ ...show(), revision });
   transport.catalog = async (_session, offset, _limit, query) => {
+    catalogCalls++;
     if (query === 'older') return new Promise(resolve => pending.set('older', resolve));
     const items = [{id: offset ? 'next-song' : 'new-song', title: query ?? '', artist:'Artist'}];
-    return { revision:4, items, nextOffset: offset ? null : 50 };
+    return { revision, items, nextOffset: offset ? null : 50 };
   };
   const client = new SingerClient(transport, 'invite', secrets()); await client.join('Sam', listen);
   const old = client.search('older', listen); await new Promise(resolve => setTimeout(resolve, 280));
-  const recent = client.search('newer', listen); await recent;
+  const recent = client.search('newer.', listen); await recent;
   pending.get('older')!({revision:4,items:[{id:'old-song',title:'old',artist:''}],nextOffset:null}); await old;
   assert.deepEqual(client.state().songs.map(s=>s.id),['new-song']);
   await client.more(listen); assert.deepEqual(client.state().songs.map(s=>s.id),['new-song','next-song']);
-  await client.refresh(listen); assert.deepEqual(client.state().songs.map(s=>s.id),['new-song']);
+  revision++;
+  const pages = catalogCalls;
+  const views: GuestView[] = [];
+  await client.refresh(view => views.push(view));
+  assert.equal(catalogCalls, pages, 'A queue-only revision should not query the search provider again.');
+  assert.equal(client.state().snapshot?.revision, 5);
+  assert.ok(views.length && views.every(view => view.songs.length === 2 && !view.busy && !view.searching));
+  assert.deepEqual(client.state().songs.map(s=>s.id), ['new-song','next-song']);
   assert.equal(client.state().songs[0].title,'newer');
+  const submitted: { versionId: string; expectedRevision: number }[] = [];
+  transport.submit = async (_session, command) => { submitted.push(command); return { ok: true, revision }; };
+  assert.equal(await client.request('next-song', listen), true);
+  assert.equal(submitted[0].expectedRevision, 5);
+  assert.equal(submitted[0].versionId, 'next-song');
 });
 
 
-test('failed catalog refresh clears the searching state without losing the query', async () => {
-  const transport=fake(); let fail=false, lastQuery='';
-  transport.catalog=async (_session,_offset,_limit,query)=>{ lastQuery=query ?? ''; if (fail) throw new Error('offline'); return {revision:4,items:[{id:'match',title:'Match',artist:'Artist'}],nextOffset:null}; };
-  const client=new SingerClient(transport,'invite',secrets()); await client.join('Sam',listen); await client.search('match',listen);
-  fail=true; await client.refresh(listen); assert.equal(client.state().searching,false); assert.match(client.state().message,/unavailable/i);
-  fail=false; await client.refresh(listen); assert.equal(lastQuery,'match'); assert.equal(client.state().songs[0].id,'match');
+test('a failed snapshot preserves the last view and disables new commands until recovery', async () => {
+  const transport = fake(); let fail = false, submits = 0;
+  transport.snapshot = async () => {
+    if (fail) throw new Error('Offline');
+    return show();
+  };
+  transport.catalog = async () => ({ revision: 4, items: show().catalog, nextOffset: null });
+  transport.submit = async () => { submits++; return { ok: true, revision: 5 }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.search('popular', listen);
+  const updatedAt = client.state().lastUpdatedAt;
+  assert.ok(updatedAt);
+  fail = true;
+  await client.refresh(listen);
+  assert.equal(client.state().joined, true);
+  assert.equal(client.state().connection, 'stale');
+  assert.equal(client.state().lastUpdatedAt, updatedAt);
+  assert.equal(client.state().searching, false);
+  assert.deepEqual(client.state().songs, show().catalog);
+  assert.match(client.state().message, /connection unavailable/i);
+  assert.equal(await client.request('song-123', listen), false);
+  assert.equal(submits, 0);
+  fail = false;
+  await client.refresh(listen);
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().message, '');
+  assert.equal(await client.request('song-123', listen), true);
+  assert.equal(submits, 1);
+});
+
+test('load more renews an older host continuation without blanking the visible pages', async () => {
+  const transport = fake(); let revision = 4;
+  transport.snapshot = async () => ({ ...show(), revision });
+  const offsets: number[] = [];
+  transport.catalog = async (_session, offset) => {
+    offsets.push(offset);
+    return { revision, items: [{ id: `catalog-${offset}`, title: `Song ${offset}`, artist: 'Artist' }], nextOffset: offset < 100 ? offset + 50 : null };
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.search('song', listen);
+  await client.more(listen);
+  revision++;
+  await client.refresh(listen);
+  const views: GuestView[] = [];
+  await client.more(view => views.push(view));
+  assert.deepEqual(offsets, [0, 50, 0, 50, 100]);
+  assert.ok(views.every(view => view.songs.length >= 2));
+  assert.deepEqual(client.state().songs.map(song => song.id), ['catalog-0', 'catalog-50', 'catalog-100']);
+});
+
+test('source changes and definitive unavailability renew the list without resubmitting', async () => {
+  const transport = fake(); let sources: GuestSnapshot['sources'] = ['local', 'karaokenerds'], submits = 0;
+  const provider = { id: 'provider-song', title: 'Provider', artist: 'Artist', source: 'karaokenerds' as const };
+  const local = { ...show().catalog[0], source: 'local' as const };
+  let catalog = [local, provider];
+  transport.snapshot = async () => ({ ...show(), sources });
+  transport.catalog = async () => ({ revision: 4, items: catalog, nextOffset: null });
+  transport.submit = async () => {
+    submits++;
+    return { ok: false, code: 'NOT_AVAILABLE', message: 'Version is not available', revision: 4 };
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.search('song', listen);
+  sources = ['local']; catalog = [local];
+  await client.refresh(listen);
+  assert.deepEqual(client.state().songs, [local]);
+  assert.equal(await client.request(provider.id, listen), false);
+  assert.equal(submits, 0);
+  catalog = [];
+  assert.equal(await client.request(local.id, listen), false);
+  assert.deepEqual(client.state().songs, []);
+  assert.match(client.state().message, /recording is no longer available/i);
+  assert.equal(submits, 1);
 });

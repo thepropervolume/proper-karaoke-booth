@@ -7,7 +7,7 @@ import { prepareGuestPhoto } from '../remote/photo';
 type Props = { client: SingerClient; view: GuestView; listen: (view: GuestView) => void };
 
 export function SingerRequests({ client, view, listen, names }: Props & { names: ReadonlyMap<string, Song> }) {
-  const locked = view.busy || view.uncertain;
+  const locked = view.busy || view.uncertain || view.connection !== 'live';
   const requests = view.snapshot?.requests ?? [];
   return <section className="singer-catalog-group">
     <h2>My Requests</h2>
@@ -37,7 +37,7 @@ export function SingerRoomActions({ client, view, listen }: Props) {
   const [away, setAway] = useState(5);
   const snapshot = view.snapshot;
   if (!snapshot) return null;
-  const locked = view.busy || view.uncertain;
+  const locked = view.busy || view.uncertain || view.connection !== 'live';
   const held = snapshot.unavailableUntilMs === SINGER_ON_HOLD;
   const minutes = Math.ceil(((snapshot.unavailableUntilMs ?? 0) - (snapshot.serverNowMs ?? Date.now())) / 60000);
   return <div className="singer-room-actions">
@@ -71,7 +71,7 @@ export function SingerPhotoSubmission({ client, view, listen }: Props) {
   const [photoError, setPhotoError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
   if (!view.snapshot?.photoEnabled) return null;
-  const locked = view.busy || view.uncertain;
+  const locked = view.busy || view.uncertain || view.connection !== 'live';
   return <details><summary>Send a Photo to the Screen</summary>
       <form onSubmit={event => {
         event.preventDefault();

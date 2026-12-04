@@ -1,4 +1,4 @@
-import { matchesCatalogQuery, validCatalogQuery } from '../domain/guest-catalog-search';
+import { matchesCatalogQuery, normalizeGuestCatalogQuery, validCatalogQuery } from '../domain/guest-catalog-search';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -334,16 +334,18 @@ export class RemoteQueue {
     return { revision: state.revision, items, nextOffset: offset + limit < versions.length ? offset + limit : null };
   }
   async searchCatalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
-    if (!this.remoteCatalog || query.trim().length < 2) return this.catalog(token, offset, limit, query, scope);
+    if (!validCatalogQuery(query)) throw denied();
+    const text = normalizeGuestCatalogQuery(query);
+    if (!this.remoteCatalog || text.length < 2) return this.catalog(token, offset, limit, text, scope);
     const guest = this.authenticate(token, scope), current = this.state();
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !validCatalogQuery(query)) throw denied();
-    const key = JSON.stringify([guest.id, scope, query.trim()]);
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw denied();
+    const key = JSON.stringify([guest.id, scope, text]);
     if (this.remoteCatalog.pagesKaraokeNerds(current) || offset > 0 && this.catalogContinuations.has(key))
-      return this.paginatedCatalog(token, offset, limit, query.trim(), scope, key, current);
-    const candidates = await this.remoteCatalog.search(query, current);
+      return this.paginatedCatalog(token, offset, limit, text, scope, key, current);
+    const candidates = await this.remoteCatalog.search(text, current);
     this.authenticate(token, scope);
     const state = this.state();
-    const { primary, fallback } = this.catalogRows(state, this.settings(), query, candidates);
+    const { primary, fallback } = this.catalogRows(state, this.settings(), text, candidates);
     const results = [...primary, ...fallback.map(entry => entry.row)];
     return this.projectCatalogPage(guest.id, state, offset, limit, results.slice(offset, offset + limit), offset + limit < results.length);
   }

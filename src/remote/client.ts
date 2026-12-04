@@ -3,6 +3,7 @@ import type { SourceId } from '../domain/settings';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
 import type { GuestStage } from '../domain/guest-stage';
+import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
@@ -25,7 +26,12 @@ export type GuestTransport = {
 };
 
 export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs: Song[]; nextOffset: number | null; busy: boolean;
-  message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean };
+  message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean;
+  connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null };
+type CatalogPage = Awaited<ReturnType<GuestTransport['catalog']>>;
+const SONGS_PER_PAGE = 50;
+// Refresh active provider grants before the host's ten-minute receipt lifetime expires.
+const CATALOG_REFRESH_AGE_MS = 8 * 60_000;
 type PendingJoin = { name: string; id: string; secret: string; revision: number };
 type PendingRequest =
   | { kind: 'song'; command: Parameters<GuestTransport['submit']>[1] }
@@ -48,12 +54,19 @@ export class SingerClient {
   private invitation: string;
   private catalogQuery = '';
   private catalogGeneration = 0;
+  private catalogDepth = 1;
+  private catalogRevision: number | null = null;
+  private catalogReadAt = 0;
+  private catalogNeedsRefresh = false;
+  private snapshotGeneration = 0;
+  private refreshing = false;
   private session = '';
   private singerId = '';
   private resumeSecret = '';
   private pendingJoin: PendingJoin | null = null;
   private pendingRequest: PendingRequest | null = null;
-  private view: GuestView = { joined: false, snapshot: null, songs: [], nextOffset: null, busy: false, message: '', uncertain: false, retryAvailable: false, joinUncertain: false };
+  private view: GuestView = { joined: false, snapshot: null, songs: [], nextOffset: null, busy: false, message: '', uncertain: false, retryAvailable: false, joinUncertain: false,
+    connection: 'connecting', lastUpdatedAt: null };
   constructor(private transport: GuestTransport, invitation: string, private random: () => string = randomSecret) { this.invitation = invitation; }
   private emit(listener: (view: GuestView) => void, changes: Partial<GuestView>): void {
     this.view = { ...this.view, ...changes }; listener(this.state());
@@ -85,31 +98,83 @@ export class SingerClient {
       } else this.emit(listener, { joinUncertain: !!this.pendingJoin, message: this.session ? 'Joined, but the show could not be loaded. Refresh to reconnect.' : this.pendingJoin ? 'Could not confirm joining. Retry with the same name.' : 'Could not reach the room. Check your connection or ask your host to confirm the room is open and share a current link.' });
     } finally { this.emit(listener, { busy: false }); }
   }
-  private async loadSnapshot(listener: (view: GuestView) => void): Promise<void> {
-    const generation = ++this.catalogGeneration;
-    const snapshot = await this.transport.snapshot(this.session);
-    if (!snapshot || snapshot.singerId !== this.singerId) throw new Error('Singer identity changed.');
-    if (generation !== this.catalogGeneration) return;
-    this.emit(listener, { snapshot, songs: this.catalogQuery ? [] : snapshot.catalog,
-      nextOffset: this.catalogQuery ? null : snapshot.catalogNextOffset, searching: !!this.catalogQuery, message: '' });
-    if (this.catalogQuery) {
-      try {
-        const page = await this.transport.catalog(this.session, 0, 50, this.catalogQuery);
-        if (generation !== this.catalogGeneration) return;
-        if (page.revision !== snapshot.revision) throw new Error('Catalog changed while refreshing.');
-        this.emit(listener, { songs: page.items, nextOffset: page.nextOffset, searching: false });
-      } catch (error) {
-        if (generation === this.catalogGeneration) this.emit(listener, { searching: false, message: 'Could not search songs. Refresh to try again.' });
-        throw error;
+  private async fetchSnapshot(listener: (view: GuestView) => void): Promise<GuestSnapshot | null> {
+    const generation = ++this.snapshotGeneration, session = this.session;
+    const current = () => generation === this.snapshotGeneration && session === this.session;
+    try {
+      const snapshot = await this.transport.snapshot(session);
+      if (!current()) return null;
+      const previous = this.view.snapshot;
+      if (!snapshot || snapshot.singerId !== this.singerId || previous && snapshot.showId !== previous.showId) throw new Error('Singer identity changed.');
+      const newEpoch = !!previous && previous.hostEpoch !== snapshot.hostEpoch;
+      if (previous && !newEpoch && previous.revision > snapshot.revision) return null;
+      const catalogChanged = !previous || newEpoch || previous.catalogNextOffset !== snapshot.catalogNextOffset ||
+        JSON.stringify(previous.sources) !== JSON.stringify(snapshot.sources) || JSON.stringify(previous.catalog) !== JSON.stringify(snapshot.catalog);
+      if (catalogChanged) this.catalogNeedsRefresh = true;
+      const changes: Partial<GuestView> = { snapshot, connection: 'live', lastUpdatedAt: Date.now() };
+      if (this.view.connection === 'stale' && !this.view.uncertain) changes.message = '';
+      if (newEpoch) {
+        // Existing selections belong to the old host run. A new snapshot or search supplies new grants.
+        this.catalogRevision = null;
+        changes.songs = [];
+        changes.nextOffset = null;
+      } else if (snapshot.sources && catalogChanged) {
+        const sources = new Set(snapshot.sources);
+        changes.songs = this.view.songs.filter(song => !song.source || sources.has(song.source));
+      }
+      this.emit(listener, changes);
+      return snapshot;
+    } catch (error) {
+      if (!current()) return null;
+      this.emit(listener, { connection: 'stale' });
+      throw error;
+    }
+  }
+  private async catalogPages(snapshot: GuestSnapshot, depth: number, valid: () => boolean): Promise<CatalogPage | null> {
+    const query = this.catalogQuery;
+    const items = query ? [] : [...snapshot.catalog];
+    let nextOffset = query ? 0 : snapshot.catalogNextOffset;
+    for (let index = query ? 0 : 1; index < depth && nextOffset !== null; index++) {
+      const page = await this.transport.catalog(this.session, nextOffset, SONGS_PER_PAGE, query);
+      if (!valid()) return null;
+      if (page.revision !== snapshot.revision) throw new Error('Catalog changed while loading.');
+      items.push(...page.items);
+      nextOffset = page.nextOffset;
+    }
+    return { revision: snapshot.revision, items, nextOffset };
+  }
+  private publishCatalog(listener: (view: GuestView) => void, page: CatalogPage, depth: number, readAt = Date.now()): void {
+    this.catalogDepth = depth;
+    this.catalogRevision = page.revision;
+    this.catalogReadAt = readAt;
+    this.catalogNeedsRefresh = false;
+    const allowed = this.view.snapshot?.sources;
+    const songs = allowed ? page.items.filter(song => !song.source || allowed.includes(song.source)) : page.items;
+    this.emit(listener, { songs, nextOffset: page.nextOffset, searching: false });
+  }
+  private async loadSnapshot(listener: (view: GuestView) => void, forceCatalog = false): Promise<void> {
+    const generation = this.catalogGeneration;
+    const snapshot = await this.fetchSnapshot(listener);
+    if (!snapshot || generation !== this.catalogGeneration || this.view.searching) return;
+    const expired = !!this.catalogQuery && Date.now() - this.catalogReadAt >= CATALOG_REFRESH_AGE_MS;
+    if (!this.catalogNeedsRefresh && !forceCatalog && !expired) return;
+    const valid = () => generation === this.catalogGeneration && this.view.snapshot === snapshot;
+    try {
+      const page = await this.catalogPages(snapshot, this.catalogDepth, valid);
+      if (page && valid()) this.publishCatalog(listener, page, this.catalogDepth);
+    } catch {
+      if (valid()) {
+        this.catalogNeedsRefresh = true;
+        if (!this.view.uncertain) this.emit(listener, { message: 'Could not refresh the song list. Try refreshing again.' });
       }
     }
   }
   async refresh(listener: (view: GuestView) => void): Promise<void> {
-    if (!this.session || this.view.busy) return;
-    this.emit(listener, { busy: true });
+    if (!this.session || this.view.busy || this.refreshing) return;
+    this.refreshing = true;
     try { await this.loadSnapshot(listener); }
     catch { this.emit(listener, { message: 'Connection unavailable. Reconnect and refresh to see current status.' }); }
-    finally { this.emit(listener, { busy: false }); }
+    finally { this.refreshing = false; }
   }
   async reconnect(listener: (view: GuestView) => void): Promise<void> {
     if (!this.resumeSecret || this.view.busy) return;
@@ -117,54 +182,91 @@ export class SingerClient {
     try {
       const resumed = await this.transport.resume(this.resumeSecret);
       if (typeof resumed.session !== 'string' || !resumed.session || resumed.singerId !== this.singerId) throw new Error('Singer identity changed.');
-      this.session = resumed.session; await this.loadSnapshot(listener);
+      this.session = resumed.session; await this.loadSnapshot(listener, true);
     }
-    catch { this.emit(listener, { message: 'Could not reconnect. The show may be offline or access may have expired.' }); }
+    catch { this.emit(listener, { connection: 'stale', message: 'Could not reconnect. The show may be offline or access may have expired.' }); }
     finally { this.emit(listener, { busy: false }); }
   }
   /** Search is server-side; the generation fences late responses to earlier text. */
   async search(query: string, listener: (view: GuestView) => void): Promise<void> {
+    const normalized = normalizeGuestCatalogQuery(query.slice(0, 200));
+    if (normalized === this.catalogQuery && this.catalogRevision !== null && !this.catalogNeedsRefresh) return;
     const generation = ++this.catalogGeneration;
-    this.catalogQuery = query.slice(0, 200);
+    const valid = () => generation === this.catalogGeneration;
+    this.catalogQuery = normalized;
+    this.catalogDepth = 1;
+    this.catalogRevision = null;
     this.emit(listener, { songs: [], nextOffset: null, searching: true, message: '' });
     await new Promise(resolve => setTimeout(resolve, 250));
-    if (generation !== this.catalogGeneration || !this.session || !this.view.snapshot) return;
+    if (!valid()) return;
+    if (!this.session || !this.view.snapshot) { this.emit(listener, { searching: false }); return; }
     try {
-      const page = await this.transport.catalog(this.session, 0, 50, this.catalogQuery);
-      if (generation !== this.catalogGeneration) return;
-      if (page.revision !== this.view.snapshot.revision) { await this.loadSnapshot(listener); return; }
-      this.emit(listener, { songs: page.items, nextOffset: page.nextOffset, searching: false });
+      const snapshot = this.view.snapshot;
+      let page: CatalogPage | null;
+      try { page = await this.catalogPages(snapshot, 1, valid); }
+      catch {
+        if (!valid()) return;
+        // A host queue change can move the catalog response ahead of the most recent snapshot.
+        const current = await this.fetchSnapshot(listener);
+        if (!current || !valid()) return;
+        page = await this.catalogPages(current, 1, valid);
+      }
+      if (page && valid()) this.publishCatalog(listener, page, 1);
     } catch {
-      if (generation === this.catalogGeneration) this.emit(listener, { searching: false, message: 'Could not search songs. Check your connection.' });
+      if (valid()) {
+        this.catalogNeedsRefresh = true;
+        this.emit(listener, { message: 'Could not search songs. Check your connection.' });
+      }
+    } finally {
+      if (valid() && this.view.searching) this.emit(listener, { searching: false });
     }
   }
   async more(listener: (view: GuestView) => void): Promise<void> {
-    if (!this.session || this.view.busy || this.view.nextOffset === null || !this.view.snapshot) return;
-    const generation = this.catalogGeneration;
-    this.emit(listener, { busy: true });
+    const snapshot = this.view.snapshot, offset = this.view.nextOffset;
+    if (!this.session || this.view.busy || this.view.connection !== 'live' || offset === null || !snapshot) return;
+    const generation = ++this.catalogGeneration, depth = this.catalogDepth + 1;
+    const valid = () => generation === this.catalogGeneration;
+    this.emit(listener, { busy: true, message: this.view.uncertain ? this.view.message : '' });
     try {
-      const page = await this.transport.catalog(this.session, this.view.nextOffset, 50, this.catalogQuery);
-      if (generation !== this.catalogGeneration) return;
-      if (page.revision !== this.view.snapshot!.revision) { await this.loadSnapshot(listener); this.emit(listener, { message: 'The catalog changed; the list was refreshed.' }); }
-      else this.emit(listener, { songs: [...this.view.songs, ...page.items], nextOffset: page.nextOffset, message: '' });
-    } catch { if (generation === this.catalogGeneration) this.emit(listener, { message: 'Could not load more songs. Check your connection.' }); }
+      if (this.catalogRevision === snapshot.revision) {
+        const page = await this.transport.catalog(this.session, offset, SONGS_PER_PAGE, this.catalogQuery).catch(() => null);
+        if (!valid()) return;
+        if (page?.revision === snapshot.revision && this.view.snapshot?.revision === snapshot.revision && this.view.snapshot.hostEpoch === snapshot.hostEpoch) {
+          this.publishCatalog(listener, { ...page, items: [...this.view.songs, ...page.items] }, depth, this.catalogReadAt);
+          return;
+        }
+      }
+      // Older hosts scope the continuation to the show revision. Rebuild the requested depth without blanking the visible list.
+      const current = await this.fetchSnapshot(listener);
+      if (!current || !valid()) return;
+      const page = await this.catalogPages(current, depth, valid);
+      if (page && valid()) this.publishCatalog(listener, page, depth);
+    } catch { if (valid()) this.emit(listener, { message: 'Could not load more songs. Refresh and try again.' }); }
     finally { this.emit(listener, { busy: false }); }
   }
-  async request(versionId: string, listener: (view: GuestView) => void): Promise<void> {
+  async request(versionId: string, listener: (view: GuestView) => void): Promise<boolean> {
     const snapshot = this.view.snapshot;
-    if (!this.session || !snapshot || this.view.busy || this.pendingRequest || !this.view.songs.some(song => song.id === versionId)) return;
+    if (!this.session || !snapshot || this.view.busy || this.pendingRequest) return false;
+    if (this.view.connection !== 'live') {
+      this.emit(listener, { message: 'Reconnect to the room before adding this song.' });
+      return false;
+    }
+    if (!this.view.songs.some(song => song.id === versionId)) {
+      this.emit(listener, { message: 'This recording is no longer available in this room.' });
+      return false;
+    }
     this.pendingRequest = { kind: 'song', command: { commandId: this.random(), showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, versionId } };
-    await this.sendPending(listener);
+    return this.sendPending(listener);
   }
   async withdraw(requestId: string, listener: (view: GuestView) => void): Promise<void> {
     const snapshot = this.view.snapshot;
-    if (!this.session || !snapshot || this.view.busy || this.pendingRequest || !snapshot.requests.some(item => item.id === requestId && ['pending', 'accepted', 'staged'].includes(item.status))) return;
+    if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest || !snapshot.requests.some(item => item.id === requestId && ['pending', 'accepted', 'staged'].includes(item.status))) return;
     this.pendingRequest = { kind: 'withdraw', command: { commandId: this.random(), showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, requestId } };
     await this.sendPending(listener);
   }
   async setAvailability(minutes: number, listener: (view: GuestView) => void): Promise<void> {
     const snapshot = this.view.snapshot;
-    if (!this.session || !snapshot || this.view.busy || this.pendingRequest) return;
+    if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest) return;
     if (snapshot.unavailableUntilMs === SINGER_ON_HOLD) { this.emit(listener, { message: 'Ask the host to return you to the rotation.' }); return; }
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 60) { this.emit(listener, { message: 'Choose a whole number of minutes from 0 to 60.' }); return; }
     if (!this.transport.setAvailability) { this.emit(listener, { message: 'Availability controls are unavailable on this connection.' }); return; }
@@ -173,21 +275,21 @@ export class SingerClient {
   }
   async applaud(listener: (view: GuestView) => void): Promise<void> {
     const snapshot = this.view.snapshot;
-    if (!this.session || !snapshot || this.view.busy || this.pendingRequest || !this.transport.applaud) return;
+    if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest || !this.transport.applaud) return;
     this.pendingRequest = { kind: 'applause', command: { commandId: this.random(), showId: snapshot.showId,
       hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision } };
     await this.sendPending(listener);
   }
   async sendPhoto(dataUrl: string, listener: (view: GuestView) => void): Promise<void> {
     const snapshot = this.view.snapshot;
-    if (!this.session || !snapshot || this.view.busy || this.pendingRequest || !this.transport.submitPhoto || !snapshot.photoEnabled) return;
+    if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest || !this.transport.submitPhoto || !snapshot.photoEnabled) return;
     this.pendingRequest = { kind: 'photo', command: { commandId: this.random(), showId: snapshot.showId,
       hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, dataUrl } };
     await this.sendPending(listener);
   }
   /** Missing songs go to the host's request list, not the performance rotation. */
   async requestMissing(title: string, artist: string, listener: (view: GuestView) => void): Promise<void> {
-    if (!this.session || !this.view.snapshot || this.view.busy || this.pendingRequest) return;
+    if (!this.session || !this.view.snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest) return;
     const cleanTitle = title.trim(), cleanArtist = artist.trim();
     if (!cleanTitle || cleanTitle.length > 200 || cleanArtist.length > 200) { this.emit(listener, { message: 'Enter a title and keep each field within 200 characters.' }); return; }
     this.pendingRequest = { kind: 'missing', command: { commandId: this.random(), title: cleanTitle, artist: cleanArtist } };
@@ -198,9 +300,9 @@ export class SingerClient {
     if (!this.view.uncertain || !this.view.retryAvailable || !this.pendingRequest || !this.session || this.view.busy) return;
     await this.sendPending(listener);
   }
-  private async sendPending(listener: (view: GuestView) => void): Promise<void> {
+  private async sendPending(listener: (view: GuestView) => void): Promise<boolean> {
     const pending = this.pendingRequest;
-    if (!pending || !this.session || this.view.busy) return;
+    if (!pending || !this.session || this.view.busy) return false;
     this.emit(listener, { busy: true, message: '', retryAvailable: false });
     try {
       let result: Outcome;
@@ -220,9 +322,11 @@ export class SingerClient {
       if (!validOutcome(result)) throw new Error('Invalid request outcome.');
       this.pendingRequest = null;
       await this.afterOutcome(result, listener, pending.kind);
+      return result.ok;
     } catch {
       const subject = pending.kind === 'withdraw' ? 'Withdrawal' : pending.kind === 'availability' ? 'Availability' : 'The request';
       this.emit(listener, { uncertain: true, message: `${subject} may have been received. Check its outcome before making another request.` });
+      return false;
     } finally { this.emit(listener, { busy: false }); }
   }
   async checkOutcome(listener: (view: GuestView) => void): Promise<void> {
@@ -242,9 +346,11 @@ export class SingerClient {
   private async afterOutcome(result: Outcome, listener: (view: GuestView) => void, kind: 'song' | 'missing' | 'withdraw' | 'availability' | 'applause' | 'photo'): Promise<void> {
     this.emit(listener, { uncertain: false, retryAvailable: false });
     const success = kind === 'photo' ? 'Photo sent to the host.' : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
-    try { await this.loadSnapshot(listener); }
-    catch { this.emit(listener, { message: result.ok ? `${success} Refresh when connected for status.` : `${result.message} Refresh when connected.` }); return; }
-    this.emit(listener, { message: result.ok ? success : `${result.message} Review the refreshed list before trying again.` });
+    const unavailable = kind === 'song' && !result.ok && result.code === 'NOT_AVAILABLE';
+    const failure = !result.ok ? (unavailable ? 'This recording is no longer available in this room.' : result.message) : '';
+    try { await this.loadSnapshot(listener, unavailable); }
+    catch { this.emit(listener, { message: result.ok ? `${success} Refresh when connected for status.` : `${failure} Refresh when connected.` }); return; }
+    this.emit(listener, { message: result.ok ? success : `${failure} Review the refreshed list before trying again.` });
   }
 }
 
