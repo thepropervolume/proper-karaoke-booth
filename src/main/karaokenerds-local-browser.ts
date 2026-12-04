@@ -7,6 +7,7 @@ import { browseKey, type CatalogBrowseFilter } from '../domain/catalog-browse';
 import { karaokeBrand } from '../domain/karaoke-brand';
 import { karaokeNerdsAddedDay } from '../catalog/karaokenerds-date';
 import { verifiedProducerCatalogNumber } from '../catalog/producer-track-code';
+import { recentTrackRange } from '../domain/latest-tracks';
 
 export type LocalCatalogTrack = { id: number | string; artist: string; title: string; brand: string | null; brandSlug?: string; brandCode?: string; brandName?: string; catalogNumber?: string; youtubeId: string | null; dateAdded?: string };
 export type LocalCatalogResult =
@@ -32,10 +33,17 @@ export class LocalCommunityBrowser {
 
   close(): void { this.db?.close(); this.db = null; this.identity = ''; this.dataVersion = -1; this.entries = []; this.snapshotDigest = ''; }
 
-  search(value: unknown, cursor?: unknown, browse?: CatalogBrowseFilter): LocalCatalogResult {
+  latest(days: number, cursor?: string, now = Date.now()): LocalCatalogResult {
+    const range = recentTrackRange(days, now);
+    if (!range) return { status: 'ready', tracks: [], limited: false, lastSuccess: this.lastSuccess };
+    return this.search('', cursor, undefined, range);
+  }
+
+  search(value: unknown, cursor?: unknown, browse?: CatalogBrowseFilter,
+    range?: NonNullable<ReturnType<typeof recentTrackRange>>): LocalCatalogResult {
     if (typeof value !== 'string' || value.length > 200 || /[\x00-\x1f\x7f]/u.test(value)) throw new Error('Invalid catalog search.');
     const query = normalize(value);
-    if (query.length < (browse ? 1 : 2)) throw new Error('Enter at least two characters to search.');
+    if (!range && query.length < (browse ? 1 : 2)) throw new Error('Enter at least two characters to search.');
     const empty = (status: 'missing' | 'unavailable' | 'uninitialized' | 'invalid-request'): LocalCatalogResult => ({ status, tracks: [], limited: false, lastSuccess: null });
     const continuation = typeof cursor === 'string' ? LOCAL_CURSOR.exec(cursor) : null;
     if (cursor != null && !continuation) return empty('invalid-request');
@@ -84,14 +92,16 @@ export class LocalCommunityBrowser {
           db.exec('COMMIT'); this.dataVersion = version;
         } catch (error) { try { db.exec('ROLLBACK'); } catch { /* Connection is already unusable. */ } throw error; }
       }
-      const terms = browse ? [] : query.split(/\s+/u);
-      const pageKey = createHash('sha256').update(JSON.stringify([this.snapshotDigest, terms, browse])).digest('hex');
+      const terms = browse || range ? [] : query.split(/\s+/u);
+      const pageKey = createHash('sha256').update(JSON.stringify([this.snapshotDigest, terms, browse, ...(range ? [range] : [])])).digest('hex');
       if (continuation && continuation[1] !== pageKey) return empty('invalid-request');
       const offset = continuation ? Number(continuation[2]) : 0;
       const matches: LocalCatalogTrack[] = [];
       const seenVideos = new Set<string>();
       let skipped = 0;
-      for (const entry of this.entries) {
+      const entries = range ? this.entries.filter(({ track }) => track.youtubeId && track.dateAdded && track.dateAdded >= range.from && track.dateAdded <= range.through)
+        .sort((a, b) => b.track.dateAdded!.localeCompare(a.track.dateAdded!)) : this.entries;
+      for (const entry of entries) {
         if (!terms.every(term => entry.search.includes(term))) continue;
         if (browse && ('artist' in browse ? browseKey(entry.track.artist) !== browseKey(browse.artist) :
           ![entry.upstreamBrand, entry.track.brandSlug, karaokeBrand(entry.track.brand)?.code].some(brand => !!brand && browseKey(brand) === browseKey(browse.brand)))) continue;

@@ -38,9 +38,9 @@ On 29 November 2026, the updated browser assets passed over public HTTPS. WebKit
 
 A packaged Windows 0.3.0 host and a separate Chromium singer exercised the real HTTPS/MySQL service: custom slug, copy link, join, request, withdrawal, availability, missing-song review, End and app-shutdown fencing. Deliberate response loss recovered the original committed request without duplication. Physical phone and venue-network checks remain. The host and singer used disposable data and synthetic media; the real show was untouched.
 
-## Optional local show activity
+## Analytics
 
-In **Preferences → Queue & Rooms → Local Show Activity**, turn on **Share local show activity** to let KaraBooth report an active local show to the private TPV admin dashboard. This is off by default and requires an operator-provisioned private connection file for this installation. The choice applies immediately on this installation and stays outside portable configurations and show backups. Turning it off ends reporting for the current run even if the preference cannot be saved. Review the message if that happens before restarting.
+In **Preferences → Updates & Support → Analytics**, turn on **Share local show activity** to let KaraBooth report an active local show to the private TPV admin dashboard. This is off by default and requires an operator-provisioned private connection file for this installation. The choice applies immediately on this installation and stays outside portable configurations and show backups. Turning it off ends reporting for the current run even if the preference cannot be saved. Review the message if that happens before restarting.
 
 Reporting begins after the singer player confirms advancing playback. Starting the app, restoring a paused song, staging the queue, opening the preview and playing bumpers do not start reporting. A pause or gap between songs can keep the show active for up to five minutes after the last playback progress. Stop, a show restore and quit end the report. The relay expires an abandoned report within 75 seconds of its last heartbeat. Reporting does not delay playback or Live Queue if the service is unreachable.
 

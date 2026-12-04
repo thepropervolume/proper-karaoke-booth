@@ -5,9 +5,10 @@ import type { ImportProgress, ImportResult, ImportResultsPage } from '../domain/
 import { hashImportFile, ImportCancelled, ImportFileError } from './import-hash';
 
 type Candidate = { path: string; name: string; kind: 'file' | 'directory'; error?: true; convert?: true; importDirectory?: string };
-/** Commit synchronously on the authority thread, persisting before returning. */
-export type ImportCommit = (path: string, fingerprint: string, importDirectory?: string) => { outcome: 'imported' | 'duplicate'; needsReview?: boolean };
-type Conversion = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal, importDirectory?: string): Promise<ReturnType<ImportCommit>> };
+type ImportCommitResult = { outcome: 'imported' | 'duplicate'; needsReview?: boolean };
+/** Optional metadata reading may yield before the atomic commit. */
+export type ImportCommit = (path: string, fingerprint: string, importDirectory?: string, signal?: AbortSignal) => ImportCommitResult | Promise<ImportCommitResult>;
+type Conversion = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal, importDirectory?: string): Promise<ImportCommitResult> };
 export class KaraokeImportFileError extends Error {}
 type Hash = typeof hashImportFile;
 const changedRetryDelays = [100, 250] as const;
@@ -82,7 +83,7 @@ export class ImportJob {
     else current.cancelled++;
     if (result.needsReview) current.needsReview++;
   }
-  private async importVideo(candidate: Candidate, signal: AbortSignal): Promise<ReturnType<ImportCommit>> {
+  private async importVideo(candidate: Candidate, signal: AbortSignal): Promise<ImportCommitResult> {
     const state = this.progress!;
     let fingerprint: string;
     let retries = 0;
@@ -100,7 +101,7 @@ export class ImportJob {
       }
     }
     if (signal.aborted) throw new ImportCancelled();
-    return this.commit(candidate.path, fingerprint, candidate.importDirectory);
+    return this.commit(candidate.path, fingerprint, candidate.importDirectory, signal);
   }
   private async run(kind: 'files' | 'folder', paths: string[], controller: AbortController): Promise<ImportProgress> {
     const state = this.progress!;

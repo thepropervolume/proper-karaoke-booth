@@ -1,0 +1,77 @@
+import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, open, rename, unlink } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { ownerOnlyDiscoveryAccess } from '../control/discovery';
+
+const derive = promisify(scrypt);
+const usernamePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+type Verifier = { version: 1; username: string; salt: string; hash: string };
+const passwordLimit = (value: string) => Buffer.byteLength(value, 'utf8') <= 256;
+const matches = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
+
+export class RemoteHostCredentials {
+  private value: Verifier | null = null;
+  private writing = false;
+
+  constructor(private readonly path: string) {}
+
+  username(): string { return this.value?.username ?? ''; }
+
+  async load(): Promise<void> {
+    const named = await lstat(this.path).catch(() => null);
+    if (!named?.isFile() || named.size < 1 || named.size > 512) return;
+    try {
+      await ownerOnlyDiscoveryAccess.verify(this.path);
+      const file = await open(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const opened = await file.stat();
+        if (!opened.isFile() || opened.ino !== named.ino || opened.dev !== named.dev || opened.size !== named.size) return;
+        const buffer = Buffer.alloc(opened.size + 1);
+        const { bytesRead } = await file.read(buffer);
+        const value = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8')) as Partial<Verifier> | null;
+        if (bytesRead === opened.size && value?.version === 1 && typeof value.username === 'string' && usernamePattern.test(value.username) &&
+            typeof value.salt === 'string' && /^[a-f0-9]{32}$/.test(value.salt) &&
+            typeof value.hash === 'string' && /^[a-f0-9]{64}$/.test(value.hash)) this.value = value as Verifier;
+      } finally { await file.close(); }
+    } catch { /* Fail closed until the local host saves new credentials. */ }
+  }
+
+  async save(input: unknown): Promise<void> {
+    const value = input as { username?: unknown; password?: unknown } | null;
+    const username = typeof value?.username === 'string' ? value.username.trim() : '';
+    const password = value?.password;
+    if (!usernamePattern.test(username) || typeof password !== 'string' || password.length < 12 || !passwordLimit(password))
+      throw new Error('Use a username of up to 64 letters, digits, dots, underscores or hyphens and a password of at least 12 characters.');
+    if (this.writing) throw new Error('Credentials are already being saved.');
+    this.writing = true;
+    const temporary = this.path + '.' + randomUUID() + '.tmp';
+    let created = false;
+    try {
+      const salt = randomBytes(16).toString('hex');
+      const hash = (await derive(password, Buffer.from(salt, 'hex'), 32) as Buffer).toString('hex');
+      const verifier: Verifier = { version: 1, username, salt, hash };
+      const file = await open(temporary, 'wx', 0o600);
+      created = true;
+      try {
+        await ownerOnlyDiscoveryAccess.protect(temporary, false);
+        await file.writeFile(JSON.stringify(verifier) + '\n');
+        await file.sync();
+      } finally { await file.close(); }
+      await rename(temporary, this.path);
+      created = false;
+      this.value = verifier;
+    } finally {
+      if (created) await unlink(temporary).catch(() => {});
+      this.writing = false;
+    }
+  }
+
+  async authenticate(username: unknown, password: unknown): Promise<boolean> {
+    const verifier = this.value;
+    if (!verifier || typeof username !== 'string' || username.length > 64 || typeof password !== 'string' || !passwordLimit(password)) return false;
+    const digest = await derive(password, Buffer.from(verifier.salt, 'hex'), 32) as Buffer;
+    return this.value === verifier && matches(Buffer.from(verifier.username), Buffer.from(username)) &&
+      matches(Buffer.from(verifier.hash, 'hex'), digest);
+  }
+}

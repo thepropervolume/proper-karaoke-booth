@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 let documentation: BrowserWindow | null = null;
 
-export async function openDocumentationWindow(host?: BrowserWindow | null, guide?: 'local-control-api'): Promise<void> {
+export async function openDocumentationWindow(host?: BrowserWindow | null, guide?: 'local-control-api' | 'internet-sessions/analytics'): Promise<void> {
   const entry = join(__dirname, '../ui/src/help/index.html');
   if (documentation && !documentation.isDestroyed()) {
     if (guide) await documentation.loadFile(entry, { hash: guide });

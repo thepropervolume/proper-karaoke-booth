@@ -15,6 +15,7 @@ export default defineConfig({
       display: resolve(root, 'src/display/index.html'),
       queueDisplay: resolve(root, 'src/display/queue.html'),
       singer: resolve(root, 'src/remote/index.html'),
+      remoteHost: resolve(root, 'src/remote/host.html'),
       documentation: resolve(root, 'src/help/index.html'),
       splash: resolve(root, 'src/splash/index.html'),
     } },

@@ -35,12 +35,12 @@ export type LanProviderOptions = {
 };
 type RoomInput = Parameters<HostRoomProvider['open']>[0];
 const safeNotify = (callback: () => void) => { try { callback(); } catch { /* notifications must not break cleanup */ } };
-function privateV4(address: string): boolean {
+export function privateV4(address: string): boolean {
   if (isIP(address) !== 4) return false;
   const [a, b] = address.split('.').map(Number);
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
-async function readSelected(path: string): Promise<Buffer> {
+export async function readSelected(path: string): Promise<Buffer> {
   const file = await open(path, 'r');
   try {
     const stat = await file.stat();
@@ -51,12 +51,12 @@ async function readSelected(path: string): Promise<Buffer> {
     return buffer;
   } finally { await file.close(); }
 }
-async function verifyHost(hostname: string, address: string): Promise<void> {
+export async function verifyHost(hostname: string, address: string): Promise<void> {
   const records = await lookup(hostname, { all: true, verbatim: true });
   if (!records.length || records.some(record => record.address !== address)) throw new Error('The hostname must resolve only to the selected interface.');
 }
 /** Prove the presented certificate chains to Node's configured trust roots; browsers may use a different trust store. */
-async function verifyTrust(hostname: string, address: string, port: number): Promise<void> {
+export async function verifyTrust(hostname: string, address: string, port: number): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const socket = connect({ host: address, port, ...(isIP(hostname) ? {} : { servername: hostname }), rejectUnauthorized: true,
       checkServerIdentity: (_host, certificate) => checkServerIdentity(hostname, certificate) });

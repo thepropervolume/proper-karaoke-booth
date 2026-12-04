@@ -1,3 +1,4 @@
+import { MAX_LATEST_TRACK_DAYS } from '../domain/latest-tracks';
 import React, { useEffect, useRef, useState } from 'react';
 import { APPEARANCE_FONTS, isAppearanceFont } from '../domain/appearance-font';
 import type { Settings } from '../domain/settings';
@@ -11,6 +12,7 @@ import { KeyboardShortcuts } from './KeyboardShortcuts';
 import { RatingProfileControls } from './RatingProfileControls';
 import { LocalControlSettings } from './LocalControlSettings';
 import { LocalShowPresenceSettings } from './LocalShowPresenceSettings';
+import { RemoteHostSettings } from './RemoteHostSettings';
 import { Icon } from './Icon';
 import { BlacklistSettings } from './BlacklistSettings';
 import { YouTubeSearchSettings } from './YouTubeSearchSettings';
@@ -169,6 +171,15 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               <SettingsHelp label="Artists to cache help" text="Use the full catalog artist name. KaraBooth selects the newest known recording of each song, using its upload date when the catalog has no publication date." /></div>
             <textarea id="kn-cache-artists" rows={3} value={cacheArtists} onChange={event => setCacheArtists(event.target.value)} />
           </> },
+        { title: 'Latest Tracks', keywords: 'new release days recent new badge playlist library file date created import', controls: <div className="settings-field">
+          <div className="settings-control-help"><label htmlFor="latest-track-days">Days a track stays new</label>
+            <SettingsHelp label="Latest Tracks help" text="Counts from the track’s release date or the best available source date. Played tracks and tracks added to a playlist stop appearing as new. Use 0 to turn off the badge and Latest Tracks items." /></div>
+          <input id="latest-track-days" type="number" min={0} max={MAX_LATEST_TRACK_DAYS} step={1} required
+            value={Number.isFinite(draft.latestTrackDays) ? draft.latestTrackDays : ''} onChange={event => {
+              const latestTrackDays = event.currentTarget.valueAsNumber;
+              setDraft(current => ({ ...current, latestTrackDays }));
+            }} />
+          </div> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
           <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
             <div className="settings-control-help"><select aria-label="Insert metadata field" value="" onChange={event => insertMetadataField(event.currentTarget.value)}>
@@ -235,8 +246,8 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Live Queue button in the toolbar to start or stop accepting requests." />
           </div>
           </> },
-        { id: 'local-show-activity', title: 'Local Show Activity', keywords: 'share report active show status private privacy consent device telemetry admin dashboard',
-          controls: <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} /> }
+        { id: 'remote-host', title: 'Remote Host Controller', keywords: 'KJ remote browser controller host username password private network TLS transport approve queue',
+          controls: <RemoteHostSettings bridge={window.tpv.remoteHostController} /> },
     ] },
     { id: 'audio-display', title: 'Audio & Display', topics: [
         { title: 'Audio Controls', keywords: 'output device speaker headphones sink playback volume gain pause interval seconds gap between songs enable applause clap', controls: <>
@@ -297,10 +308,12 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
           <KeyboardShortcuts value={shortcuts} onSave={onSaveShortcuts} onEditFile={() => window.tpv.editShortcutsFile()} />
           </> }
     ] },
-    { id: 'updates', title: 'Updates', topics: [
+    { id: 'updates', title: 'Updates & Support', topics: [
         { keywords: 'available updates mechanism upgrade current version download install quit remind notify check now auto software', controls: <>
           <DesktopUpdateSettings mode={draft.desktopUpdateMode} onChange={desktopUpdateMode => setDraft({ ...draft, desktopUpdateMode })} />
-          </> }
+          </> },
+        { id: 'analytics', title: 'Analytics', keywords: 'local show activity share report privacy consent telemetry private dashboard',
+          controls: <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} learnMore={() => window.tpv.showAnalyticsDocumentation()} /> },
     ] },
     { id: 'local-control', title: 'Local API and CLI', topics: [
         { keywords: 'command line local control queue control install CLI PATH documentation tpv karaoke booth shell API localhost port', controls: <>

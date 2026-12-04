@@ -40,6 +40,7 @@ export type LibraryResultMetadata = {
   bpm?: number;
   musicalKey?: string;
   dateAdded?: string;
+  releaseDate?: string;
   djCatalogNumber?: string;
   filenameDjCode?: string;
   filenameTrackNumber?: string;

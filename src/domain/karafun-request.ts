@@ -2,8 +2,9 @@ import { applyCommand, isVersionAllowed, type Command, type PointsHistoryContext
 import type { Settings } from './settings';
 import { validStreamingSource, type KaraFunSource } from './streaming-source';
 import { compileSongBlacklist } from './song-blacklist';
+import { validTrackDate } from './latest-tracks';
 
-export type KaraFunRequestTrack = { songId: string; catalog: 'catalog' | 'community'; title: string; artist: string; explicit?: boolean | null; isDuet?: boolean };
+export type KaraFunRequestTrack = { songId: string; catalog: 'catalog' | 'community'; title: string; artist: string; explicit?: boolean | null; isDuet?: boolean; dateAdded?: string };
 type Result = { ok: boolean; versionId?: string; error?: string };
 const text = (value: unknown, empty = false): value is string => typeof value === 'string' && (empty || !!value.trim()) &&
   value.length <= 500 && !/[\x00-\x1f\x7f]/.test(value);
@@ -12,6 +13,7 @@ export function karaFunRecording(track: KaraFunRequestTrack, id: string): Versio
   return { id, title: track.title.trim(), artist: track.artist.trim(),
     rating: track.explicit === false ? 'clean' : track.explicit === true ? 'explicit' : 'unrated',
     source: { provider: 'karafun', songId: track.songId, catalog: track.catalog },
+    ...(track.dateAdded && validTrackDate(track.dateAdded) ? { releaseDate: track.dateAdded } : {}),
     ...(track.isDuet === undefined ? {} : { isDuet: track.isDuet }) };
 }
 
@@ -20,7 +22,7 @@ export function karaFunRecording(track: KaraFunRequestTrack, id: string): Versio
 export function karaFunRequest(state: ShowState, track: KaraFunRequestTrack, singerId: string | null, requestId: string,
   settings: Settings, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext, coSingerId?: string): { state: ShowState; result: Result } {
   const refuse = (error: string) => ({ state, result: { ok: false, error } });
-  if (!track || Object.keys(track).some(key => !['songId', 'catalog', 'title', 'artist', 'explicit', 'isDuet'].includes(key)) ||
+  if (!track || Object.keys(track).some(key => !['songId', 'catalog', 'title', 'artist', 'explicit', 'isDuet', 'dateAdded'].includes(key)) || !validTrackDate(track.dateAdded) ||
       track.explicit !== undefined && track.explicit !== null && typeof track.explicit !== 'boolean' ||
       track.isDuet !== undefined && typeof track.isDuet !== 'boolean' || coSingerId !== undefined && !text(coSingerId) ||
       !text(track.title) || !text(track.artist, true) || singerId !== null && !text(singerId) || !text(requestId)) return refuse('Choose a valid KaraFun recording and optional singer.');
