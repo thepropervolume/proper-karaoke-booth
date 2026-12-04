@@ -1,5 +1,6 @@
 import type { MobileSong } from '../mobile/show';
 import type { BrowseSource } from '../mobile/browse-catalog';
+import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 
 export type MobileCatalogFilter = { source: BrowseSource; cursor: string | null };
 type MobileCatalogRow = Pick<MobileSong, 'id' | 'title' | 'artist'>;
@@ -8,12 +9,14 @@ type MobileCatalogResult = { items: (MobileSong | MobileCatalogRow)[]; nextCurso
 /** Reads our existing database snapshot, never the once-a-day upstream provider feed. */
 export async function searchMobileCatalog(query: string, signal?: AbortSignal, fetcher: typeof fetch = fetch,
   { source, cursor }: MobileCatalogFilter = { source: 'karaokenerds', cursor: null }): Promise<MobileCatalogResult> {
+  const text = normalizeGuestCatalogQuery(query);
+  if (text.length < 2) return { items: [], nextCursor: null };
   const timeout = AbortSignal.timeout(16_000);
   // Each catalog runs behind its own loopback service. The relay never receives
   // provider account credentials and keeps its loopback-only network sandbox.
   const address = source === 'karaokenerds' ?
-    'http://127.0.0.1:8765/v1/catalog/public/tracks?' + new URLSearchParams({ q: query, limit: '50', ...(cursor && { cursor }) }) :
-    'http://127.0.0.1:8768/search?' + new URLSearchParams({ source, q: query });
+    'http://127.0.0.1:8765/v1/catalog/public/tracks?' + new URLSearchParams({ q: text, limit: '50', ...(cursor && { cursor }) }) :
+    'http://127.0.0.1:8768/search?' + new URLSearchParams({ source, q: text });
   const response = await fetcher(address,
     { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, credentials: 'omit', redirect: 'error', headers: { Accept: 'application/json' } });
   if (!response.ok || !response.body || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) throw new Error('Catalog unavailable.');

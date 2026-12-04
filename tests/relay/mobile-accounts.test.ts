@@ -14,6 +14,7 @@ class MemoryAccounts implements AccountStore {
   redeemSite?: AccountStore['redeemSite'];
   profileDetails?: AccountStore['profileDetails'];
   saveProfileDetails?: AccountStore['saveProfileDetails'];
+  saveProfileChanges?: AccountStore['saveProfileChanges'];
   constructor(private readonly accounts = new Map<string, BoothAccount>(), private readonly links = new Map<string, AccountLink>(),
     private readonly sessions = new Map<string, AccountSession & { email: string }>()) {}
 
@@ -413,4 +414,32 @@ test('extended profile reads and photo updates require the owning authenticated 
   assert.deepEqual(rows.get(who.id), profile);
   assert.equal((await call('POST', { ...profile, avatar: null }, token)).status, 200);
   assert.equal(rows.get(who.id)?.avatar, null);
+});
+
+test('profile patches validate changed fields and preserve omitted fields', async () => {
+  const who = { id: 92, name: 'Singer', email: 'singer@example.test', passwordHash: 'fixture' };
+  const token = 'a'.repeat(43);
+  const photo = 'data:image/jpeg;base64,/9j/2Q==';
+  let saved: SingerProfileDetails = { pronouns: 'they/them', bio: 'Original bio', avatar: null };
+  const store = new MemoryAccounts();
+  store.session = async digest => digest === createHash('sha256').update(token).digest('hex') ? who : null;
+  store.profileDetails = async () => saved;
+  store.saveProfileDetails = async (_, details) => { saved = details; };
+  const service = new MobileAccounts(store, async () => { throw new Error('No mail expected'); });
+  const patch = (changes: unknown, bearer = token) => service.handle('profile', 'POST', { changes }, bearer, 'loopback', () => true);
+  assert.equal((await patch({ bio: 'Blind write' }, 'invalid')).status, 401);
+  assert.deepEqual(await patch({ bio: 'Unsupported' }), { status: 501, body: { error: 'PROFILE_PATCH_UNAVAILABLE' } });
+  store.saveProfileChanges = async (id, changes) => {
+    assert.equal(id, who.id);
+    saved = { ...saved, ...changes };
+  };
+  for (const invalid of [[], {}, { bio: null }, { bio: 'x'.repeat(161) }, { avatar: false },
+    { avatar: 'https://example.test/avatar.jpg' }, { pronouns: 'new value' }, { 'avatar,bio': photo }]) {
+    assert.deepEqual(await patch(invalid), { status: 400, body: { error: 'INVALID_PROFILE' } });
+  }
+  assert.deepEqual(saved, { pronouns: 'they/them', bio: 'Original bio', avatar: null });
+  assert.deepEqual(await patch({ bio: '  New bio  ' }), { status: 200, body: { profile: { ...saved, bio: 'New bio' } } });
+  assert.deepEqual(await patch({ avatar: photo }), { status: 200, body: { profile: { pronouns: 'they/them', bio: 'New bio', avatar: photo } } });
+  assert.deepEqual(await patch({ avatar: null }), { status: 200, body: { profile: { ...saved, avatar: null } } });
+  assert.deepEqual(await patch({ bio: '', avatar: photo }), { status: 200, body: { profile: { pronouns: 'they/them', bio: '', avatar: photo } } });
 });

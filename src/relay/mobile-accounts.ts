@@ -18,9 +18,11 @@ export const isUnverifiedBoothPassword = (hash: string) => hash.startsWith('v2:'
 export type AccountLink = { email: string; type: 'register' | 'signin' | 'reset'; name: string | null;
   passwordHash: string | null; accountId: number | null; expires: number };
 export type AccountSession = { tokenHash: string; expires: number };
+export type SingerProfileChanges = Partial<Pick<SingerProfileDetails, 'bio' | 'avatar'>>;
 export interface AccountStore {
   profileDetails?(accountId: number): Promise<SingerProfileDetails | null>;
   saveProfileDetails?(accountId: number, details: SingerProfileDetails): Promise<void>;
+  saveProfileChanges?(accountId: number, changes: SingerProfileChanges): Promise<void>;
   account(email: string): Promise<BoothAccount | null>;
   session(tokenHash: string, now: number): Promise<BoothAccount | null>;
   addSession(account: BoothAccount, session: AccountSession, now: number): Promise<boolean>;
@@ -43,6 +45,17 @@ const reply = (status: number, body: unknown): Reply => ({ status, body });
 const fault = (status: number, error: string) => reply(status, { error });
 const profile = ({ email, name }: BoothAccount) => ({ email, name });
 const sameKeys = (input: Record<string, unknown>, keys: string) => Object.keys(input).sort().join(',') === keys;
+function parseProfileChanges(value: unknown): SingerProfileChanges | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input);
+  if (!keys.length || keys.some(key => key !== 'bio' && key !== 'avatar')) return null;
+  const details = parseSingerProfileDetails({ ...EMPTY_SINGER_PROFILE, ...input });
+  return details && {
+    ...(Object.hasOwn(input, 'bio') ? { bio: details.bio } : {}),
+    ...(Object.hasOwn(input, 'avatar') ? { avatar: details.avatar } : {}),
+  };
+}
 const canonicalEmail = (input: unknown) => {
   if (typeof input !== 'string') return null;
   const email = input.trim().toLowerCase();
@@ -95,6 +108,14 @@ export class MobileAccounts {
       if (!account) return fault(401, 'UNAUTHORIZED');
       if (!this.store.profileDetails || !this.store.saveProfileDetails) return fault(503, 'PROFILE_UNAVAILABLE');
       if (method === 'GET') return reply(200, { profile: await this.store.profileDetails(account.id) ?? EMPTY_SINGER_PROFILE });
+      if (body && typeof body === 'object' && Object.hasOwn(body, 'changes')) {
+        const input = body as Record<string, unknown>;
+        const changes = sameKeys(input, 'changes') && parseProfileChanges(input.changes);
+        if (!changes) return fault(400, 'INVALID_PROFILE');
+        if (!this.store.saveProfileChanges) return fault(501, 'PROFILE_PATCH_UNAVAILABLE');
+        await this.store.saveProfileChanges(account.id, changes);
+        return reply(200, { profile: await this.store.profileDetails(account.id) ?? EMPTY_SINGER_PROFILE });
+      }
       const details = parseSingerProfileDetails(body);
       if (!details) return fault(400, 'INVALID_PROFILE');
       await this.store.saveProfileDetails(account.id, details);

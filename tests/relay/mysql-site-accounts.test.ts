@@ -90,6 +90,14 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     const created = await store.registerPassword(direct, directSession);
     assert.ok(created);
     assert.equal((await store.session(directSession.tokenHash, now))?.id, created.id);
+    const avatar = 'data:image/jpeg;base64,/9j/2Q==';
+    await Promise.all([store.saveProfileChanges(created.id, { bio: 'First bio' }),
+      store.saveProfileChanges(created.id, { avatar })]);
+    assert.deepEqual(await store.profileDetails(created.id), { pronouns: '', bio: 'First bio', avatar });
+    await store.saveProfileDetails(created.id, { pronouns: 'they/them', bio: 'First bio', avatar });
+    await Promise.all([store.saveProfileChanges(created.id, { bio: 'New bio' }),
+      store.saveProfileChanges(created.id, { avatar: null })]);
+    assert.deepEqual(await store.profileDetails(created.id), { pronouns: 'they/them', bio: 'New bio', avatar: null });
     assert.equal(await store.registerPassword(direct, { ...session, tokenHash: hash() }), null);
     assert.equal(await store.registerPassword({ ...direct, email: 'rollback@example.test' }, directSession), null);
     assert.equal(await store.account('rollback@example.test'), null, 'The failed session insert rolls back the new account.');
