@@ -27,6 +27,7 @@
     "@peculiar/x509": "3.1.0",
     "@thepropervolume/karaoke-core": "file:vendor/thepropervolume-karaoke-core-0.1.2.tgz",
     "ionicons": "8.1.1",
+    "mqtt": "5.17.0",
     "multicast-dns": "7.2.5",
     "mysql2": "^3.24.6",
     "parse5": "^7.3.0",

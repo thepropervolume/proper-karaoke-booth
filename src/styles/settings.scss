@@ -114,6 +114,17 @@
   .settings-range input { flex: 1 1 12rem; min-width: 0; }
   .settings-range output { min-width: 8rem; font-variant-numeric: tabular-nums; }
   .settings-field-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .8rem; }
+  .home-assistant-settings {
+    display: grid;
+    gap: .75rem;
+    max-width: 42rem;
+    min-width: 0;
+    label, input { min-width: 0; }
+    .home-assistant-settings__broker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 7rem); gap: .8rem; }
+    .home-assistant-settings__status { padding: .6rem .75rem; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+    [data-state='connected'] { color: var(--success); }
+    [data-state='error'], [role='alert'] { color: var(--danger); }
+  }
   .bumper-panel { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: .8rem; }
   .bumper-panel h3 { margin: 0; }
   .bumper-panel__actions { display: flex; flex-wrap: wrap; gap: .5rem; }

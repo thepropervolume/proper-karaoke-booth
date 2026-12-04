@@ -4,6 +4,16 @@ The CLI controls a running KaraBooth desktop profile through an authenticated lo
 
 The desktop bundles a launcher. A separately installed CLI can also talk to a compatible running desktop on the same computer. Both clients use the same profile discovery, permissions, and command contract. [Standalone distribution](installation.md#standalone-cli-distribution)
 
+## Home Assistant
+
+Open **Preferences → Home Assistant** in KaraBooth. Turn on **Publish to Home Assistant**, enter the broker and credentials for the MQTT broker Home Assistant uses, then select **Save Home Assistant Settings**. Use a dedicated MQTT account for each desktop. A remote broker needs TLS with a certificate the desktop trusts. A loopback broker can also be reached through an existing local tunnel.
+
+When KaraBooth shows **Connected**, open **Settings → Devices & services → Discovered** in Home Assistant and confirm the named device. If discovery is unavailable, choose **Add integration → KaraBooth → MQTT** and enter the Device ID shown in desktop Preferences. Each desktop profile keeps its own ID. The initial name uses the computer's hostname, and you can edit the name before pairing.
+
+To start and stop Live Queue from Home Assistant, enable **Allow Home Assistant to start and stop Live Queue**, save, and select **Copy Control Key**. Paste the key into that KaraBooth integration entry's options in Home Assistant. The key is specific to the installation and separate from the MQTT account. [Install the Home Assistant extension](https://github.com/thepropervolume/ha-karabooth#install-and-pair-in-home-assistant)
+
+The built-in MQTT connection publishes while KaraBooth is open. Use the separate companion for direct HTTPS pairing or Singer Screen snapshots. The CLI's **home-assistant status** command reports the companion's registered endpoint and device ID.
+
 ## CLI usage
 
 ```text

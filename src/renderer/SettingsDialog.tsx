@@ -11,6 +11,7 @@ import { SharedCatalogControls } from './SharedCatalogControls';
 import { KeyboardShortcuts } from './KeyboardShortcuts';
 import { RatingProfileControls } from './RatingProfileControls';
 import { LocalControlSettings } from './LocalControlSettings';
+import { HomeAssistantSettings } from './HomeAssistantSettings';
 import { LocalShowPresenceSettings } from './LocalShowPresenceSettings';
 import { RemoteHostSettings } from './RemoteHostSettings';
 import { Icon } from './Icon';
@@ -323,6 +324,10 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             onPlaybackChange={localPlaybackControlEnabled => setDraft({ ...draft, localPlaybackControlEnabled })} />
           </> }
     ] },
+    { id: 'home-assistant', title: 'Home Assistant', topics: [
+        { keywords: 'MQTT automation smart home discovery broker Mosquitto host port TLS username password bridge URL token device name connectivity live queue control key',
+          controls: <HomeAssistantSettings active={!!openGroups['home-assistant']} /> },
+    ] },
     { id: 'configuration-files', title: 'Configuration Files', topics: [
         { keywords: 'settings json keybindings json file manager configuration path edit files restart diagnostics log crash errors', controls: <>
           <div className="settings-control-help">
@@ -352,7 +357,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
       requestAnimationFrame(() => { field.focus(); field.reportValidity(); });
     }}>
       <div className="settings-dialog__header">
-        <div className="settings-inline-help"><h2 id="settings-title">Preferences</h2><SettingsHelp label="Saving preferences help" text="Expand one section or hold Alt or Option while opening another. Save to apply preferences. Logo selection and keyboard shortcuts save separately." /></div>
+        <div className="settings-inline-help"><h2 id="settings-title">Preferences</h2><SettingsHelp label="Saving preferences help" text="Expand one section or hold Alt or Option while opening another. Save to apply preferences. Logo selection, keyboard shortcuts and Home Assistant save separately." /></div>
         <button type="button" className="icon-button settings-dialog__close" aria-label="Close preferences" onClick={onClose} disabled={saving}><Icon name="close" /></button>
       </div>
       <div className="settings-search">

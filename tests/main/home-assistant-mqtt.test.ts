@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type Socket } from 'node:net';
+import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+import { connect } from 'mqtt';
+import { generate, parser, type IPublishPacket, type ISubscription, type Packet } from 'mqtt-packet';
+import { HomeAssistantMqtt, type HomeAssistantRoomAction } from '../../src/main/home-assistant-mqtt';
+import type { HomeAssistantMqttConnectionSettings } from '../../src/main/home-assistant-settings';
+
+// Minimal in-process MQTT 5 broker for the publisher's TCP, QoS 1 and exact-topic
+// behavior. Uses the packet codec already supplied and locked by MQTT.js.
+async function loopbackBroker() {
+  const version = { protocolVersion: 5 };
+  const clients = new Map<Socket, Map<string, ISubscription>>();
+  const retained = new Map<string, IPublishPacket>();
+  let messageId = 0;
+  const send = (socket: Socket, packet: Packet) => socket.write(generate(packet, version));
+  function forward(socket: Socket, packet: IPublishPacket, retain: boolean) {
+    send(socket, { ...packet, messageId: ++messageId, retain });
+  }
+  const server = createServer(socket => {
+    const subscriptions = new Map<string, ISubscription>();
+    clients.set(socket, subscriptions);
+    socket.on('error', () => {});
+    socket.on('close', () => clients.delete(socket));
+    const codec = parser(version);
+    codec.on('error', error => socket.destroy(error));
+    codec.on('packet', packet => {
+      switch (packet.cmd) {
+        case 'connect':
+          return send(socket, { cmd: 'connack', reasonCode: 0, sessionPresent: false });
+        case 'subscribe': {
+          for (const subscription of packet.subscriptions) subscriptions.set(subscription.topic, subscription);
+          send(socket, { cmd: 'suback', messageId: packet.messageId, granted: packet.subscriptions.map(entry => entry.qos) });
+          for (const { topic, rh } of packet.subscriptions) {
+            const previous = retained.get(topic);
+            if (previous && rh !== 2) forward(socket, previous, true);
+          }
+          return;
+        }
+        case 'publish':
+          if (packet.retain) {
+            if (packet.payload.length) retained.set(packet.topic, packet);
+            else retained.delete(packet.topic);
+          }
+          if (packet.qos === 1) send(socket, { cmd: 'puback', messageId: packet.messageId, reasonCode: 0 });
+          for (const [receiver, topics] of clients) {
+            const subscription = topics.get(packet.topic);
+            if (subscription) forward(receiver, packet, !!subscription.rap && packet.retain);
+          }
+          return;
+        case 'puback':
+          return;
+        case 'pingreq':
+          return send(socket, { cmd: 'pingresp' });
+        case 'disconnect':
+          return socket.end();
+        default:
+          socket.destroy(new Error(`Unsupported fixture packet ${packet.cmd}`));
+      }
+    });
+    socket.on('data', bytes => codec.parse(bytes));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  return {
+    port: address.port,
+    retained,
+    async close() {
+      for (const socket of clients.keys()) socket.destroy();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    },
+  };
+}
+
+async function waitFor(predicate: () => boolean, description: string) {
+  const deadline = Date.now() + 2_500;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, description);
+    await setTimeout(10);
+  }
+}
+
+const digest = (key: string, fields: unknown[]) => createHmac('sha256', key).update(JSON.stringify(fields)).digest('hex');
+const topic = (deviceId: string, suffix: string) => `karabooth/v1/${deviceId}/${suffix}`;
+const payload = (packet: IPublishPacket) => JSON.parse(packet.payload.toString());
+
+function desktop(brokerPort: number, displayName: string) {
+  const deviceId = randomUUID();
+  const controlKey = randomBytes(32).toString('base64url');
+  const calls: HomeAssistantRoomAction[] = [];
+  const settings: HomeAssistantMqttConnectionSettings = {
+    enabled: true, brokerHost: '127.0.0.1', brokerPort, useTls: false, username: '',
+    displayName, deviceId, allowControl: true, controlKey,
+  };
+  const publisher = new HomeAssistantMqtt({
+    snapshot: () => ({
+      version: '0.0.1-test',
+      room: {
+        state: 'online', available: true, suggestedSlug: 'test-room',
+        slug: 'test-room', joinUrl: 'https://queue.example.net/test-room', message: '',
+      },
+      queue: { queued: 3, pending: 2, truncated: false },
+      playback: 'playing',
+    }),
+    roomAction: action => { calls.push(action); },
+  });
+  return { deviceId, controlKey, settings, publisher, calls, topic: (suffix: string) => topic(deviceId, suffix) };
+}
+
+function signedCommand(deviceId: string, key: string, action: HomeAssistantRoomAction, requestId = randomUUID()) {
+  const sentAt = Math.floor(Date.now() / 1_000);
+  const slug = action.action === 'start' ? action.slug : undefined;
+  return {
+    request_id: requestId,
+    sent_at: sentAt,
+    ...action,
+    signature: digest(key, [deviceId, requestId, sentAt, action.action, slug ?? null]),
+  };
+}
+
+test('desktop MQTT discovers both profiles and authorizes Live Queue per device', { timeout: 12_000 }, async t => {
+  const broker = await loopbackBroker();
+  const alpha = desktop(broker.port, 'Front Booth');
+  const beta = desktop(broker.port, 'Side Booth');
+  const observer = connect({ protocol: 'mqtt', hostname: '127.0.0.1', port: broker.port, protocolVersion: 5, reconnectPeriod: 0 });
+  t.after(async () => {
+    await Promise.all([alpha.publisher.stop(), beta.publisher.stop(), observer.endAsync(true)]);
+    await broker.close();
+  });
+  const received: IPublishPacket[] = [];
+  observer.on('message', (_topic, _body, packet) => received.push(packet));
+  await new Promise<void>((resolve, reject) => {
+    observer.once('connect', () => resolve());
+    observer.once('error', reject);
+  });
+  await observer.subscribeAsync([alpha, beta].flatMap(host => [
+    host.topic('availability'), host.topic('status'), host.topic('room/reply'),
+  ]), { qos: 1 });
+  const messages = (host: typeof alpha, suffix: string) => received.filter(packet => packet.topic === host.topic(suffix) && packet.payload.length);
+  const publish = (host: typeof alpha, suffix: string, value: object, retain = false) =>
+    observer.publishAsync(host.topic(suffix), JSON.stringify(value), { qos: 1, retain });
+  const replies = (host: typeof alpha) => messages(host, 'room/reply').map(payload);
+  const statuses = (host: typeof alpha) => messages(host, 'status').map(payload);
+
+  await Promise.all([alpha.publisher.configure(alpha.settings), beta.publisher.configure(beta.settings)]);
+  await waitFor(() => statuses(alpha).length > 0 && statuses(beta).length > 0, 'Both profiles should publish discovery and status');
+  assert.notEqual(alpha.deviceId, beta.deviceId);
+  for (const host of [alpha, beta]) {
+    assert.equal(host.publisher.status().state, 'connected');
+    assert.equal(broker.retained.get(host.topic('availability'))?.payload.toString(), 'online');
+    assert.equal(broker.retained.get(host.topic('status'))?.properties?.messageExpiryInterval, 45);
+    assert.equal(statuses(host)[0].device_id, host.deviceId);
+    assert.equal(statuses(host)[0].deviceName, host.settings.displayName);
+    assert.equal(statuses(host)[0].control_key_required, true);
+    assert.equal(statuses(host)[0].playback.title, null);
+  }
+
+  const start = signedCommand(alpha.deviceId, alpha.controlKey, { action: 'start', slug: 'test-room' });
+  await publish(alpha, 'room/command', { ...start, signature: undefined });
+  await publish(alpha, 'room/command', { ...start, signature: digest(beta.controlKey, [alpha.deviceId, start.request_id, start.sent_at, 'start', 'test-room']) });
+  await publish(alpha, 'room/command', start, true);
+  await publish(beta, 'room/command', start);
+  await Promise.all([publish(alpha, 'request/status', {}), publish(beta, 'request/status', {})]);
+  await waitFor(() => statuses(alpha).length >= 2 && statuses(beta).length >= 2, 'Status refresh should follow rejected commands');
+  assert.deepEqual([alpha.calls, beta.calls], [[], []]);
+  assert.deepEqual([replies(alpha), replies(beta)], [[], []]);
+
+  const stop = signedCommand(beta.deviceId, beta.controlKey, { action: 'stop' });
+  await Promise.all([publish(alpha, 'room/command', start), publish(beta, 'room/command', stop)]);
+  await waitFor(() => replies(alpha).length === 1 && replies(beta).length === 1, 'Authorized commands should receive a reply on their own device topic');
+  assert.deepEqual(alpha.calls, [{ action: 'start', slug: 'test-room' }]);
+  assert.deepEqual(beta.calls, [{ action: 'stop' }]);
+  assert.deepEqual(replies(alpha)[0], {
+    request_id: start.request_id, accepted: true, signature: digest(alpha.controlKey, [alpha.deviceId, start.request_id, null]),
+  });
+  assert.deepEqual(replies(beta)[0], {
+    request_id: stop.request_id, accepted: true, signature: digest(beta.controlKey, [beta.deviceId, stop.request_id, null]),
+  });
+
+  await publish(alpha, 'room/command', start);
+  await waitFor(() => replies(alpha).length === 2, 'An exact retry should replay its acknowledgement');
+  assert.deepEqual(replies(alpha)[1], replies(alpha)[0]);
+  assert.equal(alpha.calls.length, 1);
+  await publish(alpha, 'room/command', signedCommand(alpha.deviceId, alpha.controlKey, { action: 'stop' }, start.request_id));
+  await waitFor(() => replies(alpha).length === 3, 'A different command with the used request ID should be rejected');
+  assert.equal(replies(alpha)[2].error, 'invalid-request');
+  assert.equal(alpha.calls.length, 1);
+
+  await beta.publisher.configure({ ...beta.settings, allowControl: false });
+  await waitFor(() => statuses(beta).at(-1)?.room.available === false, 'Read-only mode should hide the room and its commands');
+  const readOnly = statuses(beta).at(-1);
+  assert.equal(readOnly.room.slug, null);
+  assert.equal(readOnly.room.join_url, null);
+  assert.equal(readOnly.playback.status, 'playing');
+  const beforeRefresh = statuses(beta).length;
+  await publish(beta, 'room/command', signedCommand(beta.deviceId, beta.controlKey, { action: 'start' }));
+  await publish(beta, 'request/status', {});
+  await waitFor(() => statuses(beta).length > beforeRefresh, 'Read-only mode should still answer a status refresh');
+  assert.deepEqual(beta.calls, [{ action: 'stop' }]);
+  assert.equal(replies(beta).length, 1);
+
+  await beta.publisher.stop();
+  assert.equal(broker.retained.get(beta.topic('availability'))?.payload.toString(), 'offline');
+  assert.equal(broker.retained.has(beta.topic('status')), false);
+  assert.equal(broker.retained.get(alpha.topic('availability'))?.payload.toString(), 'online');
+});

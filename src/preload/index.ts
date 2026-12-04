@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { WorkspaceMenuContext } from '../main/application-menu';
+import type { HomeAssistantMqttSettingsInput, HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/track-adjustments';
 
 // This bridge exposes only named application operations, never generic IPC or filesystem access.
@@ -41,6 +42,10 @@ contextBridge.exposeInMainWorld('tpv', {
   updateMenuContext: (value: WorkspaceMenuContext) => ipcRenderer.invoke('host:menu-context', value),
   toggleHostFullscreen: () => ipcRenderer.invoke('host:toggle-host-fullscreen'),
   getLocalControlStatus: () => ipcRenderer.invoke('host:control-status'),
+  getHomeAssistantMqttStatus: (): Promise<HomeAssistantMqttStatus> => ipcRenderer.invoke('host:home-assistant-mqtt-status'),
+  saveHomeAssistantMqttSettings: (input: HomeAssistantMqttSettingsInput): Promise<HomeAssistantMqttStatus> =>
+    ipcRenderer.invoke('host:home-assistant-mqtt-save', input),
+  copyHomeAssistantMqttControlKey: (): Promise<void> => ipcRenderer.invoke('host:home-assistant-mqtt-control-key'),
   showAnalyticsDocumentation: () => ipcRenderer.invoke('host:analytics-documentation'),
   remoteHostController: {
     status: () => ipcRenderer.invoke('host:remote-controller-status'),

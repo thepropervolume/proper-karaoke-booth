@@ -125,6 +125,9 @@ declare global {
       installFfmpeg: () => Promise<{ ok: boolean; error?: string }>;
       showAnalyticsDocumentation(): Promise<void>;
       remoteHostController: import('../domain/remote-host-controller').RemoteHostSettingsBridge;
+      getHomeAssistantMqttStatus: () => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
+      saveHomeAssistantMqttSettings: (input: import('../shared/home-assistant-settings').HomeAssistantMqttSettingsInput) => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
+      copyHomeAssistantMqttControlKey: () => Promise<void>;
       getAppVersion: () => Promise<string>;
       appReady: () => Promise<void>;
       refreshMenu: () => Promise<void>;

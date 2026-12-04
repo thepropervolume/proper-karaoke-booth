@@ -43,6 +43,9 @@ import { LocalControlServer } from '../control/server';
 import type { ControlOperation } from '../control/operations';
 import { ControlError } from '../control/protocol';
 import { readControlHomeAssistant } from '../control/home-assistant';
+import { HomeAssistantMqtt } from './home-assistant-mqtt';
+import { HomeAssistantMqttSettingsStore } from './home-assistant-settings';
+import type { HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
@@ -1535,6 +1538,48 @@ function controlRoomAction(command: ControlRoomAction, signal: AbortSignal) {
   void work.catch(() => {});
   return projectControlRoom(client.status());
 }
+const homeAssistantUpdates = new SettingsUpdateQueue();
+let homeAssistantSettings: HomeAssistantMqttSettingsStore;
+let homeAssistantSettingsError: HomeAssistantMqttStatus['connection'] | undefined;
+const homeAssistantMqtt = new HomeAssistantMqtt({
+  snapshot: () => {
+    const view = projectControlQueue(state, settings.rotationMode, Date.now());
+    const queued = view.requests.filter(request => request.status === 'queued').length;
+    return {
+      version: app.getVersion(),
+      room: internetQueue ? projectControlRoom(internetQueue.status()) : null,
+      queue: { queued, pending: view.requests.length - queued, truncated: view.truncated },
+      playback: state.playback?.status ?? 'idle',
+    };
+  },
+  roomAction: action => {
+    const client = activeRoomClient();
+    const room = client.status();
+    if (action.action === 'start' && client.needsShutdownWait() &&
+        (room.state === 'online' || room.state === 'reconnecting') && (!action.slug || action.slug === room.slug)) return;
+    if (action.action === 'stop' && (room.state === 'stopped' || room.state === 'stopping')) return;
+    if (!room.available && action.action === 'start') throw new ControlError('unavailable', 'Live Queue is unavailable.');
+    controlRoomAction(action, new AbortController().signal);
+  },
+});
+
+async function reconcileHomeAssistant(): Promise<void> {
+  homeAssistantSettingsError = undefined;
+  try {
+    const connection = await homeAssistantSettings.getConnection();
+    if (!shuttingDown) await homeAssistantMqtt.configure(connection);
+  } catch {
+    await homeAssistantMqtt.stop();
+    homeAssistantSettingsError = {
+      state: 'error', message: 'Could not open the MQTT settings or credentials. Check secure storage and save the settings again.',
+    };
+  }
+}
+
+async function homeAssistantStatus(): Promise<HomeAssistantMqttStatus> {
+  return { settings: await homeAssistantSettings.getSettings(), connection: homeAssistantSettingsError ?? homeAssistantMqtt.status() };
+}
+
 let localControlError = '';
 function localControlStatus(): LocalControlUiStatus {
   const status = localControl?.status();
@@ -2506,6 +2551,7 @@ else {
   app.whenReady().then(async () => {
   app.setName('The Proper Volume Karaoke');
   settingsPath = join(app.getPath('userData'), 'settings.json');
+  homeAssistantSettings = new HomeAssistantMqttSettingsStore(join(app.getPath('userData'), 'home-assistant-mqtt.json'));
   remoteController = new RemoteHostController({
     file: join(app.getPath('userData'), 'remote-host-verifier.json'),
     staticHandler: () => createRemoteHostStaticHandler(join(__dirname, '../ui')),
@@ -3300,6 +3346,28 @@ else {
     if (state.playback) throw new Error('Stop the current track before ending the show report.');
     showReports.finish(Date.now());
   });
+  ipcMain.handle('host:home-assistant-mqtt-status', event => {
+    guardHost(event.sender.id);
+    if (event.senderFrame !== event.sender.mainFrame || shuttingDown) throw new Error('Operation unavailable');
+    return homeAssistantStatus();
+  });
+  ipcMain.handle('host:home-assistant-mqtt-save', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    if (event.senderFrame !== event.sender.mainFrame || shuttingDown) throw new Error('Operation unavailable');
+    return homeAssistantUpdates.run(async () => {
+      if (shuttingDown || !senderIsHost(event.sender.id) || event.senderFrame !== event.sender.mainFrame) throw new Error('Operation unavailable');
+      await homeAssistantSettings.save(input);
+      await reconcileHomeAssistant();
+      return homeAssistantStatus();
+    });
+  });
+  ipcMain.handle('host:home-assistant-mqtt-control-key', async event => {
+    guardHost(event.sender.id);
+    if (event.senderFrame !== event.sender.mainFrame || shuttingDown) throw new Error('Operation unavailable');
+    const key = await homeAssistantSettings.getControlKey();
+    if (shuttingDown || !senderIsHost(event.sender.id) || event.senderFrame !== event.sender.mainFrame) throw new Error('Operation unavailable');
+    clipboard.writeText(key);
+  });
   ipcMain.handle('host:get-local-show-presence', event => {
     guardHost(event.sender.id);
     return localShowPresenceConsent.get();
@@ -3631,6 +3699,7 @@ else {
   void partyTymeAccount.restore();
   void ensureSingerDisplayReady(false).catch(error => { bumperError = error instanceof Error ? error.message : 'The preview player could not start.'; publishBumper(); });
   try { await reconcileLocalControl(); } catch { /* Core local show operation remains available. */ }
+  void homeAssistantUpdates.run(reconcileHomeAssistant);
   syncQueuedDownloads();
   syncBulkVideoCache();
   }).catch(error => {
@@ -3700,8 +3769,9 @@ app.on('before-quit', event => {
   const cdgShutdown = cdgImport?.shutdown() ?? Promise.resolve();
   const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || !!cacheTrashWork;
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
+  const homeAssistantShutdown = homeAssistantMqtt.running() ? homeAssistantMqtt.stop() : undefined;
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
-  const wait = !!remoteControllerShutdown || !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
+  const wait = !!remoteControllerShutdown || !!homeAssistantShutdown || !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
   const shutdown = remoteHost.shutdown();
   const internetShutdown=internetQueue?.shutdown() ?? Promise.resolve(true);
   const backupShutdown = showBackup.shutdown();
@@ -3722,7 +3792,7 @@ app.on('before-quit', event => {
     remoteControllerShutdown.then(() => true, () => false),
     new Promise<boolean>(resolve => setTimeout(() => resolve(false), 6000).unref()),
   ]);
-  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence,boundedRemoteController]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean,,controllerClean]) => {
+  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence,boundedRemoteController,homeAssistantShutdown]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean,,controllerClean]) => {
     if (controllerClean === false || !singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean) {
       // Pending asynchronous room work may still hold the Store. Exit the process
       // without closing it underneath that work; the OS releases it on exit.
