@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const SITE_ACCOUNT_ISSUER = 'https://thepropervolume.com';
 const AUDIENCE = 'https://queue.thepropervolume.com';
@@ -8,6 +8,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest();
 export type VerifiedSiteAccount = { subject: string; email: string; name: string; nonceHash: string; expiresAt: number };
 export type SiteAccountAuthority = {
   lookup(email: string): Promise<boolean>;
+  authenticatePassword?(email: string, password: string, now: number): Promise<VerifiedSiteAccount | 'rate-limited' | null>;
   authenticateLookup(bearer: string | undefined): boolean;
   verify(code: unknown, verifier: unknown, now: number): VerifiedSiteAccount | null;
 };
@@ -21,6 +22,7 @@ export function createSiteAccountAuthority(
   lookupToken: string,
   assertionKey: string,
   lookup: SiteAccountAuthority['lookup'],
+  passwordLogin?: (email: string, password: string) => Promise<unknown>,
 ): SiteAccountAuthority {
   if (!siteSecret(lookupToken) || !siteSecret(assertionKey) || lookupToken === assertionKey)
     throw new Error('Invalid private website account configuration.');
@@ -28,6 +30,19 @@ export function createSiteAccountAuthority(
   const lookupHash = hash(lookupToken);
   return {
     lookup,
+    authenticatePassword: passwordLogin && (async (email, password, now) => {
+      const identity = await passwordLogin(email, password);
+      if (identity === null || identity === 'rate-limited') return identity;
+      if (!identity || typeof identity !== 'object' || Array.isArray(identity) ||
+          Object.keys(identity).sort().join(',') !== 'email,name,subject') throw new Error('Invalid website account response.');
+      const { subject, email: verifiedEmail, name } = identity as Record<string, unknown>;
+      if (verifiedEmail !== email || typeof subject !== 'string' || !/^[1-9][0-9]{0,19}$/.test(subject) ||
+          typeof name !== 'string' || name !== name.trim() || !name || [...name].length > 60 || /[\x00-\x1f\x7f]/.test(name)) {
+        throw new Error('Invalid website account response.');
+      }
+      // Only the private password gateway can vouch for this identity.
+      return { subject, email, name, nonceHash: randomBytes(32).toString('hex'), expiresAt: now + 30_000 };
+    }),
     authenticateLookup: bearer => siteSecret(bearer) && timingSafeEqual(hash(bearer), lookupHash),
     verify: (code, verifier, now) => verifySiteAccountCode(code, verifier, key, now),
   };

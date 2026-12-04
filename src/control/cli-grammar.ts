@@ -58,6 +58,10 @@ export const grammar: Command = {
       stop: leaf('Stop Live Queue.'),
       toggle: leaf('Toggle Live Queue. Run room status to confirm the transition.'),
     } },
+    'home-assistant': { summary: 'Inspect the registered Home Assistant bridge.', defaultAction: 'status', commands: {
+      status: leaf('Show the bridge URL and device ID. Request the token only for trusted local pairing.',
+        '[--include-token]', [0, 0], [flag(['--include-token'])], 'home-assistant status --json'),
+    } },
     settings: { summary: 'Read and configure desktop preferences.', defaultAction: 'list', commands: {
       list: leaf('List the saved preferences.', '[--include-private-paths]', [0, 0], [flag(['--include-private-paths'])]),
       get: leaf('Read one setting by name.', 'KEY [--include-private-paths]', [1, 1], [flag(['--include-private-paths'])], 'settings get hostZoom'),

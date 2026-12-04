@@ -1,3 +1,4 @@
+import { MAX_LATEST_TRACK_DAYS } from '../domain/latest-tracks';
 import { APPEARANCE_FONTS } from '../domain/appearance-font';
 import { HOST_ZOOM_LEVELS } from '../domain/booth-workspace-settings';
 import { DESKTOP_UPDATE_MODES } from '../domain/desktop-update-preference';
@@ -52,6 +53,15 @@ const descriptions = {
   bannerPosition: { description: 'Put the singer-screen banner at the top or bottom.', choices: ['top', 'bottom'] },
   bannerExpiresAt: { description: 'Banner expiry as an ISO timestamp with time zone, or an empty string for no expiry.' },
   bannerOnLaunch: { description: 'Restore the message banner when KaraBooth starts.' },
+  latestTrackDays: { description: 'Days a new recording can appear in Latest Tracks. Zero disables new indicators.', minimum: 0, maximum: MAX_LATEST_TRACK_DAYS },
+  showQueueBetweenSongs: { description: 'Show the extended rotation on the singer screen between performances.' },
+  showIntermissionPoints: { description: 'Show singer points on the intermission display.' },
+  showIntermissionSongsSung: { description: 'Show completed song counts on the intermission display.' },
+  queueDisplayContent: { description: 'Show the upcoming rotation or the active singer roster on the separate queue display.', choices: ['rotation', 'all-singers'] },
+  showQueueDisplayPoints: { description: 'Show singer points on the separate queue display.' },
+  showQueueDisplaySongsSung: { description: 'Show completed song counts on the separate queue display.' },
+  queueDisplayLargeText: { description: 'Use larger text on the queue display.' },
+  queueDisplayAutoCycle: { description: 'Automatically cycle pages on the queue display.' },
   libraryResultFields: { description: 'Visible song-library column IDs. Include title once. Custom metadata IDs use custom:FIELD.', choices: Object.keys(LIBRARY_RESULT_FIELDS) },
   libraryDefaultSort: { description: 'Default song-library sort. Use import-oldest, import-newest or a column ID followed by -asc or -desc.' },
   librarySourceFilters: { description: 'Initial song-library filters. An empty list means all enabled sources.', choices: SOURCE_IDS },

@@ -74,6 +74,32 @@ test('limits results and reports unusable databases without exposing paths', () 
   } finally { browser.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('pages dated recent videos newest first and fences cursors to the active window', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tpv-local-latest-catalog-'));
+  const path = join(dir, 'catalog.sqlite');
+  const db = new DatabaseSync(path);
+  const browser = new LocalCommunityBrowser(path);
+  const now = Date.parse('2026-12-03T12:00:00Z');
+  try {
+    db.exec('CREATE TABLE community_catalog (id INTEGER PRIMARY KEY, snapshot TEXT, last_success INTEGER)');
+    const rows = Array.from({ length: 54 }, (_, i) => ({
+      ...item(i), Watch: 'https://www.youtube.com/watch?v=video' + String(i).padStart(6, '0'),
+      Created: '/Date(' + Date.parse(i === 0 ? '2026-10-02' : i === 53 ? '2026-12-04' : i % 2 ? '2026-11-27' : '2026-12-03') + ')/',
+    }));
+    db.prepare('INSERT INTO community_catalog VALUES (1, ?, NULL)').run(JSON.stringify({ Items: rows }));
+    const first = browser.latest(30, undefined, now);
+    assert.equal(first.status, 'ready');
+    assert.equal(first.tracks.length, 50);
+    assert.equal(first.tracks[0].dateAdded, '2026-12-03');
+    assert.ok(first.nextCursor);
+    const rest = browser.latest(30, first.nextCursor, now);
+    assert.equal(rest.status, 'ready');
+    assert.equal(rest.tracks.length, 2);
+    assert.equal(rest.nextCursor, null);
+    assert.equal(browser.latest(29, first.nextCursor, now).status, 'invalid-request');
+  } finally { browser.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('reads a verified producer overlay from the offline catalog and withholds ambiguous or wrong-brand IDs', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tpv-local-catalog-'));
   const path = join(dir, 'catalog.sqlite');

@@ -20,6 +20,14 @@ function record(value: unknown): value is Record<string, unknown> { return !!val
  * browser navigations need not carry Origin. Unknown paths and non-GETs return false.
  */
 export function createSingerStaticHandler(buildRoot: string): SingerStaticHandler {
+  return createRemoteStaticHandler(buildRoot, ENTRY, '/singer');
+}
+
+export function createRemoteHostStaticHandler(buildRoot: string): SingerStaticHandler {
+  return createRemoteStaticHandler(buildRoot, 'src/remote/host.html', '/host');
+}
+
+function createRemoteStaticHandler(buildRoot: string, entry: string, base: string): SingerStaticHandler {
   const root = realpathSync(buildRoot);
   let total = 0;
   function load(path: string): Buffer {
@@ -34,8 +42,8 @@ export function createSingerStaticHandler(buildRoot: string): SingerStaticHandle
   if (!record(manifestValue)) throw new Error('Invalid singer build manifest.');
   const manifest: Record<string, unknown> = manifestValue;
   const assets = new Map<string, Asset>();
-  const html: Asset = { bytes: load(ENTRY), type: 'text/html; charset=utf-8' };
-  assets.set('/singer', html); assets.set('/singer/', html);
+  const html: Asset = { bytes: load(entry), type: 'text/html; charset=utf-8' };
+  assets.set(base, html); assets.set(base + '/', html);
   const visited = new Set<string>();
   function addFile(path: unknown): void {
     if (typeof path !== 'string' || !/^assets\/[A-Za-z0-9_.-]+\.(js|css|woff2?)$/.test(path)) throw new Error('Invalid singer build asset name.');
@@ -51,7 +59,7 @@ export function createSingerStaticHandler(buildRoot: string): SingerStaticHandle
     visited.add(key);
     const value = manifest[key];
     if (!record(value) || typeof value.file !== 'string') throw new Error('Invalid singer build dependency.');
-    if (key !== ENTRY && value.isEntry === true) throw new Error('Singer build references an unrelated entry.');
+    if (key !== entry && value.isEntry === true) throw new Error('Remote build references an unrelated entry.');
     const item = value as Entry;
     addFile(item.file);
     for (const name of ['css', 'assets', 'imports', 'dynamicImports'] as const) {
@@ -61,12 +69,12 @@ export function createSingerStaticHandler(buildRoot: string): SingerStaticHandle
       for (const part of list) { if (name === 'imports' || name === 'dynamicImports') walk(part); else addFile(part); }
     }
   }
-  walk(ENTRY);
+  walk(entry);
   return async (request, response) => {
     if (request.method !== 'GET' || !request.url) return false;
     const url = request.url;
     // Do not accept credentials, cache busters, or other parameters in asset URLs.
-    if ((url.startsWith('/singer') || url.startsWith('/assets/')) && (url.includes('?') || url.includes('#'))) {
+    if ((url.startsWith(base) || url.startsWith('/assets/')) && (url.includes('?') || url.includes('#'))) {
       response.writeHead(400, { 'Cache-Control': 'no-store', 'Content-Length': '0', 'Referrer-Policy': 'no-referrer' }); response.end(); return true;
     }
     const asset = assets.get(url);

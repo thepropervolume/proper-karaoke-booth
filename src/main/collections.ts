@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { KJ_PICKS_ID, type CollectionsAction, type CollectionsSnapshot, type HistoryEntry, type Playlist, type PlaylistItem } from '../domain/collections';
 import { MAX_PLAYLIST_ENTRIES, type PlaylistDestination } from '../domain/playlist-transfer';
 import { ensureImportedPlaylists, importedPlaylistsSnapshot } from './imported-playlists';
+import { ensurePlaylistActivity } from './playlist-activity';
 
 export { KJ_PICKS_ID };
 function validString(value: unknown, maximum = 500): value is string {
@@ -17,6 +18,7 @@ export class Collections {
       CREATE TABLE IF NOT EXISTS performance_history (generation_id TEXT PRIMARY KEY, singer_id TEXT, singer TEXT NOT NULL, version_id TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, outcome TEXT NOT NULL, performed_at TEXT NOT NULL);`);
     db.prepare('INSERT OR IGNORE INTO playlists (id, name, singer_id) VALUES (?, ?, NULL)').run(KJ_PICKS_ID, 'KJ Picks');
     ensureImportedPlaylists(db);
+    ensurePlaylistActivity(db);
   }
 
   /** Call only within the same transaction that persists successful show completion. */
@@ -33,7 +35,9 @@ export class Collections {
     const playlists = this.db.prepare('SELECT id, name, singer_id AS singerId FROM playlists ORDER BY rowid').all() as unknown as Playlist[];
     const items = this.db.prepare('SELECT playlist_id AS playlistId, version_id AS versionId FROM playlist_items ORDER BY rowid').all() as unknown as PlaylistItem[];
     const history = this.db.prepare('SELECT generation_id AS generationId, singer_id AS singerId, singer, version_id AS versionId, title, artist, outcome, performed_at AS at FROM performance_history ORDER BY rowid DESC').all() as unknown as HistoryEntry[];
-    return { playlists: playlists.map(p => ({ ...p })), items: items.map(i => ({ ...i })), history: history.map(h => ({ ...h })), imported: importedPlaylistsSnapshot(this.db) };
+    const activity = this.db.prepare('SELECT version_id AS versionId FROM playlist_activity').all() as { versionId: string }[];
+    return { playlists: playlists.map(p => ({ ...p })), items: items.map(i => ({ ...i })), history: history.map(h => ({ ...h })),
+      imported: importedPlaylistsSnapshot(this.db), everPlaylistedVersionIds: activity.map(row => row.versionId) };
   }
 
   containsRecording(versionId: string): boolean {

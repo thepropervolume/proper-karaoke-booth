@@ -26,6 +26,13 @@ class MemoryAccounts implements AccountStore {
     this.sessions.set(session.tokenHash, { ...session, email: account.email });
     return true;
   }
+  async registerPassword(profile: Omit<BoothAccount, 'id'>, session: AccountSession) {
+    if (this.accounts.has(profile.email)) return null;
+    const account = { id: this.accounts.size + 1, ...profile };
+    this.accounts.set(account.email, account);
+    await this.addSession(account, session);
+    return account;
+  }
   async removeSession(digest: string) { this.sessions.delete(digest); }
   async deleteAccount(digest: string, now: () => number) {
     const session = this.sessions.get(digest);
@@ -83,6 +90,69 @@ test('website routing preserves legacy accounts and rejects unknown signups when
   available = false;
   assert.equal((await call('lookup', { email: website, siteSignIn: true })).status, 503);
   assert.deepEqual((await call('lookup', { email, siteSignIn: true })).body, { registered: true, passwordSet: false });
+});
+
+test('password signup creates a Booth-only account and session without email', async () => {
+  const email = 'direct@example.test', name = 'New Singer', password = 'a long sample password';
+  const website = 'website@example.test';
+  const gateway = randomBytes(32).toString('base64url');
+  let available = true;
+  const authority = createSiteAccountAuthority(gateway, randomBytes(32).toString('base64url'), async input => {
+    if (!available) throw new Error('Website lookup failed');
+    return input === website;
+  });
+  const store = new MemoryAccounts();
+  const service = new MobileAccounts(store, async () => { throw new Error('Password signup must not send mail'); }, Date.now, authority);
+  const call = (action: string, body: unknown, bearer?: string) => service.handle(action, 'POST', body, bearer, 'loopback', () => true);
+  assert.deepEqual((await call('password/lookup', { email })).body, { registered: false });
+  assert.deepEqual((await call('password/lookup', { email: website })).body, { registered: true });
+  assert.equal((await call('password/register', { email: website, name, password })).status, 409);
+  const [first, second] = await Promise.all([call('password/register', { email, name, password }),
+    call('password/register', { email, name, password })]);
+  assert.deepEqual([first.status, second.status].sort(), [200, 409]);
+  const session = [first, second].find(item => item.status === 200)!.body as { token: string; account: unknown };
+  assert.deepEqual(session.account, { email, name });
+  assert.match((await store.account(email))!.passwordHash, /^v2:/);
+  assert.equal((await service.handle('session', 'GET', undefined, session.token, 'loopback', () => true)).status, 200);
+  assert.equal((await call('password/login', { email, password: 'incorrect' })).status, 401);
+  assert.equal((await call('password/login', { email, password })).status, 200);
+  assert.deepEqual((await call('site/lookup', { email }, gateway)).body, { registered: false });
+  assert.equal((await call('link', { email, purpose: 'reset' })).status, 202);
+  available = false;
+  assert.equal((await call('password/register', { email: 'other@example.test', name, password })).status, 503);
+});
+
+test('an existing website account signs in using only the verified website password identity', async () => {
+  const email = 'website@example.test', name = 'Website Singer';
+  const store = new MemoryAccounts();
+  let proofs = 0;
+  store.redeemSite = async (verified, session, now) => {
+    assert.equal(verified.subject, '42');
+    assert.equal(verified.email, email);
+    assert.match(verified.nonceHash, /^[0-9a-f]{64}$/);
+    assert.ok(verified.expiresAt > now);
+    proofs++;
+    return store.registerPassword({ email, name, passwordHash: SITE_ONLY_PASSWORD }, session);
+  };
+  const authority = createSiteAccountAuthority(randomBytes(32).toString('base64url'), randomBytes(32).toString('base64url'),
+    async input => input === email, async (_, password) => {
+      if (password === 'upstream limited') return 'rate-limited';
+      if (password === 'upstream down') throw new Error('Out of service');
+      if (password === 'wrong address') return { subject: '42', email: 'other@example.test', name };
+      if (password === 'correct website password') return { subject: '42', email, name };
+      return null;
+    });
+  const service = new MobileAccounts(store, async () => { throw new Error('No email expected'); }, Date.now, authority);
+  const login = (password: string) => service.handle('password/login', 'POST', { email, password }, undefined, 'loopback', () => true);
+  assert.equal((await login('untrusted')).status, 401);
+  assert.equal((await login('upstream limited')).status, 429);
+  assert.equal((await login('upstream down')).status, 503);
+  assert.equal((await login('wrong address')).status, 503);
+  assert.equal(proofs, 0);
+  const signed = await login('correct website password');
+  assert.equal(signed.status, 200);
+  assert.equal(proofs, 1);
+  assert.deepEqual((signed.body as { account: unknown }).account, { email, name });
 });
 
 test('a website assertion requires its issuer, audience, PKCE verifier and a fresh unused nonce', async () => {
@@ -153,6 +223,11 @@ test('Booth sign-up verifies ownership, link sign-in is single use, reset revoke
   assert.equal(signedIn.status, 200);
   const first = signedIn.body as { token: string; account: { name: string; email: string } };
   assert.deepEqual(first.account, { name, email });
+  const unavailableWebsite = new MobileAccounts(store, async () => { throw new Error('No mail expected'); }, () => now,
+    createSiteAccountAuthority(randomBytes(32).toString('base64url'), randomBytes(32).toString('base64url'),
+      async () => { throw new Error('Website unavailable'); }));
+  assert.equal((await unavailableWebsite.handle('password/login', 'POST', { email, password },
+    undefined, 'loopback', () => true)).status, 200);
   assert.notEqual((await store.account(email))?.passwordHash, password);
   assert.deepEqual((await call('lookup', { email })).body, { registered: true });
   assert.deepEqual((await call('session', undefined, first.token)).body, { account: { name, email } });
@@ -239,6 +314,15 @@ test('account HTTP routes allow exact native origins without widening the room o
       assert.equal(lookup.status, 200);
       assert.equal(lookup.allow, native);
       assert.deepEqual(JSON.parse(lookup.body), { registered: false });
+      for (const action of ['lookup', 'login', 'register']) {
+        const endpoint = '/v1/mobile/account/password/' + action;
+        const passwordPreflight = await call(endpoint, 'OPTIONS', native);
+        assert.equal(passwordPreflight.status, 204);
+        assert.equal(passwordPreflight.allow, native);
+        assert.equal((await call(endpoint, 'POST', 'https://bad.example.test')).status, 403);
+      }
+      const passwordLookup = await call('/v1/mobile/account/password/lookup', 'POST', native);
+      assert.deepEqual(JSON.parse(passwordLookup.body), { registered: false });
       assert.equal((await call('/v1/mobile/catalog', 'POST', native)).status, 403);
     }
     for (const denied of ['https://localhost.evil.test', 'http://localhost', 'null', undefined])

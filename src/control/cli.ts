@@ -11,6 +11,7 @@ import type { DiscoveryAccess } from './discovery';
 import { CONTROL_LIMITS, ControlError } from './protocol';
 import { parseControlQueueEnvelope } from './queue';
 import { parseControlRoomAction } from './room';
+import { controlHomeAssistantTokenJson } from './home-assistant';
 
 declare const __CONTROL_BUILD_COMMIT__: string;
 declare const __CONTROL_BUILD_DATE__: string;
@@ -143,6 +144,7 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
       return client.library(arg, flags['--cursor'] ?? second, flags['--limit']);
     case 'queue': return queueRequest(client, action, parsed.operands, flags, io.input);
     case 'room': return client.room(action === 'status' ? undefined : parseControlRoomAction({ action, ...(arg ? { slug: arg } : {}) }));
+    case 'home-assistant': return client.homeAssistant(Boolean(flags['--include-token']));
     case 'settings': return settingsRequest(client, action, arg, second, Boolean(flags['--include-private-paths']));
     case 'open': return client.open(action as 'settings' | 'keybindings');
     case 'shortcuts': {
@@ -219,7 +221,10 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
       return queueOutcomeExit(result.code);
     }
     const color = isTTY && !Object.hasOwn(env, 'NO_COLOR') && !values['--no-color'];
-    out(formatCliOutput(reply, format, color));
+    if (path[0] === 'home-assistant' && values['--include-token']) {
+      if (!record(reply) || !record(reply.instance)) throw invalidResponse();
+      out(controlHomeAssistantTokenJson(reply.instance as ControlReply['instance'], reply.result, CONTROL_LIMITS.responseBytes) + '\n');
+    } else out(formatCliOutput(reply, format, color));
     return CONTROL_CLI_EXIT.ok;
   } catch (error) {
     const failure = error instanceof ControlError ? error : new ControlError('adapter-failed', 'The local control request could not be completed.');

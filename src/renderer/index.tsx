@@ -1,3 +1,5 @@
+import { knownTracks, recentTrackDay } from '../domain/latest-tracks';
+import { recordingKeyFor } from '../domain/song-rating';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '@fontsource/nunito-sans/400.css';
 import '@fontsource/nunito-sans/700.css';
@@ -111,7 +113,7 @@ type BrandSearchResults = {
   partyTyme: PartyTymeSearchReply | null;
   catalogs: ProviderCatalogSearchResult[] | null;
 };
-type LibraryBrowseSession = { facet: LibraryBrowse; sources: SongResultProvider[]; brandResults: BrandSearchResults | null };
+type LibraryBrowseSession = { facet: LibraryBrowse | null; sources: SongResultProvider[]; brandResults: BrandSearchResults | null };
 type Screen = 'library' | 'sources' | 'requests' | 'singers' | 'playlists' | 'remote';
 type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true };
 type QueueSelection = LibrarySearchVersion & { youtubeSearchReceipt?: { searchId: string; videoId: string }; partyTymeReceipt?: { searchId: string; videoId: string }; karaFunReceipt?: { searchId: string; songId: string; catalog: 'catalog' | 'community' } };
@@ -121,6 +123,8 @@ declare global {
       mediaToolStatus: (channel: import('../domain/media-tools').YtDlpChannel) => Promise<import('../domain/media-tools').MediaToolStatus>;
       prepareMediaDownloader: (channel: import('../domain/media-tools').YtDlpChannel) => Promise<{ ok: boolean; error?: string }>;
       installFfmpeg: () => Promise<{ ok: boolean; error?: string }>;
+      showAnalyticsDocumentation(): Promise<void>;
+      remoteHostController: import('../domain/remote-host-controller').RemoteHostSettingsBridge;
       getAppVersion: () => Promise<string>;
       appReady: () => Promise<void>;
       refreshMenu: () => Promise<void>;
@@ -144,6 +148,7 @@ declare global {
       getLibraryMediaEntries: () => Promise<LibraryMediaEntry[]>;
       getMissingLocalMedia: () => Promise<string[] | null>;
       getLibraryMetadata: (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
+      getLatestCommunityTracks(cursor?: string): Promise<import('../main/karaokenerds-local-browser').LocalCatalogResult>;
       getLibraryDates: (ids: string[]) => Promise<Record<string, LibraryResultMetadata> | null>;
       previewFilenameMetadata: (draft?: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>) => Promise<MetadataProposal[]>;
       applyFilenameMetadata: (selected: MetadataApplySelection[]) => Promise<MetadataApplyResult>;
@@ -171,6 +176,7 @@ declare global {
       chooseProviderCatalogProfile: (provider: ProviderCatalogId) => Promise<ProviderCatalogStatus[]>;
       clearProviderCatalogProfile: (provider: ProviderCatalogId) => Promise<ProviderCatalogStatus[]>;
       openProviderCatalogSong: (input: { provider: ProviderCatalogId; id: string }) => Promise<void>;
+      openKaraokeOnDemandCatalog: () => Promise<void>;
 
       singerScreens: SingerScreenBridge;
       youtubeSearch: YouTubeSearchBridge;
@@ -522,6 +528,16 @@ function App() {
   const searchCommunityLibrary = useCallback((query: string, cursor?: string) =>
     window.tpv.searchCommunityCatalog(query, cursor, catalogBrowseFilter(libraryBrowse)), [libraryBrowse]);
   const importSort: LibrarySort = librarySort === 'date-desc' || librarySort === 'import-newest' ? 'import-newest' : 'import-oldest';
+  const legacyLatestIds = useMemo(() => settings.latestTrackDays && (screen === 'library' || screen === 'playlists')
+    ? versions.filter(version => !version.source && !version.localAddedDate && !version.releaseDate &&
+      Object.hasOwn(libraryFilenames, version.id)).map(version => version.id) : [],
+    [settings.latestTrackDays, screen, versions, libraryFilenames]);
+  const latestDates = useLibraryResultMetadata(legacyLatestIds, metadataRevision, window.tpv.getLibraryDates);
+  const [latestClock, setLatestClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setLatestClock(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey, libraryBrowse, activeLibraryTag]);
   const catalogSearch = useLibraryCatalogSearch(catalogQuery, screen === 'library' && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
     communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, !!libraryBrowse);
@@ -551,6 +567,77 @@ function App() {
     retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values,
     activeLibraryTag, libraryFilter, duetsOnly, libraryFilenames, missingLocalMedia]);
 
+  const [latestCollectionOpen, setLatestCollectionOpen] = useState(false);
+  const [communityLatest, setCommunityLatest] = useState<{
+    tracks: import('../domain/unified-library').LibraryCatalogTrack[]; next: string | null; loading: boolean; error: string;
+  }>({ tracks: [], next: null, loading: false, error: '' });
+  const latestRequest = useRef(0);
+  const recentProviderResults = useRef<{ scope: string; rows: Map<string, SongResult> }>({ scope: '', rows: new Map() });
+  const latestScope = JSON.stringify([state?.showId, state?.hostEpoch, providerCatalogScope, communityCatalogScope]);
+  useEffect(() => {
+    if (recentProviderResults.current.scope !== latestScope) recentProviderResults.current = { scope: latestScope, rows: new Map() };
+    if (screen !== 'library') return;
+    const rows = recentProviderResults.current.rows;
+    for (const [key, row] of rows) if (!recentTrackDay(row, undefined, settings.latestTrackDays, latestClock)) rows.delete(key);
+    for (const row of filtered) {
+      if (row.resultProvider !== 'local' && recentTrackDay(row, undefined, settings.latestTrackDays, latestClock)) {
+        rows.set(recordingKeyFor(row.source) ?? row.id, row);
+      }
+    }
+  }, [filtered, screen, settings.latestTrackDays, latestClock, latestScope]);
+
+  const loadLatestCommunity = useCallback(async (cursor?: string) => {
+    const id = ++latestRequest.current;
+    setCommunityLatest(current => ({ tracks: cursor ? current.tracks : [], next: cursor ?? null, loading: true, error: '' }));
+    try {
+      const result = await window.tpv.getLatestCommunityTracks(cursor);
+      if (id !== latestRequest.current) return;
+      if (result.status !== 'ready') {
+        setCommunityLatest(current => ({ ...current, loading: false, error: cursor ? 'Could not load the next catalog page. Reopen Latest Tracks and try again.' : '' }));
+        return;
+      }
+      setCommunityLatest(current => ({ tracks: [...current.tracks, ...result.tracks], next: result.nextCursor ?? null, loading: false, error: '' }));
+    } catch {
+      if (id === latestRequest.current) setCommunityLatest(current => ({ ...current, loading: false, error: 'Could not read recent Karaoke Nerds tracks.' }));
+    }
+  }, []);
+  useEffect(() => {
+    if (screen === 'playlists' && latestCollectionOpen && settings.latestTrackDays && settings.sourceVisibility.karaokenerds)
+      void loadLatestCommunity();
+    else setCommunityLatest({ tracks: [], next: null, loading: false, error: '' });
+    return () => { latestRequest.current++; };
+  }, [screen, latestCollectionOpen, settings.latestTrackDays, settings.sourceVisibility.karaokenerds, latestScope, loadLatestCommunity]);
+
+  const newTracks = useMemo(() => {
+    const known = knownTracks(collections, state?.requests ?? []);
+    const recordingKeys = new Set(state?.versions.filter(row => known.has(row.id)).map(row => recordingKeyFor(row.source)));
+    const library = state && latestCollectionOpen ? unifiedLibrary(state, '', libraryFilenames, 'import-oldest', 'all',
+      communityLatest.tracks, versions) : versions;
+    const savedRows = screen === 'playlists' && latestCollectionOpen ? unifiedSongResults(library, new Set(versions.map(row => row.id)), {
+      karaFunConnected: karaFunAccount.state === 'connected', partyTymeConnected: partyTymeAccount.state === 'connected',
+      sourceVisibility: settings.sourceVisibility, sort: 'import-oldest', filenames: libraryFilenames, missingMedia: missingLocalMedia,
+    }) : [];
+    const classify = (row: SongResult) => {
+      const identity = recordingKeyFor(row.source);
+      if (known.has(row.id) || identity && recordingKeys.has(identity) || missingLocalMedia.has(row.id)) return;
+      return recentTrackDay(row, latestDates.values.get(row.id)?.dateAdded, settings.latestTrackDays, latestClock);
+    };
+    const visibleIds = new Set((screen === 'library' ? filtered : []).filter(row => classify(row)).map(row => row.id));
+    const keys = new Set(savedRows.map(row => recordingKeyFor(row.source) ?? row.id));
+    const discovered = screen === 'playlists' && latestCollectionOpen && recentProviderResults.current.scope === latestScope &&
+      state?.policy.includeVersionIds === null && !state.policy.ageRestricted
+      ? [...recentProviderResults.current.rows].filter(([key, row]) => !keys.has(key) && !state.policy.excludeVersionIds.includes(row.id) &&
+        !state.versions.some(version => recordingKeyFor(version.source) === key) && !blacklist.isBlocked(row) && settings.sourceVisibility[row.resultProvider])
+        .map(([, row]) => row) : [];
+    const latest = [...savedRows, ...discovered].flatMap(row => {
+      const date = classify(row);
+      return date ? [{ song: row, date }] : [];
+    }).sort((a, b) => b.date.localeCompare(a.date) || a.song.title.localeCompare(b.song.title) || a.song.id.localeCompare(b.song.id));
+    return { visibleIds, latest };
+  }, [collections, state, versions, screen, settings.latestTrackDays, settings.sourceVisibility, latestDates.values, latestClock,
+    filtered, karaFunAccount.state, partyTymeAccount.state, libraryFilenames, missingLocalMedia, latestCollectionOpen,
+    communityLatest.tracks, blacklist, latestScope]);
+
   function clearLibraryBrowse() {
     ++browseIntent.current;
     setBrowseSession(null);
@@ -577,6 +664,17 @@ function App() {
     setLibraryTagFilter('');
     setSelectedVersionId(id);
     setRevealedLibraryId(id);
+    navigateWorkspace('library');
+  };
+  const findLatestTrack = (song: SongResult) => {
+    if (song.persisted) { selectLibraryVersion(song.id); return; }
+    ++browseIntent.current;
+    setBrowseSession({ facet: null, sources: [song.resultProvider], brandResults: null });
+    setLibraryTagFilter('');
+    setLibraryFilter('all');
+    setSelectedVersionId('');
+    setRevealedLibraryId('');
+    setSearch(song.title);
     navigateWorkspace('library');
   };
   const saveLibrarySources = async (selected: SongResultProvider[]) => {
@@ -969,7 +1067,7 @@ function App() {
             {youtubeSearch.result && !['ok', 'disabled', 'cancelled'].includes(youtubeSearch.result.status) && <Tooltip text={youtubeSearch.result.message}><span tabIndex={0}>YouTube unavailable ⓘ</span></Tooltip>}
             {providerSearch.failed && <Tooltip text="Some service catalogs could not be reached. Try again or check Sources."><span tabIndex={0}>Some sources unavailable ⓘ</span></Tooltip>}
           </div>
-          <SongResults rows={filtered} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
+          <SongResults rows={filtered} newTrackIds={newTracks.visibleIds} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
             columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} readMetadata={window.tpv.getLibraryMetadata} readDates={window.tpv.getLibraryDates}
             metadataRevision={metadataRevision}
             sort={librarySort} onSort={setLibrarySort} savingColumns={savingLibraryFields} onColumnsChange={fields => void saveLibraryFields(fields)}
@@ -1015,7 +1113,9 @@ function App() {
             onRemove={() => { if (window.confirm(`Remove ${s.name} from this show? Their history, playlists and points will be kept, and their remote access will end.`)) void command({ type: 'removeSinger', singerId: s.id }, 'Singer removed from this show.'); }} />)}
           {!state.singers.some(s => !s.archived) && <p className="empty">No singers yet.</p>}
         </>}
-        {screen === 'playlists' && <CollectionsPanel data={collections} versions={versions} singers={state.singers} selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())} selectVersion={selectLibraryVersion} />}
+        {screen === 'playlists' && <CollectionsPanel data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
+          onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
+          loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} versions={versions} singers={state.singers} selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())} selectVersion={selectLibraryVersion} />}
       </>}
     </main>
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}

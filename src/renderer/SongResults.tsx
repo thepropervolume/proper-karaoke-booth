@@ -44,7 +44,7 @@ function resultValue(field: LibraryResultField, row: SongResult, file: string | 
     case 'catalogNumber': return catalogNumberForLibraryResult(row, metadata);
     case 'bpm': return libraryBpm(capturedMetadataValue(row.metadataFields, 'bpm')) ?? row.bpm ?? metadata?.bpm;
     case 'key': return libraryMusicalKey(capturedMetadataValue(row.metadataFields, 'key')) ?? row.musicalKey ?? metadata?.musicalKey;
-    case 'date': return libraryDate(capturedMetadataValue(row.metadataFields, 'date added')) ?? row.dateAdded ?? metadata?.dateAdded;
+    case 'date': return libraryDate(capturedMetadataValue(row.metadataFields, 'date added')) ?? row.dateAdded ?? row.localAddedDate ?? metadata?.dateAdded;
     case 'filename': return row.resultProvider === 'local' ? file ?? '' : '';
   }
 }
@@ -57,7 +57,7 @@ function cellText(field: LibraryResultField, value: string | number | null | und
 }
 
 export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
-  columnChoices, filenames, readMetadata, readDates, metadataRevision, missingMedia, onBrowseArtist, onBrowseBrand,
+  columnChoices, filenames, readMetadata, readDates, metadataRevision, missingMedia, newTrackIds, onBrowseArtist, onBrowseBrand,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
   onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
@@ -67,7 +67,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   listRef: React.RefObject<HTMLDivElement | null>;
   columns: readonly LibraryResultField[]; columnChoices: readonly LibraryColumn[]; filenames: Readonly<Record<string, string>>;
   readMetadata: LibraryMetadataReader; readDates: LibraryMetadataReader;
-  metadataRevision: string; missingMedia?: ReadonlySet<string>;
+  metadataRevision: string; missingMedia?: ReadonlySet<string>; newTrackIds?: ReadonlySet<string>;
   sort: LibraryResultSort; onSort(value: LibraryResultSort): void;
   savingColumns: boolean; onColumnsChange(value: readonly LibraryResultField[]): void; emptyMessage: string;
 }) {
@@ -145,6 +145,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
         if (field === 'title') {
           const catalogNumber = row.resultProvider === 'karafun' ? catalogNumberForLibraryResult(row) : '';
           return <span className="song-option__title" key={field}><strong title={catalogNumber ? `${value} · ${catalogNumber}` : value}>{value}</strong>
+          {newTrackIds?.has(row.id) && <span className="song-option__new badge">New</span>}
           {row.isDuet && <span className="song-option__duet badge">Duet</span>}
           {missing && <span className="song-option__notice">File missing</span>}</span>;
         }

@@ -24,6 +24,7 @@ export function catalogRecording(track: CatalogRequestTrack, id: string, discove
     ...(track.dateAdded ? [{ name: 'Date Added', value: track.dateAdded }] : []),
   ];
   return { id, title: track.title.trim(), artist: track.artist.trim(), rating: 'unrated',
+    ...(discoveryOrigin === 'youtube' && track.dateAdded ? { releaseDate: track.dateAdded } : {}),
     source: { provider: 'youtube', videoId: track.youtubeId, ...(track.brandSlug ? { brandSlug: track.brandSlug } : {}) },
     ...(discoveryOrigin === 'karaokenerds' ? { discoveryOrigin,
       ...(track.brandCode ? { djCode: track.brandCode } : {}),

@@ -12,7 +12,7 @@ While the room is online, a QR code is centered between the sidebar’s menu gro
 
 **View → Zoom In**, **Zoom Out** and **Reset Zoom** adjust the host interface and save its zoom. The workspace reflows at larger zoom levels, keeping visible playback controls at the bottom while the workspace scrolls. The singer screen retains its own layout.
 
-Use **File → Save Session As…** and **Load Session…** for complete show snapshots. To move settings instead, use **Export Current Configuration…** and **Import Configuration…**. The JSON includes preferences, shortcuts and local library locations and metadata. It contains paths, so keep it private. Copy media separately. Import replaces preferences and shortcuts, and merges tracks by fingerprint while keeping existing local locations and song IDs.
+Use **File → Save Session As…** and **Load Session…** for complete show snapshots. New snapshots use `.json.pbj`. Open one from your file manager to launch KaraBooth and review the restore prompt. **Load Session…** also reads earlier `.sqlite` show backups. To move settings, use **Export Current Configuration…** and **Import Configuration…**. The JSON includes preferences, shortcuts and local library locations and metadata. It contains paths, so keep it private. Copy media separately. Import replaces preferences and shortcuts, and merges tracks by fingerprint while keeping existing local locations and song IDs.
 
 Find the rotating local `karabooth.log` in **Preferences → Configuration Files**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 
@@ -22,7 +22,7 @@ Use **File** to import videos, folders, and paired lyric files or to back up and
 
 **Help → About** shows the running Booth version. **Help → What's New** opens the latest published release notes in your browser.
 
-In **Edit → Preferences → Updates**, set **Available Updates Mechanism** and click **Save**. **Notify me on startup** is the default. If a newer version is available, the notice offers **View Release** and, for installable releases, **Upgrade Now**. **Download Only** saves the verified package for later. Use **Show Download** to find it. **Download and Install** prepares the package and applies it after a normal quit, when the show and rooms are saved and closed. **Do Nothing** turns off automatic checks. **Check Now** is available for a manual check in any mode. For an installable update, choose **Upgrade Now** after finishing your show, imports and rooms.
+In **Edit → Preferences → Updates & Support**, set **Available Updates Mechanism** and click **Save**. **Notify me on startup** is the default. If a newer version is available, the notice offers **View Release** and, for installable releases, **Upgrade Now**. **Download Only** saves the verified package for later. Use **Show Download** to find it. **Download and Install** prepares the package and applies it after a normal quit, when the show and rooms are saved and closed. **Do Nothing** turns off automatic checks. **Check Now** is available for a manual check in any mode. For an installable update, choose **Upgrade Now** after finishing your show, imports and rooms.
 
 KaraBooth can hand off a Windows **Upgrade Now** update to Setup and restart. A writable AppImage updates in place and relaunches. macOS PKG and Linux Debian updates open in the system installer and can require approval. The portable Windows ZIP can be downloaded from Preferences for manual extraction. [Installation and updates](installation.md#check-for-updates)
 
@@ -93,6 +93,14 @@ The **Singer Preview** shows the singer screen even before its window is opened.
 Drag the separators between the sidebar, library and Host Queue, or between the preview and queue. Wide Song Library uses a horizontal queue-height separator. Focus a separator and use arrow keys to resize; hold Shift for a larger step. Double-click restores that separator's default size. Sizes save when the drag or key adjustment commits, and fit the current viewport without overwriting larger saved desktop dimensions. **Reset Panel Sizes** in Appearance restores the defaults when preferences are saved. Playback controls stay visible while the library's combined results scroll if their panel is shown.
 
 Open **Window → Panels** to show or hide the Navigation Sidebar, Library Explorer, Song Queue, Preview Container or Playback Controls. These choices persist across launches. **Reset Visible Panels** shows all five. **Save Current View** keeps the current panel visibility, sizes, and preview position in a named view. Switch views in **Preferences → Appearance → Workspace layout**. **Find Song** restores the sidebar and library if you hid them.
+
+## Latest Tracks
+
+Open **Playlists → Latest Tracks** to browse new recordings by provider, newest first in each group. **Preferences → Library & Sources → Latest Tracks** controls how many calendar days count as new. The default is 30 days. Set the window to 0 to hide new-track badges and clear the view.
+
+KaraBooth prefers a full release date captured by a filename template or embedded in a newly imported MP4. For local media, it falls back to the original file’s creation date or its first successful import date. Older imports without a stored date use the available filesystem date. Provider tracks use dates supplied by the provider or catalog. Latest Tracks includes dated library records, recent tracks from the local Karaoke Nerds catalog snapshot when available, and dated provider results encountered during browsing. Sources without known dates have no new-track badge.
+
+A completed performance or adding a track to a regular playlist or KJ Picks removes its **New** badge and its Latest Tracks entry. Removing it from that playlist does not restore the badge. The automatic **Imported** grouping leaves the badge intact.
 
 ## Song and Artist Blacklists
 
@@ -274,3 +282,9 @@ Open **Playlists → Show Reports** for total shows, minutes and tracks across a
 A report starts when karaoke playback actually advances. Its duration runs from first playback to the last confirmed playback, including the breaks between tracks. A 90-minute gap starts a new report when the next track plays. Use **End Current Report** after stopping the last track to separate shows on the same computer. **Refresh** updates the report view during a show.
 
 Reports are stored on this computer in `show-reports.sqlite` in the app data folder. They persist across app updates and session loads. To back them up, close KaraBooth and copy that file separately from a show snapshot. Earlier playback history has no show-by-show metrics.
+
+## Remote Host Controller
+
+Open **Preferences → Queue & Rooms → Remote Host Controller** and save a separate username and a password of at least 12 characters. Choose the desktop’s private IPv4 address, the HTTPS hostname that resolves to it, a port, and matching TLS certificate and key files. KaraBooth and the controller browser must trust the certificate. **Start Controller** shows the URL. Open it from a phone or other device on that private network and sign in.
+
+The page shows the current song, upcoming rotation, and pending requests. It can play or pause, stop, skip, and approve or decline pending requests. Choose **Stop Controller** to end all remote sessions. It also stops on quit. Changing the credentials ends current sessions. The desktop stores a salted password verifier outside portable configuration and show backups. The controller uses its own listener and credentials, separate from Live Queue and the loopback CLI.

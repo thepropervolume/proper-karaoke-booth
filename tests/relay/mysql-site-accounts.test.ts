@@ -85,6 +85,15 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     assert.ok(await store.link(otherLink, now));
     assert.equal(await store.redeemSite(claims, { ...session, tokenHash: hash() }, now), null,
       'Account deletion does not let a spent website assertion be reused.');
+    const direct = { email: 'unverified@example.test', name: 'Booth Only', passwordHash: 'v2:synthetic-test-hash' };
+    const directSession = { ...session, tokenHash: hash() };
+    const created = await store.registerPassword(direct, directSession);
+    assert.ok(created);
+    assert.equal((await store.session(directSession.tokenHash, now))?.id, created.id);
+    assert.equal(await store.registerPassword(direct, { ...session, tokenHash: hash() }), null);
+    assert.equal(await store.registerPassword({ ...direct, email: 'rollback@example.test' }, directSession), null);
+    assert.equal(await store.account('rollback@example.test'), null, 'The failed session insert rolls back the new account.');
+    assert.equal(await next({ subject: '33', email: direct.email }), null, 'A matching email cannot link a password-only identity.');
     const rejoined = await next();
     assert.ok(rejoined);
     assert.notEqual(rejoined.id, owner.id, 'A new website sign-in can create a fresh Booth account.');

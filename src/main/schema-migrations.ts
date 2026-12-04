@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { seedSongHistory } from './song-history';
 import { IMPORTED_OTHER_ID } from '../domain/collections';
 import { backfillImportedPlaylists, ensureImportedPlaylists } from './imported-playlists';
+import { ensurePlaylistActivity } from './playlist-activity';
 
 // Version 5 permits unassigned (null-singer) queue/history entries. Older
 // clients require a singer and must refuse this database rather than crash
@@ -14,7 +15,8 @@ import { backfillImportedPlaylists, ensureImportedPlaylists } from './imported-p
 // An older host would let the singer clear the hold as if it were timed.
 // Version 9 records the original private path for new CDG and LRC conversions.
 // Version 10 groups imports separately from singer playlists and KJ Picks.
-export const SHOW_SCHEMA_VERSION = 10;
+// Version 11 remembers that a recording was added to an intentional playlist.
+export const SHOW_SCHEMA_VERSION = 11;
 const required: Record<string, readonly string[]> = {
   show_state: ['id', 'value'], media: ['id', 'path', 'fingerprint'], checkpoint: ['id', 'generation', 'position'],
   missing_song_requests: ['id', 'singer', 'title', 'artist', 'created_at'], missing_song_request_reviews: ['request_id', 'status', 'updated_at'], playlists: ['id', 'name', 'singer_id'],
@@ -25,6 +27,7 @@ const required: Record<string, readonly string[]> = {
   local_song_ratings: ['fingerprint', 'value', 'updated_at'], song_queue_history: ['identity'],
   library_media_origins: ['version_id', 'source_path'],
   imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
+  playlist_activity: ['version_id'],
 };
 const primaryKeys: Record<string, readonly string[]> = {
   show_state: ['id'], media: ['id'], checkpoint: ['id'], missing_song_requests: ['id'], missing_song_request_reviews: ['request_id'], playlists: ['id'],
@@ -34,6 +37,7 @@ const primaryKeys: Record<string, readonly string[]> = {
   local_song_ratings: ['fingerprint'], song_queue_history: ['identity'],
   library_media_origins: ['version_id'],
   imported_playlists: ['id'], imported_playlist_items: ['version_id'],
+  playlist_activity: ['version_id'],
 };
 const notNull: Record<string, readonly string[]> = {
   show_state: ['value'], media: ['path', 'fingerprint'], checkpoint: ['generation', 'position'],
@@ -45,9 +49,10 @@ const notNull: Record<string, readonly string[]> = {
   local_song_ratings: ['value', 'updated_at'], song_queue_history: ['identity'],
   library_media_origins: ['version_id', 'source_path'],
   imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
+  playlist_activity: ['version_id'],
 };
 const tableSchemaVersions: Readonly<Record<string, number>> = {
-  imported_playlists: 10, imported_playlist_items: 10, library_media_origins: 9, song_queue_history: 7,
+  playlist_activity: 11, imported_playlists: 10, imported_playlist_items: 10, library_media_origins: 9, song_queue_history: 7,
   local_song_ratings: 3, missing_song_request_reviews: 2,
 };
 
@@ -201,6 +206,7 @@ export function migrateReservedShowSchema(db: DatabaseSync, current: number): vo
       ensureImportedPlaylists(db);
       backfillImportedPlaylists(db);
     }
+    ensurePlaylistActivity(db);
     // IF NOT EXISTS also tolerates a same-named view; verify the complete
     // resulting table layout before declaring this migration successful.
     validateExisting(db, true);

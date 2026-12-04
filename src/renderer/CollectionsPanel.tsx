@@ -1,3 +1,4 @@
+import { RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { CollectionsAction, CollectionsSnapshot } from '../domain/collections';
 import type { Singer, Version } from '../domain/index';
@@ -9,6 +10,12 @@ import { ShowReportsPanel } from './ShowReportsPanel';
 
 type Props = {
   data: CollectionsSnapshot;
+  latest: readonly { song: SongResult; date: string }[];
+  latestLoading: boolean;
+  latestError: string;
+  onLatestVisibility(open: boolean): void;
+  loadMoreLatest?: () => void;
+  findLatestTrack(song: SongResult): void;
   singers: Singer[];
   versions: Version[];
   selectedVersionId: string;
@@ -19,8 +26,21 @@ type Props = {
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ data, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion }: Props) {
-  const [view, setView] = useState<'playlists' | 'imported' | 'kj' | 'artists' | 'genres' | 'history' | 'reports'>('playlists');
+export function CollectionsPanel({ data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion }: Props) {
+  const [view, setView] = useState<'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'genres' | 'history' | 'reports'>('playlists');
+  useEffect(() => {
+    onLatestVisibility(view === 'latest');
+    return () => onLatestVisibility(false);
+  }, [view, onLatestVisibility]);
+  const latestGroups = useMemo(() => {
+    const groups = new Map<SongResult['resultProvider'], typeof latest[number][]>();
+    for (const track of latest) {
+      const provider = track.song.resultProvider, group = groups.get(provider);
+      if (group) group.push(track);
+      else groups.set(provider, [track]);
+    }
+    return groups;
+  }, [latest]);
   const [playlistId, setPlaylistId] = useState('');
   const [playlistSearch, setPlaylistSearch] = useState('');
   const [ownerId, setOwnerId] = useState('');
@@ -84,9 +104,22 @@ export function CollectionsPanel({ data, singers, versions, selectedVersionId, b
   return <section aria-label="Library collections">
     <h2>Collections</h2>
     <nav className="collections-nav" aria-label="Collection views">
-      {([['playlists', 'Singer Playlists'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['genres', 'Genres'], ['artists', 'Artists'], ['history', 'History'], ['reports', 'Show Reports']] as const).map(([id, label]) =>
+      {([['playlists', 'Singer Playlists'], ['latest', 'Latest Tracks'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['genres', 'Genres'], ['artists', 'Artists'], ['history', 'History'], ['reports', 'Show Reports']] as const).map(([id, label]) =>
         <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
     </nav>
+    {view === 'latest' && <section aria-label="Latest Tracks">
+      {latestLoading && <p role="status">Checking recent tracks…</p>}
+      {latestError && <p role="alert">{latestError}</p>}
+      {!latestLoading && !latest.length && <p className="empty">No new tracks found.</p>}
+      {[...latestGroups].map(([provider, tracks]) => <section key={provider} aria-label={RESULT_PROVIDER_LABELS[provider]}>
+        <h3>{RESULT_PROVIDER_LABELS[provider]}</h3>
+        {tracks.map(({ song, date }) => <div className="track-row" key={song.id}>
+          <div><strong>{song.title}</strong><small>{song.artist || 'Unknown artist'} · <time dateTime={date}>{date}</time></small></div>
+          <button type="button" onClick={() => findLatestTrack(song)} aria-label={`Find ${song.title} in Song Library`}>Find in Library</button>
+        </div>)}
+      </section>)}
+      {loadMoreLatest && <button type="button" disabled={latestLoading} onClick={loadMoreLatest}>More Karaoke Nerds Tracks</button>}
+    </section>}
     {view === 'imported' && <ImportedPlaylists data={data.imported} versions={versions} busy={busy} mutate={mutate} selectVersion={selectVersion} />}
     {(view === 'playlists' || view === 'kj') && <>
       <PlaylistTransferPanel bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} onImported={async id => {

@@ -91,8 +91,8 @@ try {
   const winCli = join(stage, 'assets/cli', cliName + '.exe');
   if (platform === 'win') buildWindowsCli(winCli, join(stage, 'assets/cli/windows-launcher.cs'));
   await viteBuild({ root: repo, build: { outDir: join(stage, 'dist/ui'), emptyOutDir: true } });
-  await Promise.all(['main', 'preload'].map(entry => bundle({
-    entryPoints: [join(repo, `src/${entry}/index.ts`)], outfile: join(stage, `dist/${entry}/index.cjs`),
+  await Promise.all(['main/index', 'preload/index', 'preload/queue-display'].map(entry => bundle({
+    entryPoints: [join(repo, `src/${entry}.ts`)], outfile: join(stage, `dist/${entry}.cjs`),
     bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], sourcemap: false,
   })));
   const cliBundle = join(stage, 'dist/control/cli.cjs');

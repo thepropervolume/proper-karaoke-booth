@@ -10,6 +10,7 @@ import { parseControlLibraryQuery } from './library';
 import { CONTROL_ROOM_ACTIONS, parseControlRoomAction } from './room';
 import { CONTROL_DESKTOP_OPERATIONS, CONTROL_PLAYBACK_OPERATIONS, CONTROL_READ_OPERATIONS, parseControlOperation } from './operations';
 import { CONTROL_SETTINGS_ACTIONS, controlSettingsDefinitions, parseControlSettingsAction } from './settings';
+import { controlHomeAssistantTokenJson, parseControlHomeAssistantStatus } from './home-assistant';
 
 type Lease={controller:AbortController;pending?:Promise<unknown>};
 export type LocalControlStatus={status:'disabled'}|{status:'stopped';pendingOperations:number}|{status:'ready';port:number;instance:ControlInstance;discoveryFile:string};
@@ -77,16 +78,17 @@ export class LocalControlServer{
       if(this.active.size)throw new ControlError('busy','Control API transport stopped, but adapter work did not drain; keep its authority alive until it settles.');
     }
   }
-  private respond(response:ServerResponse,status:number,body:unknown,authenticated=false,maxResponseBytes=this.maxResponseBytes):void{
+  private respond(response:ServerResponse,status:number,json:string,authenticated=false):void{
     if(response.destroyed||response.writableEnded)return;
     const d=this.discovery;
     response.statusCode=status;response.setHeader('Content-Type','application/json; charset=utf-8');response.setHeader('Cache-Control','no-store');
     response.setHeader('X-Content-Type-Options','nosniff');response.setHeader('Connection','close');
     if(authenticated&&d){response.setHeader(INSTANCE_HEADERS.instance,d.instanceId);response.setHeader(INSTANCE_HEADERS.profile,d.profileId);response.setHeader(INSTANCE_HEADERS.pid,String(d.pid));}
-    response.end(controlJson(body,maxResponseBytes));
+    response.end(json);
   }
   private reject(response:ServerResponse,error:ControlError,authenticated=false):void{
-    this.respond(response,statusCode[error.code]??503,{ok:false,error:{code:error.code,message:error.message}},authenticated);
+    const body={ok:false,error:{code:error.code,message:error.message}};
+    this.respond(response,statusCode[error.code]??503,controlJson(body,this.maxResponseBytes),authenticated);
   }
   private ingress(request:IncomingMessage):ControlDiscovery{
     const d=this.discovery;
@@ -127,7 +129,7 @@ export class LocalControlServer{
     throw new ControlError('invalid-request','Choose the settings or keybindings navigation action.');
   }
   private async handle(request:IncomingMessage,response:ServerResponse):Promise<void>{
-    let authenticated=false,lease:Lease|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+    let authenticated=false,includeHomeAssistantToken=false,lease:Lease|undefined,timer:ReturnType<typeof setTimeout>|undefined;
     let maxResponseBytes=this.maxResponseBytes;
     try{
       const d=this.ingress(request);authenticated=true;
@@ -187,9 +189,9 @@ export class LocalControlServer{
         }
         if(request.method!=='GET')throw new ControlError('method-not-allowed','This control resource is read-only.');
         if(request.headers['transfer-encoding']!==undefined||request.headers['content-length']!==undefined&&request.headers['content-length']!=='0')throw new ControlError('invalid-request','Read-only requests do not accept a body.');
-        if(url.pathname!=='/v1/settings'&&url.pathname!=='/v1/settings/definitions'&&url.pathname!=='/v1/library'&&url.search)throw new ControlError('invalid-request','This control resource does not accept URL parameters.');
+        if(url.pathname!=='/v1/settings'&&url.pathname!=='/v1/settings/definitions'&&url.pathname!=='/v1/library'&&url.pathname!=='/v1/home-assistant'&&url.search)throw new ControlError('invalid-request','This control resource does not accept URL parameters.');
         if(url.pathname==='/v1/capabilities')return{apiVersion:CONTROL_API_VERSION,applicationVersion:this.options.applicationVersion??'unknown',
-          reads:['capabilities','state','settings','settings-definitions','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
+          reads:['capabilities','state','settings','settings-definitions','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[]),...(this.options.adapter.getHomeAssistant?['home-assistant']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
           ...(this.options.adapter.applySettingsChange ? { settingsActions: CONTROL_SETTINGS_ACTIONS } : {}),
           ...(this.options.adapter.applyRoomAction ? { roomActions: CONTROL_ROOM_ACTIONS } : {}),
           ...(this.options.adapter.applyOperation ? { operations: [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS,
@@ -211,6 +213,18 @@ export class LocalControlServer{
           if (!this.options.adapter.getRoom) throw new ControlError('unsupported', 'This host does not publish room status.');
           return this.options.adapter.getRoom(signal);
         }
+        if (url.pathname === '/v1/home-assistant') {
+          const query = [...url.searchParams.entries()];
+          if (query.length && (query.length !== 1 || query[0][0] !== 'includeToken' || !['true', 'false'].includes(query[0][1]))) {
+            throw new ControlError('invalid-request', 'Invalid Home Assistant bridge projection options.');
+          }
+          if (!this.options.adapter.getHomeAssistant) {
+            throw new ControlError('unsupported', 'This host does not publish Home Assistant bridge settings.');
+          }
+          includeHomeAssistantToken = url.searchParams.get('includeToken') === 'true';
+          const result = await this.options.adapter.getHomeAssistant(d.profileDirectory, includeHomeAssistantToken, signal);
+          return parseControlHomeAssistantStatus(result, includeHomeAssistantToken);
+        }
         if(url.pathname==='/v1/state')return await this.options.adapter.getState(signal);
         if(url.pathname==='/v1/shortcuts')return parseShortcuts(await this.options.adapter.getShortcuts(signal));
         if(url.pathname==='/v1/settings'){
@@ -224,7 +238,11 @@ export class LocalControlServer{
       void work.finally(()=>{this.active.delete(lease!);}).catch(()=>{});
       const result=await Promise.race([work,expired]);
       if(result===undefined)throw new ControlError('adapter-failed','The host did not provide this control resource.');
-      this.respond(response,200,{ok:true,instance:{pid:d.pid,instanceId:d.instanceId,profileId:d.profileId},result},true,maxResponseBytes);
+      const instance = {pid:d.pid,instanceId:d.instanceId,profileId:d.profileId};
+      const json = includeHomeAssistantToken
+        ? controlHomeAssistantTokenJson(instance, result, maxResponseBytes)
+        : controlJson({ok:true,instance,result}, maxResponseBytes);
+      this.respond(response,200,json,true);
     }catch(error){
       try{this.reject(response,error instanceof ControlError?error:new ControlError('adapter-failed','The host could not complete this control request.'),authenticated);}
       catch{response.destroy();}

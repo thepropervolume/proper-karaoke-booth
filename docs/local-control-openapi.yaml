@@ -12,8 +12,9 @@ info:
     owner-only permissions (POSIX 0600; protected owner+SYSTEM ACL on Windows).
     It contains the literal host 127.0.0.1, ephemeral port, per-start bearer token,
     PID, instanceId and profileId. Check the PID is active and bind every response
-    to the same instance/profile/PID headers and JSON identity. Never print or
-    place the token on a command line. Credential file contents are not API data.
+    to the same instance/profile/PID headers and JSON identity. Keep the control
+    bearer private. Only the dedicated opt-in Home Assistant route exports a
+    separate credential, the companion's bridge token.
 
     Host must exactly match 127.0.0.1:<discovered port>. Origin and Sec-Fetch-Site
     headers are rejected; there is no browser CORS, cookie authentication, proxy
@@ -269,6 +270,31 @@ paths:
         '429': {$ref: '#/components/responses/Busy'}
         '501': {$ref: '#/components/responses/Unsupported'}
         default: {$ref: '#/components/responses/ControlFailure'}
+  /v1/home-assistant:
+    get:
+      operationId: readHomeAssistantBridge
+      summary: Read the registered Home Assistant companion bridge settings.
+      description: The registration belongs to the current owner profile. This route reports the advertised endpoint and does not make a network request to it.
+      parameters:
+        - name: includeToken
+          in: query
+          required: false
+          description: Explicitly include the bridge token. It can appear only on this route and only once in the query.
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Bridge registration, or configured false if this profile has no registration.
+          headers:
+            x-tpv-control-instance: {$ref: '#/components/headers/InstanceId'}
+            x-tpv-control-profile: {$ref: '#/components/headers/ProfileId'}
+            x-tpv-control-pid: {$ref: '#/components/headers/HostPid'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HomeAssistantResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/Unsupported'}
+        default: {$ref: '#/components/responses/ControlFailure'}
   /v1/shortcuts:
     get:
       operationId: readShortcuts
@@ -395,7 +421,7 @@ components:
     ControlFailure:
       description: |
         Safe JSON errors: HTTP 400 invalid-request, 404 not-found, 405 method-not-allowed,
-        500 adapter-failed, 503 unavailable/response-too-large, or 504 timed-out.
+        500 adapter-failed, 503 unavailable/response-too-large/unsafe-discovery, or 504 timed-out.
         Parser-level malformed/oversized headers can instead produce an empty 400.
         No adapter stack trace, credential or request contents are returned.
       content:
@@ -429,7 +455,7 @@ components:
           properties:
             code:
               type: string
-              enum: [unauthorized, request-denied, invalid-request, stale-cursor, not-found, method-not-allowed, body-too-large, busy, timed-out, unsupported, adapter-failed, response-too-large, unavailable]
+              enum: [unauthorized, request-denied, invalid-request, stale-cursor, not-found, method-not-allowed, body-too-large, busy, timed-out, unsupported, adapter-failed, response-too-large, unsafe-discovery, unavailable]
             message: {type: string}
     Capabilities:
       type: object
@@ -443,7 +469,7 @@ components:
           uniqueItems: true
           minItems: 4
           maxItems: 8
-          items: {type: string, enum: [capabilities, state, settings, settings-definitions, shortcuts, queue, library, room]}
+          items: {type: string, enum: [capabilities, state, settings, settings-definitions, shortcuts, queue, library, room, home-assistant]}
         settingsActions:
           type: array
           uniqueItems: true
@@ -1068,6 +1094,34 @@ components:
           properties:
             result: {$ref: '#/components/schemas/SettingsProjection'}
       unevaluatedProperties: false
+    HomeAssistantResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessIdentity'
+        - type: object
+          required: [result]
+          properties:
+            result:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [configured]
+                  properties:
+                    configured: {const: false}
+                - type: object
+                  additionalProperties: false
+                  required: [configured, deviceId, endpoint]
+                  properties:
+                    configured: {const: true}
+                    deviceId: {type: string, format: uuid}
+                    endpoint:
+                      type: string
+                      format: uri
+                      maxLength: 256
+                      description: Bridge origin using HTTPS or literal IPv4 loopback HTTP.
+                    token:
+                      type: string
+                      pattern: '^[A-Za-z0-9_-]{43}$'
+                      description: Present only with includeToken true and a bridge registration.
     RoomResponse:
       allOf:
         - {$ref: '#/components/schemas/SuccessIdentity'}

@@ -114,7 +114,7 @@ export class KaraFunHost {
         (input.coSingerId !== undefined && typeof input.coSingerId !== 'string') || typeof input.requestId !== 'string') return { ok: false, error: 'Search KaraFun again before requesting this recording.' };
     const song = this.lookup(input.searchId, input.catalog, input.songId);
     if (!song) return { ok: false, error: 'Search KaraFun again before requesting this recording.' };
-    const planned = karaFunRequest(this.ports.state(), { songId: song.songId, catalog: song.catalog, title: song.title, artist: song.artist, explicit: song.explicit, isDuet: song.isDuet },
+    const planned = karaFunRequest(this.ports.state(), { songId: song.songId, catalog: song.catalog, title: song.title, artist: song.artist, explicit: song.explicit, isDuet: song.isDuet, dateAdded: song.dateAdded },
       input.singerId, input.requestId, this.ports.settings(), { versionId: randomUUID(), commandId: randomUUID() }, Date.now(),
       this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.coSingerId);
     if (!planned.result.ok) return planned.result;

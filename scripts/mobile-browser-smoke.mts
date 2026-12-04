@@ -123,137 +123,114 @@ try {
   const login = await context.newPage();
   login.on('pageerror', error => errors.push(error.message));
   let checksForEmail = 0;
-  let retryLookup: (() => void) | undefined;
+  let releaseLookup: (() => void) | undefined;
   let lookupStarted!: () => void;
   const lookupPending = new Promise<void>(resolve => { lookupStarted = resolve; });
-  await login.route('**/v1/mobile/account/lookup', async route => {
-    const observed: { email: string } = route.request().postDataJSON();
-    if (++checksForEmail === 1) { await route.fulfill({ status: 503, json: { error: 'ACCOUNT_UNAVAILABLE' } }); return; }
-    if (checksForEmail === 2) await new Promise<void>(resolve => { retryLookup = resolve; lookupStarted(); });
-    if (observed.email === 'new@example.test') { await route.fulfill({ json: { registered: false } }); return; }
-    if (observed.email === 'website@example.test') { await route.fulfill({ json: { registered: false, method: 'website' } }); return; }
-    await route.fulfill({ json: { registered: true, ...(observed.email.startsWith('legacy@') ? { passwordSet: false } : {}) } });
-  });
-  await login.route('**/v1/mobile/account/link', async route => {
-    assert.deepEqual(route.request().postDataJSON(), { email: 'legacy@example.test', purpose: 'reset' });
-    await route.fulfill({ status: 202, json: { ok: true } });
-  });
   const accountFixture = { email: 'new@example.test', name: 'Test Singer' };
+  const returningAccount = { email: 'registered@example.test', name: 'Returning Singer' };
   const enrollmentPassword = 'fixture-only long password';
-  await login.route('**/v1/mobile/account/register', async route => {
-    assert.deepEqual(route.request().postDataJSON(), { ...accountFixture, password: enrollmentPassword });
-    await route.fulfill({ status: 202, json: { pending: true } });
+  const existingSession = 's'.repeat(43);
+  const newSession = 'n'.repeat(43);
+  let browserHandoffs = 0;
+  let issuedLinkReads = 0;
+  let restoredSessions = 0;
+  await login.route('https://thepropervolume.com/account/karabooth/**', async route => {
+    browserHandoffs++;
+    await route.abort();
   });
-  await login.route('**/v1/mobile/account/link/redeem', async route => {
-    const payload = route.request().postDataJSON();
-    if (payload.token === 'z'.repeat(43)) {
-      assert.deepEqual(payload, { token: 'z'.repeat(43) });
-      await route.fulfill({ status: 400, json: { error: 'PASSWORD_REQUIRED' } });
+  await login.route('**/v1/mobile/account/password/lookup', async route => {
+    const observed: { email: string } = route.request().postDataJSON();
+    assert.deepEqual(Object.keys(observed), ['email']);
+    if (++checksForEmail === 1) { await route.fulfill({ status: 404, json: { error: 'NOT_FOUND' } }); return; }
+    if (checksForEmail === 2) await new Promise<void>(resolve => { releaseLookup = resolve; lookupStarted(); });
+    await route.fulfill({ json: { registered: observed.email === returningAccount.email } });
+  });
+  await login.route('**/v1/mobile/account/password/login', async route => {
+    const body = route.request().postDataJSON();
+    assert.deepEqual(Object.keys(body), ['email', 'password']);
+    assert.equal(body.email, returningAccount.email);
+    if (body.password !== enrollmentPassword) {
+      await route.fulfill({ status: 401, json: { error: 'INVALID_CREDENTIALS' } });
       return;
     }
-    assert.equal(payload.token, 'p'.repeat(43));
-    if (!payload.password) { await route.fulfill({ status: 400, json: { error: 'VERIFY_PASSWORD_REQUIRED' } }); return; }
-    assert.equal(payload.password, enrollmentPassword);
-    await route.fulfill({ json: { token: 's'.repeat(43), account: accountFixture } });
+    await route.fulfill({ json: { token: existingSession, account: returningAccount } });
   });
+  await login.route('**/v1/mobile/account/password/register', async route => {
+    assert.deepEqual(route.request().postDataJSON(), { ...accountFixture, password: enrollmentPassword });
+    await route.fulfill({ status: 201, json: { token: newSession, account: accountFixture } });
+  });
+  await login.route('**/v1/mobile/account/session', async route => {
+    const account = route.request().headers().authorization === 'Bearer ' + existingSession ? returningAccount : accountFixture;
+    restoredSessions++;
+    await route.fulfill({ json: { account } });
+  });
+  await login.route('**/v1/mobile/account/link/redeem', async route => {
+    assert.deepEqual(route.request().postDataJSON(), { token: 'p'.repeat(43) });
+    issuedLinkReads++;
+    await route.fulfill({ json: { token: newSession, account: accountFixture } });
+  });
+
   const authButton = (name: string) => login.getByRole('button', { name, exact: true });
   await login.goto(origin + '/app/');
   await authButton('Sign In / Create Account').click();
   const email = login.getByRole('textbox', { name: 'Email address', exact: true });
-  await email.fill('registered@example.test');
+  await email.fill(returningAccount.email);
   assert.equal(checksForEmail, 0, 'Typing an email must not make account lookups.');
   await authButton('Continue').click();
-  await authButton('Try Again').click();
+  await login.getByText(/In-app sign-in is not available on this server yet/).waitFor();
+  await authButton('Continue').click();
   await lookupPending;
   try {
     await login.waitForFunction(() => document.querySelector('.intro-form')?.getAttribute('aria-busy') === 'true');
-    await authButton('Try Again').waitFor();
-  }
-  finally { retryLookup?.(); }
-  await login.getByLabel('Password', { exact: true }).waitFor();
-  assert.equal(await authButton('I Already Have a Booth Email').count(), 0);
-  assert.equal(await login.getByLabel('Password', { exact: true }).evaluate(input => input === document.activeElement), true);
-  await email.fill('legacy@example.test');
-  await authButton('Continue').click();
-  await login.getByText(/We sent a password setup link to legacy@example\.test/).waitFor();
-  assert.equal(await login.getByLabel('Link from your Booth email', { exact: true }).count(), 0);
-  await login.goto(origin + '/app/#accountLink=' + 'z'.repeat(43));
-  await login.getByLabel('New password', { exact: true }).waitFor();
-  assert.equal(new URL(login.url()).hash, '');
-  let websiteLaunches = 0, websiteRedeems = 0, websiteChallenge: string | null = null;
-  const websiteCode = Buffer.from(JSON.stringify({ email: 'website@example.test' })).toString('base64url') + '.' + 'x'.repeat(43);
-  const differentWebsiteCode = Buffer.from(JSON.stringify({ email: 'different@example.test' })).toString('base64url') + '.' + 'x'.repeat(43);
-  await login.route(/^https:\/\/thepropervolume\.com\/account\/karabooth\/\?/, async route => {
-    const params = new URL(route.request().url()).searchParams;
-    websiteChallenge = params.get('challenge');
-    const state = params.get('state');
-    assert.match(websiteChallenge ?? '', /^[A-Za-z0-9_-]{43}$/);
-    assert.match(state ?? '', /^[A-Za-z0-9_-]{43}$/);
-    assert.equal(params.has('email'), false);
-    assert.equal(params.get('new'), ++websiteLaunches === 2 ? null : '1');
-    const callback = origin + '/app/?account=1#site_code=' + (websiteLaunches === 3 ? differentWebsiteCode : websiteCode) + '&state=' + state;
-    await route.fulfill({ contentType: 'text/html', body: '<!doctype html><script>location.replace(' + JSON.stringify(callback) + ')</script>' });
-  });
-  await login.route('**/v1/mobile/account/site/redeem', async route => {
-    const { code, verifier, expectedEmail } = route.request().postDataJSON();
-    websiteRedeems++;
-    assert.equal(code, websiteCode);
-    assert.equal(createHash('sha256').update(verifier).digest('base64url'), websiteChallenge);
-    assert.equal(expectedEmail, websiteRedeems === 1 ? 'website@example.test' : undefined);
-    await route.fulfill({ json: { token: 't'.repeat(43), account: { email: 'website@example.test', name: 'Website Singer' } } });
-  });
-  await login.goto(origin + '/app/?account=1');
-  await email.fill('website@example.test');
-  await authButton('Continue').click();
-  await login.getByText('Website Singer', { exact: true }).waitFor({ timeout: 8_000 }).catch(async error => {
-    console.error('Website sign-in rehearsal', websiteLaunches, websiteRedeems, errors, await login.locator('body').innerText());
-    throw error;
-  });
-  assert.equal(new URL(login.url()).hash, '');
-  assert.equal(new URL(login.url()).search, '');
-  await login.goto(origin + '/app/?account=1&website=1');
-  await login.getByText('Website Singer', { exact: true }).waitFor();
-  assert.equal(websiteLaunches, 2);
-  assert.equal(websiteRedeems, 2);
-  assert.equal(new URL(login.url()).search, '');
-  await login.goto(origin + '/app/?account=1');
-  await email.fill('website@example.test');
-  await authButton('Continue').click();
-  const switchAccount = login.getByRole('link', { name: 'Switch Website Account', exact: true });
-  await switchAccount.waitFor();
-  assert.equal(await switchAccount.getAttribute('href'), 'https://thepropervolume.com/account/karabooth/switch/');
-  assert.equal(websiteRedeems, 2, 'A different account must not be submitted to the relay.');
-  await login.goto(origin + '/app/?account=1#site_code=' + websiteCode + '&state=' + 'y'.repeat(43));
-  await login.getByText(/This website sign-in attempt expired/).waitFor();
-  assert.equal(websiteRedeems, 2);
-  assert.equal(new URL(login.url()).hash, '');
+  } finally { releaseLookup?.(); }
+  const passwordField = login.getByLabel('Password', { exact: true });
+  await passwordField.waitFor();
+  assert.equal(await passwordField.evaluate(input => input === document.activeElement), true);
+  assert.equal(await authButton('Email me a sign-in link').count(), 0);
+  assert.equal(await authButton('Open in Browser').count(), 0);
+  await passwordField.fill('incorrect test password');
+  await authButton('Sign In').click();
+  await login.getByText(/sign-in details didn’t match/).waitFor();
+  await passwordField.fill(enrollmentPassword);
+  await authButton('Sign In').click();
+  await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, existingSession);
+  await Promise.all([
+    login.waitForResponse(response => response.url() === origin + '/v1/mobile/account/session'),
+    login.reload(),
+  ]);
+  await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, existingSession);
+  assert.equal(restoredSessions, 1);
+  assert.equal(new URL(login.url()).pathname, '/app/');
+
   await login.evaluate(() => {
     localStorage.removeItem('tpv-mobile-account-session');
     localStorage.removeItem('tpv-mobile-welcome-complete');
   });
-  await login.goto(origin + '/app/');
-  await authButton('Sign In / Create Account').click();
+  await login.goto(origin + '/app/?account=1&website=1');
   await email.fill(accountFixture.email);
   await authButton('Continue').click();
   await login.getByRole('heading', { name: 'Create Account', exact: true }).waitFor();
   await login.getByLabel('Singer name', { exact: true }).fill(accountFixture.name);
   await login.getByLabel('Create a password', { exact: true }).fill(enrollmentPassword);
   await authButton('Create Account').click();
-  await login.getByText(/We sent a verification link to new@example\.test/).waitFor();
-  assert.equal(await authButton('I Already Have a Booth Email').count(), 0);
-  await login.goto(origin + '/app/#accountLink=' + 'p'.repeat(43));
-  await login.getByLabel('Your Booth password', { exact: true }).fill(enrollmentPassword);
-  await authButton('Continue').click();
   await login.getByRole('heading', { name: 'Account', exact: true }).waitFor();
   await login.getByText(accountFixture.name, { exact: true }).waitFor();
-  assert.equal(new URL(login.url()).hash, '');
+  await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, newSession);
+  assert.equal(browserHandoffs, 0);
+  assert.equal(issuedLinkReads, 0, 'New registration must not use an email link.');
+  assert.equal(new URL(login.url()).origin, origin);
+
   await login.evaluate(() => {
     localStorage.removeItem('tpv-mobile-account-session');
     localStorage.removeItem('tpv-mobile-welcome-complete');
   });
+  await login.goto(origin + '/app/#accountLink=' + 'p'.repeat(43));
+  await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, newSession);
+  assert.equal(issuedLinkReads, 1);
+  assert.equal(new URL(login.url()).hash, '');
   await login.close();
-  checks.push('Email-first onboarding keeps retry visible, routes to an existing password or first-password email, and opens Account after registration.');
-  checks.push('Website onboarding and the dashboard bridge use PKCE, clear proof from the address bar, and reject mismatched email or state.');
+  checks.push('Email and password sign-in and immediate registration stay inside the app and restore the device session after reload.');
+  checks.push('An older relay shows a retryable in-app error. An already-issued link can still be used on the web.');
   const singer = await context.newPage();
   singer.on('pageerror', error => errors.push(error.message));
   const landing = await fetch(testOrigin + '/', { redirect: 'manual' });

@@ -143,3 +143,32 @@ test('source visibility defaults on for old files and validates each persisted s
   assert.throws(() => parseSettings({ sourceVisibility: { ...defaults, unknown: true } }), /source visibility/i);
   assert.throws(() => parseSettings({ sourceVisibility: { local: false } }), /source visibility/i);
 });
+
+test('legacy files keep queue presentation and both sets of public totals off by default', () => {
+  const saved = parseSettings({ settingsVersion: 4, showNextSingers: true });
+  assert.equal(saved.showNextSingers, true);
+  assert.equal(saved.showQueueBetweenSongs, false);
+  assert.equal(saved.showIntermissionPoints, false);
+  assert.equal(saved.showIntermissionSongsSung, false);
+  assert.equal(saved.queueDisplayContent, 'rotation');
+  assert.equal(saved.showQueueDisplayPoints, false);
+  assert.equal(saved.showQueueDisplaySongsSung, false);
+  assert.equal(saved.queueDisplayLargeText, false);
+  assert.equal(saved.queueDisplayAutoCycle, false);
+
+  const venue = parseSettings({ ...saved, queueDisplayContent: 'all-singers', showQueueDisplayPoints: true,
+    showQueueDisplaySongsSung: true, queueDisplayLargeText: true, queueDisplayAutoCycle: true });
+  assert.equal(venue.queueDisplayContent, 'all-singers');
+  assert.equal(venue.showQueueDisplayPoints, true);
+  assert.equal(venue.showQueueDisplaySongsSung, true);
+  assert.equal(venue.queueDisplayLargeText, true);
+  assert.equal(venue.queueDisplayAutoCycle, true);
+  assert.equal(venue.showIntermissionPoints, false);
+  assert.equal(venue.showIntermissionSongsSung, false);
+  assert.deepEqual(parseSettings(JSON.parse(JSON.stringify(venue))), venue);
+
+  assert.throws(() => parseSettings({ queueDisplayContent: 'public' }), /Queue Display content/);
+  assert.throws(() => parseSettings({ showQueueBetweenSongs: 'true' }), /showQueueBetweenSongs/);
+  assert.throws(() => parseSettings({ showIntermissionPoints: 1 }), /showIntermissionPoints/);
+  assert.throws(() => parseSettings({ queueDisplayAutoCycle: null }), /queueDisplayAutoCycle/);
+});

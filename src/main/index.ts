@@ -1,3 +1,4 @@
+import { libraryDate } from '../domain/library-result-fields';
 import { MobileRoomBeacon } from './mobile-room-beacon';
 import { TrackAdjustments, TrackAdjustmentDefaults } from './track-adjustments';
 // Application composition root: the host owns durable state; renderers ask for
@@ -19,7 +20,7 @@ import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-
 import { metadataFromPath } from '../domain/metadata';
 import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
-import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH } from './library-media-metadata';
+import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
 import { Store, type StoredMedia, mediaPathKey } from './store';
 import { readSettings, writeSettings } from './settings';
 import { nextAccentColor, type Settings } from '../domain/settings';
@@ -41,13 +42,14 @@ import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
 import type { ControlOperation } from '../control/operations';
 import { ControlError } from '../control/protocol';
+import { readControlHomeAssistant } from '../control/home-assistant';
 import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
 import { sourceIsVisible } from '../domain/source-visibility';
 import type { LocalControlUiStatus } from '../renderer/LocalControlSettings';
-import { parseLaunchIntent } from './launch-intent';
+import { parseLaunchIntent, sessionLaunchFile, sessionSavePath } from './launch-intent';
 import { loadLogo, saveLogo } from './logo';
 import { BumperCatalog } from './bumper-catalog';
 import { BumperController, type BumperTrack } from './bumper-controller';
@@ -63,7 +65,9 @@ import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { loadOrCreateRoomDeviceKey } from './room-device-key';
-import { createSingerStaticHandler } from './remote-static';
+import { createRemoteHostStaticHandler, createSingerStaticHandler } from './remote-static';
+import { RemoteHostController } from './remote-host-controller';
+import { projectHostControllerShow } from '../domain/remote-host-controller';
 import { fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
 import { inspectMediaLocation, MediaReview } from './media-review';
 import { startPolicyError } from './playback-policy';
@@ -80,6 +84,9 @@ import { InvalidShowBackupError, prepareShowRestore, type PreparedShowRestore, t
 import { HistoryExport } from './history-export';
 import { PlaylistTransfer } from './playlist-transfer';
 import { DisplayFullscreen } from './display-fullscreen';
+import { QueueDisplayWindow } from './queue-display-window';
+import { projectSingerQueue, showFullQueueBetweenSongs } from './singer-queue-projection';
+import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import { selectSingerDisplay } from './display-placement';
 import { readSingerDisplayId, writeSingerDisplayId } from './display-placement-store';
 import { HostTransport, PlaybackPreparationPending, type TransportResult } from './host-transport';
@@ -265,7 +272,9 @@ async function resolveMediaDownloader(selected: string, channel: YtDlpChannel): 
 const startIntentFence = new StartIntentFence();
 // Every durable authority install records the selected turn before callbacks or
 // notifications, even if later work fails. This catches selection ABA changes.
+let queueDisplayResetKey = 0;
 function installShowState(next: ShowState): void {
+  if (state?.showId !== next.showId || state?.hostEpoch !== next.hostEpoch) queueDisplayResetKey++;
   state = next;
   if (settings) startIntentFence.observe(state, settings, Date.now());
 }
@@ -392,9 +401,9 @@ let relinking = false;
 let removingLibraryMedia = false;
 const showBackup = new ShowBackup(async () => {
   if (!host || host.isDestroyed() || shuttingDown) return null;
-  const result = await dialog.showSaveDialog(host, { title: 'Save Session As', defaultPath: 'karaoke-session.sqlite',
-    filters: [{ name: 'KaraBooth session', extensions: ['sqlite'] }], properties: ['showOverwriteConfirmation'] });
-  return result.canceled ? null : result.filePath ?? null;
+  const result = await dialog.showSaveDialog(host, { title: 'Save Session As', defaultPath: 'karaoke-session.json.pbj',
+    filters: [{ name: 'KaraBooth Session', extensions: ['pbj'] }], properties: ['showOverwriteConfirmation'] });
+  return result.canceled || !result.filePath ? null : sessionSavePath(result.filePath);
 }, destination => store.backup(destination));
 let restoreRequest: Promise<RestoreResult> | null = null;
 let restorePending: PreparedShowRestore | null = null;
@@ -443,17 +452,16 @@ async function transferConfiguration(direction: 'import' | 'export'): Promise<vo
   } finally { configurationBusy = false; }
 }
 
-function chooseShowRestore(): Promise<RestoreResult> {
+function chooseShowRestore(file?: string): Promise<RestoreResult> {
   const window = host;
   if (!window || window.isDestroyed() || shuttingDown) return Promise.resolve({ status: 'unavailable' });
   if (restoreRequest || restorePending || restoreBusy()) return Promise.resolve({ status: 'busy' });
   const operation = async (): Promise<RestoreResult> => {
     let candidate: PreparedShowRestore | undefined;
     try {
-      const chosen = await dialog.showOpenDialog(window, { title: 'Load Session', properties: ['openFile'],
-        filters: [{ name: 'KaraBooth session', extensions: ['sqlite'] }] });
-      const snapshot = chosen.filePaths[0];
-      if (chosen.canceled || !snapshot || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
+      const snapshot = file ?? (await dialog.showOpenDialog(window, { title: 'Load Session', properties: ['openFile'],
+        filters: [{ name: 'KaraBooth Sessions', extensions: ['pbj', 'sqlite'] }] })).filePaths[0];
+      if (!snapshot || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       candidate = await prepareShowRestore(snapshot, app.getPath('userData'));
       if (shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       if (restoreBusy()) return { status: 'busy' };
@@ -892,6 +900,50 @@ const brandingDirectory = join(app.isPackaged ? process.resourcesPath : join(app
 const applicationIcon = join(brandingDirectory, process.platform === 'win32' ? 'app.ico' : 'app.png');
 const boothReleasePage = 'https://release.thepropervolume.com/booth/';
 
+const queueDisplay = new QueueDisplayWindow({
+  entry: join(uiRoot, 'display/queue.html'),
+  preload: join(__dirname, '../preload/queue-display.cjs'),
+  icon: applicationIcon,
+  placementPath: () => join(app.getPath('userData'), 'queue-display-placement.json'),
+  hostWindow: () => host,
+  singerOutput: () => ({ id: displayId, visible: !!display && !display.isDestroyed() && display.isVisible(),
+    fullscreen: !!display && !display.isDestroyed() && display.isFullScreen() }),
+  restrict: restrictWindow,
+  snapshot: () => queueDisplaySnapshot('venue'),
+  changed: () => { if (!shuttingDown) refreshApplicationMenu(); },
+  notice: queueDisplayNotice,
+});
+
+function queueDisplayNotice(message: string): void {
+  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, 'error');
+}
+
+function intermissionQueueVisible(): boolean {
+  return showFullQueueBetweenSongs(settings.showQueueBetweenSongs, state, playbackTransition);
+}
+
+function queueDisplaySnapshot(surface: 'venue' | 'intermission'): SingerQueueDisplayState {
+  const venue = surface === 'venue';
+  const content = venue ? settings.queueDisplayContent : 'rotation';
+  const showPoints = settings.pointsEnabled && (venue ? settings.showQueueDisplayPoints : settings.showIntermissionPoints);
+  const showSongsSung = venue ? settings.showQueueDisplaySongsSung : settings.showIntermissionSongsSung;
+  const now = Date.now();
+  const queue = projectSingerQueue(state, settings, now, { content, showPoints, showSongsSung }, (id, provider) => {
+    if (provider === 'karafun' && karaFunAccount?.status().state !== 'connected') return false;
+    if (provider === 'partytyme') {
+      const account = partyTymeAccount?.status();
+      if (account?.state !== 'connected' || !account.premium) return false;
+    }
+    return queueMediaReady(id);
+  });
+  return { ...queue, content, showPoints, showSongsSung, largeText: venue && settings.queueDisplayLargeText,
+    autoCycle: settings.queueDisplayAutoCycle, resetKey: queueDisplayResetKey,
+    boothName: settings.boothName, logo: settings.showDisplayLogo ? logoData : null,
+    banner: settings.bannerEnabled && settings.bannerText ? { text: settings.bannerText, position: settings.bannerPosition, expiresAt: settings.bannerExpiresAt } : null,
+    roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, theme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
+    fontFamily: settings.fontFamily };
+}
+
 function senderIsHost(id: number): boolean { return !!host && !host.isDestroyed() && host.webContents.id === id; }
 function senderIsDisplay(id: number): boolean { return !!display && !display.isDestroyed() && display.webContents.id === id; }
 // A method name in preload is not authorization: check the actual sender again
@@ -955,6 +1007,7 @@ function publishDisplay(): void {
   const mix = karaFunMixer.status();
   if (host && !host.isDestroyed()) host.webContents.send('host:karafun-mix', mix);
   if (shuttingDown) return;
+  const showIntermission = intermissionQueueVisible();
   const playback = state.playback;
   const request = state.requests.find(r => r.id === playback?.requestId);
   const version = state.versions.find(v => v.id === request?.versionId);
@@ -971,7 +1024,11 @@ function publishDisplay(): void {
     singer: singer || '',
     tempoSupported: !!media && (!version.source || version.source.provider === 'youtube'),
   } : null);
-  if (!display || display.isDestroyed() || !displayReady) return;
+  if (!display || display.isDestroyed() || !displayReady) {
+    queueDisplay.publish();
+    refreshApplicationMenu();
+    return;
+  }
   const next = settings.showNextSingers ? orderedFuture(state, settings.rotationMode, Date.now())
     .filter(r => r.singerId !== null && singerAvailable(state, r.singerId, Date.now()) && singerAvailable(state, r.coSingerId ?? null, Date.now()) && isVersionAllowed(state, r.versionId, settings)).slice(0, 3)
     .map(r => singerNames([r.singerId, r.coSingerId]) || 'Unknown singer') : [];
@@ -986,10 +1043,12 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
+  queueDisplay.publish();
+  refreshApplicationMenu();
 }
 // The state transition and completion history are committed together. A renderer
 // callback from an older generation must never consume the current singer's turn.
@@ -1046,7 +1105,7 @@ function discoveredLibraryVersion(input: unknown): Version {
   if (input.kind === 'karaokenerds' && isCatalogRequestTrack(input.track)) return catalogRecording(input.track, id, input.kind);
   if (input.kind === 'youtube') {
     const song = youtubeSearch.lookup(input.searchId, input.videoId);
-    if (song) return catalogRecording({ youtubeId: song.videoId, title: song.title, artist: song.artist || '' }, id, input.kind);
+    if (song) return catalogRecording({ youtubeId: song.videoId, title: song.title, artist: song.artist || '', dateAdded: song.dateAdded }, id, input.kind);
   }
   if (input.kind === 'karafun') {
     const song = karaFunHost.lookup(input.searchId, input.catalog, input.songId);
@@ -1110,6 +1169,29 @@ function revealStartupHost(): void {
 }
 const launchIntent = parseLaunchIntent(process.argv);
 let pendingHostActions: AppAction[] = launchIntent ? [launchIntent === 'keybindings' ? 'keybindings' : 'preferences'] : [];
+function launchSession(argv: string[], directory: string) {
+  return argv.slice(app.isPackaged ? 1 : 2).map(argument => sessionLaunchFile(argument, directory)).find(Boolean);
+}
+let pendingSession = app.commandLine.hasSwitch(restoreRestartSwitch) ? undefined : launchSession(process.argv, process.cwd());
+if (pendingSession) startupBumperPending = false;
+
+function openPendingSession() {
+  if (!pendingSession || !hostWindowPainted || !hostActionsReady || shuttingDown) return;
+  const window = showHostWindow();
+  if (!window) return;
+  const session = pendingSession;
+  pendingSession = undefined;
+  void chooseShowRestore(session).then(async result => {
+    const messages: Partial<Record<RestoreResult['status'], string>> = {
+      busy: 'Finish playback and imports, then open the session again.',
+      'invalid-backup': 'Choose a valid KaraBooth session or a standalone SQLite show backup.',
+      failed: 'Check that the session is accessible, then open it again.',
+    };
+    const message = messages[result.status];
+    if (message && !window.isDestroyed()) await dialog.showMessageBox(window, { type: 'warning', title: 'Open Session', message });
+  }).catch(() => {});
+}
+
 function showHostWindow(): BrowserWindow | null {
   if (startupSplash && !hostActionsReady) { startupSplash.focus(); return null; }
   if (!host || host.isDestroyed()) return null;
@@ -1229,6 +1311,18 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
     });
     return;
   }
+  if (typeof action === 'object' && action.type === 'queueDisplay') {
+    if (action.action === 'open' || action.action === 'move') {
+      const result = action.action === 'open' ? queueDisplay.open() : queueDisplay.move();
+      void result.catch(error => queueDisplayNotice(error instanceof Error ? error.message : 'Could not open the Queue Display.'));
+    } else if (action.action === 'toggleFullscreen') queueDisplay.toggleFullscreen();
+    else {
+      const direction = action.action === 'previousPage' ? -1 : 1;
+      if (!queueDisplay.page(direction) && intermissionQueueVisible() && displayReady && display && !display.isDestroyed())
+        display.webContents.send('display:queue-page', direction);
+    }
+    return;
+  }
   if (action === 'resetVisiblePanels' || typeof action === 'object') {
     void settingsUpdates.run(() => {
       if (shuttingDown) return;
@@ -1252,9 +1346,11 @@ let lastMenuSignature = '';
 function refreshApplicationMenu(): void {
   const singerDisplayVisible = !!display && !display.isDestroyed() && display.isVisible();
   const liveQueue = currentLiveQueueMenu();
-  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue]);
+  const queueDisplayContext = { visible: queueDisplay.visible(), canMove: queueDisplay.canMove(),
+    canPage: queueDisplay.visible() || displayReady && !!state && intermissionQueueVisible() };
+  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext]);
   if (signature === lastMenuSignature) return;
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue)));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext)));
   lastMenuSignature = signature;
 }
 function publishSettings(): void {
@@ -1332,7 +1428,13 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
       });
     });
     return settings;
-  } finally { if (changingOutput) { playbackTransition = false; publishBumper(); } }
+  } finally {
+    if (changingOutput) {
+      playbackTransition = false;
+      publishBumper();
+      if (intermissionQueueVisible()) publishDisplay();
+    }
+  }
 }
 
 function applyControlSettingsChange(action: ControlSettingsAction, signal: AbortSignal) {
@@ -1361,6 +1463,7 @@ function enableConnectedSearch(source: 'karafun' | 'partytyme'): Promise<void> {
   });
 }
 let localControl: LocalControlServer | null = null;
+let remoteController: RemoteHostController;
 function activeRoomClient(): InternetQueueClient {
   if (shuttingDown || !internetQueue) throw new ControlError('unsupported', 'Remote rooms are unavailable.');
   return internetQueue;
@@ -1548,6 +1651,10 @@ async function reconcileLocalControl(): Promise<void> {
     applyOperation: localControlOperation,
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
     getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
+    getHomeAssistant: (profileDirectory, includeToken, signal) => {
+      available(signal);
+      return readControlHomeAssistant(profileDirectory, includeToken, signal);
+    },
     applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);
@@ -1583,7 +1690,7 @@ function createHost(): void {
   const window = host;
   restrictWindow(window);
   window.webContents.on('render-process-gone', () => diagnostics?.record('renderer-exited'));
-  window.once('ready-to-show', () => { hostWindowPainted = true; revealStartupHost(); });
+  window.once('ready-to-show', () => { hostWindowPainted = true; revealStartupHost(); openPendingSession(); });
   window.webContents.once('did-finish-load', () => {
     // A hidden Wayland window can finish loading without a paint notification.
     const fallback = setTimeout(() => {
@@ -1675,7 +1782,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false } });
   restrictWindow(display);
   const window = display;
-  window.on('show', refreshApplicationMenu);
+  window.on('show', () => { queueDisplay.protectSingerOutput(); refreshApplicationMenu(); });
   window.on('hide', refreshApplicationMenu);
   refreshApplicationMenu();
   rememberSingerDisplay(target.id);
@@ -1690,7 +1797,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape' && fullscreen.exit()) event.preventDefault();
   });
-  window.on('enter-full-screen', () => { try { fullscreen.changed(true); } catch { /* Window manager rejected the transition. */ } });
+  window.on('enter-full-screen', () => { try { fullscreen.changed(true); queueDisplay.protectSingerOutput(); } catch { /* Window manager rejected the transition. */ } });
   window.on('leave-full-screen', () => { try { fullscreen.changed(false); } catch { /* Window manager rejected the transition. */ } });
   const loseDisplay = () => {
     if (display !== window) return;
@@ -1706,7 +1813,10 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     const previous = displayId;
     displayId = screen.getDisplayMatching(window.getBounds()).id;
     displayOutputIds.add(displayId);
-    if (displayId !== previous) rememberSingerDisplay(displayId);
+    if (displayId !== previous) {
+      rememberSingerDisplay(displayId);
+      queueDisplay.displaysChanged();
+    }
   });
   // The singer renderer is also the preview/audio authority. Hiding the window
   // keeps a single player alive instead of duplicating sound in a preview.
@@ -1843,11 +1953,13 @@ function requestPhoto(singerId: string, commandId: string, showId: string, hostE
   void work.finally(() => photoInFlight.delete(commandId)).catch(() => {});
   return work;
 }
-function hostPlayPause(): Promise<TransportResult> {
+function hostPlayPause(authorized = () => true): Promise<TransportResult> {
   showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; autoStageSuspended = false;
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
   const playbackIntent = state.playback ? { ...state.playback } : null;
-  return hostTransport.run('playPause', async current => {
+  return hostTransport.run('playPause', async transportCurrent => {
+    const current = () => authorized() && transportCurrent();
+    if (!current()) return { ok: false, error: 'Playback was cancelled.' };
     if (shuttingDown) return { ok: false, error: 'The application is closing.' };
     if (playbackTimeline.snapshot().seeking) return { ok: false, error: 'Wait for the current seek to finish.' };
     if (playbackIntent?.status === 'playing') {
@@ -2086,7 +2198,9 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     const initial = playable(command);
     if (initial) return { ok: false, error: initial };
     automaticBumper.cancel();
+    const wasIntermission = intermissionQueueVisible();
     playbackTransition = true; publishBumper();
+    if (wasIntermission) publishDisplay();
     try {
       const { requestId, versionId } = playbackSelection(command);
       const media = versionId && store.media(versionId);
@@ -2160,7 +2274,10 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (!state.playback) bumper?.karaokeEnded();
       if (error instanceof PlaybackPreparationPending) return { ok: false, preparing: true, error: error.message };
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    } finally { playbackTransition = false; publishBumper(); }
+    } finally {
+      playbackTransition = false; publishBumper();
+      if (intermissionQueueVisible()) publishDisplay();
+    }
   }
   const result = perform(command);
   return result.ok ? { ok: true } : { ok: false, error: result.message };
@@ -2364,7 +2481,22 @@ if (process.platform === 'win32') app.setAppUserModelId(desktopIdentity.appId);
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 else {
-  app.on('second-instance', (_event, argv) => {
+  app.on('open-file', (event, path) => {
+    const session = sessionLaunchFile(path, process.cwd());
+    if (!session) return;
+    event.preventDefault();
+    pendingSession = session;
+    if (!hostActionsReady) startupBumperPending = false;
+    openPendingSession();
+  });
+  app.on('second-instance', (_event, argv, directory) => {
+    const session = launchSession(argv, directory);
+    if (session) {
+      pendingSession = session;
+      if (!hostActionsReady) startupBumperPending = false;
+      openPendingSession();
+      return;
+    }
     const intent = parseLaunchIntent(argv);
     if (intent) { dispatchHostAction(intent === 'keybindings' ? 'keybindings' : 'preferences'); return; }
     showHostWindow();
@@ -2374,6 +2506,43 @@ else {
   app.whenReady().then(async () => {
   app.setName('The Proper Volume Karaoke');
   settingsPath = join(app.getPath('userData'), 'settings.json');
+  remoteController = new RemoteHostController({
+    file: join(app.getPath('userData'), 'remote-host-verifier.json'),
+    staticHandler: () => createRemoteHostStaticHandler(join(__dirname, '../ui')),
+    pickFile: async kind => {
+      if (!host || host.isDestroyed() || shuttingDown) return null;
+      const choice = await dialog.showOpenDialog(host, {
+        title: kind === 'certificate' ? 'Choose Controller TLS Certificate' : 'Choose Controller TLS Private Key',
+        properties: ['openFile'],
+      });
+      return choice.canceled || shuttingDown ? null : choice.filePaths[0] ?? null;
+    },
+    authority: {
+      snapshot: () => projectHostControllerShow(state, settings.rotationMode, Date.now()),
+      async apply(command, authorized) {
+        const current = () => authorized() && !shuttingDown && !restorePending && !restoreRequest &&
+          state.showId === command.showId && state.hostEpoch === command.epoch;
+        if (!current() || state.revision !== command.revision || hostTransport.busy() || playbackTransition) return 'unavailable';
+        let result: TransportResult;
+        switch (command.action) {
+          case 'play-pause': result = await hostPlayPause(current); break;
+          case 'stop':
+            if (!state.playback) return 'unavailable';
+            result = await executeHostCommand({ type: 'stop' }); break;
+          case 'skip':
+            if (!state.playback) return 'unavailable';
+            result = await executeHostCommand({ type: 'skip', generationId: state.playback.generationId, confirmed: true }); break;
+          default: {
+            const request = state.requests.find(item => item.id === command.requestId && item.status === 'pending');
+            if (!request) return 'unavailable';
+            result = await executeHostCommand({ type: command.action === 'approve' ? 'accept' : 'rejectRequest', requestId: request.id });
+          }
+        }
+        return result.ok ? 'applied' : result.preparing ? 'preparing' : 'unavailable';
+      },
+    },
+  });
+  await remoteController.load();
   const roomConnectionFile = join(app.getPath('userData'), 'remote-queue-connection.json');
   const roomDeviceProof = () => loadOrCreateRoomDeviceKey(join(app.getPath('userData'), 'remote-room-device.key'));
   localShowPresenceConsent = new LocalShowPresenceConsent(join(app.getPath('userData'), 'local-show-presence.json'));
@@ -2473,16 +2642,23 @@ else {
     partyTymeHost.accountChanged();
     if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
   });
-  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string }) => {
+  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string }, releaseDate?: string) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
     const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
+    let sourceDate: string | undefined;
+    try {
+      const info = lstatSync(lyrics?.sourcePath ?? path);
+      if (info.isFile() && info.birthtimeMs > 0) sourceDate = libraryDate(info.birthtime.toISOString());
+    } catch { /* The first import date still records when the track entered the library. */ }
+    const now = Date.now();
+    const localAddedDate = sourceDate ?? new Date(now).toISOString().slice(0, 10);
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
-      actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated',
-        ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
-        ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, Date.now());
+      actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated', localAddedDate,
+        ...(releaseDate ? { releaseDate } : {}), ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
+        ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
     store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
     installShowState(result.state);
@@ -2490,7 +2666,12 @@ else {
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
     return { outcome: 'imported' as const, needsReview: parsed.ambiguous };
   };
-  importJob = new ImportJob(commitImported,
+  importJob = new ImportJob(async (path, fingerprint, directory, signal) => {
+    if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' };
+    const releaseDate = await readImportedVideoReleaseDate(path, signal);
+    if (signal?.aborted) throw new KaraokeImportFileError('Import cancelled.');
+    return commitImported(path, fingerprint, directory, undefined, releaseDate);
+  },
     progress => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:import-progress', progress); }, undefined, {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
     async convert(path, signal, directory) {
@@ -2923,6 +3104,7 @@ else {
     if (hostActionsReady) return;
     hostActionsReady = true;
     revealStartupHost();
+    openPendingSession();
     const actions = pendingHostActions; pendingHostActions = [];
     for (const action of actions) host?.webContents.send('host:app-action', action);
     // The renderer has subscribed and loaded its preferences before an update can be announced.
@@ -2953,8 +3135,21 @@ else {
     return { ok: true };
   });
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
+  ipcMain.handle('host:latest-community-tracks', (event, cursor: unknown) => {
+    guardHost(event.sender.id);
+    if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100)) throw new Error('Invalid latest-tracks cursor.');
+    if (!settings.sourceVisibility.karaokenerds || !settings.latestTrackDays || !communityBrowser || shuttingDown)
+      return { status: 'ready', tracks: [], limited: false, lastSuccess: null };
+    const result = communityBrowser.latest(settings.latestTrackDays, cursor as string | undefined);
+    const blacklist = compileSongBlacklist(settings);
+    return result.status === 'ready' ? { ...result, tracks: result.tracks.filter(row => !blacklist.isBlocked(row)) } : result;
+  });
   ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(); });
   ipcMain.handle('host:provider-catalog-search', (event, query: unknown) => { guardHost(event.sender.id); return providerCatalog.search(query); });
+  ipcMain.handle('host:open-karaoke-on-demand-catalog', async event => {
+    guardHost(event.sender.id);
+    await shell.openExternal('https://karaokeondemand.com/catalog');
+  });
   ipcMain.handle('host:provider-catalog-open', async (event, input: unknown) => {
     guardHost(event.sender.id);
     if (!input || typeof input !== 'object' || !isProviderCatalogId((input as any).provider) || typeof (input as any).id !== 'string') throw new Error('Choose a current provider search result.');
@@ -3122,6 +3317,21 @@ else {
         'Reporting stopped for this run. The preference could not be saved. Try again before restarting.');
     }
   });
+  ipcMain.handle('host:remote-controller-status', event => { guardHost(event.sender.id); return remoteController.status(); });
+  ipcMain.handle('host:remote-controller-credentials', (event, input: unknown) => { guardHost(event.sender.id); return remoteController.setCredentials(input); });
+  ipcMain.handle('host:remote-controller-file', (event, kind: unknown) => { guardHost(event.sender.id); return remoteController.chooseFile(kind); });
+  ipcMain.handle('host:remote-controller-start', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || restorePending || restoreRequest) throw new Error('Remote host control is unavailable.');
+    return remoteController.start(input);
+  });
+  ipcMain.handle('host:remote-controller-stop', event => { guardHost(event.sender.id); return remoteController.stop(); });
+  ipcMain.handle('host:remote-controller-open', event => {
+    guardHost(event.sender.id);
+    const { url } = remoteController.status();
+    if (!url) throw new Error('Start the host controller first.');
+    return shell.openExternal(url);
+  });
   ipcMain.handle('host:remote-status', event => { guardHost(event.sender.id); return remoteHost.status(); });
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});
   ipcMain.handle('host:internet-start', async (event, input: unknown) => { guardHost(event.sender.id); await startInternetRoom(input); });
@@ -3170,6 +3380,7 @@ else {
   ipcMain.handle('host:desktop-update-download', event => { guardHost(event.sender.id); return desktopUpdates?.download(); });
   ipcMain.handle('host:desktop-update-install', event => { guardHost(event.sender.id); return upgradeDesktopNow(); });
   ipcMain.handle('host:desktop-update-reveal', event => { guardHost(event.sender.id); return desktopUpdates?.reveal(path => shell.showItemInFolder(path)); });
+  ipcMain.handle('host:analytics-documentation', event => { guardHost(event.sender.id); return openDocumentationWindow(host, 'internet-sessions/analytics'); });
   ipcMain.handle('host:control-documentation', event => { guardHost(event.sender.id); return openDocumentationWindow(host, 'local-control-api'); });
   ipcMain.handle('host:save-settings', async (event, value: unknown) => {
     guardHost(event.sender.id);
@@ -3282,6 +3493,7 @@ else {
     const result = await requestApplause({ role: 'host', id: 'host' }, randomUUID(), state.showId, state.hostEpoch, state.revision);
     return result.ok ? { ok: true } : { ok: false, error: result.message };
   });
+  ipcMain.on('queue-display:ready', event => queueDisplay.rendererReady(event));
   ipcMain.on('display:ready', event => {
     if (!shuttingDown && senderIsDisplay(event.sender.id)) {
       if (!displayReady) trackAdjustments.outputReady();
@@ -3403,7 +3615,9 @@ else {
       }
     }
   });
+  screen.on('display-added', () => queueDisplay.displaysChanged());
   screen.on('display-removed', (_event, removed) => {
+    queueDisplay.displaysChanged(removed.id);
     if (displayOutputIds.has(removed.id) && display && !display.isDestroyed() && display.isVisible()) {
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
       if (pauseForOutputLoss()) warnDisplayLoss();
@@ -3440,7 +3654,7 @@ async function finishShowRestore(candidate: PreparedShowRestore): Promise<void> 
     dialog.showErrorBox('Show restore stopped', 'Booth kept the current show. Close other tools using its database, check app data permissions and free space, then try again.');
   } finally { await candidate.discard().catch(() => {}); }
   const restartFlag = `--${restoreRestartSwitch}`;
-  app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== restartFlag), restartFlag] });
+  app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== restartFlag && !sessionLaunchFile(arg, process.cwd())), restartFlag] });
 }
 async function stopBeforeRestore(): Promise<void> {
   if (!restorePending) return;
@@ -3464,6 +3678,7 @@ app.on('before-quit', event => {
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
   shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
+  queueDisplay.close();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
@@ -3471,6 +3686,7 @@ app.on('before-quit', event => {
   void karaFunAccount?.close(); activeKaraFun = null;
   partyTymeAccount?.close();activePartyTyme=null;
   youtubeSearch.cancel(); singerCapture.stop(); mobileRoomBeacon.close();
+  const remoteControllerShutdown = remoteController?.running() ? remoteController.stop() : undefined;
   const singerScreenWasActive = singerScreenServer.status().state !== 'stopped';
   const singerScreenShutdown = singerScreenServer.stop().then(() => true, () => false);
   const pendingImport = importJob?.snapshot();
@@ -3485,7 +3701,7 @@ app.on('before-quit', event => {
   const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || !!cacheTrashWork;
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
-  const wait = !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
+  const wait = !!remoteControllerShutdown || !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
   const shutdown = remoteHost.shutdown();
   const internetShutdown=internetQueue?.shutdown() ?? Promise.resolve(true);
   const backupShutdown = showBackup.shutdown();
@@ -3502,8 +3718,12 @@ app.on('before-quit', event => {
   const boundedPresence = presenceShutdown && Promise.race([
     presenceShutdown, new Promise<void>(resolve => setTimeout(resolve, 750).unref()),
   ]);
-  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean]) => {
-    if (!singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean) {
+  const boundedRemoteController = remoteControllerShutdown && Promise.race([
+    remoteControllerShutdown.then(() => true, () => false),
+    new Promise<boolean>(resolve => setTimeout(() => resolve(false), 6000).unref()),
+  ]);
+  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence,boundedRemoteController]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean,,controllerClean]) => {
+    if (controllerClean === false || !singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean) {
       // Pending asynchronous room work may still hold the Store. Exit the process
       // without closing it underneath that work; the OS releases it on exit.
       await stopBeforeRestore();

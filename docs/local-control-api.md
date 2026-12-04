@@ -26,6 +26,7 @@ Square brackets indicate optional arguments, parentheses group alternatives, and
 | `queue (accept \| reject \| remove \| promote) REQUEST_ID`, `queue move REQUEST_ID [--before REQUEST_ID]`, `queue reset-order` | Change an existing request or return the queue to automatic order. Omit `--before` to move a request to the end. |
 | `queue command (JSON \| -)` | Send an exact revisioned queue envelope and retain the original command ID for receipt recovery. `-` reads UTF-8 JSON from standard input. |
 | `room [status]`, `room start [CODE]`, `room (stop \| toggle)` | Manage Live Queue. `live-queue` is an alias. Poll `room status` for `online` or `stopped` after a transition is accepted. |
+| `home-assistant [status] [--include-token]` | Read the registered bridge URL and device ID. Explicit token export uses JSON on stdout. |
 | `settings [list]`, `settings get KEY`, `settings explain [KEY]` | Read saved settings and see types, defaults, choices, and restrictions. List and get accept `--include-private-paths` as an explicit owner request. |
 | `settings set KEY VALUE`, `settings toggle KEY` | Save a validated preference or invert a writable Boolean. Use literal text for strings and JSON for numbers, booleans, arrays, and objects. |
 | `shortcuts [list]`, `shortcuts get ACTION`, `shortcuts explain [ACTION]` | Inspect effective bindings and defaults. Shortcut explanations are available offline. |
@@ -147,6 +148,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `GET /v1/library` | Saved recording search with `q`, `cursor`, and `limit` from 1–100. Rows omit media paths. |
 | `GET /v1/queue` | Show ID, epoch, revision, and up to 100 pending/upcoming requests. `truncated` indicates more. |
 | `POST /v1/queue/commands` | Revisioned `request`, `editRequest`, `accept`, `rejectRequest`, `removeRequest`, `moveRequest`, `promoteRequest`, or `resetQueueOrder`. Requires the queue opt-in. Request and edit commands accept optional `coSingerId`. |
+| `GET /v1/home-assistant[?includeToken=true]` | Read the registered bridge origin and device ID. Explicit owner-only token export is available for pairing. |
 | `GET /v1/room`, `POST /v1/room` | Read room status or send `{"action":"start"}` (optional `slug`), `{"action":"stop"}`, or `{"action":"toggle"}`. |
 | `POST /v1/actions` | Exact `{"action":"settings"}` or `{"action":"keybindings"}`, when advertised. |
 | `POST /v1/operations` | Named desktop operations and their exact JSON arguments listed below. |
@@ -182,6 +184,10 @@ karabooth-cli --json queue command - < queue-command.json
 Get-Content -Raw queue-command.json | karabooth-cli --json queue command -
 ```
 
+## Home Assistant bridge
+
+Run `karabooth-cli home-assistant status` after starting the companion with `serve --register-with-booth` against the same desktop profile. Use `--json` to script a normal status check, or `--include-token` for an explicit JSON export to a trusted local consumer. Keep the token out of shared logs. If no companion is registered, the result is `configured: false`. The address is the one the companion registered and its reachability depends on where Home Assistant runs. [Companion setup](https://github.com/thepropervolume/ha-karabooth)
+
 ## Owner trust and limits
 
 The server binds to literal `127.0.0.1` on an ephemeral port. Every start creates an independent random bearer token and instance ID. `control-api.json` contains the port, token, PID, instance ID, and canonical profile identity. On Linux and macOS the file must be regular, owned by the current user, and inaccessible to group or world. On Windows its protected ACL permits the owner and SYSTEM. The CLI reads and validates it directly. Do not expose it in logs, commands, config, or shared folders.
@@ -192,7 +198,7 @@ Discovery publication and cleanup are fenced to the owned file and directory. St
 
 The defaults are 8 KiB of request headers, 2 KiB of action JSON, 2 MiB of response, five seconds per request/adapter, and four concurrent requests. Settings writes allow up to 8 MiB of JSON, and settings responses allow up to 8 MiB. Send no body with GET. The server bounds escaped UTF-8 response size and signals cancellation on timeout. A timed-out adapter retains its lease until it settles, including across stop and restart.
 
-Provider sign-in, credential selection, media import and relink, cache cleanup, configuration and session file pickers, and update installation remain desktop workflows. This contract does not expose provider catalog search, raw credentials, databases, general file or process access, event subscriptions, or remote-owner accounts. Host-level reports and settings can contain private show data even when credentials are excluded.
+Provider sign-in, credential selection, media import and relink, cache cleanup, configuration and session file pickers, and update installation remain desktop workflows. This contract does not expose provider catalog search, provider credentials, databases, general file or process access, event subscriptions, or remote-owner accounts. Host-level reports and settings can contain private show data even when credentials are excluded.
 
 ## Historical verification
 
