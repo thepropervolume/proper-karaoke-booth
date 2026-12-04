@@ -20,9 +20,7 @@ const existing = { email: 'member@example.test', name: 'Test Member' };
 const newEmail = 'new@example.test';
 const password = 'A strong test password 23';
 const sessionToken = 's'.repeat(43);
-const verifyToken = 'v'.repeat(43);
 const resetToken = 'r'.repeat(43);
-const loginToken = 'l'.repeat(43);
 const useWebKit = process.env.TPV_MOBILE_SMOKE_BROWSER === 'webkit';
 const browser = useWebKit ? await webkit.launch({ headless: true }) : await chromium.launch({
   executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -40,6 +38,7 @@ try {
   let deletionStatus = 503;
   let profileSaves = 0;
   let profileSaveStatus = 200;
+  let sessionReadStatus = 200;
   const profiles = new Map<string, { pronouns: string; bio: string; avatar: string | null }>([
     [existing.email, { pronouns: 'legacy value', bio: '', avatar: null }],
   ]);
@@ -54,37 +53,33 @@ try {
       const respond = (status: number, json: object) => route.fulfill({ status, json });
       if (operation === 'status') return respond(200, deletionSupported
         ? { enabled: true, capabilities: { deleteAccount: true } } : { enabled: true });
-      if (operation === 'lookup') return respond(200, { registered: input.email === existing.email });
-      if (operation === 'login') {
+      if (operation === 'password/lookup') return respond(200, { registered: input.email === existing.email });
+      if (operation === 'password/login') {
         assert.deepEqual(input, { email: existing.email, password });
         active = existing;
         return respond(200, { account: active, token: sessionToken });
       }
-      if (operation === 'register') {
+      if (operation === 'password/register') {
         assert.deepEqual(input, { email: newEmail, name: 'New Singer', password });
-        return respond(202, { pending: true });
-      }
-      if (operation === 'link') {
-        assert.equal(input.email, existing.email);
-        assert(['signin', 'reset'].includes(input.purpose));
-        return respond(202, { pending: true });
+        active = { email: newEmail, name: 'New Singer' };
+        return respond(200, { account: active, token: sessionToken });
       }
       if (operation === 'link/redeem') {
-        if (input.token === verifyToken && !input.password) return respond(400, { error: 'VERIFY_PASSWORD_REQUIRED' });
+        assert.equal(input.token, resetToken);
         if (input.token === resetToken && !input.password) return respond(400, { error: 'PASSWORD_REQUIRED' });
-        assert(input.token === loginToken || input.password === password);
-        active = input.token === verifyToken ? { email: newEmail, name: 'New Singer' } : existing;
+        assert.equal(input.password, password);
+        active = existing;
         return respond(200, { account: active, token: sessionToken });
       }
       if (operation === 'profile') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
         if (request.method() === 'POST') {
           profileSaves++;
-          assert.deepEqual(Object.keys(input).sort(), ['avatar', 'bio', 'pronouns']);
-          assert.equal(input.pronouns, 'legacy value');
-          assert.match(input.avatar, /^data:image\/jpeg;base64,/);
+          assert.deepEqual(Object.keys(input), ['changes']);
+          assert(!('pronouns' in input.changes));
           if (profileSaveStatus !== 200) return respond(profileSaveStatus, { error: 'ACCOUNT_UNAVAILABLE' });
-          profiles.set(active.email, input);
+          const previous = profiles.get(active.email) ?? { pronouns: '', bio: '', avatar: null };
+          profiles.set(active.email, { ...previous, ...input.changes });
         }
         return respond(200, { profile: profiles.get(active.email) ?? { pronouns: '', bio: '', avatar: null } });
       }
@@ -97,6 +92,7 @@ try {
       }
       if (operation === 'session' || operation === 'logout') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
+        if (operation === 'session' && sessionReadStatus !== 200) return respond(sessionReadStatus, { error: 'ACCOUNT_UNAVAILABLE' });
         return respond(200, operation === 'session' ? { account: active } : {});
       }
       return respond(404, { error: 'UNKNOWN_TEST_OPERATION' });
@@ -162,10 +158,23 @@ try {
   await profileToggle.click();
   assert.equal(await bio.inputValue(), 'I like a duet.');
   assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('I like a duet.'))), false);
+  await bio.fill('Retained across tabs');
+  await page.getByRole('tab', { name: 'Search', exact: true }).click();
+  await page.getByRole('heading', { name: 'Search', exact: true }).waitFor();
+  await accountTab();
+  assert.equal(await bio.inputValue(), 'Retained across tabs', 'The unsaved editor survives a tab switch.');
+  await button('Discard Changes').click();
+  assert.equal(await bio.inputValue(), 'I like a duet.');
   await page.evaluate(token => localStorage.setItem('tpv-mobile-account-session', token), sessionToken);
 
+  sessionReadStatus = 503;
   await page.reload();
   await accountTab();
+  await page.getByText('Account service unavailable.', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), sessionToken,
+    'A temporary account-service failure keeps the stored session.');
+  sessionReadStatus = 200;
+  await button('Try Again').click();
   await page.getByText(existing.email, { exact: true }).waitFor();
   await profileToggle.click();
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
@@ -177,19 +186,15 @@ try {
   await page.getByLabel('Singer name', { exact: true }).fill('New Singer');
   await page.getByLabel('Create a password').fill(password);
   await button('Create Account').click();
-  await button('Paste the Link Instead').click();
-  await page.getByLabel('Link from your Booth email', { exact: true }).fill(origin + '/app/?account=1#accountLink=' + verifyToken);
-  await button('Continue').click();
-  await page.getByLabel('Your Booth password').fill(password);
-  await button('Continue').click();
   await page.getByText(newEmail, { exact: true }).waitFor();
+  assert.equal(await editor.count(), 1, 'Immediate signup shows a single profile.');
 
-  // A link can be handed from the browser URL into the app without echoing its token in the address.
+  // An already-issued password reset can still finish without leaving its token in the address.
   await page.goto(origin + '/app/?account=1#accountLink=' + resetToken);
   await page.getByRole('heading', { name: 'Set Your Password' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
   await page.getByLabel('New password').fill(password);
-  await button('Set New Password').click();
+  await button('Continue').click();
   await accountTab();
   await page.getByText(existing.email, { exact: true }).waitFor();
   await button('Sign Out').click();
@@ -197,12 +202,10 @@ try {
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
-  await button('Email me a sign-in link').click();
-  await button('Paste the Link Instead').click();
-  await page.getByLabel('Link from your Booth email', { exact: true }).fill(origin + '/app/?account=1#accountLink=' + loginToken);
-  await button('Continue').click();
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await button('Sign In').click();
   await page.getByText(existing.email, { exact: true }).waitFor();
-  assert(calls.includes('session') && calls.includes('logout') && calls.includes('register') && calls.includes('link'));
+  assert(calls.includes('session') && calls.includes('logout') && calls.includes('password/register') && calls.includes('link/redeem'));
   const legacyStatus = page.waitForResponse(response => response.url() === origin + accountPath + 'status');
   await page.reload();
   await accountTab();
@@ -211,6 +214,7 @@ try {
   deletionSupported = true;
   await page.reload();
   await accountTab();
+  await page.getByText('Manage Account', { exact: true }).click();
   await button('Delete Booth Account').click();
   const confirmation = page.getByLabel('Type DELETE to confirm', { exact: true });
   await confirmation.fill('delete');
@@ -232,6 +236,7 @@ try {
   await page.getByLabel('Password', { exact: true }).fill(password);
   await button('Sign In').click();
   await accountTab();
+  await page.getByText('Manage Account', { exact: true }).click();
   await button('Delete Booth Account').click();
   await confirmation.fill('DELETE');
   deletionStatus = 200;

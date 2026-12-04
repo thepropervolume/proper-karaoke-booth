@@ -1,7 +1,7 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { SingerProfileDetails } from '../domain/singer-profile-details';
 import { isUnverifiedBoothPassword, SITE_ONLY_PASSWORD } from './mobile-accounts';
-import type { AccountLink, AccountSession, AccountStore, BoothAccount } from './mobile-accounts';
+import type { AccountLink, AccountSession, AccountStore, BoothAccount, SingerProfileChanges } from './mobile-accounts';
 import type { VerifiedSiteAccount } from './site-account-proof';
 
 type AccountRow = RowDataPacket & BoothAccount;
@@ -35,6 +35,15 @@ export class MySqlMobileAccountStore implements AccountStore {
     await this.pool.execute(`INSERT INTO booth_account_profiles (account_id,pronouns,bio,avatar) VALUES (?,?,?,?)
       ON DUPLICATE KEY UPDATE pronouns=?,bio=?,avatar=?`,
       [accountId, details.pronouns, details.bio, details.avatar, details.pronouns, details.bio, details.avatar]);
+  }
+
+  async saveProfileChanges(accountId: number, changes: SingerProfileChanges): Promise<void> {
+    const bio = changes.bio ?? '', avatar = changes.avatar ?? null;
+    // Let MySQL merge concurrent changes to different fields on the same profile row.
+    // The write flag distinguishes clearing an avatar from leaving it untouched.
+    await this.pool.execute(`INSERT INTO booth_account_profiles (account_id,pronouns,bio,avatar) VALUES (?,'',?,?)
+      ON DUPLICATE KEY UPDATE bio=IF(?,?,bio),avatar=IF(?,?,avatar)`,
+      [accountId, bio, avatar, changes.bio !== undefined, bio, changes.avatar !== undefined, avatar]);
   }
 
   async account(email: string): Promise<BoothAccount | null> {

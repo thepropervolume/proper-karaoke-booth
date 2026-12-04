@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { IonButton, IonIcon, IonLabel, IonSearchbar, IonTabBar, IonTabButton } from '@ionic/react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { IonButton, IonIcon } from '@ionic/react';
 import { albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, chevronUpOutline, ellipsisHorizontal,
   listOutline, musicalNotesOutline, personCircleOutline, addOutline, radioOutline, searchOutline, starOutline,
-  sunnyOutline } from 'ionicons/icons';
+  closeCircle, sunnyOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
 import type { GuestNowPlaying } from '../domain/guest-stage';
@@ -23,6 +24,7 @@ import { SingerApplause, useSingerApplause } from './SingerApplause';
 import { SingerProfileDetailsEditor } from './SingerProfileDetailsEditor';
 import { SingerAccountDeletion } from './SingerAccountDeletion';
 import type { SignedInAccount } from './account';
+import { useSingerNavigation, type SingerScreen } from './singer-navigation';
 import '@fontsource/nunito-sans/latin-400.css';
 import '@fontsource/nunito-sans/latin-700.css';
 import '@fontsource/nunito-sans/latin-800.css';
@@ -37,11 +39,13 @@ const tabs = [
   { id: 'profile', label: 'Account', icon: personCircleOutline },
 ] as const;
 type Tab = typeof tabs[number]['id'];
-type Screen = Tab | 'playing';
+type Screen = SingerScreen;
 const titles: Record<Screen, string> = { library: 'Search', room: 'Rooms', queue: 'Queue', playlists: 'Playlists', profile: 'Account', playing: 'Now Playing' };
 type WorkspaceProps = {
   accountSession?: SignedInAccount | null;
   accountDashboardRequest?: number;
+  accountStatus?: 'checking' | 'unavailable';
+  onRetryAccount?: () => void;
   onSignIn?: () => void;
   onSignOut?: () => void | Promise<void>;
   onAccountSessionEnded?: (token: string) => void;
@@ -99,13 +103,17 @@ function lanLink(input: string): string | null {
 
 type CurrentRoom = { slug: string; client: SingerClient; number: number; id: string; generation: string };
 type Results = { items: BrowseSong[]; next: string | null; status: 'loading' | 'ready' | 'error' };
+const noBrowsePages: Partial<Record<BrowseSource, Results>> = {};
 
 function useBrowseResults(sources: BrowseSource[], query: string, active: boolean) {
-  const [pages, setPages] = useState<Partial<Record<BrowseSource, Results>>>({});
+  const [received, setPages] = useState<Partial<Record<BrowseSource, Results>>>(noBrowsePages);
+  const [activeSearch, setActiveSearch] = useState<{ query: string; sources: BrowseSource[] }>();
+  const pages = activeSearch?.query === query && activeSearch.sources === sources ? received : noBrowsePages;
   const [retry, setRetry] = useState(0);
   const current = useRef<AbortController | null>(null);
   useEffect(() => {
-    setPages({});
+    setPages(noBrowsePages);
+    setActiveSearch({ query, sources });
     if (!active || query.length < 2 || !sources.length) return;
     const controller = new AbortController();
     current.current = controller;
@@ -137,26 +145,41 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
   return { pages, more, retry: () => setRetry(value => value + 1) };
 }
 
-export function SingerWorkspace({ accountSession, accountDashboardRequest, onSignIn, onSignOut, onAccountSessionEnded, kioskRoom, onKioskDone }: WorkspaceProps = {}) {
+export function SingerWorkspace({
+  accountSession, accountDashboardRequest, accountStatus, onRetryAccount, onSignIn, onSignOut, onAccountSessionEnded, kioskRoom, onKioskDone,
+}: WorkspaceProps = {}) {
   const account = accountSession?.account;
   const store = useSingerProfile();
-  const [tab, setTab] = useState<Screen>('room');
-  const [returnFromPlayer, setReturnFromPlayer] = useState<Tab>('queue');
-  const [sheet, setSheet] = useState<Sheet | null>(() => {
-    const slug = inviteRoom();
-    return slug && !kioskRoom ? { kind: 'join', slug, label: slug } : null;
-  });
+  const kiosk = roomSlug(kioskRoom ?? '');
   const [sheetValue, setSheetValue] = useState('');
   const [sheetError, setSheetError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [playlist, setPlaylist] = useState<string | null>(null);
+  const lastPlaylist = useRef<string | null>(null);
+  const dashboardSeen = useRef(0);
+  const { route, navigate, goBack } = useSingerNavigation<Sheet>(() => {
+    const slug = inviteRoom();
+    return slug && !kiosk ? { kind: 'join', slug, label: slug } : null;
+  }, !!kiosk, destination => {
+    if (destination.tab === 'playlists') lastPlaylist.current = destination.playlist;
+    setSheetValue('');
+    setSheetError('');
+  });
+  const { tab, playlist, sheet } = route;
+  const activeSheet = useRef(sheet);
+  activeSheet.current = sheet;
+  const scrollOffsets = useRef(new Map<string, number>());
+  const scrollKey = tab === 'playlists' && playlist ? 'playlist:' + playlist : tab;
+  const [pendingSong, setPendingSong] = useState<Song | null>(null);
   const [theme, setTheme] = useState(() => {
     const saved = savedValue(themeKey);
-    return saved === 'day' || saved === 'system' ? saved : 'night';
+    return saved === 'day' || saved === 'night' ? saved : 'system';
   });
   const roomBox = useRef<HTMLInputElement>(null);
-  const kiosk = roomSlug(kioskRoom ?? '');
+  const searchBox = useRef<HTMLInputElement>(null);
+  const [avatar, setAvatar] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [sources, setSources] = useState(loadSources);
   const [sourceFilter, setSourceFilter] = useState<SourceId | 'all'>('all');
   const [lastRoom, setLastRoom] = useState(() => roomSlug(savedValue(roomKey) ?? '') ?? '');
@@ -172,17 +195,37 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
   const connection = useRef(0), workspace = useRef<HTMLElement>(null);
   const requestNames = useRef(new Map<string, Song>());
   const joined = !!room && !!guest?.joined;
+  const roomLive = joined && guest?.connection === 'live';
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
-  const notifications = useSingerNotifications({ snapshot, nearby, joined, enabled: !kiosk });
+  const notifications = useSingerNotifications({ snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk });
   const history = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : account?.email);
   const connectName = name ?? (store.profile.displayName || account?.name || '');
   const browse = useBrowseResults(sources, query.trim(), !joined);
 
   useEffect(() => {
-    if (accountDashboardRequest) setTab('profile');
-  }, [accountDashboardRequest]);
+    if (!accountDashboardRequest || accountDashboardRequest === dashboardSeen.current) return;
+    dashboardSeen.current = accountDashboardRequest;
+    if (tab !== 'profile') navigate({ tab: 'profile', playlist: null, sheet: null });
+  }, [accountDashboardRequest, navigate, tab]);
   useEffect(() => { document.documentElement.dataset.mobileTheme = theme; }, [theme]);
-  useEffect(() => { workspace.current?.scrollTo(0, 0); }, [tab, playlist]);
+  useLayoutEffect(() => {
+    if (workspace.current) workspace.current.scrollTop = scrollOffsets.current.get(scrollKey) ?? 0;
+  }, [scrollKey]);
+  useLayoutEffect(() => { setAvatar(null); }, [accountSession?.token]);
+  useEffect(() => {
+    const connectionChanged = () => setOnline(navigator.onLine);
+    window.addEventListener('online', connectionChanged);
+    window.addEventListener('offline', connectionChanged);
+    return () => {
+      window.removeEventListener('online', connectionChanged);
+      window.removeEventListener('offline', connectionChanged);
+    };
+  }, []);
+  useEffect(() => {
+    if (kiosk || joined || query.trim().length < 2 || !Object.values(browse.pages).some(page => page?.items.length)) return;
+    const term = query.trim();
+    setRecentSearches(old => old[0] === term ? old : [term, ...old.filter(item => item !== term)].slice(0, 5));
+  }, [browse.pages, joined, kiosk, query]);
   useEffect(() => {
     if (joined || kiosk) { setNearby([]); return; }
     const controller = new AbortController();
@@ -215,10 +258,15 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
   }, [room, singerId]);
   useEffect(() => {
     if (!room || !joined) return;
-    const timer = setInterval(() => {
+    const refresh = () => {
       if (!document.hidden) void room.client.refresh(view => updateRoom(room.number, view));
-    }, tab === 'playing' ? 5_000 : tab === 'queue' ? 10_000 : 15_000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(refresh, tab === 'playing' ? 5_000 : tab === 'queue' ? 10_000 : 15_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [room, joined, tab]);
 
   function updateRoom(number: number, view: GuestView) {
@@ -246,18 +294,33 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
     setNotice(message);
   }
 
-  function changeTab(value: Screen) {
-    if (value === 'playing' && tab !== 'playing') setReturnFromPlayer(tab);
-    if (value === 'playlists' && tab !== 'playlists') setPlaylist(null);
-    setTab(value);
+  function changeTab(value: Screen, focus = false) {
+    if (value === tab && !sheet) {
+      if (focus && value === 'library') {
+        workspace.current?.scrollTo(0, 0);
+        searchBox.current?.focus();
+      }
+      return;
+    }
+    const next = { tab: value, playlist: value === 'playlists' ? lastPlaylist.current : null, sheet: null };
+    if (focus) {
+      // Attach and focus during the tap so WebKit may open the software keyboard.
+      flushSync(() => navigate(next, !!sheet));
+      if (value === 'library') searchBox.current?.focus();
+      if (value === 'room') roomBox.current?.focus();
+    } else navigate(next, !!sheet);
     setNotice('');
-    setGuest(previous => previous?.message && !previous.uncertain ? { ...previous, message: '' } : previous);
+  }
+
+  function openPlaylist(id: string) {
+    lastPlaylist.current = id;
+    navigate({ tab: 'playlists', playlist: id, sheet: null });
   }
 
   function openSheet(next: Sheet, value = '') {
     setSheetError('');
     setSheetValue(value);
-    setSheet(next);
+    navigate({ ...route, sheet: next }, !!sheet);
   }
 
   function chooseRoom(value: string, label?: string) {
@@ -294,7 +357,12 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
       if (connection.current !== number) return;
       if (target.client.state().joined) {
         setRoomName(label);
-        setSheet(null);
+        if (pendingSong) {
+          setQuery(pendingSong.title.slice(0, 200));
+          setSourceFilter('all');
+          setNotice('Choose an available room version of ' + pendingSong.title + '.');
+          setPendingSong(null);
+        }
         if (!kiosk) {
           setLastRoom(slug);
           saveValue(roomKey, slug);
@@ -304,7 +372,8 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
           }
           if (store.ready && !store.profile.displayName) void store.saveIdentity(value, store.profile.email).catch(() => {});
         }
-        setTab('library');
+        if (activeSheet.current === sheet) navigate({ tab: 'library', playlist: null, sheet: null }, true);
+        else setNotice('Joined ' + label + '.');
       } else setSheetError(target.client.state().message);
     } catch (error) {
       if (connection.current === number) setSheetError(error instanceof Error ? error.message : 'Could not connect to this room.');
@@ -314,7 +383,10 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
   }
 
   function search(value: string) {
+    if (value === query) return;
     setQuery(value);
+    scrollOffsets.current.set('library', 0);
+    if (tab === 'library') workspace.current?.scrollTo(0, 0);
     if (room && snapshot) void room.client.search(value.trim(), view => updateRoom(room.number, view));
   }
 
@@ -335,7 +407,7 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
     const source = song.source;
     const label = browseSong ? BROWSE_LABELS[browseSong.source] : source ? sourceNames[source] : 'Host Library';
     const select = () => openSheet({ kind: 'song', song, browseSong });
-    return <li className="singer-result-row" key={label + ':' + song.id}>
+    return <li className="singer-result-row" key={label + ':' + (song.recordingId || song.id)}>
       <button type="button" className="singer-song-link" onClick={select}>
         <SongArtwork source={source} />
         <span className="singer-copy"><strong>{song.title}</strong>
@@ -349,7 +421,7 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
 
   function dismissSheet() {
     if (connecting || saving) return;
-    setSheet(null);
+    goBack({ ...route, sheet: null });
   }
 
   async function saveSheet() {
@@ -362,7 +434,7 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
         await store.saveIdentity(value, store.profile.email);
         setName(value);
       } else if (sheet.kind === 'playlist') await store.createPlaylist(value);
-      setSheet(null);
+      if (activeSheet.current === sheet) goBack({ ...route, sheet: null });
     } catch (error) { setSheetError(error instanceof Error ? error.message : 'Could not save the change.'); }
     finally { setSaving(false); }
   }
@@ -371,8 +443,8 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
     closeRoom();
     setName(null);
     setQuery('');
-    setSheet(null);
-    setTab('room');
+    setPendingSong(null);
+    navigate({ tab: 'room', playlist: null, sheet: null }, true);
     onKioskDone?.();
   }
 
@@ -399,33 +471,64 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
   const accountName = connectName || 'Guest';
   const heading = tab === 'playlists' && currentPlaylist ? currentPlaylist.name : titles[tab];
   const label = roomName || room?.slug || 'Your Room';
-  const lockScreen = useSingerLiveActivity(joined && !kiosk, label, playing);
-  const applause = useSingerApplause(stage?.applause, snapshot?.serverNowMs);
+  const lockScreen = useSingerLiveActivity(roomLive && !kiosk, label, playing);
+  const applause = useSingerApplause(roomLive ? stage?.applause : undefined, snapshot?.serverNowMs);
+  const visibleBrowseSources = sources.filter(source => activeFilter === 'all' || source === activeFilter);
+  const visibleBrowsePages = visibleBrowseSources.map(source => browse.pages[source]);
+  const browseCount = visibleBrowsePages.reduce((count, page) => count + (page?.items.length ?? 0), 0);
+  const queryReady = query.trim().length >= 2;
+  const browseComplete = visibleBrowsePages.length > 0 && visibleBrowsePages.every(page => page?.status === 'ready');
+  const resultCount = joined ? liveSongs.length : browseCount;
+  const searchStatus = resultCount
+    ? resultCount + (resultCount === 1 ? ' result' : ' results')
+    : joined
+      ? guest?.searching ? 'Searching the room…' : 'No matching songs in this room.'
+      : !queryReady || !visibleBrowseSources.length ? ''
+      : browseComplete ? 'No matching songs.' : visibleBrowsePages.some(page => !page) ? 'Searching…' : '';
+  const sheetSong = sheet?.kind === 'song' && !sheet.browseSong && joined
+    ? guest?.songs.find(song => song.id === sheet.song.id ||
+      (sheet.song.recordingId && sheet.song.recordingId === song.recordingId && sheet.song.source === song.source))
+    : undefined;
+  const sheetCanQueue = !!sheetSong && (!sheetSong.source || !snapshot?.sources || snapshot.sources.includes(sheetSong.source));
+  const lastUpdated = guest?.lastUpdatedAt ? new Date(guest.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+  const closePlayer = () => goBack({ tab: 'queue', playlist: null, sheet: null });
 
   return <div className={"mobile-app singer-workspace" + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer">
-    <main className="singer-workspace-main" ref={workspace}>
+    <main id="singer-workspace-panel" className="singer-workspace-main" ref={workspace}
+      onScroll={event => scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop)}>
       <header className="singer-screen-heading">
         {tab === 'playing'
           ? <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="Close Now Playing"
-            onClick={() => changeTab(returnFromPlayer)}><IonIcon icon={chevronDownOutline} aria-hidden="true" /></IonButton>
+            onClick={closePlayer}><IonIcon icon={chevronDownOutline} aria-hidden="true" /></IonButton>
           : tab === 'playlists' && currentPlaylist
             ? <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="Back to Playlists"
-              onClick={() => setPlaylist(null)}><IonIcon icon={chevronBackOutline} aria-hidden="true" /></IonButton>
+              onClick={() => {
+                lastPlaylist.current = null;
+                goBack({ tab: 'playlists', playlist: null, sheet: null },
+                  parent => parent.tab === 'playlists' && !parent.playlist && !parent.sheet);
+              }}><IonIcon icon={chevronBackOutline} aria-hidden="true" /></IonButton>
             : null}
         <h1 className={tab === 'playing' ? 'singer-player-label' : undefined}>{heading}</h1>
-        {(tab === 'room' && !kiosk || tab === 'profile') && <img src={boothMark} alt="" />}
-        {tab === 'library' && joined && <span className="singer-badge singer-badge-live">In Room</span>}
-        {tab === 'queue' && joined && <span className="singer-badge singer-badge-live">Live</span>}
+        {!kiosk && tab !== 'playing' && <img src={boothMark} alt="" />}
+        {(tab === 'library' || tab === 'queue') && joined && <span className={'singer-badge' + (roomLive ? ' singer-badge-live' : '')}>
+          {roomLive ? (tab === 'queue' ? 'Live' : 'In Room') : 'Reconnecting'}
+        </span>}
         {tab === 'playlists' && !currentPlaylist && <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="New playlist" disabled={!store.ready}
           onClick={() => openSheet({ kind: 'playlist' })}><IonIcon icon={addOutline} aria-hidden="true" /></IonButton>}
         {kiosk && joined && <button type="button" onClick={finishKiosk}>Done</button>}
       </header>
       {notice && <p role="status" className="singer-workspace-status">{notice}</p>}
       {guest?.message && !sheet && <p role="status" className="singer-workspace-status">{guest.message}</p>}
+      {joined && room && guest && !roomLive && <div className="singer-connection-notice">
+        <p role="status">Room connection interrupted.{lastUpdated ? ' Last updated at ' + lastUpdated + '.' : ''}</p>
+        <button type="button" disabled={guest.busy} onClick={() => void room.client.reconnect(listener)}>Reconnect</button>
+      </div>}
 
       {tab === 'room' && <section>
         <div className="singer-room-hero">
-          {(joined || firstNearby || returnRoom) && <span className="singer-badge singer-badge-live">{joined ? 'Connected' : returnRoom ? 'Recent Room · Live' : 'Nearby · Live'}</span>}
+          {(joined || firstNearby || returnRoom) && <span className={'singer-badge' + (!joined || roomLive ? ' singer-badge-live' : '')}>
+            {joined ? roomLive ? 'Connected' : 'Reconnecting' : returnRoom ? 'Recent Room · Live' : 'Nearby · Live'}
+          </span>}
           <div><h2>{joined ? label : (kiosk || returnRoom || firstNearby?.name || 'Find Your Room')}</h2>
             <p>{joined ? 'Joined as ' + (snapshot?.singerName || connectName) : returnRoom ? 'The room you joined on this device is still open.' :
               firstNearby?.method === 'same-egress' ? 'Confirm the room with your host.' : firstNearby ? 'Available to join' : 'Find the show you want to sing in.'}</p>
@@ -440,16 +543,17 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
           <h2 className="singer-subheading">Room Options</h2>
           {!kiosk && <SingerInviteActions slug={room.slug} name={label} />}
           <div className="singer-inline-actions">
-            <button disabled={guest.busy} type="button" onClick={() => void room.client.refresh(listener)}>Refresh</button>
-            <button disabled={guest.busy} type="button" onClick={() => void room.client.reconnect(listener)}>Reconnect</button>
+            {roomLive && <button disabled={guest.busy} type="button" onClick={() => void room.client.refresh(listener)}>Refresh</button>}
             <button type="button" onClick={() => closeRoom('You left this room. Your playlists and catalog choices are saved.')}>Leave Room</button>
           </div>
           <SingerRoomActions client={room.client} view={guest} listen={listener} />
         </> : !kiosk && <>
           <h2 className="singer-subheading">Join With a Code</h2>
+          {pendingSong && <p className="mobile-quiet">Join a room to find a version of <strong>{pendingSong.title}</strong>
+            {' '}<button type="button" className="singer-inline-clear" onClick={() => setPendingSong(null)}>Clear selection</button></p>}
           <form className="singer-room-code" onSubmit={event => { event.preventDefault(); chooseRoom(roomInput); }}>
             <input aria-label="Room code or invitation link" ref={roomBox} value={roomInput} maxLength={512}
-              placeholder="Room code or invitation link" autoCapitalize="none" autoCorrect="off" autoComplete="off" required disabled={connecting}
+              placeholder="Room code or invitation link" autoCapitalize="none" autoCorrect="off" autoComplete="off" enterKeyHint="go" required disabled={connecting}
               onChange={event => { setRoomInput(event.currentTarget.value); if (room) closeRoom(); }} />
             {!manualLan && <IonButton className="singer-ion-action" fill="solid" shape="round" type="submit" disabled={connecting}>Go</IonButton>}
           </form>
@@ -464,39 +568,53 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
         </>}
       </section>}
 
-      {tab === 'library' && <section>
-        <IonSearchbar className="singer-searchbar" aria-label="Search songs" type="search" inputmode="search"
-          placeholder="Song or artist" maxlength={200} value={query} showClearButton="always"
-          onIonInput={event => search(event.detail.value ?? '')} />
+      {tab === 'library' && <section aria-label="Search songs">
+        <form className="singer-searchbar" role="search" onSubmit={event => { event.preventDefault(); searchBox.current?.blur(); }}>
+          <IonIcon className="singer-search-icon" icon={searchOutline} aria-hidden="true" />
+          <input ref={searchBox} type="search" aria-label="Song or artist" placeholder="Song or artist" inputMode="search"
+            maxLength={200} enterKeyHint="search" autoComplete="off" value={query} onChange={event => search(event.currentTarget.value)} />
+          {query && <button className="singer-search-clear" type="button" aria-label="Clear search" onClick={() => {
+            search('');
+            searchBox.current?.focus();
+          }}><IonIcon icon={closeCircle} aria-hidden="true" /></button>}
+        </form>
+        <p className="singer-search-scope mobile-quiet">{joined ? 'Room catalog · ' + label : 'Public catalogs · Browse and save songs'}</p>
+        {!joined && !online && <p role="status">You’re offline. Your saved playlists are still available.</p>}
         {availableSources.length > 1 && <div className="singer-source-chips" role="group" aria-label="Filter by source">
           <button type="button" aria-pressed={activeFilter === 'all'} onClick={() => setSourceFilter('all')}>All</button>
           {availableSources.map(source => <button type="button" key={source} aria-pressed={activeFilter === source}
             onClick={() => setSourceFilter(source)}>{source === 'partytyme' && !joined ? BROWSE_LABELS.partytyme : sourceNames[source]}</button>)}
         </div>}
-        {joined ? <>
-          {guest.searching ? <p role="status">Searching the room…</p> : liveSongs.length > 0
-            ? <p className="singer-result-count">{liveSongs.length} {liveSongs.length === 1 ? 'result' : 'results'}</p>
-            : <p>No matching songs in this room.</p>}
+        <p className="singer-result-count" role="status" aria-atomic="true">{searchStatus}</p>
+        {joined && room && guest ? <>
           {liveSongs.length > 0 && <ul className="singer-result-list">{liveSongs.map(song => songRow(song))}</ul>}
-          {guest.nextOffset !== null && <button type="button" disabled={guest.busy} onClick={() => void room.client.more(listener)}>Load More Songs</button>}
+          {guest.nextOffset !== null && <button type="button" disabled={!roomLive || guest.busy || guest.searching} onClick={() => void room.client.more(listener)}>Load More Songs</button>}
         </> : <>
           {sources.length === 0 && <p>Choose a catalog in <button type="button" onClick={() => changeTab('profile')}>Account</button>.</p>}
-          {query.trim().length < 2 && sources.length > 0 && <p className="mobile-quiet">Search by title or artist. Join a room to request a song.</p>}
-          {!kiosk && <CustomSongRequestAction />}
-          {query.trim().length >= 2 && sources.filter(source => activeFilter === 'all' || source === activeFilter).map(source => {
+          {queryReady && visibleBrowseSources.map(source => {
             const page = browse.pages[source];
             return <section className="singer-catalog-group" key={source} aria-label={BROWSE_LABELS[source]}>
               {sources.length > 1 && activeFilter === 'all' && <h2>{BROWSE_LABELS[source]}</h2>}
-              {!page && <p role="status">Searching…</p>}
               {page?.items.length ? <ul className="singer-result-list">{page.items.map(song => songRow(song, song))}</ul> : null}
-              {page?.status === 'ready' && !page.items.length && <p>No matching songs.</p>}
-              {page?.status === 'error' && <p role="status">Catalog unavailable. <button type="button" onClick={browse.retry}>{page.next ? 'Restart Search' : 'Try Again'}</button></p>}
+              {page?.status === 'error' && online && <p role="status">Catalog unavailable. <button type="button" onClick={browse.retry}>{page.next ? 'Restart Search' : 'Try Again'}</button></p>}
               {page?.next && page.status !== 'error' && <button type="button" disabled={page.status === 'loading'} onClick={() => browse.more(source)}>
                 {page.status === 'loading' ? 'Loading…' : 'More ' + BROWSE_LABELS[source] + ' Results'}
               </button>}
             </section>;
           })}
         </>}
+        {!kiosk && ((!queryReady && !joined && recentSearches.length > 0) || (!resultCount && queryReady &&
+          (joined ? roomLive && !guest?.searching : browseComplete))) && <div className="singer-search-help">
+          {recentSearches.some(item => item !== query.trim()) && <>
+            <h2 className="singer-subheading">Recent Searches</h2>
+            <div className="singer-inline-actions">
+              {recentSearches.filter(item => item !== query.trim()).map(item =>
+                <button key={item} type="button" onClick={() => search(item)}>{item}</button>)}
+            </div>
+          </>}
+          {queryReady && <p className="mobile-quiet">Try part of the title or the artist’s name.</p>}
+          {queryReady && !joined && <CustomSongRequestAction />}
+        </div>}
       </section>}
 
       {tab === 'queue' && <section>
@@ -504,7 +622,9 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
           <p className="mobile-quiet">{label}</p>
           {stage && <>
             <h2 className="singer-subheading">Now Playing</h2>
-            {playing ? <NowButton playing={playing} onClick={() => changeTab('playing')} /> : <p className="mobile-quiet">The stage is between songs.</p>}
+            {playing
+              ? <p className="mobile-quiet">{playing.title} · {playing.singer || playing.artist}</p>
+              : <p className="mobile-quiet">The stage is between songs.</p>}
             {turn && <div className="singer-queue-turn"><strong>Your turn · #{turn.position}</strong><p>{turn.title} · {turn.status === 'preparing' ? 'Preparing' : 'Queued'}</p></div>}
             <h2 className="singer-subheading">Coming Up</h2>
             {rotation.length > 0 ? <ol className="singer-result-list">
@@ -519,14 +639,14 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
           {!stage && <p className="mobile-quiet">This host shares your requests. Live room rotation requires a compatible host and relay.</p>}
           <SingerRequests client={room.client} view={guest} listen={listener} names={requestNames.current} />
         </> : <><p className="mobile-quiet">Join a room to see the queue and request songs.</p>
-          <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room')}>Find a Room</IonButton></>}
+          <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room', true)}>Find a Room</IonButton></>}
       </section>}
 
       {tab === 'playing' && <section className="singer-player-view" aria-label="Now Playing">
         {playing && playingRecording && joined && room && guest ? <>
           <div className="singer-stage-art">
             <SingerApplause animationId={applause} />
-            <span className={'singer-badge' + (playing.status === 'playing' ? ' singer-badge-live' : '')}>{playing.status === 'paused' ? 'Paused' : 'On Stage'}</span>
+            <span className={'singer-badge' + (roomLive && playing.status === 'playing' ? ' singer-badge-live' : '')}>{!roomLive ? 'Last seen' : playing.status === 'paused' ? 'Paused' : 'On Stage'}</span>
             <span className="singer-playing-room">{label}</span>
           </div>
           <div className="singer-playing-details">
@@ -538,7 +658,7 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
             </div>}
             <div className="singer-playing-actions">
               {snapshot?.applauseEnabled && <IonButton type="button" className="singer-ion-action" fill="solid" shape="round"
-                disabled={guest.busy || guest.uncertain || (snapshot.applauseCredits ?? 3) === 0}
+                disabled={!roomLive || guest.busy || guest.uncertain || (snapshot.applauseCredits ?? 3) === 0}
                 onClick={() => void room.client.applaud(listener)}>Applaud ({snapshot.applauseCredits ?? 3})</IonButton>}
               {!kiosk && <SingerStarButton store={store} recording={playingRecording} displayName={snapshot?.singerName} showLabel />}
             </div>
@@ -548,7 +668,10 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
           {next && <section className="singer-playing-next"><h2 className="singer-subheading">Up Next</h2>
             <ListLink icon={listOutline} title={next.title} subtitle={next.singer || next.artist} onClick={() => changeTab('queue')} />
           </section>}
-        </> : <p className="mobile-quiet">No song is playing right now.</p>}
+        </> : <div className="singer-search-help">
+          <p className="mobile-quiet">{joined ? 'The stage is between songs.' : 'Join a room to see its stage.'}</p>
+          <button type="button" onClick={() => changeTab('room')}>Return to Room</button>
+        </div>}
       </section>}
 
       {tab === 'playlists' && (currentPlaylist
@@ -558,25 +681,29 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
             <button type="button" onClick={() => { search(recording.title.slice(0, 200)); changeTab('library'); }}>Find in Room</button>} />
         </section>
         : <section>
-          <button className="singer-playlist-hero" type="button" disabled={!stars} onClick={() => stars && setPlaylist(stars.id)}>
+          <button className="singer-playlist-hero" type="button" disabled={!stars} onClick={() => stars && openPlaylist(stars.id)}>
             <IonIcon icon={starOutline} aria-hidden="true" /><span><strong>Starred Songs</strong><small>{stars?.recordings.length ?? 0} {stars?.recordings.length === 1 ? 'song' : 'songs'}</small></span>
           </button>
           <h2 className="singer-subheading">My Playlists</h2>
           {collections.map(item => <ListLink key={item.id} icon={musicalNotesOutline} title={item.name}
-            subtitle={item.recordings.length + (item.recordings.length === 1 ? ' song' : ' songs')} onClick={() => setPlaylist(item.id)} />)}
+            subtitle={item.recordings.length + (item.recordings.length === 1 ? ' song' : ' songs')} onClick={() => openPlaylist(item.id)} />)}
           {store.ready && !collections.length && <p className="mobile-quiet">Save songs from search or create a playlist.</p>}
           {store.storageError && <p role="alert">{store.storageError}</p>}
           <SingerHistory history={history} signedIn={!!account} />
         </section>)}
 
-      {tab === 'profile' && <section>
+      <section hidden={tab !== 'profile'} inert={tab !== 'profile'}>
         <div className="singer-account-card">
-          <span className="singer-avatar" aria-hidden="true">{accountName.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase()}</span>
+          {account && avatar ? <img className="singer-avatar singer-avatar-photo" src={avatar} alt="" /> :
+            <span className="singer-avatar" aria-hidden="true">{accountName.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase()}</span>}
           <div className="singer-copy"><strong>{accountName}</strong><small>{account?.email ?? 'Guest profile'}</small></div>
         </div>
-        {!account && onSignIn && <IonButton type="button" className="singer-ion-action" expand="block" shape="round" onClick={onSignIn}>Sign In / Create Account</IonButton>}
+        {accountStatus === 'checking' && <p role="status">Checking your account…</p>}
+        {accountStatus === 'unavailable' && <p role="status">Account service unavailable.{' '}
+          {onRetryAccount && <button type="button" onClick={onRetryAccount}>Try Again</button>}</p>}
+        {!account && !accountStatus && onSignIn && <IonButton type="button" className="singer-ion-action" expand="block" shape="round" onClick={onSignIn}>Sign In / Create Account</IonButton>}
         <h2 className="singer-subheading">Profile &amp; Settings</h2>
-        {accountSession && <SingerProfileDetailsEditor key={accountSession.token} token={accountSession.token} />}
+        {accountSession && <SingerProfileDetailsEditor key={'editor:' + accountSession.token} token={accountSession.token} onAvatarChange={setAvatar} />}
         <details><summary>Notifications</summary>
           <SingerNotificationSettings controller={notifications} />
           <SingerLiveActivitySetting controller={lockScreen} />
@@ -597,36 +724,50 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
             </label>)}
         </details>
         {account && onSignOut && <IonButton type="button" className="singer-ion-action" fill="outline" expand="block" shape="round" onClick={() => void onSignOut()}>Sign Out</IonButton>}
-        {accountSession && onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
+        {accountSession && onAccountSessionEnded && <SingerAccountDeletion key={'deletion:' + accountSession.token} session={accountSession} onFinished={(token, outcome) => {
           onAccountSessionEnded(token);
           setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
             'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
         }} />}
         <IonButton href="https://thepropervolume.com/contact/" target="_blank" rel="noopener noreferrer"
-          className="singer-ion-action" fill="outline" expand="block" shape="round">Booth Support</IonButton>
+          className="singer-ion-action" fill="outline" expand="block" shape="round" aria-label="Booth Support website (opens in a new page)">Booth Support</IonButton>
         {store.storageError && <p role="alert">{store.storageError}</p>}
         <p className="singer-version-label">The Proper Volume Karaoke Booth <span className="mobile-version">{appVersion}</span></p>
-      </section>}
+      </section>
     </main>
 
     {!kiosk && tab !== 'playing' && <footer className="singer-workspace-dock">
-      {playing && tab !== 'queue' && <NowButton playing={playing} onClick={() => changeTab('playing')} compact />}
-      <SingerTabs tab={tab} navigate={changeTab} />
+      {playing && <NowButton playing={playing} live={roomLive} onClick={() => changeTab('playing')} />}
+      <SingerTabs tab={tab} navigate={next =>
+        changeTab(next, next === 'library' && (tab === 'library' || !scrollOffsets.current.get('library')))} />
     </footer>}
 
     {sheet && <SingerSheet title={sheet.kind === 'song' ? sheet.song.title : sheet.kind === 'join' ? 'Join Room'
-      : sheet.kind === 'playlist' ? 'New Playlist' : 'Singer Name'} dismiss={dismissSheet} busy={connecting || saving}>
+      : sheet.kind === 'playlist' ? 'New Playlist' : 'Singer Name'} dismiss={dismissSheet} busy={connecting || saving}
+      focusField={sheet.kind !== 'song' && (sheet.kind !== 'join' || !guest?.joinUncertain)}>
       {sheet.kind === 'song' ? <>
         <p>{[sheet.song.artist, sheet.song.source ? sourceNames[sheet.song.source] : 'Host Library'].filter(Boolean).join(' · ')}</p>
-        {joined && room && guest && guest.songs.some(song => song.id === sheet.song.id) ?
-          <IonButton type="button" className="singer-ion-action" expand="block" shape="round" disabled={guest.busy || guest.uncertain}
-            onClick={() => {
-              setSheet(null);
-              if (!kiosk) changeTab('queue');
-              void room.client.request(sheet.song.id, listener);
-            }}>Add to Queue</IonButton> :
-          <IonButton type="button" className="singer-ion-action" expand="block" fill="outline" shape="round"
-            onClick={() => { setSheet(null); changeTab('room'); }}>Join a Room to Queue</IonButton>}
+        {joined && room && guest ? <>
+          {sheetCanQueue && sheetSong ? <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
+            disabled={!roomLive || guest.busy || guest.uncertain || saving} onClick={async () => {
+              setSaving(true);
+              setSheetError('');
+              try {
+                const queued = await room.client.request(sheetSong.id, listener);
+                if (activeSheet.current !== sheet) return;
+                if (queued) navigate({ tab: kiosk ? 'library' : 'queue', playlist: null, sheet: null }, true);
+                else setSheetError(room.client.state().message || 'This recording could not be queued. Try again.');
+              } finally { setSaving(false); }
+            }}>{saving ? 'Requesting…' : 'Add to Queue'}</IonButton> :
+            <p role="status">{sheet.browseSong ? 'Find an available room version of this song.' :
+              'This recording is no longer available in this room.'}</p>}
+          {!roomLive && <p className="mobile-quiet">Reconnect before sending a request.</p>}
+          {sheetError && <p role="alert">{sheetError}</p>}
+        </> : <IonButton type="button" className="singer-ion-action" expand="block" fill="outline" shape="round" onClick={() => {
+          setPendingSong(sheet.song);
+          search(sheet.song.title.slice(0, 200));
+          changeTab('room', true);
+        }}>Join a Room to Queue</IonButton>}
         {!kiosk && <div className="singer-inline-actions singer-sheet-song-actions">
           <SingerStarButton store={store} recording={saveRecording(sheet.song, sheet.browseSong)} displayName={snapshot?.singerName} />
           <SaveToSingerPlaylist store={store} recording={saveRecording(sheet.song, sheet.browseSong)} />
@@ -654,12 +795,22 @@ export function SingerWorkspace({ accountSession, accountDashboardRequest, onSig
 
 function SingerTabs({ tab, navigate }: { tab: Tab; navigate: (tab: Tab) => void }) {
   return <nav aria-label="Singer workspace">
-    <IonTabBar className="singer-tab-bar" translucent>
-      {tabs.map(item => <IonTabButton key={item.id} tab={item.id} aria-label={item.label}
-        selected={item.id === tab} onClick={() => navigate(item.id)}>
-        <IonIcon icon={item.icon} aria-hidden="true" /><IonLabel>{item.label}</IonLabel>
-      </IonTabButton>)}
-    </IonTabBar>
+    <div className="singer-tab-bar" role="tablist" aria-label="Singer workspace pages" onKeyDown={event => {
+      const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+      if (!keys.includes(event.key)) return;
+      const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+      const from = buttons.indexOf(event.target as HTMLButtonElement);
+      if (from < 0) return;
+      event.preventDefault();
+      const target = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+        (from + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[target]?.focus();
+    }}>
+      {tabs.map(item => <button type="button" key={item.id} role="tab" aria-selected={item.id === tab}
+        aria-controls="singer-workspace-panel" onClick={() => navigate(item.id)}>
+        <IonIcon icon={item.icon} aria-hidden="true" /><span>{item.label}</span>
+      </button>)}
+    </div>
   </nav>;
 }
 
@@ -679,17 +830,17 @@ function ListLink({ icon, title, subtitle, onClick, disabled }: {
   </button>;
 }
 
-function NowButton({ playing, compact, onClick }: { playing: GuestNowPlaying; compact?: boolean; onClick: () => void }) {
+function NowButton({ playing, live, onClick }: { playing: GuestNowPlaying; live: boolean; onClick: () => void }) {
   const detail = [playing.artist, playing.singer].filter(Boolean).join(' · ');
-  return <button type="button" className={'singer-now-button' + (compact ? ' singer-now-mini' : '')}
-    aria-label={compact ? 'Open Now Playing' : 'Now Playing: ' + playing.title} onClick={onClick}>
+  return <button type="button" className="singer-now-button singer-now-mini"
+    aria-label={'Open Now Playing: ' + playing.title} onClick={onClick}>
     <SongArtwork source={playing.source} />
     <span className="singer-copy"><strong>{playing.title}</strong><small>{detail || 'Now Playing'}</small></span>
-    <span className={'singer-badge' + (playing.status === 'playing' ? ' singer-badge-live' : '')}>
-      {playing.status === 'paused' ? 'Paused' : 'Live'}
+    <span className={'singer-badge' + (live && playing.status === 'playing' ? ' singer-badge-live' : '')}>
+      {!live ? 'Last seen' : playing.status === 'paused' ? 'Paused' : 'Live'}
     </span>
-    <IonIcon icon={compact ? chevronUpOutline : chevronForwardOutline} aria-hidden="true" />
-    {compact && playing.timing && <progress className="singer-now-progress" aria-hidden="true"
+    <IonIcon icon={chevronUpOutline} aria-hidden="true" />
+    {playing.timing && <progress className="singer-now-progress" aria-hidden="true"
       value={playing.timing.position} max={playing.timing.duration} />}
   </button>;
 }

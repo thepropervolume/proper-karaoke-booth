@@ -16,23 +16,29 @@ self.addEventListener('activate', event => {
   }));
 });
 
-async function shell(request) {
+async function shell(request, fallback = request) {
   let response;
   try { response = await fetch(request, { cache: 'no-store' }); }
   catch (error) {
-    const offline = await cached(request);
+    const offline = await cached(fallback);
     if (offline) return offline;
     throw error;
   }
-  return response.status >= 500 ? (await cached(request)) || response : response;
+  return response.status >= 500 ? (await cached(fallback)) || response : response;
 }
 
 // Only the public shell is cached. Search, room requests and account data
-// bypass the worker, as do URLs with a query including email links.
+// bypass the worker. Only the fixed public Rooms entry can use the shell
+// as a fallback when the URL includes a query.
 self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== BASE.origin || !url.href.startsWith(BASE.href) || url.search) return;
+  if (request.method !== 'GET' || url.origin !== BASE.origin || !url.href.startsWith(BASE.href)) return;
+  if (url.search) {
+    if (request.mode === 'navigate' && url.pathname === BASE.pathname && url.search === '?rooms=1')
+      event.respondWith(shell(request, BASE.href));
+    return;
+  }
   const name = url.href.slice(BASE.href.length) || './';
   if (!FILES.includes(name)) return;
   event.respondWith(name === './' || name === 'index.html'

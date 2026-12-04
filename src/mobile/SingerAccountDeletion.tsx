@@ -47,11 +47,14 @@ export function SingerAccountDeletion({ session, onFinished }: {
 
   if (!available) return null;
   return <>
-    <IonButton type="button" className="singer-ion-action" color="danger" fill="outline" expand="block" shape="round" onClick={() => {
-      setConfirmation('');
-      setError('');
-      setOpen(true);
-    }}>Delete Booth Account</IonButton>
+    <details>
+      <summary>Manage Account</summary>
+      <IonButton type="button" className="singer-ion-action" color="danger" fill="clear" shape="round" onClick={() => {
+        setConfirmation('');
+        setError('');
+        setOpen(true);
+      }}>Delete Booth Account</IonButton>
+    </details>
     {open && <SingerSheet title="Delete Booth Account" busy={working} dismiss={() => setOpen(false)}>
       <form onSubmit={event => { event.preventDefault(); void remove(); }}>
         <p>Permanently delete the Booth account for <strong>{session.account.email}</strong>, including its profile and sign-in sessions. Manage your website account separately. Playlists and show records are stored locally on the devices that created them.</p>
