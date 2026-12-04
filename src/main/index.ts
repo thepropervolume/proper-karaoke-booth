@@ -45,7 +45,7 @@ import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue
 import { projectControlLibrary } from '../control/library';
 import { sourceIsVisible } from '../domain/source-visibility';
 import type { LocalControlUiStatus } from '../renderer/LocalControlSettings';
-import { parseLaunchIntent } from './launch-intent';
+import { parseLaunchIntent, sessionLaunchFile, sessionSavePath } from './launch-intent';
 import { loadLogo, saveLogo } from './logo';
 import { BumperCatalog } from './bumper-catalog';
 import { BumperController, type BumperTrack } from './bumper-controller';
@@ -395,9 +395,9 @@ let relinking = false;
 let removingLibraryMedia = false;
 const showBackup = new ShowBackup(async () => {
   if (!host || host.isDestroyed() || shuttingDown) return null;
-  const result = await dialog.showSaveDialog(host, { title: 'Save Session As', defaultPath: 'karaoke-session.sqlite',
-    filters: [{ name: 'KaraBooth session', extensions: ['sqlite'] }], properties: ['showOverwriteConfirmation'] });
-  return result.canceled ? null : result.filePath ?? null;
+  const result = await dialog.showSaveDialog(host, { title: 'Save Session As', defaultPath: 'karaoke-session.json.pbj',
+    filters: [{ name: 'KaraBooth Session', extensions: ['pbj'] }], properties: ['showOverwriteConfirmation'] });
+  return result.canceled || !result.filePath ? null : sessionSavePath(result.filePath);
 }, destination => store.backup(destination));
 let restoreRequest: Promise<RestoreResult> | null = null;
 let restorePending: PreparedShowRestore | null = null;
@@ -446,17 +446,16 @@ async function transferConfiguration(direction: 'import' | 'export'): Promise<vo
   } finally { configurationBusy = false; }
 }
 
-function chooseShowRestore(): Promise<RestoreResult> {
+function chooseShowRestore(file?: string): Promise<RestoreResult> {
   const window = host;
   if (!window || window.isDestroyed() || shuttingDown) return Promise.resolve({ status: 'unavailable' });
   if (restoreRequest || restorePending || restoreBusy()) return Promise.resolve({ status: 'busy' });
   const operation = async (): Promise<RestoreResult> => {
     let candidate: PreparedShowRestore | undefined;
     try {
-      const chosen = await dialog.showOpenDialog(window, { title: 'Load Session', properties: ['openFile'],
-        filters: [{ name: 'KaraBooth session', extensions: ['sqlite'] }] });
-      const snapshot = chosen.filePaths[0];
-      if (chosen.canceled || !snapshot || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
+      const snapshot = file ?? (await dialog.showOpenDialog(window, { title: 'Load Session', properties: ['openFile'],
+        filters: [{ name: 'KaraBooth Sessions', extensions: ['pbj', 'sqlite'] }] })).filePaths[0];
+      if (!snapshot || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       candidate = await prepareShowRestore(snapshot, app.getPath('userData'));
       if (shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       if (restoreBusy()) return { status: 'busy' };
@@ -1164,6 +1163,29 @@ function revealStartupHost(): void {
 }
 const launchIntent = parseLaunchIntent(process.argv);
 let pendingHostActions: AppAction[] = launchIntent ? [launchIntent === 'keybindings' ? 'keybindings' : 'preferences'] : [];
+function launchSession(argv: string[], directory: string) {
+  return argv.slice(app.isPackaged ? 1 : 2).map(argument => sessionLaunchFile(argument, directory)).find(Boolean);
+}
+let pendingSession = app.commandLine.hasSwitch(restoreRestartSwitch) ? undefined : launchSession(process.argv, process.cwd());
+if (pendingSession) startupBumperPending = false;
+
+function openPendingSession() {
+  if (!pendingSession || !hostWindowPainted || !hostActionsReady || shuttingDown) return;
+  const window = showHostWindow();
+  if (!window) return;
+  const session = pendingSession;
+  pendingSession = undefined;
+  void chooseShowRestore(session).then(async result => {
+    const messages: Partial<Record<RestoreResult['status'], string>> = {
+      busy: 'Finish playback and imports, then open the session again.',
+      'invalid-backup': 'Choose a valid KaraBooth session or a standalone SQLite show backup.',
+      failed: 'Check that the session is accessible, then open it again.',
+    };
+    const message = messages[result.status];
+    if (message && !window.isDestroyed()) await dialog.showMessageBox(window, { type: 'warning', title: 'Open Session', message });
+  }).catch(() => {});
+}
+
 function showHostWindow(): BrowserWindow | null {
   if (startupSplash && !hostActionsReady) { startupSplash.focus(); return null; }
   if (!host || host.isDestroyed()) return null;
@@ -1476,7 +1498,7 @@ function createHost(): void {
   const window = host;
   restrictWindow(window);
   window.webContents.on('render-process-gone', () => diagnostics?.record('renderer-exited'));
-  window.once('ready-to-show', () => { hostWindowPainted = true; revealStartupHost(); });
+  window.once('ready-to-show', () => { hostWindowPainted = true; revealStartupHost(); openPendingSession(); });
   window.webContents.once('did-finish-load', () => {
     // A hidden Wayland window can finish loading without a paint notification.
     const fallback = setTimeout(() => {
@@ -2265,7 +2287,22 @@ if (process.platform === 'win32') app.setAppUserModelId(desktopIdentity.appId);
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 else {
-  app.on('second-instance', (_event, argv) => {
+  app.on('open-file', (event, path) => {
+    const session = sessionLaunchFile(path, process.cwd());
+    if (!session) return;
+    event.preventDefault();
+    pendingSession = session;
+    if (!hostActionsReady) startupBumperPending = false;
+    openPendingSession();
+  });
+  app.on('second-instance', (_event, argv, directory) => {
+    const session = launchSession(argv, directory);
+    if (session) {
+      pendingSession = session;
+      if (!hostActionsReady) startupBumperPending = false;
+      openPendingSession();
+      return;
+    }
     const intent = parseLaunchIntent(argv);
     if (intent) { dispatchHostAction(intent === 'keybindings' ? 'keybindings' : 'preferences'); return; }
     showHostWindow();
@@ -2824,6 +2861,7 @@ else {
     if (hostActionsReady) return;
     hostActionsReady = true;
     revealStartupHost();
+    openPendingSession();
     const actions = pendingHostActions; pendingHostActions = [];
     for (const action of actions) host?.webContents.send('host:app-action', action);
     // The renderer has subscribed and loaded its preferences before an update can be announced.
@@ -3400,7 +3438,7 @@ async function finishShowRestore(candidate: PreparedShowRestore): Promise<void> 
     dialog.showErrorBox('Show restore stopped', 'Booth kept the current show. Close other tools using its database, check app data permissions and free space, then try again.');
   } finally { await candidate.discard().catch(() => {}); }
   const restartFlag = `--${restoreRestartSwitch}`;
-  app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== restartFlag), restartFlag] });
+  app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== restartFlag && !sessionLaunchFile(arg, process.cwd())), restartFlag] });
 }
 async function stopBeforeRestore(): Promise<void> {
   if (!restorePending) return;

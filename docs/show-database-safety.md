@@ -11,7 +11,7 @@ If a show-state save or remote queue transaction fails and its rollback also fai
 ## Restore a show in Booth
 
 1. Stop karaoke playback and finish any imports, relinks or backups.
-2. Choose **File → Load Session…** and select a Booth `.sqlite` backup. The app checks its integrity, show state and schema. Supported older schemas are migrated on a private copy.
+2. Choose **File → Load Session…** and select a `.json.pbj` or `.sqlite` backup. You can also open a `.json.pbj` file from your file manager. A `.json.pbj` contains the same standalone SQLite snapshot. The app checks its integrity, show state and schema. Supported older schemas are migrated on a private copy.
 3. Review the singer, song and request counts. Choose **Restore and Restart** to continue. Cancel is the default.
 4. Booth ends remote sessions and saves the latest committed current show to a new file in `show-restore-backups` inside app data. After restart, any interrupted performance in the backup is paused. Launch bumper music is suppressed for this restart. Reopen any remote rooms when ready.
 
