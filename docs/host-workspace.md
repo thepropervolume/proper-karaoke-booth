@@ -12,7 +12,7 @@ While the room is online, a QR code is centered between the sidebar’s menu gro
 
 **View → Zoom In**, **Zoom Out** and **Reset Zoom** adjust the host interface and save its zoom. The workspace reflows at larger zoom levels, keeping visible playback controls at the bottom while the workspace scrolls. The singer screen retains its own layout.
 
-Use **File → Save Session As…** and **Load Session…** for complete show snapshots. To move settings instead, use **Export Current Configuration…** and **Import Configuration…**. The JSON includes preferences, shortcuts and local library locations and metadata. It contains paths, so keep it private. Copy media separately. Import replaces preferences and shortcuts, and merges tracks by fingerprint while keeping existing local locations and song IDs.
+Use **File → Save Session As…** and **Load Session…** for complete show snapshots. New snapshots use `.json.pbj`. Open one from your file manager to launch KaraBooth and review the restore prompt. **Load Session…** also reads earlier `.sqlite` show backups. To move settings, use **Export Current Configuration…** and **Import Configuration…**. The JSON includes preferences, shortcuts and local library locations and metadata. It contains paths, so keep it private. Copy media separately. Import replaces preferences and shortcuts, and merges tracks by fingerprint while keeping existing local locations and song IDs.
 
 Find the rotating local `karabooth.log` in **Preferences → Configuration Files**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 

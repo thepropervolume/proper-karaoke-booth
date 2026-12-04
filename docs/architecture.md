@@ -16,7 +16,7 @@ Electron main owns SQLite writes, local media paths, provider accounts, network 
 
 The show database uses SQLite WAL and synchronous FULL. The current schema is version 10, defined in [schema-migrations.ts](../src/main/schema-migrations.ts). Main reserves the writer before taking a verified pre-upgrade snapshot and applying transactional migrations. Older apps need a compatible pre-upgrade snapshot to read a show whose schema has advanced. Main creates a new host epoch on startup and restores interrupted karaoke paused.
 
-**File → Save Session As…** writes a standalone show snapshot. **File → Load Session…** validates a private copy, closes active room and playback services during restart, and saves a verified snapshot of the current show before installing the replacement. Session files carry media references. Back up referenced media, profile settings and keybindings separately. See [database safety](show-database-safety.md) for the migration and restore invariants.
+**File → Save Session As…** writes a standalone SQLite show snapshot with the `.json.pbj` extension. Opening an associated file and **File → Load Session…** use the same confirmation and restore flow. Booth validates a private copy, closes active room and playback services during restart, and saves a verified snapshot of the current show before installing the replacement. Session files carry media references. Back up referenced media, profile settings and keybindings separately. See [database safety](show-database-safety.md) for the migration and restore invariants.
 
 ## Queue and playback
 

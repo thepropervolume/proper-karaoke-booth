@@ -6,6 +6,8 @@ export default {
   productName: 'The Proper Volume Karaoke Booth',
   executableName: 'proper-karaoke-booth',
   artifactName: 'Proper-Karaoke-Booth-${version}-${os}-${arch}.${ext}',
+  fileAssociations: [{ ext: 'pbj', name: 'KaraBooth Session', description: 'KaraBooth Session',
+    mimeType: 'application/x-karabooth-session', role: 'Editor' }],
   asar: true,
   npmRebuild: false,
   nodeGypRebuild: false,
