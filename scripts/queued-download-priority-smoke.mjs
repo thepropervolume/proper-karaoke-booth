@@ -42,7 +42,7 @@ try {
     "}, 30);",
   ].join('\n'));
   await writeFile(bootstrap, [
-    "const { app, session } = require('electron'), fs = require('node:fs'), cp = require('node:child_process');",
+    "const { app, dialog, session } = require('electron'), fs = require('node:fs'), cp = require('node:child_process');",
     "app.setPath('userData', process.env.TPV_QA_PROFILE);",
     "app.setAppPath(process.env.TPV_QA_REPO);",
     "if (fs.realpathSync(app.getPath('userData')) !== process.env.TPV_QA_PROFILE) throw Error('Unsafe test profile.');",
@@ -60,6 +60,7 @@ try {
     "  : spawn(exe, args, options);",
     "app.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] },",
     "  (_details, callback) => callback({ cancel: true })));",
+    "dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });",
     "require(process.env.TPV_QA_ENTRY);",
   ].join('\n'));
   const env = { ...process.env, TPV_QA_PROFILE: await realpath(profile), TPV_QA_REPO: repo,
@@ -126,6 +127,8 @@ try {
   assert.equal(await readFile(original, 'utf8'), 'changed bytes in an existing cache file');
   await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId === 'queue-priority-request');
+  await host.getByRole('button', { name: 'Stop', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback === null);
   console.log('Verified preemption and playback of the queued video, then an explicit repair that kept the same request and old cache file.');
 } finally {
   if (app) await app.close().catch(() => {});
