@@ -5,7 +5,7 @@ import type { CacheUsage } from '../domain/media-cache';
 import { HostNotice } from './HostNotice';
 
 export type YouTubeDownloadStatus = {
-  job: YouTubeDownloadProgress | null;
+  job: (YouTubeDownloadProgress & { title?: string }) | null;
   preparing: boolean;
   bulk?: BulkCacheStatus | null;
   bulkAvailable?: boolean;
@@ -85,6 +85,8 @@ export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId
   const openDownloads = { label: 'Open Downloads Folder', run: () => act(() => bridge.revealFolder('downloads'), 'Could not open the downloads folder.') };
   const openCache = { label: 'Open Cache Directory', run: () => act(() => bridge.revealFolder('karaokenerds'), 'Could not open the Karaoke Nerds cache directory.') };
   const showJob = state?.preparing || waiting > 0 || jobVisible && (job?.phase !== 'failed' || !latestFailures.length);
+  const jobMessage = jobVisible && !(job.phase === 'failed' && latestFailures.length)
+    ? [job.title, job.message].filter(Boolean).join(' · ') : undefined;
 
   return <>
     {bulk && <HostNotice title="Karaoke Nerds Cache" tone={bulk.phase === 'failed' ? 'error' : 'info'} message={bulk.message}
@@ -102,7 +104,7 @@ export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId
     </HostNotice>}
     {showJob && <HostNotice title={state?.preparing || jobActive ? 'Preparing Video' : 'Video Downloads'}
       tone={jobVisible && job?.phase === 'failed' && !latestFailures.length ? 'error' : 'info'}
-      message={state?.preparing ? 'Preparing yt-dlp…' : jobVisible && !(job?.phase === 'failed' && latestFailures.length) ? job?.message : undefined}
+      message={state?.preparing ? 'Preparing yt-dlp…' : jobMessage}
       action={openDownloads} onDismiss={jobVisible && !jobActive ? () => setDismissed(job.id) : undefined}>
       {jobActive && job && <>
         <progress aria-label="Video download" value={job.percent ?? undefined} max={100} />

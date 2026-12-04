@@ -706,7 +706,9 @@ function preferExactLocalRecording(remote: Version, snapshot: ShowState): string
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
   const queue = queuedDownloads.snapshot(), job = youtubeDownloads?.snapshot();
-  return { job: job && !queuedDownloads.isBackground(job.versionId) ? job : null, cleanupReview: downloadCleanupReviews().snapshot(),
+  const visible = job && !queuedDownloads.isBackground(job.versionId) ? job : queuedDownloads.lastForegroundOutcome();
+  const showJob = visible ? { ...visible, title: state.versions.find(version => version.id === visible.versionId)?.title } : null;
+  return { job: showJob, cleanupReview: downloadCleanupReviews().snapshot(),
     bulk: desktopBulkCache.snapshot(), bulkAvailable: desktopBulkCache.available(), preparing: preparingDownload && !queue.activeBackground, queue:{...queue,
     waitingVideos:queue.pendingVersionIds.map(versionId=>({versionId,title:state.versions.find(version=>version.id===versionId)?.title ?? 'Video'})),
     failures:queue.failures.map(failure=>({...failure,title:state.versions.find(version=>version.id===failure.versionId)?.title ?? 'Video'}))},
@@ -714,9 +716,16 @@ function downloadStatus() {
     readyVersionIds: [...new Set(state.requests.filter(request => ['accepted', 'staged', 'pending'].includes(request.status))
       .map(request => request.versionId))].filter(queueMediaReady) };
 }
-const queuedDownloads = new QueuedVideoDownloads(async versionId => {
-  const job = await startYouTubeDownload(versionId);
-  return job && youtubeDownloads ? youtubeDownloads.wait() : null;
+const queuedDownloads = new QueuedVideoDownloads(async (versionId, signal) => {
+  const job = await startYouTubeDownload(versionId, signal);
+  const downloader = youtubeDownloads;
+  if (!job || !downloader) return null;
+  const stop = () => downloader.cancel(job.id);
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    if (signal.aborted) stop();
+    return await downloader.wait();
+  } finally { signal.removeEventListener('abort', stop); }
 });
 const desktopBulkCache = new DesktopBulkCache({
   async openSearch() {
@@ -844,7 +853,8 @@ type ExplicitVideoRetry = { videoId: string; media: StoredMedia; identity: Media
 type DownloadBaseline = { videoId: string; media: StoredMedia | undefined; retry: ExplicitVideoRetry | undefined };
 const explicitVideoRetries = new Map<string, ExplicitVideoRetry>();
 const activeDownloadBaselines = new Map<string, DownloadBaseline>();
-async function startYouTubeDownload(versionId: string) {
+async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
+  if (signal.aborted) return null;
   if (shuttingDown || preparingDownload) throw new Error('A video download is being prepared. Try again shortly.');
   const version = state.versions.find(item => item.id === versionId);
   if (version?.source?.provider !== 'youtube' || !isVersionAllowed(state, versionId, settings)) throw new Error('This video is unavailable.');
@@ -862,6 +872,7 @@ async function startYouTubeDownload(versionId: string) {
   preparingDownload = true;
   try {
     const { executable, nodeExecutable } = await resolveMediaDownloader(settings.ytDlpExecutable, settings.ytDlpChannel);
+    if (signal.aborted) return null;
     if (shuttingDown) throw new Error('The application is closing.');
     const current=state.versions.find(item=>item.id===versionId);
     if(current?.source?.provider !== 'youtube' || current.source.videoId!==version.source.videoId || !isVersionAllowed(state, versionId, settings))throw new Error('This video selection is no longer available.');
