@@ -1,0 +1,53 @@
+name: Sync hosted downloads to GitHub Releases
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      product:
+        type: string
+        required: true
+      tool_ref:
+        description: Pinned Booth source commit when called by KaraStudio
+        type: string
+      expected_version:
+        type: string
+      expected_commit:
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-release-index-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: thepropervolume/proper-karaoke-booth
+          ref: ${{ inputs.tool_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify release data, then publish GitHub tags and download links
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_PRODUCT: ${{ inputs.product || 'booth' }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          python -m unittest discover -s tests/releasing -p test_sync_github_releases.py
+          args=(--apply)
+          if [[ -n "$EXPECTED_VERSION" || -n "$EXPECTED_COMMIT" ]]; then
+            args+=(--expected-version "$EXPECTED_VERSION" --expected-commit "$EXPECTED_COMMIT")
+          fi
+          python scripts/sync-github-releases.py "$RELEASE_PRODUCT" "${args[@]}"
