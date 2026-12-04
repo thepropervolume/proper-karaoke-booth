@@ -14,6 +14,7 @@ test('the installer API default seeds a new profile without enabling queue write
     const defaults = readSettings(path, true);
     assert.equal(defaults.localControlEnabled, true);
     assert.equal(defaults.localQueueControlEnabled, false);
+    assert.equal(defaults.localPlaybackControlEnabled, false);
     writeSettings(path, { ...defaults, localControlEnabled: false });
     assert.equal(readSettings(path, true).localControlEnabled, false);
   } finally { rmSync(directory, { recursive: true, force: true }); }

@@ -40,9 +40,11 @@ import { makeConfiguration, mergeConfiguration, readConfiguration, saveConfigura
 import { openDocumentationWindow } from './documentation-window';
 import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
+import type { ControlOperation } from '../control/operations';
 import { ControlError } from '../control/protocol';
 import { readControlHomeAssistant } from '../control/home-assistant';
 import { projectControlRoom, type ControlRoomAction } from '../control/room';
+import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
 import { sourceIsVisible } from '../domain/source-visibility';
@@ -1371,6 +1373,87 @@ function persistSearchSettings(proposed: Settings): void {
   }
   syncBulkVideoCache();
 }
+
+/** Apply validated preferences while the caller holds SettingsUpdateQueue. */
+async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal): Promise<Settings> {
+  const disabledPrecacheDirectory = settings.karaokeNerdsAutoCache && settings.retainRemoteMedia &&
+    (!proposed.karaokeNerdsAutoCache || !proposed.retainRemoteMedia) ? videoCacheDirectory() : null;
+  if (proposed.lyricBackdrop === 'custom' && (settings.lyricBackdrop !== 'custom' || proposed.lyricBackdropFile !== settings.lyricBackdropFile))
+    await validateLyricBackdropFile(proposed.lyricBackdropFile);
+  signal?.throwIfAborted();
+  const changingOutput = proposed.audioOutputId !== settings.audioOutputId;
+  const disablingAutomaticBumper = settings.autoBumper && !proposed.autoBumper;
+  const excludingBuiltIns = settings.includeBuiltInBumpers && !proposed.includeBuiltInBumpers;
+  if (changingOutput || excludingBuiltIns || proposed.autoBumper !== settings.autoBumper || proposed.autoBumperTrackId !== settings.autoBumperTrackId) automaticBumper.cancel();
+  if (changingOutput || !proposed.autoAdvance) showAdvance.cancel();
+  if (changingOutput && playbackTransition) throw new Error('Wait for the current playback transition.');
+  if (changingOutput) { playbackTransition = true; publishBumper(); }
+  try {
+    if (changingOutput) {
+      const wasAvailable = bumper?.isOutputAvailable();
+      await bumper?.setOutputAvailable(false);
+      if (signal?.aborted && wasAvailable && !shuttingDown) await bumper?.setOutputAvailable(true);
+      signal?.throwIfAborted();
+      pauseForOutputLoss();
+    }
+    const ratingProfileChanged = settings.ratingProfileConfigFile !== proposed.ratingProfileConfigFile;
+    const youtubeSettingsChanged = (['youtubeSearchEnabled', 'youtubeSearchMode', 'youtubeApprovedChannels', 'youtubeBlockedChannels', 'songBlacklist', 'artistBlacklist', 'ytDlpExecutable', 'ytDlpChannel'] as const).some(key => JSON.stringify(settings[key]) !== JSON.stringify(proposed[key]));
+    const desktopUpdateModeChanged = settings.desktopUpdateMode !== proposed.desktopUpdateMode;
+    const completedSetup = settings.hostSetupPending && !proposed.hostSetupPending;
+    const singerScreenEnabledChanged = settings.singerScreenEnabled !== proposed.singerScreenEnabled;
+    const singerScreenPortChanged = settings.singerScreenPort !== proposed.singerScreenPort;
+    persistSearchSettings(proposed);
+    if (desktopUpdateModeChanged) {
+      desktopUpdates?.setMode(settings.desktopUpdateMode);
+      if (settings.desktopUpdateMode === 'download' || settings.desktopUpdateMode === 'install') void desktopUpdates?.check();
+    }
+    if (ratingProfileChanged) { activeRatings = null; activeRatingPath = ''; }
+    const activeBumper = bumper?.getState();
+    if (activeBumper && activeBumper.status !== 'stopped' &&
+        (disablingAutomaticBumper || excludingBuiltIns && builtInBumpers.some(track => track.id === activeBumper.trackId))) await bumper?.stop();
+    if (excludingBuiltIns) publishBumper();
+    settingsCreated = false;
+    publishSettings();
+    if (completedSetup) void startLaunchBumper().catch(() => diagnostics?.record('media-error'));
+    if (changingOutput && displayReady) await bumper?.setOutputAvailable(true);
+    broadcast();
+    if (youtubeSettingsChanged) youtubeSearch.cancel();
+    if (singerScreenEnabledChanged) singerScreenRequested = settings.singerScreenEnabled;
+    if (singerScreenEnabledChanged || singerScreenPortChanged) await reconcileSingerScreen();
+    if (internetQueue) mobileRoomBeacon.update(internetQueue.status(), settings.boothName, settings.mobileRoomDiscovery);
+    await reconcileLocalControl();
+    if (disabledPrecacheDirectory) setImmediate(() => {
+      void reviewDisabledKaraokeNerdsCache(disabledPrecacheDirectory).catch(() => {
+        if (!shuttingDown) dialog.showErrorBox('Cache review unavailable', 'Open the cache folder in Preferences to review saved downloads.');
+      });
+    });
+    return settings;
+  } finally {
+    if (changingOutput) {
+      playbackTransition = false;
+      publishBumper();
+      if (intermissionQueueVisible()) publishDisplay();
+    }
+  }
+}
+
+function applyControlSettingsChange(action: ControlSettingsAction, signal: AbortSignal) {
+  return settingsUpdates.run(async () => {
+    signal.throwIfAborted();
+    if (shuttingDown || restorePending || restoreRequest)
+      throw new ControlError('busy', 'Wait for the current show restore or shutdown to finish.');
+    const before = settings;
+    const hostWidth = host && !host.isDestroyed() ? host.getContentSize()[0] * 100 / before.hostZoom : 1440;
+    const patch = controlSettingsPatch(before, action, hostWidth);
+    let proposed: Settings;
+    try { proposed = applySettingsPatch(before, patch); }
+    catch { throw new ControlError('invalid-request', 'The setting value is invalid. Check its definition and supported values.'); }
+    const planned = controlSettingsResult(action.key, before, proposed);
+    if (!planned.changed) return planned;
+    return controlSettingsResult(action.key, before, await applyDesktopPreferences(proposed, signal));
+  });
+}
+
 function enableConnectedSearch(source: 'karafun' | 'partytyme'): Promise<void> {
   return settingsUpdates.run(() => {
     if (shuttingDown || settings.sourceVisibility[source]) return;
@@ -1458,6 +1541,103 @@ function localControlStatus(): LocalControlUiStatus {
   return { enabled: settings.localControlEnabled, status: localControlError ? 'failed' : status?.status ?? (settings.localControlEnabled ? 'stopped' : 'disabled'),
     ...(status?.status === 'ready' ? { port: status.port } : {}), ...(localControlError ? { message: localControlError } : {}) };
 }
+function saveHostShortcuts(value: unknown): Shortcuts {
+  shortcuts = writeShortcuts(shortcutsPath, value);
+  shortcutError = '';
+  host?.webContents.send('host:shortcuts', shortcuts);
+  publishDisplay();
+  return shortcuts;
+}
+
+async function localControlOperation(command: ControlOperation, signal: AbortSignal): Promise<unknown> {
+  signal.throwIfAborted();
+  if (shuttingDown || !settings.localControlEnabled) throw new ControlError('disabled', 'Local control is disabled.');
+  switch (command.operation) {
+    case 'shortcuts.reset':
+    case 'shortcuts.set': {
+      const bindings = command.operation === 'shortcuts.reset' ? DEFAULT_SHORTCUTS[command.action] : command.bindings;
+      try { saveHostShortcuts({ ...shortcuts, [command.action]: bindings }); }
+      catch { throw new ControlError('invalid-request', 'The shortcut could not be saved. Check for a conflicting binding in Keyboard Shortcuts.'); }
+      return { action: command.action, bindings: shortcuts[command.action] };
+    }
+    case 'playback.status':
+      return { ...playbackTimeline.snapshot(), status: state.playback?.status ?? 'idle',
+        stagedRequestId: state.stagedRequestId ?? null };
+    case 'playback.play':
+      if (command.versionId) return hostPlayLibrarySong(command.versionId);
+      return state.playback?.status === 'playing' ? { ok: true } : hostPlayPause();
+    case 'playback.pause':
+      return state.playback?.status === 'playing' ? hostPlayPause() : { ok: true };
+    case 'playback.stop':
+      return executeHostCommand({ type: 'stop' });
+    case 'playback.skip':
+      return state.playback ? executeHostCommand({ type: 'skip', generationId: state.playback.generationId, confirmed: true })
+        : { ok: false, error: 'There is no active song to skip. Run playback status.' };
+    case 'playback.restart':
+      return restartCurrentTrack();
+    case 'playback.seek':
+      if (playbackTransition || !displayReady || !state.playback) return { ok: false, error: 'The player is not ready to seek.' };
+      timelineState();
+      return playbackTimeline.seek({ generation: state.playback.generationId, position: command.position });
+    case 'tempo.status':
+      return trackAdjustments.snapshot();
+    case 'tempo.set':
+    case 'tempo.reset':
+    case 'tempo.save':
+    case 'tempo.check': {
+      const current = trackAdjustments.snapshot();
+      if (!displayReady || !current.generation) throw new ControlError('unsupported', 'Load a song in the singer player first.');
+      if (command.generation && command.generation !== current.generation)
+        throw new ControlError('busy', 'The active song changed. Run tempo status before retrying.');
+      if (current.tempo.state === 'unavailable')
+        throw new ControlError('unsupported', current.tempo.reason);
+      const selection = { generation: current.generation, kind: 'tempo' };
+      try {
+        if (command.operation === 'tempo.save') {
+          trackAdjustments.save({ ...selection, scope: command.scope });
+        } else {
+          if (command.operation === 'tempo.check') trackAdjustments.check(selection);
+          else trackAdjustments.apply({ ...selection, value: command.operation === 'tempo.set' ? command.value : 100 });
+          publishDisplay();
+        }
+      } catch (error) {
+        throw new ControlError('invalid-request', error instanceof Error ? error.message : 'The tempo operation failed.');
+      }
+      return trackAdjustments.snapshot();
+    }
+    case 'singers.list': {
+      const singers = state.singers.filter(singer => !singer.archived);
+      const start = command.page * 100;
+      return { singers: singers.slice(start, start + 100), total: singers.length,
+        nextPage: start + 100 < singers.length ? command.page + 1 : null };
+    }
+    case 'cache.status':
+      return cacheUsage({ videos: videoCacheDirectory(), karaFun: retainedProviderCacheDirectory('karafun'),
+        partyTyme: retainedProviderCacheDirectory('partytyme') });
+    case 'providers.status': {
+      const partyTyme = partyTymeAccount?.status();
+      return {
+        karaFun: { state: karaFunAccount?.status().state ?? 'unavailable' },
+        partyTyme: { state: partyTyme?.state ?? 'unavailable', premium: partyTyme?.premium === true },
+        enabledSources: settings.sourceVisibility,
+      };
+    }
+    case 'reports.list':
+    case 'reports.tracks':
+      if (!showReports) throw new ControlError('unsupported', 'Show reports are unavailable in this profile.');
+      return command.operation === 'reports.list' ? showReports.page(command.period, command.page, Date.now())
+        : showReports.details(command.reportId, command.page) ?? { found: false };
+    case 'update.status':
+    case 'update.check':
+    case 'update.download': {
+      if (!desktopUpdates) throw new ControlError('unsupported', 'Desktop updates are unavailable in this package.');
+      if (command.operation === 'update.check') void desktopUpdates.check(true);
+      if (command.operation === 'update.download') void desktopUpdates.download();
+      return desktopUpdates.status();
+    }
+  }
+}
+
 async function reconcileLocalControl(): Promise<void> {
   if (!settings.localControlEnabled || shuttingDown) {
     if (localControl) { await localControl.stop(); localControl = null; }
@@ -1468,6 +1648,7 @@ async function reconcileLocalControl(): Promise<void> {
   const available = (signal: AbortSignal) => { signal.throwIfAborted(); if (shuttingDown) throw new Error('The host is closing.'); };
   const service = new LocalControlServer({ enabled: true, profileDirectory: app.getPath('userData'), applicationVersion: app.getVersion(), adapter: {
     getState: signal => { available(signal); return state; },
+    applyOperation: localControlOperation,
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
     getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
     getHomeAssistant: (profileDirectory, includeToken, signal) => {
@@ -1483,8 +1664,10 @@ async function reconcileLocalControl(): Promise<void> {
       return projectControlLibrary(state, saved, query);
     },
     isQueueControlEnabled: () => settings.localControlEnabled && settings.localQueueControlEnabled && !shuttingDown,
+    isPlaybackControlEnabled: () => settings.localControlEnabled && settings.localPlaybackControlEnabled && !shuttingDown,
     applyQueueCommand: (envelope, signal) => { available(signal); return perform(envelope.command, 'host', envelope); },
     getSettings: signal => { available(signal); return settings; },
+    applySettingsChange: applyControlSettingsChange,
     getShortcuts: signal => { available(signal); return shortcuts; },
     openSettings: signal => { available(signal); dispatchHostAction('preferences'); },
     openKeybindings: signal => { available(signal); dispatchHostAction('keybindings'); },
@@ -2929,9 +3112,7 @@ else {
   });
   ipcMain.handle('host:save-shortcuts', (event, value: unknown) => {
     guardHost(event.sender.id);
-    shortcuts = writeShortcuts(shortcutsPath, value); shortcutError = '';
-    host?.webContents.send('host:shortcuts', shortcuts); publishDisplay();
-    return shortcuts;
+    return saveHostShortcuts(value);
   });
   ipcMain.handle('host:edit-shortcuts-file', async event => {
     guardHost(event.sender.id);
@@ -3203,61 +3384,7 @@ else {
   ipcMain.handle('host:control-documentation', event => { guardHost(event.sender.id); return openDocumentationWindow(host, 'local-control-api'); });
   ipcMain.handle('host:save-settings', async (event, value: unknown) => {
     guardHost(event.sender.id);
-    return settingsUpdates.run(async () => {
-      const proposed = applySettingsPatch(settings, value);
-      const disabledPrecacheDirectory = settings.karaokeNerdsAutoCache && settings.retainRemoteMedia &&
-        (!proposed.karaokeNerdsAutoCache || !proposed.retainRemoteMedia) ? videoCacheDirectory() : null;
-      if (proposed.lyricBackdrop === 'custom' && (settings.lyricBackdrop !== 'custom' || proposed.lyricBackdropFile !== settings.lyricBackdropFile))
-        await validateLyricBackdropFile(proposed.lyricBackdropFile);
-      const changingOutput = proposed.audioOutputId !== settings.audioOutputId;
-      const disablingAutomaticBumper=settings.autoBumper && !proposed.autoBumper;
-      const excludingBuiltIns = settings.includeBuiltInBumpers && !proposed.includeBuiltInBumpers;
-      if(changingOutput || excludingBuiltIns || proposed.autoBumper !== settings.autoBumper || proposed.autoBumperTrackId !== settings.autoBumperTrackId) automaticBumper.cancel();
-      if (changingOutput || !proposed.autoAdvance) showAdvance.cancel();
-      if (changingOutput && playbackTransition) throw new Error('Wait for the current playback transition.');
-      if (changingOutput) { playbackTransition = true; publishBumper(); }
-      try {
-        if (changingOutput) { await bumper?.setOutputAvailable(false); pauseForOutputLoss(); }
-        const ratingProfileChanged = settings.ratingProfileConfigFile !== proposed.ratingProfileConfigFile;
-        const youtubeSettingsChanged = (['youtubeSearchEnabled', 'youtubeSearchMode', 'youtubeApprovedChannels', 'youtubeBlockedChannels', 'songBlacklist', 'artistBlacklist', 'ytDlpExecutable', 'ytDlpChannel'] as const).some(key => JSON.stringify(settings[key]) !== JSON.stringify(proposed[key]));
-        const desktopUpdateModeChanged = settings.desktopUpdateMode !== proposed.desktopUpdateMode;
-        const completedSetup = settings.hostSetupPending && !proposed.hostSetupPending;
-        const singerScreenEnabledChanged = settings.singerScreenEnabled !== proposed.singerScreenEnabled;
-        const singerScreenPortChanged = settings.singerScreenPort !== proposed.singerScreenPort;
-        persistSearchSettings(proposed);
-        if (desktopUpdateModeChanged) {
-          desktopUpdates?.setMode(settings.desktopUpdateMode);
-          if (settings.desktopUpdateMode === 'download' || settings.desktopUpdateMode === 'install') void desktopUpdates?.check();
-        }
-        if (ratingProfileChanged) { activeRatings = null; activeRatingPath = ''; }
-        const activeBumper = bumper?.getState();
-        if (activeBumper && activeBumper.status !== 'stopped' &&
-            (disablingAutomaticBumper || excludingBuiltIns && builtInBumpers.some(track => track.id === activeBumper.trackId))) await bumper?.stop();
-        if (excludingBuiltIns) publishBumper();
-        settingsCreated = false;
-        publishSettings();
-        if (completedSetup) void startLaunchBumper().catch(() => diagnostics?.record('media-error'));
-        if (changingOutput && displayReady) await bumper?.setOutputAvailable(true);
-        broadcast();
-        if (youtubeSettingsChanged) youtubeSearch.cancel();
-        if (singerScreenEnabledChanged) singerScreenRequested = settings.singerScreenEnabled;
-        if (singerScreenEnabledChanged || singerScreenPortChanged) await reconcileSingerScreen();
-        if (internetQueue) mobileRoomBeacon.update(internetQueue.status(),settings.boothName,settings.mobileRoomDiscovery);
-        await reconcileLocalControl();
-        if (disabledPrecacheDirectory) setImmediate(() => {
-          void reviewDisabledKaraokeNerdsCache(disabledPrecacheDirectory).catch(() => {
-            if (!shuttingDown) dialog.showErrorBox('Cache review unavailable', 'Open the cache folder in Preferences to review saved downloads.');
-          });
-        });
-        return settings;
-      } finally {
-        if (changingOutput) {
-          playbackTransition = false;
-          publishBumper();
-          if (intermissionQueueVisible()) publishDisplay();
-        }
-      }
-    });
+    return settingsUpdates.run(() => applyDesktopPreferences(applySettingsPatch(settings, value)));
   });
   ipcMain.handle('host:cycle-accent-color', event => {
     guardHost(event.sender.id);

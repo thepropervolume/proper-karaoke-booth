@@ -1,3 +1,4 @@
+import { CLI_COMPLETION_FILES } from './control-cli-build.mjs';
 // Verify actual DMG/ZIP payloads and launch only the native build in disposable,
 // muted profiles. Requires macOS tools; never installs into /Applications.
 import assert from 'node:assert/strict';
@@ -91,6 +92,11 @@ const inspect = async (app, architecture) => {
   payload['app.asar'] = await hash(join(resources, 'app.asar'));
   payload.executable = await hash(executable);
   payload['control/cli.cjs'] = await hash(join(resources, 'control', 'cli.cjs'));
+  for (const name of Object.values(CLI_COMPLETION_FILES)) {
+    const path = join(resources, 'control', 'completions', name);
+    assert.ok((await stat(path)).size > 0);
+    payload['control/completions/' + name] = await hash(path);
+  }
   assert.ok((await stat(join(resources, 'control', 'cli.cjs'))).size > 0);
   for (const resource of config.extraResources.filter(value => ['branding', 'backdrops', 'bumpers'].includes(value.to))) {
     for (const filename of resource.filter) {

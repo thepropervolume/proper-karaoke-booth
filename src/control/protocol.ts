@@ -5,17 +5,22 @@ import type { ControlQueueEnvelope, ControlQueueView } from './queue';
 import type { ControlLibraryPage, ControlLibraryQuery } from './library';
 import type { ControlRoomAction, ControlRoomStatus } from './room';
 import type { ControlHomeAssistantStatus } from './home-assistant';
+import type { ControlOperation } from './operations';
+import type { ControlSettingsAction, ControlSettingsResult } from './settings';
 
 export const CONTROL_API_VERSION = 1;
 export const CONTROL_DISCOVERY_NAME = 'control-api.json';
 export const HOME_ASSISTANT_DISCOVERY_NAME = 'home-assistant.json';
-export const CONTROL_LIMITS = { requestBytes: 2048, responseBytes: 2 * 1024 * 1024, concurrent: 4, deadlineMs: 5000 } as const;
+export const CONTROL_LIMITS = { requestBytes: 2048, responseBytes: 2 * 1024 * 1024,
+  settingsRequestBytes: 8 * 1024 * 1024, settingsResponseBytes: 8 * 1024 * 1024, concurrent: 4, deadlineMs: 5000 } as const;
 export type ControlInstance = { pid:number;instanceId:string;profileId:string };
 export type ControlDiscovery = ControlInstance & {format:1;host:'127.0.0.1';port:number;token:string;profileDirectory:string};
 export type ControlAction = 'settings' | 'keybindings';
 export type ControlAdapter = {
   getState(signal:AbortSignal):unknown | Promise<unknown>;
+  applyOperation?(operation: ControlOperation, signal: AbortSignal): unknown | Promise<unknown>;
   getSettings(signal:AbortSignal):unknown | Promise<unknown>;
+  applySettingsChange?(action: ControlSettingsAction, signal: AbortSignal): ControlSettingsResult | Promise<ControlSettingsResult>;
   getShortcuts(signal:AbortSignal):unknown | Promise<unknown>;
   openSettings?(signal:AbortSignal):void | Promise<void>;
   openKeybindings?(signal:AbortSignal):void | Promise<void>;
@@ -25,6 +30,7 @@ export type ControlAdapter = {
   getHomeAssistant?(profileDirectory: string, includeToken: boolean, signal: AbortSignal): Promise<ControlHomeAssistantStatus>;
   applyRoomAction?(command: ControlRoomAction, signal: AbortSignal): ControlRoomStatus;
   isQueueControlEnabled?(): boolean;
+  isPlaybackControlEnabled?(): boolean;
   applyQueueCommand?(command: ControlQueueEnvelope, signal: AbortSignal): Outcome;
 };
 export type ControlErrorCode = 'disabled' | 'not-running' | 'already-running' | 'unsafe-discovery' | 'unauthorized' | 'request-denied' | 'invalid-request' | 'stale-cursor' | 'not-found' | 'method-not-allowed' | 'body-too-large' | 'busy' | 'timed-out' | 'unsupported' | 'adapter-failed' | 'response-too-large' | 'invalid-response' | 'unavailable';

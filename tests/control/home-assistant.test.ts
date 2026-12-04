@@ -60,7 +60,11 @@ test('Home Assistant bridge registration is owner-readable and the credential re
       });
       return { code, stdout, stderr };
     }
-    const statusCli = await cli(['home-assistant', 'status']);
+    const table = await cli(['home-assistant', 'status']);
+    assert.equal(table.code, CONTROL_CLI_EXIT.ok);
+    assert.match(table.stdout, /endpoint:/);
+    assert.doesNotMatch(table.stdout, new RegExp(registration.token));
+    const statusCli = await cli(['home-assistant', 'status', '--json']);
     assert.equal(statusCli.code, CONTROL_CLI_EXIT.ok);
     assert.deepEqual(JSON.parse(statusCli.stdout).result, publicStatus);
     const tokenCli = await cli(['home-assistant', 'status', '--include-token']);

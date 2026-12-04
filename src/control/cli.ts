@@ -1,132 +1,236 @@
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { LocalControlClient } from './client';
-import { CONTROL_DISCOVERY_NAME, CONTROL_LIMITS, ControlError, controlJson } from './protocol';
+import packageInfo from '../../package.json';
+import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS } from '../domain/shortcuts';
+import { LocalControlClient, type ControlReply } from './client';
+import { defaultControlProfile, loadCliConfig } from './cli-config';
+import { grammar, helpFor, parseCli, type CliFormat } from './cli-grammar';
+import { formatControlCompletions, isControlCompletionShell, renderControlCompletion } from './cli-completion';
+import { formatCliOutput } from './cli-output';
 import type { DiscoveryAccess } from './discovery';
+import { CONTROL_LIMITS, ControlError } from './protocol';
 import { parseControlQueueEnvelope } from './queue';
 import { parseControlRoomAction } from './room';
 import { controlHomeAssistantTokenJson } from './home-assistant';
 
-export const CONTROL_CLI_EXIT={ok:0,usage:2,notRunning:3,access:4,service:5,unsupported:6,invalidResponse:7} as const;
-export const CONTROL_CLI_HELP=`The Proper Volume local control CLI
+declare const __CONTROL_BUILD_COMMIT__: string;
+declare const __CONTROL_BUILD_DATE__: string;
+const build = {
+  version: packageInfo.version,
+  commit: typeof __CONTROL_BUILD_COMMIT__ === 'string' ? __CONTROL_BUILD_COMMIT__ : 'unknown',
+  buildDate: typeof __CONTROL_BUILD_DATE__ === 'string' ? __CONTROL_BUILD_DATE__ : 'unknown',
+};
+export { defaultControlProfile };
+export const CONTROL_CLI_EXIT = { ok: 0, service: 1, usage: 2, invalidResponse: 65,
+  notRunning: 69, unsupported: 69, retry: 75, access: 77 } as const;
+export const CONTROL_CLI_HELP = helpFor([], grammar);
+type CliIO = {
+  out?: (text: string) => void; err?: (text: string) => void; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform;
+  home?: string; cwd?: string; isTTY?: boolean; access?: DiscoveryAccess; fetch?: typeof fetch;
+  isRunning?: (pid: number) => boolean; input?: AsyncIterable<Buffer | string>;
+};
 
-Usage: karabooth-cli [--profile-dir DIR | --discovery FILE] COMMAND
-Commands:
-  status              Check this profile's running API and capabilities
-  capabilities        List implemented reads and desktop navigation actions
-  state               Read the authorized host show snapshot
-  library [QUERY] [CURSOR]  Find saved songs and copy a version ID
-  queue               Read upcoming and pending requests
-  queue command JSON  Submit a revisioned queue command (use - to read stdin)
-  room status         Read the remote room's status and public singer link
-  room start [CODE]   Start a remote room with the saved or supplied code
-  room stop           End a remote room
-  room toggle         Switch a remote room on or off
-  home-assistant status  Read the registered Home Assistant bridge URL and device ID
-  settings            Read settings with private paths redacted
-  shortcuts           Read effective keyboard shortcuts
-  open settings       Open Preferences if the running host provides that action
-  open keybindings    Open Keyboard Shortcuts if the host provides that action
+const invalid = (message: string) => new ControlError('invalid-request', message);
+const invalidResponse = () => new ControlError('invalid-response', 'The desktop returned unexpected data. Update both the app and the CLI.');
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const queueTypes = { accept: 'accept', reject: 'rejectRequest', remove: 'removeRequest', move: 'moveRequest', promote: 'promoteRequest' } as const;
 
-Options:
-  --include-private-paths  Explicitly include local paths with settings
-  --include-token          Export the Home Assistant bridge token with its status
-  --settings              Alias for open settings (requires enabled API)
-  --keybindings           Alias for open keybindings (requires enabled API)
-  --json                  Structured JSON is already the default
-  --help, -h              Show this help without reading credentials
-
-The API and queue changes are both off by default. The API does
-not control playback, imports, databases, or arbitrary application commands.
-Existing desktop launch flags work separately without the local API.
-`;
-type CliIO={out?:(text:string)=>void;err?:(text:string)=>void;env?:NodeJS.ProcessEnv;platform?:NodeJS.Platform;home?:string;
-  access?:DiscoveryAccess;fetch?:typeof fetch;isRunning?:(pid:number)=>boolean; input?: AsyncIterable<Buffer | string>};
-export function defaultControlProfile(env:NodeJS.ProcessEnv=process.env,platform:NodeJS.Platform=process.platform,userHome=homedir()):string{
-  if(platform==='win32')return join(env.APPDATA||join(userHome,'AppData','Roaming'),'proper-karaoke-booth');
-  if(platform==='darwin')return join(userHome,'Library','Application Support','proper-karaoke-booth');
-  if(env.XDG_CONFIG_HOME&&!isAbsolute(env.XDG_CONFIG_HOME))throw new ControlError('invalid-request','XDG_CONFIG_HOME must be an absolute path.');
-  return join(env.XDG_CONFIG_HOME||join(userHome,'.config'),'proper-karaoke-booth');
+async function readQueueInput(argument: string, input: AsyncIterable<Buffer | string>): Promise<unknown> {
+  const failure = () => invalid('Queue JSON must fit within 2048 UTF-8 bytes.');
+  let text = argument;
+  if (argument === '-') {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of input) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buffer.length;
+      if (bytes > CONTROL_LIMITS.requestBytes) throw failure();
+      chunks.push(buffer);
+    }
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes)); }
+    catch { throw invalid('Queue JSON must be valid UTF-8.'); }
+  } else if (Buffer.byteLength(argument) > CONTROL_LIMITS.requestBytes) throw failure();
+  try { return JSON.parse(text); }
+  catch { throw invalid('Provide the queue command as JSON. See karabooth-cli queue command --help.'); }
 }
-async function readQueueInput(argument: string, input: AsyncIterable<Buffer | string>): Promise<string> {
-  const failure = () => new ControlError('invalid-request', 'Queue JSON must fit within 2048 UTF-8 bytes.');
-  if (argument !== '-') {
-    if (Buffer.byteLength(argument) > CONTROL_LIMITS.requestBytes) throw failure();
-    return argument;
+
+function exitFor(error: ControlError): number {
+  switch (error.code) {
+    case 'not-running': case 'disabled': case 'unavailable': case 'not-found': case 'unsupported': return CONTROL_CLI_EXIT.notRunning;
+    case 'unauthorized': case 'request-denied': case 'unsafe-discovery': return CONTROL_CLI_EXIT.access;
+    case 'invalid-response': case 'response-too-large': return CONTROL_CLI_EXIT.invalidResponse;
+    case 'invalid-request': case 'body-too-large': return CONTROL_CLI_EXIT.usage;
+    case 'busy': case 'timed-out': case 'stale-cursor': return CONTROL_CLI_EXIT.retry;
+    default: return CONTROL_CLI_EXIT.service;
   }
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of input) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    bytes += buffer.length;
-    if (bytes > CONTROL_LIMITS.requestBytes) throw failure();
-    chunks.push(buffer);
+}
+
+function errorHint(error: ControlError): string | undefined {
+  switch (error.code) {
+    case 'not-running': case 'disabled': case 'unavailable': return 'Open KaraBooth, enable Local API in Preferences, and run karabooth-cli status.';
+    case 'unauthorized': case 'unsafe-discovery': return 'Choose the matching desktop profile and check its owner-only discovery file.';
+    case 'timed-out': case 'busy': return 'Check the current desktop state before retrying any change.';
+    case 'invalid-response': return 'Check that the CLI and desktop versions are compatible.';
   }
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes)); }
-  catch { throw new ControlError('invalid-request', 'Queue JSON must be valid UTF-8.'); }
 }
-function exitFor(error:ControlError):number{
-  if(error.code==='not-running'||error.code==='disabled')return CONTROL_CLI_EXIT.notRunning;
-  if(['unauthorized','request-denied','unsafe-discovery'].includes(error.code))return CONTROL_CLI_EXIT.access;
-  if(error.code==='unsupported')return CONTROL_CLI_EXIT.unsupported;
-  if(error.code==='invalid-response')return CONTROL_CLI_EXIT.invalidResponse;
-  if(error.code==='invalid-request')return CONTROL_CLI_EXIT.usage;
-  return CONTROL_CLI_EXIT.service;
+
+function valueAt(value: unknown, key: string): unknown {
+  for (const part of key.split('.')) {
+    if (!record(value) || !Object.hasOwn(value, part)) throw invalid(`Unknown key ${key}. Use the list or explain command to find available keys.`);
+    value = value[part];
+  }
+  return value;
 }
-/** Testable CLI entry; it never receives a bearer token on the command line. */
-export async function runControlCli(args:string[],io:CliIO={}):Promise<number>{
-  const out=io.out??(value=>process.stdout.write(value)),err=io.err??(value=>process.stderr.write(value));
-  if(args.includes('--help')||args.includes('-h')){out(CONTROL_CLI_HELP);return CONTROL_CLI_EXIT.ok;}
-  try{
-    let profile:string|undefined,discovery:string|undefined,privatePaths=false,includeToken=false,alias:string|undefined;const commands:string[]=[];
-    for(let i=0;i<args.length;i++){
-      const value=args[i];
-      if(value==='--profile-dir'||value==='--discovery'){
-        const path=args[++i];if(!path||path.startsWith('--'))throw new ControlError('invalid-request','A profile or discovery option needs its path.');
-        if(value==='--profile-dir'){if(profile)throw new ControlError('invalid-request','Provide the profile directory once.');profile=resolve(path);}else{if(discovery)throw new ControlError('invalid-request','Provide the discovery file once.');discovery=resolve(path);}
-      }else if(value==='--include-private-paths')privatePaths=true;
-      else if(value==='--include-token'){
-        if(includeToken)throw new ControlError('invalid-request','Provide --include-token once.');
-        includeToken=true;
-      }
-      else if(value==='--settings'||value==='--keybindings'){if(alias)throw new ControlError('invalid-request','Choose one navigation action.');alias=value.slice(2);}
-      else if(value==='--json')continue;
-      else if(value.startsWith('-')&&!(value==='-'&&commands.length===2&&commands[0]==='queue'&&commands[1]==='command'))throw new ControlError('invalid-request','Unknown CLI option. Use --help.');
-      else commands.push(value);
+
+function pageNumber(value: string | undefined): number {
+  if (value === undefined) return 0;
+  if (!/^[0-9]+$/.test(value) || Number(value) > 1_000_000) throw invalid('Use a whole page number from 0 to 1000000.');
+  return Number(value);
+}
+
+async function queueRequest(client: LocalControlClient, action: string, [id, versionId]: string[], flags: Record<string, string>, input?: CliIO['input']): Promise<ControlReply> {
+  if (action === 'list') return client.get('queue');
+  if (action === 'command') {
+    const body = await readQueueInput(id, input ?? process.stdin);
+    return client.applyQueueCommand(parseControlQueueEnvelope(body));
+  }
+  if (flags['--co-singer'] && (!flags['--singer'] || flags['--singer'] === flags['--co-singer']))
+    throw invalid('Supply two different singer IDs for a duet. Run karabooth-cli singers list to find them.');
+  const baseline = (await client.get('queue')).result;
+  if (!record(baseline)) throw invalidResponse();
+  const { revision, showId, hostEpoch } = baseline;
+  const singers = { singerId: flags['--singer'] ?? null, ...(flags['--co-singer'] || action === 'edit' ? { coSingerId: flags['--co-singer'] ?? null } : {}) };
+  const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, ...singers }
+    : action === 'edit' ? { type: 'editRequest', requestId: id, versionId, ...singers }
+    : action === 'reset-order' ? { type: 'resetQueueOrder' }
+    : { type: queueTypes[action as keyof typeof queueTypes], requestId: id,
+      ...(action === 'move' ? { beforeRequestId: flags['--before'] ?? null } : {}) };
+  return client.applyQueueCommand(parseControlQueueEnvelope({ commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision, command }));
+}
+
+async function settingsRequest(client: LocalControlClient, action: string, key: string, input: string, privatePaths: boolean): Promise<ControlReply> {
+  if (action === 'explain') return client.settingsDefinitions(key);
+  if (action === 'toggle') return client.changeSettings('toggle', key);
+  if (action === 'set') {
+    const definitions = (await client.settingsDefinitions(key)).result;
+    if (!record(definitions) || !Array.isArray(definitions.definitions) || !record(definitions.definitions[0])) throw invalidResponse();
+    const definition = definitions.definitions[0];
+    if (definition.writable === false)
+      throw invalid(typeof definition.reason === 'string' ? definition.reason : 'Change this setting in KaraBooth Preferences.');
+    let value: unknown = input;
+    if (definition.type !== 'string' && definition.type !== 'enum' && definition.type !== 'path') {
+      try { value = JSON.parse(input); }
+      catch { throw invalid(`Enter a valid ${definition.type} value. Run karabooth-cli settings explain ${key}.`); }
     }
-    if(profile&&discovery||alias&&commands.length)throw new ControlError('invalid-request','Choose one profile selector and one command.');
-    if(discovery&&basename(discovery)!==CONTROL_DISCOVERY_NAME)throw new ControlError('invalid-request','The discovery filename must be control-api.json.');
-    const selected=profile??(discovery?dirname(discovery):defaultControlProfile(io.env,io.platform,io.home));
-    const command=alias?['open',alias]:commands.length?commands:['status'];
-    const read=command.length===1&&['status','capabilities','state','settings','shortcuts','queue'].includes(command[0]);
-    const open=command.length===2&&command[0]==='open'&&['settings','keybindings'].includes(command[1]);
-    const queue=command.length===3&&command[0]==='queue'&&command[1]==='command';
-    const library=command[0]==='library'&&command.length<=3;
-    const room=command[0]==='room'&&(command.length===2&&['status','start','stop','toggle'].includes(command[1])||command.length===3&&command[1]==='start');
-    const homeAssistant=command.length===2&&command[0]==='home-assistant'&&command[1]==='status';
-    if(!read&&!open&&!queue&&!library&&!room&&!homeAssistant||privatePaths&&command[0]!=='settings'||includeToken&&!homeAssistant)throw new ControlError('invalid-request','Unknown command or incompatible option. Use --help.');
-    const client=new LocalControlClient(selected,{access:io.access,fetch:io.fetch,isRunning:io.isRunning});
-    if(homeAssistant){
-      const result=await client.homeAssistant(includeToken);
-      const serialized=includeToken?controlHomeAssistantTokenJson(result.instance,result.result,CONTROL_LIMITS.responseBytes):controlJson(result);
-      out(serialized+'\n');
-      return CONTROL_CLI_EXIT.ok;
+    return client.changeSettings('set', key, value);
+  }
+  const reply = await client.get('settings', privatePaths);
+  if (action === 'list') return reply;
+  if (!record(reply.result)) throw invalidResponse();
+  const redactedFields = reply.result.redactedFields;
+  const redacted = Array.isArray(redactedFields) && redactedFields.filter(item => typeof item === 'string').some(item => item === key || item.startsWith(key + '.'));
+  return { ...reply, result: { key, value: valueAt(reply.result.settings, key), ...(redacted ? { redacted: true } : {}) } };
+}
+
+async function invoke(client: LocalControlClient, parsed: ReturnType<typeof parseCli>, io: CliIO): Promise<unknown> {
+  const [group, action] = parsed.path;
+  const [arg, second] = parsed.operands;
+  const flags = parsed.values;
+  switch (group) {
+    case 'status': return { ...await client.get('capabilities'), status: 'ready' };
+    case 'capabilities': case 'state': return client.get(group);
+    case 'library':
+      if (second && flags['--cursor']) throw invalid('Choose only one cursor.');
+      return client.library(arg, flags['--cursor'] ?? second, flags['--limit']);
+    case 'queue': return queueRequest(client, action, parsed.operands, flags, io.input);
+    case 'room': return client.room(action === 'status' ? undefined : parseControlRoomAction({ action, ...(arg ? { slug: arg } : {}) }));
+    case 'home-assistant': return client.homeAssistant(Boolean(flags['--include-token']));
+    case 'settings': return settingsRequest(client, action, arg, second, Boolean(flags['--include-private-paths']));
+    case 'open': return client.open(action as 'settings' | 'keybindings');
+    case 'shortcuts': {
+      if (arg && !Object.hasOwn(DEFAULT_SHORTCUTS, arg)) throw invalid('Unknown shortcut action. Run karabooth-cli shortcuts explain.');
+      if (action === 'explain') return SHORTCUT_ACTIONS.filter(item => !arg || item.id === arg).map(item => ({ ...item, defaults: DEFAULT_SHORTCUTS[item.id] }));
+      if (action === 'set' || action === 'reset') return client.operation({ operation: 'shortcuts.' + action, action: arg,
+        ...(action === 'set' ? { bindings: second === 'none' ? [] : second.split(',') } : {}) });
+      const value = await client.get('shortcuts');
+      return action === 'list' ? value : { ...value, result: { action: arg, bindings: valueAt(value.result, arg) } };
     }
-    if(queue){
-      const input=await readQueueInput(command[2],io.input??process.stdin);
-      let value:unknown;
-      try{value=JSON.parse(input);}catch{throw new ControlError('invalid-request','Provide the queue command as JSON.');}
-      const result=await client.applyQueueCommand(parseControlQueueEnvelope(value));
-      const ok=(result.result as {ok:boolean}).ok;
-      (ok?out:err)(controlJson(result)+'\n');
-      return ok?CONTROL_CLI_EXIT.ok:CONTROL_CLI_EXIT.service;
+    case 'playback':
+      return client.operation({ operation: 'playback.' + action,
+        ...(action === 'play' && arg ? { versionId: arg } : {}),
+        ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}) });
+    case 'tempo':
+      return client.operation({ operation: 'tempo.' + action,
+        ...(action === 'set' ? { value: /^[0-9]+$/.test(arg) ? Number(arg) : NaN } : {}),
+        ...(action === 'save' ? { scope: flags['--scope'] ?? 'track' } : {}),
+        ...(flags['--generation'] ? { generation: flags['--generation'] } : {}) });
+    case 'singers':
+      return client.operation({ operation: 'singers.list', page: pageNumber(flags['--page']) });
+    case 'reports':
+      return client.operation({ operation: 'reports.' + action, page: pageNumber(flags['--page']),
+        ...(action === 'list' ? { period: flags['--period'] ?? 'all' } : { reportId: arg }) });
+    default: return client.operation({ operation: group + '.' + action });
+  }
+}
+
+function queueOutcomeExit(code: unknown): number {
+  return ['REVISION_CONFLICT', 'STALE_SHOW', 'STALE_EPOCH'].includes(String(code)) ? CONTROL_CLI_EXIT.retry : CONTROL_CLI_EXIT.service;
+}
+
+/** Talk to the running desktop with its protected discovery file. */
+export async function runControlCli(args: string[], io: CliIO = {}): Promise<number> {
+  const out = io.out ?? (value => process.stdout.write(value));
+  const err = io.err ?? (value => process.stderr.write(value));
+  const env = io.env ?? process.env;
+  const isTTY = io.isTTY ?? (io.out === undefined && process.stdout.isTTY === true);
+  let format: CliFormat = 'table';
+  // Honor a format already present even if later CLI syntax is invalid.
+  for (let index = 0; index < args.length && args[index] !== '--'; index++) {
+    if (args[index] === '--json') format = 'json';
+    const match = /^(?:--format|--output|-F)(?:=(.*))?$/.exec(args[index]);
+    if (match) format = (match[1] ?? args[++index]) === 'json' ? 'json' : 'table';
+  }
+  try {
+    if (args[0] === '__complete') {
+      out(formatControlCompletions(grammar, args.slice(1)));
+      return 0;
     }
-    const result=room?await client.room(command[1]==='status'?undefined:parseControlRoomAction({action:command[1],...(command.length===3?{slug:command[2]}:{})})):
-      library?await client.library(command[1],command[2]):open?await client.open(command[1] as 'settings'|'keybindings'):
-      await client.get(command[0]==='status'?'capabilities':command[0] as 'capabilities'|'state'|'settings'|'shortcuts'|'queue',privatePaths);
-    out(controlJson(command[0]==='status'?{...result,status:'ready'}:result)+'\n');return CONTROL_CLI_EXIT.ok;
-  }catch(error){
-    const failure=error instanceof ControlError?error:new ControlError('unavailable','The local control request could not be completed.');
-    err(JSON.stringify({ok:false,error:{code:failure.code,message:failure.message}})+'\n');return exitFor(failure);
+    const parsed = parseCli(args);
+    const { values, node, path, operands } = parsed;
+    if (values['-F']) format = values['-F'] as CliFormat;
+    if (values['-h']) { out(helpFor(path, node)); return 0; }
+    if (values['-v']) {
+      out(format === 'json' ? formatCliOutput(build, format, false) : `karabooth-cli ${build.version}\nCommit: ${build.commit}\nBuild date: ${build.buildDate}\n`);
+      return 0;
+    }
+    if (path[0] === 'completion') {
+      const shell = operands[0];
+      if (!isControlCompletionShell(shell)) throw invalid('Choose bash, zsh, fish or powershell.');
+      out(renderControlCompletion(shell));
+      return 0;
+    }
+    const config = await loadCliConfig(values, { env, platform: io.platform ?? process.platform, home: io.home ?? homedir(), cwd: io.cwd ?? process.cwd() });
+    format = config.format;
+    const trace = values['--verbose'] && !values['-q'] ? (message: string) => err(`karabooth-cli: ${message}\n`) : undefined;
+    const client = new LocalControlClient(config.profile, { access: io.access, fetch: io.fetch, isRunning: io.isRunning, endpoint: config.endpoint, trace });
+    const reply = await invoke(client, parsed, io);
+    const result = record(reply) && record(reply.result) ? reply.result : undefined;
+    if (result?.ok === false) {
+      if (format === 'json') err(formatCliOutput(reply, format, false));
+      else err('Error: ' + formatCliOutput(result.message ?? result.error ?? 'The host rejected the operation.', 'text', false));
+      return queueOutcomeExit(result.code);
+    }
+    const color = isTTY && !Object.hasOwn(env, 'NO_COLOR') && !values['--no-color'];
+    if (path[0] === 'home-assistant' && values['--include-token']) {
+      if (!record(reply) || !record(reply.instance)) throw invalidResponse();
+      out(controlHomeAssistantTokenJson(reply.instance as ControlReply['instance'], reply.result, CONTROL_LIMITS.responseBytes) + '\n');
+    } else out(formatCliOutput(reply, format, color));
+    return CONTROL_CLI_EXIT.ok;
+  } catch (error) {
+    const failure = error instanceof ControlError ? error : new ControlError('adapter-failed', 'The local control request could not be completed.');
+    const hint = errorHint(failure);
+    if (format === 'json') err(JSON.stringify({ ok: false, error: { code: failure.code, message: failure.message, ...(hint ? { hint } : {}) } }) + '\n');
+    else err('Error: ' + formatCliOutput(failure.message, 'text', false) + (hint ? hint + '\n' : ''));
+    return exitFor(failure);
   }
 }

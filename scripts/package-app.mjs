@@ -13,6 +13,7 @@ import electronBuilder from 'electron-builder';
 import configuration from '../electron-builder.config.mjs';
 import { productionDependencyNotices } from './production-notices.mjs';
 import { installerNames } from './release-artifacts.mjs';
+import { controlCliBuildMetadata, controlCliDefines, writeCliCompletions } from './control-cli-build.mjs';
 
 const repo = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const requireFromRepo = createRequire(join(repo, 'package.json'));
@@ -94,8 +95,12 @@ try {
     entryPoints: [join(repo, `src/${entry}.ts`)], outfile: join(stage, `dist/${entry}.cjs`),
     bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], sourcemap: false,
   })));
-  await bundle({ entryPoints: [join(repo, 'src/control/entry.ts')], outfile: join(stage, 'dist/control/cli.cjs'),
-    bundle: true, platform: 'node', format: 'cjs', target: 'node24', sourcemap: false });
+  const cliBundle = join(stage, 'dist/control/cli.cjs');
+  const cliProvenance = controlCliBuildMetadata(repo, sourceCommit);
+  await bundle({ entryPoints: [join(repo, 'src/control/entry.ts')], outfile: cliBundle,
+    bundle: true, platform: 'node', format: 'cjs', target: 'node24', sourcemap: false, define: controlCliDefines(cliProvenance) });
+  await writeCliCompletions(join(stage, 'dist/control/completions'), shell =>
+    execFileSync(process.execPath, [cliBundle, 'completion', shell], { encoding: 'utf8', windowsHide: true, timeout: 10_000 }));
   // All runtime JS is bundled above. Explicit manifest prevents node_modules,
   // development tools, private source directories and external files being shipped.
   await writeFile(join(stage, 'package.json'), JSON.stringify({

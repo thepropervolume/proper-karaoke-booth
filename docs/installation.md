@@ -28,6 +28,8 @@ The Debian package installs FFmpeg as a dependency. For an AppImage, install it 
 
 Open a new terminal after installing KaraBooth and run `karabooth-cli --help`.
 
+Desktop installers bundle completion files in `control/completions` under their application resources. Use `karabooth-cli completion bash`, `zsh`, `fish` or `powershell` to print a copy for your shell. See the [setup examples](local-control-api.md#profiles-configuration-and-completion).
+
 | Package | CLI installation |
 | --- | --- |
 | Windows Setup EXE | **Add karabooth-cli to PATH** is selected by default on fresh installs. The command is in the install folder. Setup updates user PATH for a per-user install or system PATH for a system install. |
@@ -36,6 +38,21 @@ Open a new terminal after installing KaraBooth and run `karabooth-cli --help`.
 | macOS PKG | The package installs `/usr/local/bin/karabooth-cli` and its `tpv-karaoke-booth` compatibility launcher. If you remove the app, remove those package-installed launchers too. |
 
 Windows Setup also selects **Enable the local API for new profiles** by default. Existing profile settings are preserved. Change the setting in **Preferences → Local API and CLI**. The API accepts authenticated requests from the same computer. [Local API and CLI guide](local-control-api.md)
+
+### Standalone CLI distribution
+
+The separate CLI communicates with KaraBooth’s authenticated local API. Install and run the desktop app on the same computer for commands that read or change a show. CLI help, version information, and completion generation also work with the app closed.
+
+The standalone distribution workflow prepares archives for Windows x64, Linux x64 and arm64, and both Mac architectures. It also generates Linux RPMs and package definitions for Homebrew, WinGet, Scoop, and the Arch User Repository. The existing Debian app package provides the CLI. A generated package definition becomes installable through its channel after that channel publishes or accepts it.
+
+For direct installation on macOS or Linux, use the published CLI release’s exact version and the archive SHA-256 for your platform. Download the installer as a file, check it against the published checksum list and run it locally. For example, replacing the version and hash with those from the published CLI manifest, use:
+
+```sh
+curl -fsSLo install-karabooth-cli.sh "https://release.thepropervolume.com/booth/cli/vVERSION/install-karabooth-cli.sh"
+sh ./install-karabooth-cli.sh VERSION ARCHIVE_SHA256
+```
+
+The installer downloads the versioned archive and verifies the pinned SHA-256 before checking or installing its executable. It installs to `~/.local/bin` and reports the completion directory. Use the absolute `KARABOOTH_CLI_PREFIX` when you want a separate install directory. For Windows, verify the versioned ZIP with `Get-FileHash -Algorithm SHA256` before extracting it and running `karabooth-cli.exe --version`.
 
 ## Check for updates
 

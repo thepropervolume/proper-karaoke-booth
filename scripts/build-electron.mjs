@@ -1,3 +1,4 @@
+import { controlCliBuildMetadata, controlCliDefines } from './control-cli-build.mjs';
 import { build } from 'esbuild';
 await Promise.all(['main/index', 'preload/index', 'preload/queue-display'].map((entry) => build({
   entryPoints: [`src/${entry}.ts`],
@@ -10,4 +11,6 @@ await Promise.all(['main/index', 'preload/index', 'preload/queue-display'].map((
   sourcemap: true,
 })));
 await build({ entryPoints: ['src/control/entry.ts'], outfile: 'dist/control/cli.cjs', bundle: true,
-  platform: 'node', format: 'cjs', target: 'node24', sourcemap: true });
+  platform: 'node', format: 'cjs', target: 'node24', sourcemap: true,
+  define: controlCliDefines(controlCliBuildMetadata(process.cwd())),
+});

@@ -2,7 +2,7 @@ import { orderedFuture, type Command, type Envelope, type ShowState, type SongRe
 import type { Settings } from '../domain/settings';
 import { ControlError } from './protocol';
 
-export const CONTROL_QUEUE_COMMANDS = ['request', 'accept', 'rejectRequest', 'removeRequest', 'moveRequest', 'promoteRequest'] as const;
+export const CONTROL_QUEUE_COMMANDS = ['request', 'accept', 'rejectRequest', 'removeRequest', 'moveRequest', 'promoteRequest', 'editRequest', 'resetQueueOrder'] as const;
 type QueueCommandType = typeof CONTROL_QUEUE_COMMANDS[number];
 export type ControlQueueCommand = Extract<Command, { type: QueueCommandType }>;
 export type ControlQueueEnvelope = Omit<Envelope, 'actor' | 'command'> & { command: ControlQueueCommand };
@@ -19,12 +19,19 @@ const exact = (value: Record<string, unknown>, names: string[]) =>
   Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 
 function parseQueueCommand(command: unknown): ControlQueueCommand | null {
-  if (!record(command) || !id(command.requestId)) return null;
+  if (!record(command)) return null;
+  if (command.type === 'resetQueueOrder') return exact(command, ['type']) ? { type: 'resetQueueOrder' } : null;
   const { type, requestId } = command;
+  if (!id(requestId)) return null;
   switch (type) {
     case 'request':
-      return exact(command, ['type', 'requestId', 'versionId', 'singerId']) && id(command.versionId) && (command.singerId === null || id(command.singerId))
-        ? { type, requestId, versionId: command.versionId, singerId: command.singerId } : null;
+    case 'editRequest': {
+      const { versionId, singerId, coSingerId } = command;
+      const fields = ['type', 'requestId', 'versionId', 'singerId', ...(Object.hasOwn(command, 'coSingerId') ? ['coSingerId'] : [])];
+      if (!exact(command, fields) || !id(versionId) || (singerId !== null && !id(singerId)) ||
+          (coSingerId !== undefined && coSingerId !== null && !id(coSingerId))) return null;
+      return { type, requestId, versionId, singerId, ...(coSingerId === undefined ? {} : { coSingerId }) };
+    }
     case 'moveRequest':
       return exact(command, ['type', 'requestId', 'beforeRequestId']) && (command.beforeRequestId === null || id(command.beforeRequestId))
         ? { type, requestId, beforeRequestId: command.beforeRequestId } : null;

@@ -3,11 +3,12 @@ import { ownerOnlyDiscoveryAccess, processIsRunning, readControlDiscovery, type 
 import type { ControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { parseControlRoomAction, type ControlRoomAction } from './room';
+import { CONTROL_PLAYBACK_OPERATIONS, parseControlOperation } from './operations';
 import { parseControlHomeAssistantStatus } from './home-assistant';
 
 export type ControlReply={ok:true;instance:ControlInstance;result:unknown};
 type FetchFn=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
-type ClientOptions={access?:DiscoveryAccess;fetch?:FetchFn;timeoutMs?:number;isRunning?:(pid:number)=>boolean};
+type ClientOptions={access?:DiscoveryAccess;fetch?:FetchFn;timeoutMs?:number;isRunning?:(pid:number)=>boolean;endpoint?:string;trace?:(message:string)=>void};
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const messages:Partial<Record<ControlError['code'],string>>={
   unauthorized:'The running host rejected local control authorization.', 'request-denied':'The running host rejected this control client.',
@@ -17,10 +18,12 @@ const messages:Partial<Record<ControlError['code'],string>>={
   'stale-cursor':'The library changed. Repeat the search without its previous cursor.',
   'unsafe-discovery':'The private profile resource could not be verified.',
 };
-function failure(status:number,value:unknown):ControlError{
+function failure(status:number,value:unknown,authenticated:boolean):ControlError{
   const code=record(value)&&record(value.error)&&typeof value.error.code==='string'&&Object.hasOwn(messages,value.error.code)?value.error.code as ControlError['code']:
     status===401?'unauthorized':status===403?'request-denied':status===429?'busy':status===504?'timed-out':status===501?'unsupported':'unavailable';
-  return new ControlError(code,messages[code]??'The local control API is unavailable.');
+  const detail = authenticated && record(value) && record(value.error) && typeof value.error.message === 'string' && value.error.message.length <= 500
+    ? value.error.message : undefined;
+  return new ControlError(code,detail ?? messages[code] ?? 'The local control API is unavailable.');
 }
 
 /** Discovery and responses must identify the same running owner/profile instance. */
@@ -33,27 +36,38 @@ export class LocalControlClient{
   private async discover():Promise<ControlDiscovery>{
     const value=await readControlDiscovery(this.profileDirectory,this.options.access??ownerOnlyDiscoveryAccess);
     if(!(this.options.isRunning??processIsRunning)(value.pid))throw new ControlError('not-running','The discovered host process is no longer running.');
+    if (this.options.endpoint && this.options.endpoint !== 'http://127.0.0.1:' + value.port)
+      throw new ControlError('unsafe-discovery', 'The endpoint does not match this profile. Choose the correct profile or remove the endpoint override.');
     return value;
   }
   private async request(d:ControlDiscovery,path:string,payload?:object):Promise<ControlReply>{
+    const resource = path.split('?')[0];
+    const maxBytes = resource === '/v1/settings' || resource === '/v1/settings/definitions'
+      ? CONTROL_LIMITS.settingsResponseBytes : CONTROL_LIMITS.responseBytes;
+    const method = payload ? 'POST' : 'GET';
+    const started = Date.now();
+    this.options.trace?.(method + ' ' + resource);
     const controller=new AbortController();let expired=false,timer:ReturnType<typeof setTimeout>|undefined;
     const deadline=new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>{expired=true;controller.abort();reject(new ControlError('timed-out','The local control API did not respond in time.'));},this.timeoutMs);});
     const work=(async()=>{
       let response:Response;
-      try{response=await(this.options.fetch??fetch)(`http://127.0.0.1:${d.port}${path}`,{method:payload?'POST':'GET',
+      try{response=await(this.options.fetch??fetch)(`http://127.0.0.1:${d.port}${path}`,{method,
         headers:{Authorization:'Bearer '+d.token,Accept:'application/json',...(payload?{'Content-Type':'application/json'}:{})},
         ...(payload?{body:JSON.stringify(payload)}:{}),redirect:'error',credentials:'omit',cache:'no-store',signal:controller.signal});}
       catch{throw new ControlError(expired?'timed-out':'unavailable',expired?'The local control API did not respond in time.':'The discovered local control API could not be reached.');}
+      this.options.trace?.(method + ' ' + resource + ' -> ' + response.status + ' (' + (Date.now() - started) + ' ms)');
       if(expired){void response.body?.cancel().catch(()=>{});throw new ControlError('timed-out','The local control API did not respond in time.');}
-      if(!response.body||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')||Number(response.headers.get('content-length')??0)>CONTROL_LIMITS.responseBytes){void response.body?.cancel().catch(()=>{});throw new ControlError('invalid-response','The local control API returned an invalid response.');}
+      if(!response.body||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')||Number(response.headers.get('content-length')??0)>maxBytes){void response.body?.cancel().catch(()=>{});throw new ControlError('invalid-response','The local control API returned an invalid response.');}
       const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;
       const abort=()=>{void reader.cancel().catch(()=>{});};controller.signal.addEventListener('abort',abort,{once:true});
-      try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>CONTROL_LIMITS.responseBytes)throw Error();chunks.push(part.value);}}
+      try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>maxBytes)throw Error();chunks.push(part.value);}}
       catch{throw new ControlError(expired?'timed-out':'invalid-response',expired?'The local control API did not respond in time.':'The local control API returned an invalid response.');}
       finally{controller.signal.removeEventListener('abort',abort);void reader.cancel().catch(()=>{});reader.releaseLock();}
       let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));}catch{throw new ControlError('invalid-response','The local control API returned invalid JSON.');}
-      if(response.status!==200)throw failure(response.status,body);
-      if(response.headers.get(INSTANCE_HEADERS.instance)!==d.instanceId||response.headers.get(INSTANCE_HEADERS.profile)!==d.profileId||response.headers.get(INSTANCE_HEADERS.pid)!==String(d.pid)||
+      const authenticated = response.headers.get(INSTANCE_HEADERS.instance) === d.instanceId &&
+        response.headers.get(INSTANCE_HEADERS.profile) === d.profileId && response.headers.get(INSTANCE_HEADERS.pid) === String(d.pid);
+      if (response.status !== 200) throw failure(response.status, body, authenticated);
+      if (!authenticated ||
         !record(body)||body.ok!==true||!record(body.instance)||body.instance.pid!==d.pid||body.instance.instanceId!==d.instanceId||body.instance.profileId!==d.profileId||!Object.hasOwn(body,'result'))
         throw new ControlError('invalid-response','The control response does not belong to the discovered running profile.');
       return body as ControlReply;
@@ -90,13 +104,35 @@ export class LocalControlClient{
       throw new ControlError('invalid-response', 'The host returned an invalid queue outcome.');
     return reply;
   }
-  async library(text = '', cursor?: string): Promise<ControlReply> {
-    const params = new URLSearchParams({ q: text, ...(cursor === undefined ? {} : { cursor }) });
+  async library(text = '', cursor?: string, limit?: string): Promise<ControlReply> {
+    const params = new URLSearchParams({ q: text, ...(cursor === undefined ? {} : { cursor }), ...(limit === undefined ? {} : { limit }) });
     parseControlLibraryQuery(params);
     const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
     if (!(capabilities.result as { reads: string[] }).reads.includes('library'))
       throw new ControlError('unsupported', 'This host does not publish a library view.');
     return this.request(d, `/v1/library?${params}`);
+  }
+  async settingsDefinitions(key?: string): Promise<ControlReply> {
+    const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
+    if (!(capabilities.result as { reads: string[] }).reads.includes('settings-definitions'))
+      throw new ControlError('unsupported', 'This desktop does not publish setting definitions. Update KaraBooth and try again.');
+    return this.request(d, '/v1/settings/definitions' + (key === undefined ? '' : '?' + new URLSearchParams({ key })));
+  }
+  async changeSettings(action: 'set' | 'toggle', key: string, value?: unknown): Promise<ControlReply> {
+    const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
+    const actions = (capabilities.result as { settingsActions?: unknown }).settingsActions;
+    if (!Array.isArray(actions) || !actions.includes(action))
+      throw new ControlError('unsupported', 'This desktop does not support editing preferences from the CLI. Update KaraBooth and try again.');
+    return this.request(d, '/v1/settings', action === 'set' ? { action, key, value } : { action, key });
+  }
+  async operation(command: unknown): Promise<ControlReply> {
+    const value = parseControlOperation(command);
+    const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
+    const actions = (capabilities.result as { operations?: unknown }).operations;
+    if (!Array.isArray(actions) || !actions.includes(value.operation))
+      throw new ControlError('unsupported', CONTROL_PLAYBACK_OPERATIONS.some(name => name === value.operation)
+        ? 'Enable playback control in Local API and CLI preferences, or update KaraBooth.' : 'This desktop does not provide that operation. Update KaraBooth and try again.');
+    return this.request(d, '/v1/operations', value);
   }
   async room(action?: ControlRoomAction): Promise<ControlReply> {
     const d = await this.discover(), capabilities = await this.capabilitiesFor(d);
