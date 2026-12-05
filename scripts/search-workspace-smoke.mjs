@@ -368,7 +368,7 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   await columns.getByRole('button', { name: 'Restore Defaults', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getSettings()).settings.libraryResultFields.includes('duration'));
   await host.keyboard.press('Escape');
-  const colors = { local: 'rgb(96, 28, 233)', karafun: 'rgb(213, 22, 122)', karaokenerds: 'rgb(0, 123, 255)', youtube: 'rgb(255, 0, 51)', partytyme: 'rgb(250, 204, 21)' };
+  const colors = { local: 'rgb(96, 28, 233)', karafun: 'rgb(213, 22, 122)', karaokenerds: 'rgb(0, 123, 255)', youtube: 'rgb(48, 7, 13)', partytyme: 'rgb(250, 204, 21)' };
   for (const [provider, color] of Object.entries(colors)) {
     const row = songs.locator(`[data-provider="${provider}"]`).first(); await row.waitFor();
     const actual = await row.evaluate(node => ({ color: getComputedStyle(node).borderLeftColor, width: parseFloat(getComputedStyle(node).borderLeftWidth) }));
