@@ -751,7 +751,8 @@ export class RemoteQueue {
         ? local.id : selected?.id ?? request.versionId;
       const applied = applyCommand(staged, { commandId, showId: request.showId, hostEpoch: request.hostEpoch,
         expectedRevision: online ? staged.revision : request.expectedRevision, actor: { role: 'singer', id: guest.singerId },
-        command: offerTo ? { type: 'offerSong', offerId: commandId, targetId: offerTo, scope: scope || 'lan', versionId }
+        command: offerTo ? { type: 'offerSong', offerId: 'offer-' + digest(JSON.stringify([scope, guest.id, request.commandId])),
+          targetId: offerTo, scope: scope || 'lan', versionId }
           : { type: 'request', requestId: commandId, singerId: guest.singerId, versionId } }, preferences, this.now(),
         { songSeenBefore: version => songSeenBefore(this.db, version) });
       if (staged !== state && !applied.outcome.ok) return reject({ ...applied.outcome, revision: state.revision });

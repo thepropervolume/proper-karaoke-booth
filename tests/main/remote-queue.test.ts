@@ -433,6 +433,7 @@ test('a named audience offer is private until declined, claimed once, and reward
     assert.deepEqual(service.changeSongOffer(viewer.session, offer), offered);
     const sent = service.songOffers(viewer.session).offers[0];
     assert.ok(sent, JSON.stringify({ offers: s.read().songOffers, singers: service.songOffers(viewer.session).singers }));
+    assert.match(sent.id, /^offer-[a-f0-9]{64}$/);
     assert.equal(sent.direction, 'sent');
     assert.equal(sent.target, 'First Singer');
     assert.equal(service.songOffers(target.session).offers[0].requester, 'Audience Member');
