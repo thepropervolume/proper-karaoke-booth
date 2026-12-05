@@ -114,3 +114,13 @@ test('JSON subscriptions read target channel IDs without treating subscription r
   for (const input of ['{bad', '[]', '{}', 'Channel Id\nnot-a-channel', 'x'.repeat(MAX_YOUTUBE_SEARCH_OUTPUT_BYTES + 1)])
     assert.throws(() => parseYouTubeSubscriptions(input));
 });
+
+test('omits YouTube discovery when the artist is unknown or a channel title masquerades as the artist', () => {
+  const result = filter([
+    { ...record, title: 'Nashville Karaoke' },
+    { ...record, id: 'anotherID12', title: 'Karaoke Studio - Nashville (Karaoke)' },
+    { ...record, id: 'oneMoreID12', title: 'Nashville Karaoke', artist: 'Artist Name' },
+  ]);
+  assert.equal(result.counts.unknownArtist, 2);
+  assert.deepEqual(result.songs.map(song => song.artist), ['Artist Name']);
+});

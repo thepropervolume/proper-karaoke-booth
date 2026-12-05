@@ -100,7 +100,7 @@ require(process.env.TPV_QA_ENTRY);`);
   await clickMenu('View', 'Reset Zoom');
   await verifyZoom(host, 100);
   await host.evaluate(async () => {
-    await window.tpv.saveSettings({ librarySourceFilters: ['local'] });
+    await window.tpv.saveSettings({ librarySourceFilters: ['local'], autoStartQueued: false });
     await window.tpv.importFiles('files');
   });
   const song = host.getByRole('listbox', { name: 'Songs', exact: true }).getByRole('option').filter({ hasText: 'Zoom Track' });

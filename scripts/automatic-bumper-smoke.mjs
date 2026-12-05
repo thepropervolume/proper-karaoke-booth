@@ -20,7 +20,7 @@ const canonicalProfile = await realpath(profile), fixture = join(temp, 'Syntheti
 const customBumper = join(temp, 'Synthetic Bumper.wav');
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, sharedCatalogEnabled: false,
   providerCatalogEnabled: false, youtubeSearchEnabled: false, localControlEnabled: false, singerScreenEnabled: false,
-  hostPreviewPosition: 'above', autoAdvance: true, autoBumper: true, bumperOnLaunch: true, bumperFadeMs: 1000,
+  hostPreviewPosition: 'above', autoAdvance: true, autoStartQueued: false, autoBumper: true, bumperOnLaunch: true, bumperFadeMs: 1000,
   autoBumperTrackId: 'builtin-ambient', pauseIntervalSeconds: 2, masterVolume: 0, lyricBackdrop: 'none' }));
 const bootstrap = join(temp, 'bootstrap.cjs');
 await writeFile(bootstrap, `const {app,dialog}=require('electron'); const fs=require('node:fs'); app.setPath('userData',process.env.TPV_QA_PROFILE); app.setAppPath(process.env.TPV_QA_REPO); if(fs.realpathSync(app.getPath('userData'))!==fs.realpathSync(process.env.TPV_QA_PROFILE))throw Error('Unsafe profile'); globalThis.fetch=async()=>{throw Error('External requests disabled in automation rehearsal');}; dialog.showMessageBox=async()=>({response:0,checkboxChecked:false}); require(process.env.TPV_QA_ENTRY);`);
@@ -68,7 +68,7 @@ try {
   assert.equal(await host.locator('[data-queue-list] [aria-label^="Approximate wait "]').first().getAttribute('aria-label'), 'Approximate wait ~1 min');
   const paused = await host.evaluate(() => window.tpv.playPause()); assert.equal(paused.ok, true, paused.error);
   await host.waitForFunction(() => document.querySelectorAll('[data-queue-list] [aria-label^="Approximate wait "]').length === 0);
-  assert.equal(await host.getByText('Some waits unavailable ⓘ').isVisible(), true);
+  assert.equal(await host.getByLabel('About wait estimates').isVisible(), true);
   const continued = await host.evaluate(() => window.tpv.playPause()); assert.equal(continued.ok, true, continued.error);
   // Native Close hides the same renderer. Capturing it must not reopen it or
   // create a second audio player when the next singer begins.
@@ -111,8 +111,9 @@ try {
   assert.equal(custom.length, 1);
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
-  await preferences.locator('summary').filter({ hasText: /^Audio & Display$/ }).click();
-  await preferences.getByRole('checkbox', { name: 'Include built-in bumper tracks' }).uncheck();
+  const audioGroup = preferences.locator('summary').filter({ hasText: /^Audio & Display$/ });
+  if (!await audioGroup.evaluate(summary => summary.parentElement.open)) await audioGroup.click();
+  await preferences.getByRole('checkbox', { name: 'Include Zen (built in)' }).uncheck();
   const trackPicker = preferences.getByLabel('Automatic bumper track');
   assert.deepEqual(await trackPicker.locator('option').evaluateAll(options => options.map(option => option.value)), [custom[0].id]);
   await preferences.getByRole('button', { name: 'Save preferences', exact: true }).click();

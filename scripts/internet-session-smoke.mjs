@@ -40,7 +40,7 @@ if (!managed) await writeFile(join(profile, 'remote-queue-connection.json'), JSO
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, desktopUpdateMode: 'off', sharedCatalogEnabled: false,
   hostHandle: slug, hostSetupPending: false,
   providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false, autoBumper: false, bumperOnLaunch: false,
-  autoAdvance: false, mobileRoomDiscovery: false, masterVolume: 0 }));
+  autoAdvance: false, autoStartQueued: false, mobileRoomDiscovery: false, masterVolume: 0 }));
 const { RelayStore } = await import(pathToFileURL(join(repo, 'src/relay/store.ts')).href);
 const { RelayBroker } = await import(pathToFileURL(join(repo, 'src/relay/broker.ts')).href);
 const { startQueueRelayService } = await import(pathToFileURL(join(repo, 'src/relay/http.ts')).href);
@@ -121,11 +121,15 @@ try {
     Menu.prototype.popup = function () { globalThis.tpvLastQrMenu = this.items; };
   });
   const openedUrl = () => app.evaluate(() => globalThis.tpvLastOpenedExternal);
-  const contextAction = label => app.evaluate((_electron, label) => {
-    const item = globalThis.tpvLastQrMenu.find(item => item.label === label);
+  const contextAction = (...path) => app.evaluate((_electron, path) => {
+    let items = globalThis.tpvLastQrMenu, item;
+    for (const label of path) {
+      item = items.find(entry => entry.label === label);
+      items = item?.submenu?.items ?? [];
+    }
     if (!item?.enabled) throw new Error('QR menu item is unavailable.');
     item.click();
-  }, label);
+  }, path);
   const nativeAction = (path) => app.evaluate(({ Menu }, path) => {
     let items = Menu.getApplicationMenu().items, item;
     for (const label of path) {
@@ -143,12 +147,12 @@ try {
   assert.equal(await openedUrl(), custom);
   await qr.click({ button: 'right' });
   assert.deepEqual(await app.evaluate(() => globalThis.tpvLastQrMenu.map(item => item.label)), [
-    'Disable Live Queue Mode', 'Copy Link To Clipboard', 'Hide QR Code Only', 'Open Live Queue URL', 'Copy QR Code to Clipboard',
+    'Enable Live Queue Mode', 'Show QR Code', 'Open URL', 'Copy to Clipboard',
   ]);
-  await contextAction('Copy Link To Clipboard');
+  await contextAction('Copy to Clipboard', 'Live Queue URL');
   await host.getByText('Live Queue URL copied.', { exact: true }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), custom);
-  await contextAction('Copy QR Code to Clipboard');
+  await contextAction('Copy to Clipboard', 'QR Code Image');
   await host.getByText('Live Queue QR code copied.', { exact: true }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.has('image/png')), true);
   const expectedColor = (selector, root, ink) => root.waitForFunction(({ selector, ink }) => {
@@ -165,7 +169,7 @@ try {
   await host.evaluate(() => window.tpv.saveSettings({ appearance: 'system' }));
   await assertTheme('#090E18');
   assert.equal(await host.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 14, 24)');
-  await contextAction('Copy QR Code to Clipboard');
+  await contextAction('Copy to Clipboard', 'QR Code Image');
   await host.getByText('Live Queue QR code copied.', { exact: true }).waitFor();
   assert.equal(await app.evaluate(async ({ clipboard, nativeImage }) => {
     const [item] = await clipboard.read();
@@ -196,11 +200,11 @@ try {
       `Sidebar QR wasn't centered at ${size.join(' × ')}: ${JSON.stringify(coordinates)}`);
   }
   await setSize(existingSize);
-  await contextAction('Hide QR Code Only');
+  await contextAction('Show QR Code');
   await qr.waitFor({ state: 'detached' });
   await audienceQr.waitFor({ state: 'detached' });
   assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).state, 'online');
-  await nativeAction(['View', 'Live Queue', 'Show QR Code Only']);
+  await nativeAction(['View', 'Live Queue', 'Show QR Code']);
   await qr.waitFor();
   await audienceQr.waitFor();
   await host.evaluate(() => window.tpv.saveSettings({ roomQrUrl: '' }));
@@ -311,7 +315,7 @@ try {
   assert.deepEqual(performance.eligibleListeners, [listener.id]);
   await mobile.getByRole('button', { name: 'Refresh', exact: true }).click();
   await nav.getByRole('tab', { name: 'Queue', exact: true }).click();
-  await mobile.getByRole('button', { name: `Now Playing: ${version.title}`, exact: true }).click();
+  await mobile.getByRole('button', { name: `Open Now Playing: ${version.title}`, exact: true }).click();
   const display = app.windows().find(page => /\/display\/index\.html$/.test(page.url()));
   assert.ok(display, 'Expected the actual desktop singer renderer.');
   const playingQr = display.locator('#singer-room-qr:not([hidden]) img[src^="data:image/svg+xml"]');

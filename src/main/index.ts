@@ -36,6 +36,8 @@ import { applicationMenu, BOOTH_PRODUCT_NAME, BOOTH_PUBLISHER_NAME, INITIAL_WORK
 import { HOST_ZOOM_LEVELS, resolveBoothTheme, roomShareUrl } from '../domain/booth-workspace-settings';
 import { liveQueueQrBitmap } from '../domain/live-queue-qr';
 import { DiagnosticLog } from './diagnostic-log';
+import { EventLog } from './event-log';
+import { EventLogWindow } from './event-log-window';
 import { makeConfiguration, mergeConfiguration, readConfiguration, saveConfiguration } from './booth-configuration';
 import { openDocumentationWindow } from './documentation-window';
 import { StartupSplash } from './startup-splash';
@@ -149,6 +151,7 @@ let startupSplash: StartupSplash | null = null;
 let hostWindowPainted = false;
 let desktopUpdates: BoothDesktopUpdates | undefined;
 let diagnostics: DiagnosticLog | undefined;
+let eventLog: EventLog | undefined;
 let display: BrowserWindow | null = null;
 const applauseOutput = new ApplauseOutput(request => {
   if (!display || display.isDestroyed() || !displayReady) throw new Error('The singer player is unavailable.');
@@ -273,11 +276,72 @@ const startIntentFence = new StartIntentFence();
 // Every durable authority install records the selected turn before callbacks or
 // notifications, even if later work fails. This catches selection ABA changes.
 let queueDisplayResetKey = 0;
-function installShowState(next: ShowState): void {
-  if (state?.showId !== next.showId || state?.hostEpoch !== next.hostEpoch) queueDisplayResetKey++;
+function installShowState(next: ShowState, origin: 'desktop' | 'live-queue' = 'desktop'): void {
+  const previous = state;
+  const sameShow = previous?.showId === next.showId && previous?.hostEpoch === next.hostEpoch;
+  if (!sameShow) queueDisplayResetKey++;
   state = next;
   if (settings) startIntentFence.observe(state, settings, Date.now());
+  if (!sameShow || previous === next) return;
+  recordShowEvents(previous, next, origin);
+  if (!previous.playback && !next.playback && settings?.autoStartQueued && !showAdvance.isArmed()) {
+    const previousRequests = new Map(previous.requests.map(request => [request.id, request.status]));
+    const approved = next.requests.some(request => (request.status === 'accepted' || request.status === 'staged') &&
+      (previousRequests.get(request.id) === 'pending' || !previousRequests.has(request.id)));
+    if (approved) {
+      autoStageSuspended = false;
+      showAdvance.arm('queued');
+    }
+  }
 }
+function recordShowEvents(previous: ShowState, next: ShowState, origin: 'desktop' | 'live-queue'): void {
+  if (!eventLog || previous === next) return;
+  const earlier = new Map(previous.requests.map(request => [request.id, request]));
+  const song = (id: string) => {
+    const version = next.versions.find(item => item.id === id) ?? previous.versions.find(item => item.id === id);
+    return version ? '"' + version.title + '"' + (version.artist ? ' by "' + version.artist + '"' : '') : 'a song';
+  };
+  for (const request of next.requests) {
+    const before = earlier.get(request.id);
+    if (before?.status === request.status) continue;
+    if (!before) {
+      const names = [request.singerId, request.coSingerId]
+        .flatMap(id => next.singers.find(singer => singer.id === id)?.name ?? []);
+      const singer = names.length ? names.map(name => '"' + name + '"').join(' & ') : 'The host';
+      const verb = request.status === 'pending' ? ' requested ' : ' queued ';
+      const source = origin === 'live-queue' ? ' through Live Queue' : '';
+      const pending = request.status === 'pending' ? ' (awaiting approval)' : '';
+      eventLog.record('info', 'Queue', singer + verb + song(request.versionId) + source + pending + '.');
+    } else if (before.status === 'pending' && ['accepted', 'staged'].includes(request.status)) {
+      eventLog.record('success', 'Queue', 'Approved ' + song(request.versionId) + '.');
+    } else if (['rejected', 'removed', 'withdrawn'].includes(request.status)) {
+      const action = request.status[0].toUpperCase() + request.status.slice(1);
+      eventLog.record('info', 'Queue', action + ' the request for ' + song(request.versionId) + '.');
+    } else if (request.status === 'skipped' || request.status === 'completed') {
+      eventLog.record(request.status === 'completed' ? 'success' : 'info', 'Playback',
+        (request.status === 'completed' ? 'Finished ' : 'Skipped ') + song(request.versionId) + '.');
+    }
+  }
+  const playback = next.playback;
+  if (playback && (previous.playback?.generationId !== playback.generationId || previous.playback?.status !== playback.status)) {
+    const request = next.requests.find(item => item.id === playback.requestId);
+    if (request) {
+      const action = playback.status === 'paused' ? 'Paused' : previous.playback?.generationId === playback.generationId ? 'Resumed' : 'Started';
+      eventLog.record('info', 'Playback', action + ' ' + song(request.versionId) + '.');
+    }
+  } else if (!playback && previous.playback) {
+    const request = next.requests.find(item => item.id === previous.playback?.requestId);
+    if (request && request.status !== 'completed' && request.status !== 'skipped')
+      eventLog.record('info', 'Playback', 'Stopped ' + song(request.versionId) + '.');
+  }
+  if (previous.promotedRequestId !== next.promotedRequestId && next.promotedRequestId) {
+    const request = next.requests.find(item => item.id === next.promotedRequestId);
+    if (request) eventLog.record('info', 'Queue', 'Moved ' + song(request.versionId) + ' to the front.');
+  }
+  if (previous.manualQueueOrder?.join(',') !== next.manualQueueOrder?.join(','))
+    eventLog.record('debug', 'Queue', next.manualQueueOrder?.length ? 'Manual rotation order updated.' : 'Automatic rotation order restored.');
+}
+
 const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabled: settings.providerCatalogEnabled, providerCatalogProfiles: settings.providerCatalogProfiles, sourceVisibility: settings.sourceVisibility, policy: state.policy, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist, karaFunConnected: karaFunAccount?.status().state === 'connected' }));
 const youtubeSearch = new YouTubeSearchService(() => ({ ...settings, youtubeSearchEnabled: settings.youtubeSearchEnabled && settings.sourceVisibility.youtube, policy: state.policy }), { resolveExecutable: resolveMediaDownloader });
 // In-flight discovery replies must not reappear after a source is toggled.
@@ -728,6 +792,7 @@ const queuedDownloads = new QueuedVideoDownloads(async (versionId, signal) => {
   } finally { signal.removeEventListener('abort', stop); }
 });
 const desktopBulkCache = new DesktopBulkCache({
+  record: (level, message, context) => eventLog?.record(level, 'Karaoke Nerds Cache', message, context),
   async openSearch() {
     if (!sharedCatalog || !settings.sharedCatalogEnabled) throw new Error('Enable the shared Karaoke Nerds catalog and retry.');
     const file = catalogConfigFile();
@@ -803,7 +868,7 @@ const automaticBumper = new AutomaticBumper(automaticBumperEligible, stillEligib
   if(started&&!stillEligible())await bumper.stop();
   return started&&stillEligible();
 }),message=>{bumperError=message;publishBumper();});
-const showAdvance = new ShowAdvance(() => {
+const showAdvance = new ShowAdvance(reason => {
   const request = state?.requests.find(item => item.id === state.stagedRequestId);
   const version = state?.versions.find(item => item.id === request?.versionId);
   const media = request && store?.media(request.versionId);
@@ -829,7 +894,8 @@ const showAdvance = new ShowAdvance(() => {
     error = 'The next song file is unavailable. Relink it, then press Play.';
     recovery = recoveryForMedia(request.versionId);
   }
-  return { enabled: !!settings?.autoAdvance && !shuttingDown && !outputRecovery,
+  return { enabled: !!(reason === 'queued' ? settings?.autoStartQueued : settings?.autoAdvance) &&
+      !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest,
     playing: !!state?.playback, requestId: request?.id ?? null, notBeforeMs: state?.nextStartAtMs ?? 0,
     ready: !!request && mediaPresent && singerAvailable(state, request.singerId, Date.now()) && singerAvailable(state, request.coSingerId ?? null, Date.now()) && !error,
     ...(error ? { error, mediaRecovery: recovery } : {}) };
@@ -839,7 +905,10 @@ const showAdvance = new ShowAdvance(() => {
   if (!current() || intent?.requestId !== requestId || !startIntentFence.current(state, settings, Date.now(), intent)) return { ok: false, error: 'The next song changed. Review the queue and press Play.' };
   return executeHostCommand({ type: 'start', generationId: randomUUID() }, false, null, current);
 }, (message, preparing, recovery) => {
-  if (!preparing) { bumperError = message; publishBumper(); }
+  if (!preparing) {
+    eventLog?.record('error', 'Playback', 'The automatic start stopped. Review the queued song and the playback notice.');
+    bumperError = message; publishBumper();
+  }
   if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, preparing ? 'info' : 'error', recovery);
 });
 async function startLaunchBumper(): Promise<void> {
@@ -895,6 +964,8 @@ async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
             expected.retry && !cachedVideoIdentityMatches(expected.retry.media.path, expected.retry.identity))
           throw new Error('The saved video link or source changed during the download. Review the song before retrying.');
         store.save(state, [{ id: asset.versionId, path: asset.path, fingerprint: asset.fingerprint }]);
+        const savedVersion = state.versions.find(item => item.id === asset.versionId);
+        if (savedVersion) eventLog?.record('success', 'Video Downloads', 'Saved "' + savedVersion.title + '" by "' + savedVersion.artist + '".');
         // The current Version and queued request IDs stay unchanged.
         try { broadcast(); } catch { /* A committed download must not be reported as failed by a view. */ }
       }, { nodeExecutable, onCleanupReview: review => downloadCleanupReviews().record(review) });
@@ -905,7 +976,10 @@ async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
       const job = youtubeDownloads.start({ versionId: version.id, videoId: version.source.videoId, title: version.title, artist: version.artist,
         ...(version.source.brandSlug ? {brandSlug: version.source.brandSlug} : {}) });
       const clearBaseline = () => { if (activeDownloadBaselines.get(version.id) === baseline) activeDownloadBaselines.delete(version.id); };
-      void youtubeDownloads.wait().then(clearBaseline, clearBaseline);
+      void youtubeDownloads.wait().then(result => {
+        clearBaseline();
+        if (result?.phase === 'failed') eventLog?.record('error', 'Video Downloads', 'Could not prepare "' + version.title + '".');
+      }, clearBaseline);
       return job;
     } catch (error) { if (activeDownloadBaselines.get(version.id) === baseline) activeDownloadBaselines.delete(version.id); throw error; }
   } finally { preparingDownload = false; }
@@ -925,6 +999,12 @@ let remoteAuthority: RemoteAuthorityCoordinator | null = null;
 let internetQueue: InternetQueueClient | null = null;
 const preload = join(__dirname, '../preload/index.cjs');
 const uiRoot = join(__dirname, '../ui/src');
+const eventLogWindow = new EventLogWindow(join(uiRoot, 'renderer/index.html'), join(__dirname, '../preload/event-logs.cjs'),
+  () => eventLog?.snapshot() ?? [], () => ({ theme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors), accent: settings.accentColor }),
+  () => { if (!shuttingDown) refreshApplicationMenu(); });
+function reportEventLogWindowFailure(): void {
+  dialog.showErrorBox('Event Logs unavailable', 'KaraBooth could not open the log window.');
+}
 const brandingDirectory = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'assets'), 'branding');
 const applicationIcon = join(brandingDirectory, process.platform === 'win32' ? 'app.ico' : 'app.png');
 const boothReleasePage = 'https://release.thepropervolume.com/booth/';
@@ -1044,6 +1124,7 @@ function publishDisplay(): void {
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
   const media = version && store.media(version.id);
   const singer = request && singerNames([request.singerId, request.coSingerId]);
+  const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube');
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
     trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint ?? version.id),
@@ -1051,7 +1132,8 @@ function publishDisplay(): void {
     trackTitle: version.title,
     artist: version.artist,
     singer: singer || '',
-    tempoSupported: !!media && (!version.source || version.source.provider === 'youtube'),
+    tempoSupported: adjustableVideo,
+    keySupported: adjustableVideo,
   } : null);
   if (!display || display.isDestroyed() || !displayReady) {
     queueDisplay.publish();
@@ -1309,6 +1391,16 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
     void transferConfiguration(action === 'importConfiguration' ? 'import' : 'export');
     return;
   }
+  if (action === 'singerDisplay') {
+    lastMenuSignature = '';
+    void createDisplay().finally(refreshApplicationMenu).catch(() => {});
+    return;
+  }
+  if (action === 'viewEventLogs' || action === 'toggleEventLogs') {
+    if (action === 'toggleEventLogs' && eventLogWindow.visible()) eventLogWindow.close();
+    else void eventLogWindow.open().catch(reportEventLogWindowFailure);
+    return;
+  }
   if (action === 'documentation') { openDocumentationWindow(host); return; }
   if (action === 'about' || action === 'aboutPublisher') {
     void showAboutDialog(action === 'aboutPublisher').catch(() => dialog.showErrorBox('About unavailable', 'Booth could not open the About dialog.'));
@@ -1335,6 +1427,8 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
   if (action === 'toggleHostFullscreen') { if (showHostWindow()) hostFullscreen?.toggle(); return; }
   if (typeof action === 'object' && action.type === 'liveQueue') {
     void applyLiveQueueAction(action.action).catch(error => {
+      lastMenuSignature = '';
+      refreshApplicationMenu();
       if (host && !host.isDestroyed()) host.webContents.send('host:show-notice',
         error instanceof Error ? error.message : 'Could not complete the Live Queue action.', 'error');
     });
@@ -1377,13 +1471,14 @@ function refreshApplicationMenu(): void {
   const liveQueue = currentLiveQueueMenu();
   const queueDisplayContext = { visible: queueDisplay.visible(), canMove: queueDisplay.canMove(),
     canPage: queueDisplay.visible() || displayReady && !!state && intermissionQueueVisible() };
-  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext]);
+  const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext, settings.autoApprove, eventLogWindow.visible()]);
   if (signature === lastMenuSignature) return;
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext)));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext, eventLogWindow.visible())));
   lastMenuSignature = signature;
 }
 function publishSettings(): void {
   refreshApplicationMenu();
+  eventLogWindow.schedulePublish();
   if (!host || host.isDestroyed()) return;
   const contents = host.webContents;
   if (Math.round(contents.getZoomFactor() * 100) !== settings.hostZoom)
@@ -1414,7 +1509,8 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
   const disablingAutomaticBumper = settings.autoBumper && !proposed.autoBumper;
   const excludingBuiltIns = settings.includeBuiltInBumpers && !proposed.includeBuiltInBumpers;
   if (changingOutput || excludingBuiltIns || proposed.autoBumper !== settings.autoBumper || proposed.autoBumperTrackId !== settings.autoBumperTrackId) automaticBumper.cancel();
-  if (changingOutput || !proposed.autoAdvance) showAdvance.cancel();
+  if (changingOutput || !proposed.autoAdvance && showAdvance.isArmed('advance') ||
+      !proposed.autoStartQueued && showAdvance.isArmed('queued')) showAdvance.cancel();
   if (changingOutput && playbackTransition) throw new Error('Wait for the current playback transition.');
   if (changingOutput) { playbackTransition = true; publishBumper(); }
   try {
@@ -1428,10 +1524,13 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
     const ratingProfileChanged = settings.ratingProfileConfigFile !== proposed.ratingProfileConfigFile;
     const youtubeSettingsChanged = (['youtubeSearchEnabled', 'youtubeSearchMode', 'youtubeApprovedChannels', 'youtubeBlockedChannels', 'songBlacklist', 'artistBlacklist', 'ytDlpExecutable', 'ytDlpChannel'] as const).some(key => JSON.stringify(settings[key]) !== JSON.stringify(proposed[key]));
     const desktopUpdateModeChanged = settings.desktopUpdateMode !== proposed.desktopUpdateMode;
+    const autoApproveChanged = settings.autoApprove !== proposed.autoApprove;
     const completedSetup = settings.hostSetupPending && !proposed.hostSetupPending;
     const singerScreenEnabledChanged = settings.singerScreenEnabled !== proposed.singerScreenEnabled;
     const singerScreenPortChanged = settings.singerScreenPort !== proposed.singerScreenPort;
     persistSearchSettings(proposed);
+    if (autoApproveChanged) eventLog?.record('info', 'Queue', settings.autoApprove ? 'Automatic request approval enabled.' : 'Requests now require host approval.');
+    else eventLog?.record('debug', 'Preferences', 'Preferences updated.');
     if (desktopUpdateModeChanged) {
       desktopUpdates?.setMode(settings.desktopUpdateMode);
       if (settings.desktopUpdateMode === 'download' || settings.desktopUpdateMode === 'install') void desktopUpdates?.check();
@@ -1920,6 +2019,8 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
       store.save(result.state);
       installShowState(result.state);
       writeShowReport(reports => reports.engagement(showId, 'applause', commandId, Date.now()));
+      const sender = actor.role === 'singer' ? state.singers.find(singer => singer.id === actor.id)?.name : undefined;
+      eventLog?.record('info', 'Show', sender ? '"' + sender + '" sent applause.' : 'Applause played.');
       if (generation) stageApplause = { id: randomUUID(), atMs: Date.now(), generation };
       // Only a committed applause can announce itself on the singer screen.
       if (display && !display.isDestroyed() && displayReady) {
@@ -1972,6 +2073,8 @@ function requestPhoto(singerId: string, commandId: string, showId: string, hostE
       store.save(result.state);
       installShowState(result.state);
       writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
+      const sender = state.singers.find(singer => singer.id === singerId)?.name;
+      eventLog?.record('info', 'Show', sender ? '"' + sender + '" shared a photo on the singer display.' : 'A photo appeared on the singer display.');
       try { broadcast(); } catch { /* The photo award is already committed. */ }
       return result.outcome;
     } catch (error) {
@@ -2509,6 +2612,8 @@ async function serveMedia(request: Request): Promise<Response> {
     if (!range) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
     const { start, end, partial } = range;
     const headers: Record<string, string> = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1), 'Cache-Control': 'no-store' };
+    // Only the application’s file-origin player needs CORS for Web Audio.
+    if (!partySource && request.headers.get('origin') === 'null') headers['Access-Control-Allow-Origin'] = 'null';
     if (partial) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
     const stream = file.createReadStream({ start, end, autoClose: true });
     file = undefined; // The stream now owns this exact verified handle.
@@ -2606,7 +2711,17 @@ else {
   localShowPresence = new LocalShowPresence(createLocalPresenceTransport(() => localPresenceIdentity(roomConnectionFile, roomDeviceProof)));
   localShowPresence.setEnabled(localShowPresenceConsent.get());
   trackAdjustments = new TrackAdjustments(new TrackAdjustmentDefaults(join(app.getPath('userData'), 'track-adjustment-defaults.json')), publishTrackAdjustments);
-  diagnostics = new DiagnosticLog(app.getPath('userData'));
+  eventLog = new EventLog(app.getPath('userData'), () => eventLogWindow.schedulePublish());
+  diagnostics = new DiagnosticLog(app.getPath('userData'), event => {
+    switch (event) {
+      case 'startup': eventLog?.record('info', 'Application', 'KaraBooth started.'); break;
+      case 'room-online': eventLog?.record('success', 'Live Queue', 'Live Queue is online.'); break;
+      case 'room-ended': eventLog?.record('info', 'Live Queue', 'Live Queue closed.'); break;
+      case 'renderer-exited': eventLog?.record('error', 'Application', 'The host interface exited unexpectedly.'); break;
+      case 'room-start-failed': eventLog?.record('error', 'Live Queue', 'Could not open Live Queue.'); break;
+      default: eventLog?.record('error', 'Diagnostics', event.replaceAll('-', ' ') + '.');
+    }
+  });
   diagnostics.record('startup');
   try { showReports = new ShowReports(join(app.getPath('userData'), 'show-reports.sqlite')); }
   catch { diagnostics.record('show-reports-open-failed'); }
@@ -2621,7 +2736,7 @@ else {
   nativeTheme.on('updated', () => {
     if (shuttingDown) return;
     if (host && !host.isDestroyed()) host.webContents.send('host:system-dark-mode', nativeTheme.shouldUseDarkColors);
-    if (settings.appearance === 'system') publishDisplay();
+    if (settings.appearance === 'system') { publishDisplay(); eventLogWindow.schedulePublish(); }
   });
   const hostSetupPending = !settings.hostHandle && (settings.hostSetupPending || settingsCreated || app.isPackaged);
   if (settings.hostSetupPending !== hostSetupPending)
@@ -2729,7 +2844,14 @@ else {
     if (signal?.aborted) throw new KaraokeImportFileError('Import cancelled.');
     return commitImported(path, fingerprint, directory, undefined, releaseDate);
   },
-    progress => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:import-progress', progress); }, undefined, {
+    progress => {
+      if (progress.phase === 'completed' || progress.phase === 'cancelled') {
+        const status = progress.phase === 'cancelled' ? 'Import cancelled.' : 'Import completed.';
+        eventLog?.record(progress.failed || progress.phase === 'cancelled' ? 'warning' : 'success', 'Library',
+          status + ' Imported ' + progress.imported + ', duplicates ' + progress.duplicates + ', failed ' + progress.failed + '.');
+      }
+      if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:import-progress', progress);
+    }, undefined, {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
     async convert(path, signal, directory) {
       const job = await startLyricImport(path, batchImportSettings ?? settings, signal, directory);
@@ -2749,7 +2871,7 @@ else {
     commitImported(path, fingerprint, directory, { metadataPath: metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', sourcePath }).outcome);
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
-    const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed); syncQueuedDownloads(); broadcast(); };
+    const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
     remoteAuthority = new RemoteAuthorityCoordinator(store, () => settings, installCommitted,
       (singerId, commandId, showId, hostEpoch, revision, authorized) => requestApplause({ role: 'singer', id: singerId }, commandId, showId, hostEpoch, revision, authorized),
       requestPhoto, new RemoteCatalog(guestProviderCatalog, Date.now), () => {
@@ -2796,6 +2918,15 @@ else {
     bumper = new BumperController(bumperOutput, playableBumpers, publishBumper);
   } catch (error) { bumper = null; bumperOutput = null; bumperError = error instanceof Error ? error.message : String(error); }
   protocol.handle('tpv-media', serveMedia);
+  ipcMain.handle('event-logs:current', event => {
+    if (!eventLogWindow.allows(event.sender.id)) throw new Error('Operation unavailable');
+    return eventLogWindow.snapshot();
+  });
+  ipcMain.handle('host:open-event-logs', async (event, context: unknown) => {
+    guardHost(event.sender.id);
+    if (typeof context !== 'string' || !/^cache:[0-9a-f-]{36}$/.test(context)) throw new Error('Choose a cache batch.');
+    await eventLogWindow.open(context);
+  });
   ipcMain.handle('host:cdg-status', event => { guardHost(event.sender.id); const item = cdgImport?.snapshot(); return item?.id === batchPairId ? null : item ?? null; });
   ipcMain.handle('host:cdg-cancel', (event, id: unknown) => { guardHost(event.sender.id); return typeof id === 'string' && !!cdgImport?.cancel(id); });
   ipcMain.handle('host:cdg-import', async event => {
@@ -3127,6 +3258,7 @@ else {
           if (outcome === 'stale') return { ok: false, error: 'The original link changed. Select the file again.' };
           installShowState(next);
         } else if (!store.relinkMedia(original, path)) return { ok: false, error: 'The original link changed. Select the file again.' };
+        eventLog?.record('success', 'Library', (replacing ? 'Linked a replacement for ' : 'Relinked ') + '"' + version.title + '".');
         try { broadcast(); } catch { /* The source link was saved. */ }
         return { ok: true, notice: replacing ? 'Replacement linked. Review its content rating before using the song in an age-restricted show.' : 'Song file relinked.' };
       } finally { mediaChecks.delete(check); }
@@ -3428,7 +3560,7 @@ else {
     if (source !== 'mouse' && source !== 'keyboard') throw new Error('Invalid Live Queue menu source.');
     const context = currentLiveQueueMenu();
     if (!host || !context.shareable || !context.showQr) return;
-    Menu.buildFromTemplate(liveQueueMenu(context, dispatchApplicationMenuAction, 'qr'))
+    Menu.buildFromTemplate(liveQueueMenu(context, dispatchApplicationMenuAction))
       .popup({ window: host, sourceType: source });
   });
   ipcMain.handle('host:internet-revoke', (event,id:unknown)=>{guardHost(event.sender.id);if(typeof id!=='string'||id.length>500)throw new Error('Choose a singer.');internetQueue?.revokeGuest(id);});
@@ -3631,7 +3763,7 @@ else {
     if (storeClosed || shuttingDown && value.type !== 'seek-result') return;
     if(value.type==='silenced' && typeof value.generation==='string'){void automaticBumper.acknowledge(value.generation);return;}
     if(!state.playback || value.generation !== state.playback.generationId) return;
-    if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable') {
+    if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable' || value.type === 'keyApplied' || value.type === 'keyUnavailable') {
       if (displayReady) trackAdjustments.acknowledge(value);
       return;
     }

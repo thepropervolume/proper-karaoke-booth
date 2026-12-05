@@ -58,7 +58,7 @@ export function parseControlOperation(value: unknown): ControlOperation {
       const { min, max, step } = TRACK_ADJUSTMENT_LIMITS.tempo;
       if (typeof value.value === 'number' && Number.isInteger(value.value) && value.value >= min && value.value <= max && (value.value - min) % step === 0)
         return { operation, value: value.value, ...selection };
-      throw new ControlError('invalid-request', 'Choose tempo from 75 to 125 percent in increments of 5.');
+      throw new ControlError('invalid-request', 'Choose a whole percentage from 75 to 125.');
     }
     throw reject();
   }

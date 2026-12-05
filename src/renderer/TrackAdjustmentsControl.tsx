@@ -6,7 +6,7 @@ import '../styles/track-adjustments.scss';
 const kinds: readonly TrackAdjustmentKind[] = ['key', 'tempo'];
 const definition = {
   key: { label: 'Key', unit: 'Semitones', step: 'one semitone' },
-  tempo: { label: 'Tempo', unit: '% of original tempo', step: 'five percentage points' },
+  tempo: { label: 'Tempo', unit: '% of original tempo', step: 'one percentage point' },
 };
 const waiting: TrackAdjustmentValue = { state: 'checking', value: 0, target: null, reason: 'Checking what this recording supports…' };
 const signed = (value: number) => value > 0 ? '+' + value : value < 0 ? '−' + Math.abs(value) : '0';
@@ -240,7 +240,7 @@ function TrackAdjustmentRow({ id, kind, status, generation, singer, canSaveForSi
         : pending === 'apply' ? 'Submitting change…'
           : pending === 'save' ? 'Saving default…' : '';
   const validationMessage = 'Enter ' + (kind === 'key' ? signed(limits.min) + ' to ' + signed(limits.max) + ' in whole semitones.' :
-    limits.min + '% to ' + limits.max + '% in ' + limits.step + '-point steps.');
+    limits.min + '% to ' + limits.max + '% as a whole percentage.');
   const error = invalid ? validationMessage : result?.error ? result.message : '';
 
   return <section className="track-adjust-row" aria-labelledby={id + '-label'} data-direction={direction(kind, status)}

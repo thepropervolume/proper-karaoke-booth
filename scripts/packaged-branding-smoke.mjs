@@ -30,7 +30,7 @@ try {
     const logo=page.locator(`.brand__logo--${visible}`); await logo.waitFor({state:'visible'});
     await page.waitForFunction(selector=>{const image=document.querySelector(selector);return image?.complete&&image.naturalWidth>0&&image.naturalHeight>0&&Math.abs(image.naturalWidth/image.naturalHeight-1600/480)<.01;},`.brand__logo--${visible}`);
     assert.equal(await page.locator(`.brand__logo--${hidden}`).isVisible(),false);
-    assert.equal(await page.getByRole('img',{name:'The Proper Volume Karaoke Booth',exact:true}).count(),1);
+    assert.equal(await page.getByRole('img',{name:'KaraBooth',exact:true}).count(),1);
     if(screenshotDirectory) await page.screenshot({path:join(screenshotDirectory,`host-${appearance}.png`)});
   }
   await page.setViewportSize({width:780,height:600});

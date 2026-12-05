@@ -1,6 +1,6 @@
 # Tempo and key design
 
-KaraBooth 0.10.27 ships pitch-preserving tempo for imported and prepared video, with local defaults for a recording or an assigned solo singer. The design below also covers the planned independent key processor, queue-entry settings and provider-specific paths. See the [current controls](playback-controls.md#key--tempo).
+KaraBooth 0.10.27 ships pitch-preserving tempo for imported and prepared video, with local defaults for a recording or an assigned solo singer. The current desktop implementation adds independent key changes for imported and prepared video. This design also covers planned queue-entry settings and the remaining provider-specific paths. See the [current controls](playback-controls.md#key--tempo).
 
 Tempo changes how fast a karaoke arrangement and its lyrics progress. Key changes the pitch of the backing audio while keeping lyric timing. The goal covers recordings KaraBooth plays through its show transport. Each source gains the controls once its playback path, authorization and desktop outputs pass verification.
 
@@ -8,7 +8,7 @@ Tempo changes how fast a karaoke arrangement and its lyrics progress. Key change
 
 | Source | Current playback | Proposed support |
 | --- | --- | --- |
-| Local MP4 | The singer-screen video element reads a verified file through a generation-scoped media URL. | Start with pitch-preserving video tempo. Add an independent key processor after proving audio routing and lyric synchronization. |
+| Local MP4 | The singer-screen video element reads a verified file through a generation-scoped media URL. | Pitch-preserving tempo and independent key work through the singer player. Physical audio output and synchronization remain part of release verification. |
 | CD+G and LRC imports | KaraBooth converts supported pairs and CD+G archives into managed MP4s at import. | Use the same video controls and preserve the source and managed files. [Import guide](cdg-import.md) |
 | YouTube and Karaoke Nerds | An eligible recording is prepared to a retained or temporary file and uses the same video path. A separate YouTube preview uses an isolated player. | Apply the video controls to prepared recordings in the show. The preview has its own transport. [Download playback](youtube-streaming.md), [preview window](../src/main/youtube-player-window.ts) |
 | Party Tyme Consumer | Premium-authorized progressive MP4 uses the video element. Audio is mixed and lyrics are embedded. The Pro catalog is search-only. | The two video controls are technically applicable. Confirm provider permission and verify entitlement, range reads, revocation and transformed playback. [Consumer integration](partytyme-consumer-integration.md) |
@@ -19,7 +19,7 @@ The singer renderer owns audio and lyrics. The host preview and optional screen 
 
 ## Host controls and state
 
-- Start with **Key** from −6 to +6 semitones in one-semitone steps and **Tempo** from 75% to 125% in 5-point steps. Reset either independently to **Original key** or **100%**. These bounds are provisional until the audio and performance checks pass. Use relative key and tempo even when the recording has no key or BPM metadata.
+- **Key** runs from −6 to +6 semitones in one-semitone steps and **Tempo** from 75% to 125% in one-percentage-point steps. Reset either independently to **Original key** or **100%**. These relative controls work when the recording has no key or BPM metadata.
 - Let the host set values for a queue entry before it starts. For supported sources, let the host adjust the current performance while playing or paused. Pause, Resume, seek, restart from the beginning and output recovery preserve the performance values. Skip and Stop retire them. A new turn takes its own values or the original defaults.
 - Show Key and Tempo availability separately with a short reason when unavailable. When applying during playback, show the last confirmed value and indicate the pending operation. A failed change leaves the last confirmed setting visible. Display position and duration in recording seconds so a lyric cue and seek target have the same timestamp at every tempo.
 - Start with generation-scoped, current-performance settings and neutral defaults. Save explicit queue-entry values with the request and its recording ID. A later singer preference can use singer ID plus recording ID. A queue-entry setting takes precedence. Duets share the setting for the turn and the host decides if individual preferences differ. Older shows default to original key and tempo. Startup and restore still leave an interrupted performance paused.
@@ -34,7 +34,7 @@ Set the player's `playbackRate` and explicitly keep `preservesPitch = true`. App
 
 ### Video key
 
-Prototype the video element as a Web Audio source with a stereo AudioWorklet/WASM pitch processor at a 1× time ratio. Keep the video element's native pitch-preserving tempo separate. Route processed audio through the selected output. Prepare the graph before the turn so a change to or from original key can reuse the decoder and output route. Keep processor latency stable across settings, then measure and compensate for the audible lag against the video frames. If live video key cannot meet sync and routing targets, evaluate a bounded pre-render for eligible local files with its own before-play availability.
+The video element supplies a stereo AudioWorklet that shifts pitch with overlapping delay taps. The video clock and its native pitch-preserving tempo stay independent. The singer player connects the graph on the first nonzero key adjustment and routes it through the selected audio output. Saved defaults can prepare the graph at the beginning of a turn. A generation replacement disposes the graph. Timing and playback quality targets for physical output are listed below.
 
 `MediaElementAudioSourceNode` routes the audio through the context, so the element's `setSinkId()` no longer selects that graph's output. Use the existing mute-before-route behavior with `AudioContext.setSinkId()`. Prove that audio samples reach the worklet in the packaged sandbox and restrictive singer content policy. A video can render normally while a CORS-cross-origin source yields silence in Web Audio. Scope any required media-origin changes to the trusted singer renderer and current generation. Keep provider range reads authorized. [Web Audio specification](https://www.w3.org/TR/webaudio/#MediaElementAudioSourceNode), [Chromium audio output routing](https://developer.chrome.com/blog/audiocontext-setsinkid), [Electron custom protocol](https://www.electronjs.org/docs/latest/api/protocol)
 

@@ -71,7 +71,7 @@ try {
   console.log('Opened the disposable Electron profile.');
   const splash = await splashPage(electron);
   console.log('Checking the Day splash and website link.');
-  assert.equal(await splash.title(), 'The Proper Volume Karaoke Booth');
+  assert.equal(await splash.title(), 'KaraBooth');
   await splash.waitForFunction(() => !!document.documentElement.dataset.theme);
   assert.equal(await splash.locator('html').getAttribute('data-theme'), 'day', 'Saved Day overrides the test system Night theme.');
   await splash.getByText('Professional & Free Karaoke Software', { exact: true }).waitFor();

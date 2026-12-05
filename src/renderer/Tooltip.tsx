@@ -2,8 +2,9 @@ import React, { cloneElement, useEffect, useId, useLayoutEffect, useRef, useStat
 import { createPortal } from 'react-dom';
 
 /** Instant, keyboard-accessible help. Include shortcut hints in text when applicable. */
-export function Tooltip({ text, children }: {
+export function Tooltip({ text, children, placement = 'below' }: {
   text: string;
+  placement?: 'above' | 'below';
   children: React.ReactElement<{ 'aria-describedby'?: string; disabled?: boolean }>;
 }) {
   const id = useId();
@@ -13,7 +14,7 @@ export function Tooltip({ text, children }: {
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [position, setPosition] = useState({ left: 8, top: 8, ready: false });
-  const open = (hovered || focused) && !dismissed;
+  const open = !!text && (hovered || focused) && !dismissed;
   useLayoutEffect(() => {
     if (!open) return;
     const update = () => {
@@ -21,14 +22,16 @@ export function Tooltip({ text, children }: {
       const box = bubble.current?.getBoundingClientRect();
       if (!anchor || !box) return;
       const left = Math.max(8, Math.min(window.innerWidth - box.width - 8, anchor.left + anchor.width / 2 - box.width / 2));
-      const top = anchor.bottom + 8 + box.height <= window.innerHeight - 8 ? anchor.bottom + 8 : Math.max(8, anchor.top - box.height - 8);
+      const above = anchor.top - box.height - 8;
+      const below = anchor.bottom + 8;
+      const top = (placement === 'above' && above >= 8) || below + box.height > window.innerHeight - 8 ? Math.max(8, above) : below;
       setPosition({ left, top, ready: true });
     };
     update();
     window.addEventListener('resize', update);
     window.addEventListener('scroll', update, true);
     return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
-  }, [open, text]);
+  }, [open, placement, text]);
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') setDismissed(true); };

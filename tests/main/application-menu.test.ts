@@ -79,7 +79,7 @@ test('macOS keeps app-menu Preferences and puts native Quit there once', () => {
   assert.equal(named(children(menu[0]), 'Preferences…').label, 'Preferences…');
   assert.equal(named(children(named(menu, 'Edit')), 'Preferences…').label, 'Preferences…');
   assert.equal(menu.flatMap(children).filter(item => item.role === 'quit').length, 1);
-  named(children(menu[0]), 'About The Proper Volume Karaoke Booth').click?.(null as never, null as never, null as never);
+  named(children(menu[0]), 'About KaraBooth').click?.(null as never, null as never, null as never);
   named(children(named(menu, 'Help')), 'About').click?.(null as never, null as never, null as never);
   named(children(named(menu, 'Help')), 'About The Proper Volume').click?.(null as never, null as never, null as never);
   assert.deepEqual(actions, ['about', 'about', 'aboutPublisher']);
@@ -111,21 +111,41 @@ test('Live Queue actions follow the current room and QR visibility', () => {
   const dispatch = (action: ApplicationMenuAction) => actions.push(action);
   const menu = applicationMenu(DEFAULT_SETTINGS, dispatch, 'win32', undefined, false, context);
   const submenu = children(named(children(named(menu, 'View')), 'Live Queue'));
-  assert.deepEqual(submenu.map(item => item.enabled), [true, false, false, false, false]);
-  named(submenu, 'Enable Live Queue Mode').click?.(null as never, null as never, null as never);
+  assert.deepEqual(submenu.map(item => item.enabled), [true, false, false, false]);
+  assert.equal(named(submenu, 'Enable Live Queue Mode').checked, false);
 
   const active = { ...context, active: true, shareable: true };
-  const qrMenu = liveQueueMenu(active, dispatch, 'qr');
-  assert.deepEqual(qrMenu.map(item => [item.label, item.enabled]), [
-    ['Disable Live Queue Mode', true], ['Copy Link To Clipboard', true], ['Hide QR Code Only', true],
-    ['Open Live Queue URL', true], ['Copy QR Code to Clipboard', true],
-  ]);
-  for (const item of qrMenu) item.click?.(null as never, null as never, null as never);
-  const hidden = liveQueueMenu({ ...active, showQr: false }, dispatch, 'view');
-  assert.equal(named(hidden, 'Show QR Code Only').enabled, true);
-  assert.equal(named(hidden, 'Copy URL To Clipboard').enabled, true);
+  const qrMenu = liveQueueMenu(active, dispatch);
+  assert.equal(named(qrMenu, 'Enable Live Queue Mode').type, 'checkbox');
+  assert.equal(named(qrMenu, 'Enable Live Queue Mode').checked, true);
+  assert.equal(named(qrMenu, 'Show QR Code').checked, true);
+  const copy = children(named(qrMenu, 'Copy to Clipboard'));
+  assert.deepEqual(copy.map(item => item.label), ['QR Code Image', 'Live Queue URL']);
+  for (const item of [...qrMenu, ...copy]) item.click?.(null as never, null as never, null as never);
+  const hidden = liveQueueMenu({ ...active, showQr: false }, dispatch);
+  assert.equal(named(hidden, 'Show QR Code').checked, false);
+  assert.equal(named(hidden, 'Show QR Code').enabled, true);
   assert.deepEqual(actions.map(action => typeof action === 'object' && action.type === 'liveQueue' && action.action),
-    ['toggle', 'toggle', 'copyLink', 'toggleQr', 'openLink', 'copyQr']);
+    ['toggle', 'toggleQr', 'openLink', 'copyQr', 'copyLink']);
+});
+
+test('Window indicators and Playback queue controls follow current application state', () => {
+  const actions: ApplicationMenuAction[] = [];
+  const menu = applicationMenu({ ...DEFAULT_SETTINGS, autoApprove: false }, action => actions.push(action), 'win32',
+    { ...INITIAL_WORKSPACE_MENU_CONTEXT, canMoveQueueDown: true }, true, undefined, undefined, true);
+  const windows = children(named(menu, 'Window'));
+  assert.equal(named(windows, 'Open Singer Display').checked, true);
+  assert.equal(named(windows, 'Show Event Logs').checked, true);
+  named(windows, 'Show Event Logs').click?.(null as never, null as never, null as never);
+  named(children(named(menu, 'Help')), 'View Logs').click?.(null as never, null as never, null as never);
+  const controls = children(named(children(named(menu, 'Playback')), 'Queue Controls'));
+  assert.equal(named(controls, 'Auto-Approve Requests').checked, false);
+  assert.equal(named(controls, 'Move Up').enabled, false);
+  assert.equal(named(controls, 'Move Down').enabled, true);
+  assert.equal(named(controls, 'Move to Front').enabled, false);
+  named(controls, 'Auto-Approve Requests').click?.(null as never, null as never, null as never);
+  named(controls, 'Move Down').click?.(null as never, null as never, null as never);
+  assert.deepEqual(actions, ['toggleEventLogs', 'viewEventLogs', 'toggleAutoApprove', 'queueMoveDown']);
 });
 
 test('Queue Display commands are placed after Singer Display and respect each visible surface', () => {
@@ -137,7 +157,7 @@ test('Queue Display commands are placed after Singer Display and respect each vi
 
   const window = getWindow({ visible: false, canMove: true });
   const item = named(window, 'Queue Display');
-  assert.equal(window[window.indexOf(item) - 1].label, 'Toggle Singer Display Full Screen');
+  assert.ok(window.indexOf(item) > window.indexOf(named(window, 'Toggle Singer Display Full Screen')));
   assert.deepEqual(children(item).filter(entry => entry.label).map(entry => [entry.label, entry.enabled]), [
     ['Open Queue Display', true], ['Move to Display…', false], ['Toggle Full Screen', false], ['Previous Page', false], ['Next Page', false],
   ]);

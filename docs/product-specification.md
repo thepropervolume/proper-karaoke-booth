@@ -38,9 +38,9 @@ Private muted UI rehearsals cover panel persistence, all layouts keeping the tra
 
 ### 0.7.0 Search, Show Automation and Display
 
-The current source gives search the main workspace: a persistent sidebar field, one readable result list, common selection/context menus and three-pixel source borders. Colors are local/imported purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube red `#ff0033` and KaraFun pink `#d5167a`. Search-only results retain disabled queue actions. Ctrl/Cmd+F or its assigned shortcut focuses global search from every workspace; extended guidance belongs in brief help/tooltips.
+The current source gives search the main workspace: a persistent sidebar field, one readable result list, common selection/context menus and three-pixel source borders. Source labels match each row's provider border. Filesystem uses purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. Search-only results retain disabled queue actions. Ctrl/Cmd+F or its assigned shortcut focuses global search from every workspace; extended guidance belongs in brief help/tooltips.
 
-Approved requests auto-stage. Play begins the show; automatic advancement defaults on for subsequent completion/confirmed Skip, waiting for the configured gap and ready media without consuming failed turns. Stop/Pause, media/output/display errors and host cancellation fence delayed starts. Launch/restart never starts karaoke. Launch bumper is separately enabled by default, as is between-song music; default output works and fade-in defaults to 1000 ms (500–1700 ms). Gap zero permits a next start without a filler flash.
+Approved requests auto-stage. Queued-request autoplay defaults on for idle playback after fresh approvals. Automatic advancement defaults on for subsequent completion or confirmed Skip, waiting for the configured gap and ready media without consuming failed turns. Stop/Pause, media/output/display errors and host cancellation fence delayed starts. Launch/restart never starts karaoke. Launch bumper is separately enabled by default, as is between-song music; default output works and fade-in defaults to 1000 ms (500–1700 ms). Gap zero permits a next start without a filler flash.
 
 Desktop queue rows for YouTube, KaraFun and Party Tyme songs being prepared appear muted with their preparation status. If a song is still unready when its turn arrives, the next ready request plays while the waiting request retains its place for reconsideration after that performance. This repeats one song at a time. If no other request is ready, the show waits; a successful preparation can resume an already-armed automatic show. Failed preparation remains visible and can be retried from the queue menu. Pending approvals, singer availability and show policy remain in force.
 
@@ -224,7 +224,7 @@ The singer video is bounded to the full window viewport (maximum 100vh/100vw) wi
 
 **Available:** the bottom timeline shows elapsed/remaining time, supports dragging or keyboard scrubbing and ten-second rewind/forward. Seeking preserves play/pause state and saves acknowledged positions; stale-generation events are rejected. It supports local MP4s, converted CDG, downloaded YouTube videos and the native KaraFun audio clock. Previous restarts the current generation from zero and resumes a paused performance without consuming a turn. Per-range verified file handles reject observed source replacement and pause the same performance with a recovery path. Real-hardware synchronization and recovery remain unverified.
 
-**Available:** the transport's Key & Tempo panel adjusts pitch-preserving tempo for local and prepared videos from 75% to 125% in increments of 5. The singer renderer confirms changes for the current performance generation. Reset changes only the current performance. The host may save confirmed tempo for the exact recording or for one assigned singer and recording on that installation. A singer-specific value supersedes a recording default. See [playback controls](playback-controls.md#key--tempo).
+**Available:** the transport's Key & Tempo panel adjusts key from −6 to +6 semitones and pitch-preserving tempo from 75% to 125% in 1% increments on local and prepared videos. The singer renderer confirms both adjustments for the current performance generation. Reset changes only the current performance. The host may save either confirmed adjustment for the exact recording or for one assigned singer and recording on that installation. A singer-specific value supersedes a recording default. See [playback controls](playback-controls.md#key--tempo).
 
 **Planned:** physical recovery verification, independent key adjustment, KaraFun and Party Tyme tempo, mixing for other compatible sources, separate filler volume, fade-out/richer intermission scheduling and richer output presets. Existing fade-in is implemented; older proposed 1.5-second in/1.0-second out values are historical candidates, not current defaults. Never overlap audible karaoke streams or start filler merely because a performance is paused. Source MP4/CDG text is not restyled by native KaraFun colors.
 
@@ -526,7 +526,7 @@ Maintain the accepted desktop structure: a host workspace and persistent player,
   "provider_colors": {
     "local": "#601CE9",
     "karaokenerds": "#007bff",
-    "youtube": "#ff0033",
+    "youtube": "#30070d",
     "karafun": "#d5167a"
   }
 }

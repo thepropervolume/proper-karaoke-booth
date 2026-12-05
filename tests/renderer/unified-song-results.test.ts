@@ -63,7 +63,7 @@ test('YouTube discovery falls back by song across local, community and other cat
       { videoId: 'Discovery05', title: 'Wonderwall', artist: null }, { videoId: 'Discovery06', title: 'Wonderwall (Live)', artist: 'Oasis' },
       { videoId: 'Discovery07', title: 'Some Might Say', artist: 'Oasis' }]),
     catalogs: [{ provider: 'sunfly', status: 'ok', songs: [{ provider: 'sunfly', id: 'SF1', title: 'Some Might Say', artist: 'Oasis' }] }] as ProviderCatalogSearchResult[] });
-  assert.deepEqual(rows.map(row => row.id), ['local', 'kn', 'catalog:sunfly:SF1', 'youtube-search:Discovery03', 'youtube-search:Discovery04', 'youtube-search:Discovery05', 'youtube-search:Discovery06']);
+  assert.deepEqual(rows.map(row => row.id), ['local', 'kn', 'catalog:sunfly:SF1', 'youtube-search:Discovery03', 'youtube-search:Discovery04', 'youtube-search:Discovery06']);
   assert.equal(rows[0].rating, 'clean');
 });
 test('video-title guesses can be reversed; verified artist/track metadata cannot', () => {
@@ -83,7 +83,7 @@ test('saved YouTube recordings remain selectable; discovery is last even when so
 });
 test('provider colors retain explicit identities and distinguish imported files from online recordings', () => {
   const rows = unifiedSongResults([{ id: 'file', title: 'A', artist: 'B', rating: 'clean' }, { id: 'yt', title: 'Y', artist: 'Z', rating: 'unrated', source: { provider: 'youtube', videoId: 'Abcdefghijk' } }, { id: 'kn', title: 'K', artist: 'N', rating: 'unrated', source: { provider: 'youtube', videoId: 'Abcdefghijl', brandSlug: 'TheProperVolume' } }], new Set(['file', 'yt', 'kn']), { karaFunConnected: false, sort: 'import-oldest' });
-  assert.deepEqual(rows.map(row => RESULT_PROVIDER_COLORS[row.resultProvider]), ['#601CE9', '#007bff', '#ff0033']);
+  assert.deepEqual(rows.map(row => RESULT_PROVIDER_COLORS[row.resultProvider]), ['#601CE9', '#007bff', '#30070d']);
   assert.equal(RESULT_PROVIDER_COLORS.karafun, '#d5167a');
   assert.equal(RESULT_PROVIDER_COLORS.partytyme, '#FACC15');
 });

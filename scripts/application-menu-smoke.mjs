@@ -63,6 +63,22 @@ try {
     return true;
   }, { labels, enabled });
 
+  const menuChecked = (label, checked) => check(({ Menu }, { label, checked }) =>
+    Menu.getApplicationMenu().items.find(item => item.label === 'Window').submenu.items
+      .find(item => item.label === label)?.checked === checked, { label, checked });
+  phase = 'event logs';
+  await menuChecked('Show Event Logs', false);
+  const pendingLogs = app.waitForEvent('window', { predicate: page => page !== host });
+  await click(['Help', 'View Logs']);
+  const logWindow = await pendingLogs;
+  await logWindow.getByRole('heading', { name: 'Event Logs', exact: true }).waitFor();
+  await logWindow.getByText('KaraBooth started.', { exact: false }).waitFor();
+  assert.equal(await logWindow.evaluate(() => typeof window.tpv), 'undefined');
+  await menuChecked('Show Event Logs', true);
+  await click(['Window', 'Show Event Logs']);
+  await menuChecked('Show Event Logs', false);
+  await menuChecked('Open Singer Display', false);
+
   phase = 'Preferences menu';
   await click(['Playback', 'Play / Pause'], false);
   await click(['Edit', 'Preferences…']);
@@ -135,6 +151,7 @@ try {
   await click(['Window', 'Toggle Singer Display Full Screen'], false);
   await click(['Window', 'Open Singer Display']);
   await windowState('/display/index.html', false);
+  await menuChecked('Open Singer Display', true);
   const singer = app.windows().find(page => page.url().includes('/display/index.html'));
   assert.ok(singer);
   await click(['Window', 'Toggle Singer Display Full Screen']);
@@ -177,8 +194,8 @@ try {
   assert.equal(aboutDialogs.length, 1);
   const { title, name, detail, buttons, iconEmpty, parent } = aboutDialogs[0];
   const version = await host.evaluate(() => window.tpv.getAppVersion());
-  assert.equal(title, 'About The Proper Volume Karaoke Booth');
-  assert.equal(name, 'The Proper Volume Karaoke Booth');
+  assert.equal(title, 'About KaraBooth');
+  assert.equal(name, 'KaraBooth');
   assert.equal(detail, `Version ${version}\nPublished by The Proper Volume`);
   assert.deepEqual(buttons, ['OK']);
   assert.equal(iconEmpty, false);

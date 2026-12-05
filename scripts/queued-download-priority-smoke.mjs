@@ -16,13 +16,14 @@ const profile = join(root, 'profile'), fixture = join(root, 'fixture.mp4'), cach
 const calls = join(root, 'calls'), runner = join(root, 'fake-download.cjs'), bootstrap = join(root, 'bootstrap.cjs');
 const cacheRelease = join(root, 'cache-release'), showRelease = join(root, 'show-release');
 const cacheId = 'Background1', showId = 'ShowQueue01';
-let app;
+const autoplay = process.argv.includes('--autoplay');
+let app, phase = 'launch';
 try {
   await mkdir(profile);
   await writeFile(join(profile, 'settings.json'), JSON.stringify({
-    hostHandle: 'download-priority-qa', hostSetupPending: false, autoApprove: true, autoAdvance: false,
+    hostHandle: 'download-priority-qa', hostSetupPending: false, autoApprove: true, autoAdvance: false, ...(autoplay ? {} : { autoStartQueued: false }),
     autoBumper: false, bumperOnLaunch: false, desktopUpdateMode: 'off', masterVolume: 0,
-    sharedCatalogEnabled: true, karaokeNerdsAutoCache: true, karaokeNerdsBrands: ['PVOL'],
+    sharedCatalogEnabled: true, karaokeNerdsAutoCache: true, karaokeNerdsBrands: ['PVOL'], karaokeNerdsArtists: ['No Matching Artist'],
     karaokeNerdsCacheDirectory: cache, ytDlpExecutable: require('electron'),
   }));
   execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=navy:s=160x90:r=24',
@@ -50,7 +51,7 @@ try {
     "  const url = new URL(input);",
     "  if (url.origin !== 'https://apps.thepropervolume.com' || url.pathname !== '/v1/catalog/public/tracks')",
     "    throw Error('External requests disabled for the rehearsal.');",
-    "  return Response.json({ items: [{ artist: 'QA Artist', title: 'Cache Only', brandSlug: 'TheProperVolume',",
+    "  return Response.json({ items: url.searchParams.has('artist') ? [] : [{ artist: 'QA Artist', title: 'Cache Only', brandSlug: 'TheProperVolume',",
     "    youtubeId: process.env.TPV_QA_CACHE_ID, uploadDate: '2026-10-01' }],",
     "    metadata: { revision: '1', lastSuccess: null, lastAttempt: null }, nextCursor: null });",
     "};",
@@ -83,6 +84,7 @@ try {
     } while (performance.now() < deadline);
     assert.deepEqual(log, expected);
   };
+  phase = 'background preparation';
   await waitForCalls([cacheId]);
   const added = await host.evaluate(id => window.tpv.addYouTube({
     url: 'https://youtu.be/' + id, title: 'Queue Winner', artist: 'QA Artist',
@@ -92,18 +94,42 @@ try {
     type: 'request', requestId: 'queue-priority-request', singerId: null, versionId,
   }), added.versionId);
   assert.equal(request.ok, true, request.error);
+  phase = 'show request preempts cache';
   await waitForCalls([cacheId, showId]);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
   await writeFile(showRelease, 'go');
   const notices = host.locator('.host-notices');
   await notices.getByText('Queue Winner · Video saved permanently on the host drive.', { exact: true }).waitFor();
   await waitForCalls([cacheId, showId, cacheId]);
-  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Completing a download must not autoplay.');
-  await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
+  if (!autoplay) {
+    assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Autoplay was disabled.');
+    await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
+  }
   await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId === 'queue-priority-request');
-  const display = app.windows().find(page => page.url().includes('/display/'));
+  const display = app.windows().find(page => new URL(page.url()).pathname.endsWith('/display/index.html'));
   assert.ok(display);
-  await waitForHostCondition(display, () => { const video = document.querySelector('video'); return video && !video.paused && video.currentTime > 0.1; });
+  phase = 'singer video plays';
+  try {
+    await waitForHostCondition(display, () => {
+      const video = document.getElementById('video');
+      return !!video && !video.paused && video.currentTime > 0.1;
+    }, undefined, { timeout: 10000 });
+  } catch (error) {
+    const media = await display.evaluate(() => {
+      const video = document.getElementById('video');
+      return video && { paused: video.paused, time: video.currentTime, ready: video.readyState, network: video.networkState,
+        error: video.error?.code, duration: video.duration, status: document.getElementById('waiting-message')?.textContent };
+    }).catch(() => null);
+    const transport = await host.evaluate(async () => {
+      const { playback } = await window.tpv.getState();
+      const timeline = await window.tpv.getTimeline();
+      return { status: playback?.status, timeline };
+    }).catch(() => null);
+    const notice = await notices.innerText().catch(() => '');
+    console.error('Rehearsal playback state:', { media, transport, notice });
+    throw error;
+  }
+  phase = 'cache resumes';
   await writeFile(cacheRelease, 'go');
   await waitForHostCondition(host, async () => {
     const { bulk } = await window.tpv.youtubeDownloads.status();
@@ -111,25 +137,81 @@ try {
   });
   await host.getByRole('button', { name: 'Stop', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).playback === null);
-  const original = join(cache, 'youtube', 'QA Artist', 'QA Artist - Queue Winner.mp4');
-  await writeFile(original, 'changed bytes in an existing cache file');
-  await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
-  await notices.getByRole('alert').filter({ hasText: 'The saved song file has changed' }).waitFor();
-  await notices.getByText('QA Artist - Queue Winner.mp4', { exact: true }).waitFor();
-  await waitForCalls([cacheId, showId, cacheId]);
-  await notices.getByRole('button', { name: 'Retry Download', exact: true }).click();
-  await waitForCalls([cacheId, showId, cacheId, showId]);
-  await waitForHostCondition(host, async versionId => {
-    const filenames = await window.tpv.getLibraryFilenames();
-    return filenames[versionId]?.includes('[ShowQueue01]');
-  }, added.versionId);
-  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
-  assert.equal(await readFile(original, 'utf8'), 'changed bytes in an existing cache file');
-  await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
-  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId === 'queue-priority-request');
-  await host.getByRole('button', { name: 'Stop', exact: true }).click();
-  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback === null);
-  console.log('Verified preemption and playback of the queued video, then an explicit repair that kept the same request and old cache file.');
+  phase = 'batch completion controls';
+  const completion = notices.getByRole('region', { name: 'Karaoke Nerds Cache' });
+  await completion.getByRole('button', { name: 'Show Files' }).waitFor();
+  await completion.getByRole('button', { name: 'View In Settings' }).click();
+  await host.getByLabel('Automatically cache selected Karaoke Nerds brands and artists').waitFor();
+  await host.keyboard.press('Escape');
+  await host.getByRole('dialog', { name: 'Preferences' }).waitFor({ state: 'hidden' });
+  phase = 'batch event details';
+  const logWindow = app.waitForEvent('window', { predicate: page => ![host, display].includes(page) });
+  await completion.getByRole('button', { name: 'View Details' }).click();
+  const eventWindow = await logWindow;
+  try {
+    await eventWindow.getByText('No matches for artist "No Matching Artist".', { exact: false }).waitFor({ timeout: 10000 });
+  } catch (error) {
+    console.error('Event Logs UI:', await eventWindow.locator('body').innerText().catch(() => '(window unavailable)'));
+    const lines = (await readFile(join(profile, 'events.jsonl'), 'utf8').catch(() => '')).trim().split('\n');
+    console.error('Latest fixture events:', lines.slice(-10).join('\n'));
+    throw error;
+  }
+  assert.equal(await eventWindow.getByText(/queued "Queue Winner"/).count(), 0);
+  await eventWindow.getByLabel('warning', { exact: true }).uncheck();
+  assert.equal(await eventWindow.getByText(/No matches for artist/).count(), 0);
+  await eventWindow.getByRole('button', { name: 'Show All Events' }).click();
+  await eventWindow.getByText(/queued "Queue Winner"/).waitFor();
+  await eventWindow.evaluate(() => window.close());
+  phase = 'approval and pause';
+  if (autoplay) {
+    const result = await host.evaluate(async versionId => {
+      await window.tpv.command({ type: 'removeRequest', requestId: 'queue-priority-request' });
+      await window.tpv.saveSettings({ autoApprove: false });
+      return window.tpv.command({ type: 'request', requestId: 'waiting-for-approval', singerId: null, versionId });
+    }, added.versionId);
+    assert.equal(result.ok, true, result.error);
+    assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
+    assert.equal((await host.evaluate(() => window.tpv.command({ type: 'accept', requestId: 'waiting-for-approval' }))).ok, true);
+    await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId === 'waiting-for-approval');
+    await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
+    await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'paused');
+    const paused = await host.evaluate(async versionId => {
+      await window.tpv.saveSettings({ autoApprove: true });
+      await window.tpv.command({ type: 'addSinger', singer: { id: 'qa-singer', name: 'QA Singer' } });
+      return window.tpv.command({ type: 'request', requestId: 'new-while-paused', singerId: 'qa-singer', versionId });
+    }, added.versionId);
+    assert.equal(paused.ok, true, paused.error);
+    await delay(500);
+    const playback = (await host.evaluate(() => window.tpv.getState())).playback;
+    assert.equal(playback?.status, 'paused');
+    assert.equal(playback?.requestId, 'waiting-for-approval');
+    await host.getByRole('button', { name: 'Stop', exact: true }).click();
+    await waitForHostCondition(host, async () => (await window.tpv.getState()).playback === null);
+    console.log('Verified queue priority, ready-media autoplay, approval gating, pause preservation and cache batch logs.');
+  } else {
+    const original = join(cache, 'youtube', 'QA Artist', 'QA Artist - Queue Winner.mp4');
+    await writeFile(original, 'changed bytes in an existing cache file');
+    await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
+    await notices.getByRole('alert').filter({ hasText: 'The saved song file has changed' }).waitFor();
+    await notices.getByText('QA Artist - Queue Winner.mp4', { exact: true }).waitFor();
+    await waitForCalls([cacheId, showId, cacheId]);
+    await notices.getByRole('button', { name: 'Retry Download', exact: true }).click();
+    await waitForCalls([cacheId, showId, cacheId, showId]);
+    await waitForHostCondition(host, async versionId => {
+      const filenames = await window.tpv.getLibraryFilenames();
+      return filenames[versionId]?.includes('[ShowQueue01]');
+    }, added.versionId);
+    assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
+    assert.equal(await readFile(original, 'utf8'), 'changed bytes in an existing cache file');
+    await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
+    await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId === 'queue-priority-request');
+    await host.getByRole('button', { name: 'Stop', exact: true }).click();
+    await waitForHostCondition(host, async () => (await window.tpv.getState()).playback === null);
+    console.log('Verified preemption and playback of the queued video, then an explicit repair that kept the same request and old cache file.');
+  }
+} catch (error) {
+  console.error('Queue download rehearsal failed during ' + phase + '.');
+  throw error;
 } finally {
   if (app) await app.close().catch(() => {});
   const target = await realpath(root);

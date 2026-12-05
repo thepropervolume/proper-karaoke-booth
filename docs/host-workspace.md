@@ -120,7 +120,7 @@ When Booth has verified that one recording replaces another from the same brand,
 
 Open **Preferences → Library & Sources → YouTube Search** and choose **Trusted channels only** for stricter curation. Add channel IDs or handles under **Trusted YouTube channels**, or import a Google Takeout subscriptions CSV or JSON file. The app does not sign into the private subscriptions feed or extract browser cookies. **Block Channel** on a candidate persists a channel rule; blocked IDs/handles override approvals. A subscribed channel still needs a karaoke-indicated candidate.
 
-**Add to Queue** opens the optional singer dialog. Leave **Singer (optional)** empty to queue an unassigned song, or choose/create a singer. Submission validates a current-search receipt and policy before committing the recording/request. Approved requests dispatch permanent acquisition and automatically prepare/stage; manual moderation waits for Accept. Queuing or finishing a download alone never starts a new show. An already running automatic show may advance to that eligible turn after the gap.
+**Add to Queue** opens the optional singer dialog. Leave **Singer (optional)** empty to queue an unassigned song, or choose/create a singer. Submission validates a current-search receipt and policy before committing the recording/request. Approved requests dispatch permanent acquisition and automatically prepare/stage; manual moderation waits for Accept. A fresh approval can start idle playback when **Automatically play queued requests** is on. The next eligible turn starts when its media and singer are ready.
 
 ## LAN Singer Screens
 
@@ -130,7 +130,7 @@ Open **Live Queue → LAN Singer Screens** and select **Start Singer-Screen Shar
 
 ## Native KaraFun in 0.7.0
 
-Open **Sources → KaraFun → Sign In to KaraFun** and complete the official sign-in window. Search the unified library, choose a connected KaraFun recording and leave the singer empty or enter/select one. Accepted requests prepare and stage automatically; pending moderation waits. Check **Song Preparation** in Sources and retry failures there. Press Play to start the show; automatic advancement handles later eligible turns after the gap/media readiness. Booth restores a valid sign-in from operating-system protected storage. If KaraFun confirms expiration, select **Sign In to KaraFun** to renew it.
+Open **Sources → KaraFun → Sign In to KaraFun** and complete the official sign-in window. Search the unified library, choose a connected KaraFun recording and leave the singer empty or enter/select one. Accepted requests prepare and stage automatically; pending moderation waits. Check **Song Preparation** in Sources and retry failures there. By default, approved requests can start idle playback. Press Play to start manually when queued-request autoplay is off. Booth restores a valid sign-in from operating-system protected storage. If KaraFun confirms expiration, select **Sign In to KaraFun** to renew it.
 
 If the app could not check your remembered session at launch, use **Retry Saved Sign-In** in Sources. The app keeps the encrypted session through temporary service or secure-storage errors and a cancelled new login. Sign in again if KaraFun confirms it has expired or the saved record is unreadable.
 
@@ -191,7 +191,7 @@ Preferences sends only changed fields to the serialized settings authority. A vo
 
 ## Play and Previous
 
-Approved eligible requests stage automatically. Press **Play/Pause** to start the first turn or resume a paused one. The singer window reveals on its saved connected monitor, then the nearest non-host monitor, then the current screen. Automatic advancement defaults on: completion/confirmed Skip waits for the 0–300-second gap and ready media, then starts the next turn. Zero gap avoids filler flash. Stop/Pause, output/display loss and errors cancel delayed starts; Stop also stops interlude music. Failed preparation retains its request for Retry/Relink. Launch/restart never resumes karaoke; bumper launch music is a separate preference.
+Approved eligible requests stage automatically. With **Automatically play queued requests** on, a fresh approval starts the idle queue when ready. Use **Play/Pause** to start manually or resume a paused turn. The singer window reveals on its saved connected monitor, then the nearest non-host monitor, then the current screen. Automatic advancement defaults on: completion/confirmed Skip waits for the 0–300-second gap and ready media, then starts the next turn. Zero gap avoids filler flash. Stop/Pause, output/display loss and errors cancel delayed starts; Stop also stops interlude music. Failed preparation retains its request for Retry/Relink. Launch/restart never resumes karaoke; bumper launch music is a separate preference.
 
 **Previous — Restart Current Song** seeks the same performance to the beginning and resumes it if paused. It does not choose a previous queue item, consume a turn, or change singers. The normal timeline also supports scrubbing and ten-second seek actions.
 
@@ -209,7 +209,7 @@ Open the caret at the end of the results header or right-click a heading to choo
 
 Choose **Filter → Duets** to show recordings marked with a **Duet** badge. KaraBooth uses the KaraFun catalog flag when available, and you can mark saved recordings as duets in **Edit Metadata**. A saved host choice takes priority. The filter works on saved songs and on the current KaraFun search results.
 
-The unified result list identifies each provider with a label and 3px left border: local/imported purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube red `#ff0033`, KaraFun pink `#d5167a`. Right-click any source for the common menu; unsupported actions are disabled. Connected KaraFun and Party Tyme consumer Premium can queue. KaraFun rows stay hidden while signed out. The separate public Party Tyme Pro export and available Sunfly/Stingray metadata remain explicitly Search Only. Sunfly Store is bounded title/SF-SKU discovery, while protected Sunfly/Stingray still requires issued profiles. See [provider limits](provider-catalog-search.md).
+The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any source for the common menu; unsupported actions are disabled. Connected KaraFun and Party Tyme consumer Premium can queue. KaraFun rows stay hidden while signed out. The separate public Party Tyme Pro export and available Sunfly/Stingray metadata remain explicitly Search Only. Sunfly Store is bounded title/SF-SKU discovery, while protected Sunfly/Stingray still requires issued profiles. See [provider limits](provider-catalog-search.md).
 
 Sources distinguishes public/developer catalog modes. **Choose Developer Profile…** selects optional protected Sunfly access. **Use Public Store Search** clears its selection only and retains the credential file; a bad explicitly selected profile is an error, never a silent public fallback. Stingray's **Remove Profile Selection** likewise keeps its file and leaves Stingray unconfigured. Store results retain the exact SF SKU separately from `store:productID`; these store identities are not streaming identities or proof of subscription access. Missing artist/duration remains unknown; enrichment never guesses from a URL slug.
 
@@ -288,3 +288,11 @@ Reports are stored on this computer in `show-reports.sqlite` in the app data fol
 Open **Preferences → Queue & Rooms → Remote Host Controller** and save a separate username and a password of at least 12 characters. Choose the desktop’s private IPv4 address, the HTTPS hostname that resolves to it, a port, and matching TLS certificate and key files. KaraBooth and the controller browser must trust the certificate. **Start Controller** shows the URL. Open it from a phone or other device on that private network and sign in.
 
 The page shows the current song, upcoming rotation, and pending requests. It can play or pause, stop, skip, and approve or decline pending requests. Choose **Stop Controller** to end all remote sessions. It also stops on quit. Changing the credentials ends current sessions. The desktop stores a salted password verifier outside portable configuration and show backups. The controller uses its own listener and credentials, separate from Live Queue and the loopback CLI.
+
+## Event Logs and cache details
+
+Open **Help → View Logs** or **Window → Show Event Logs** to see recent queue, playback, download, room and application events. Filter by severity or search for a singer, title or event. Live Queue requests are labeled by how they arrived. Recent entries stay in the local profile and can include singer names and song details.
+
+Use **View In Settings** or **Show Files** when a Karaoke Nerds batch ends. **View Details** filters the Event Logs to that batch when it reports unmatched selections or other exceptions.
+
+Use **Filter Sources** to choose visible providers or drag a source by its grip to change its result priority. With a grip focused, Up and Down move it one place. **Show all Sources** clears the source filters, and **Reset to Default** restores the default priority. The selected library field still determines the primary field sort.
