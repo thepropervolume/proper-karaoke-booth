@@ -130,6 +130,9 @@ declare global {
       showAnalyticsDocumentation(): Promise<void>;
       remoteHostController: import('../domain/remote-host-controller').RemoteHostSettingsBridge;
       openEventLogs: (context: string) => Promise<void>;
+      getHomeAssistantMqttStatus: () => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
+      saveHomeAssistantMqttSettings: (input: import('../shared/home-assistant-settings').HomeAssistantMqttSettingsInput) => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
+      copyHomeAssistantMqttControlKey: () => Promise<void>;
       getAppVersion: () => Promise<string>;
       appReady: () => Promise<void>;
       refreshMenu: () => Promise<void>;
