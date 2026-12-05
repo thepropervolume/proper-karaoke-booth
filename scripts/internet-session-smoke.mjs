@@ -381,8 +381,12 @@ try {
   await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).state === 'stopped');
   assert.equal(relayStore.lookup(slug)?.active, false);
   await audienceQr.waitFor({ state: 'detached' });
-  await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await singer.getByText('This session ended or changed. Check with the host before joining again.', { exact: true }).waitFor();
+  const endedNotice = singer.getByText('This session ended or changed. Check with the host before joining again.', { exact: true });
+  await Promise.race([
+    endedNotice.waitFor(),
+    singer.getByRole('button', { name: 'Refresh', exact: true }).click(),
+  ]);
+  await endedNotice.waitFor();
   await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
   await host.getByRole('button', { name: 'Start Session', exact: true }).click();
   await host.getByLabel('Singer link').waitFor(); assert.equal(relayStore.lookup(slug)?.active, true);
