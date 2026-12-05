@@ -19,7 +19,7 @@ export type InternetGuestReply = { requestId: string; status: 200 | 400 | 409; b
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const OWNER = /^[A-Za-z0-9._~-]{32,256}$/;
-const OPERATIONS = new Set(['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo']);
+const OPERATIONS = new Set(['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers']);
 const MAX_PAYLOAD = 8192, MAX_REPLY = 2 * 1024 * 1024, MAX_POLL = 512 * 1024;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -55,6 +55,11 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
       case 'catalog':
         if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') return denied();
         body = authority.catalog(guest(), payload.offset, payload.limit, payload.query as string | undefined); break;
+      case 'song-offers':
+        if (exact(payload, []) && authority.songOffers) body = authority.songOffers(guest());
+        else if (exact(payload, ['command']) && authority.changeSongOffer) body = authority.changeSongOffer(guest(), payload.command);
+        else return denied();
+        break;
       case 'outcome':
         if (!exact(payload, ['commandId'])) return denied();
         body = authority.outcome(guest(), payload.commandId); break;

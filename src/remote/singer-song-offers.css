@@ -1,0 +1,24 @@
+.song-offers { display: grid; gap: .65rem; margin-block: 1rem; }
+.song-offers h2 { margin: .35rem 0 0; font-size: 1.08rem; }
+.song-offers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.song-offers li, .song-offers-composer {
+  list-style: none; display: grid; gap: .4rem; min-width: 0; padding: .7rem; border-radius: .65rem;
+  border: 1px solid var(--line, #33445b); background: var(--panel, #111b2a);
+  color: var(--text, #f4f5fb); overflow-wrap: anywhere;
+}
+.song-offers details { padding: .5rem 0; }
+.song-offers details ul { margin-top: .45rem; }
+.song-offers-note { color: var(--muted, #b9c4d4); font-size: .86rem; margin: 0; }
+.song-offers-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.song-offers-button {
+  min-height: 44px; width: fit-content; max-width: 100%; padding: .4rem .7rem; border-radius: .45rem;
+  border: 1px solid var(--line, #465a76); color: var(--text, #f4f5fb); background: var(--panel, #172235);
+  font: inherit; font-weight: 700; cursor: pointer;
+}
+.song-offers-button:disabled { opacity: .55; cursor: default; }
+.song-offers-button:focus-visible, .song-offers-composer select:focus-visible { outline: 2px solid var(--accent, #0eb7ff); outline-offset: 2px; }
+.song-offers-primary { background: var(--accent, #0eb7ff); border-color: transparent; color: var(--accent-contrast, #071a2b); }
+.song-offers-composer { margin-block: .5rem; }
+.song-offers-composer label { display: grid; gap: .3rem; color: inherit; }
+.song-offers-composer select { width: 100%; min-height: 44px; padding: .4rem; border-radius: .4rem; font: inherit; color: inherit;
+  background: var(--bg, #101724); border: 1px solid var(--line, #465a76); }

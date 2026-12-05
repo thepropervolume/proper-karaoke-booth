@@ -12,6 +12,7 @@ import { validPhotoDataUrl } from '../domain/photo';
 import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { recordingKeyFor } from '../domain/song-rating';
 import { songSearchIdentity } from '../domain/song-identity';
+import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
 import { guestCatalogSong, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
@@ -128,16 +129,32 @@ export class RemoteQueue {
   private guestScope(id: string): string {
     return (this.db.prepare('SELECT scope_id AS scopeId FROM remote_guest_scopes WHERE guest_id = ?').get(id) as { scopeId: string } | undefined)?.scopeId ?? '';
   }
+  private closeUnansweredOffers(match: (scope: string) => boolean): ShowState | undefined {
+    const state = this.state(true);
+    let changed = false;
+    for (const offer of state.songOffers ?? []) {
+      if (match(offer.scope) && (offer.status === 'offered' || offer.status === 'open')) {
+        offer.status = 'closed';
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    state.revision++;
+    this.save(state);
+    return state;
+  }
   /** Called by trusted host code before the first relay scope of this process is made available. */
   beginRelayScope(): string {
     const showId = this.state().showId;
     if (!this.relayScopesInitialized) {
-      this.transaction(() => {
+      const closed = this.transaction(() => {
         this.db.prepare('UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND token_hash IN (SELECT token_hash FROM remote_invitation_scopes)').run(showId);
         this.db.prepare('UPDATE remote_guests SET revoked = 1 WHERE show_id = ? AND id IN (SELECT guest_id FROM remote_guest_scopes)').run(showId);
         this.db.prepare('UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE show_id = ? AND id IN (SELECT guest_id FROM remote_guest_scopes))').run(showId);
+        return this.closeUnansweredOffers(scope => scope.startsWith('relay-'));
       });
       this.relayScopesInitialized = true;
+      if (closed) this.onCommitted(closed);
     }
     return `relay-${randomUUID()}`;
   }
@@ -234,11 +251,15 @@ export class RemoteQueue {
   /** Host-only: permanently close this room and all guest/resume credentials. */
   closeRoom(scope = ''): void {
     const showId = this.state(true).showId;
-    this.transaction(() => {
+    const closed = this.transaction(() => {
       this.db.prepare("UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_invitation_scopes WHERE token_hash = remote_invitations.token_hash), '') = ?").run(showId, scope);
       this.db.prepare("UPDATE remote_guests SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ?").run(showId, scope);
       this.db.prepare("UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ?)").run(showId, scope);
+      return this.closeUnansweredOffers(key => key === (scope || 'lan'));
     });
+    if (closed) {
+      try { this.onCommitted(closed); } catch { /* Closing may run during host shutdown. */ }
+    }
   }
   snapshot(token: unknown, scope = '') {
     const guest = this.authenticate(token, scope), state = this.state();
@@ -624,13 +645,75 @@ export class RemoteQueue {
     if (committed) this.onCommitted(committed);
     return outcome;
   }
-  submit(token: unknown, input: unknown, scope = ''): Outcome {
+  songOffers(token: unknown, scope = ''): SongOfferBoard {
+    const guest = this.authenticate(token, scope), state = this.state(), settings = this.settings();
+    const members = new Set(this.listGuests(scope).map(singer => singer.singerId));
+    const names = new Map(state.singers.filter(singer => validSongOfferLabel(singer.name, 100)).map(singer => [singer.id, singer.name]));
+    const singers = [...members].filter(id => id !== guest.singerId && names.has(id)).map(id => ({ id, name: names.get(id)! }));
+    const sources = this.remoteCatalog?.sources();
+    const versions = new Map(visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) &&
+      (!sources || sources.includes(sourceForVersion(version)))).map(version => [version.id, version]));
+    const offers: SongOfferBoard['offers'] = [];
+    for (const offer of state.songOffers ?? []) {
+      if (offer.scope !== (scope || 'lan')) continue;
+      const mine = offer.requesterId === guest.singerId;
+      if (!mine && !(offer.status === 'offered' && offer.targetId === guest.singerId) && offer.status !== 'open') continue;
+      const version = versions.get(offer.versionId);
+      const requester = names.get(offer.requesterId);
+      if (!version && !mine || !requester || version &&
+          (!validSongOfferLabel(version.title, 500) || !validSongOfferLabel(version.artist, 500, true))) continue;
+      const target = mine ? names.get(offer.targetId) : undefined;
+      offers.push({ id: offer.id, title: version?.title ?? 'Unavailable song', artist: version?.artist ?? '', requester,
+        status: !version && ['offered', 'open'].includes(offer.status) ? 'closed' : offer.status,
+        direction: mine ? 'sent' : offer.status === 'offered' ? 'incoming' : 'open', ...(target ? { target } : {}) });
+    }
+    return { revision: state.revision, pointsEnabled: settings.pointsEnabled !== false, singers, offers };
+  }
+
+  changeSongOffer(token: unknown, input: unknown, scope = ''): Outcome {
+    const change = parseSongOfferInput(input);
+    if (!change) throw denied();
+    if (change.action === 'offer') {
+      const { versionId, targetId, commandId, showId, hostEpoch, expectedRevision } = change;
+      return this.submit(token, { versionId, commandId, showId, hostEpoch, expectedRevision }, scope, targetId);
+    }
+    const guest = this.authenticate(token, scope);
+    const fingerprint = digest(JSON.stringify(change));
+    let committed: ShowState | undefined;
+    const outcome = this.transaction(() => {
+      const state = this.state(), settings = this.settings();
+      const prior = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?').get(guest.id, change.commandId) as Receipt | undefined;
+      if (prior) return prior.fingerprint === fingerprint ? JSON.parse(prior.outcome) as Outcome :
+        { ok: false as const, code: 'COMMAND_ID_REUSED', message: 'Command ID was reused with different content', revision: state.revision };
+      const offer = state.songOffers?.find(item => item.id === change.offerId && item.scope === (scope || 'lan') &&
+        item.requesterId !== guest.singerId && (item.status === 'open' && change.action === 'claim' ||
+          item.status === 'offered' && item.targetId === guest.singerId && change.action !== 'claim'));
+      const version = state.versions.find(item => item.id === offer?.versionId);
+      const commandId = 'remote-' + guest.id + '-' + change.commandId;
+      const applied = change.action !== 'decline' && version && (!sourceIsVisible(version, settings.sourceVisibility) ||
+        this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version)))
+        ? { state, outcome: { ok: false as const, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision } }
+        : applyCommand(state, { commandId, showId: change.showId, hostEpoch: change.hostEpoch, expectedRevision: change.expectedRevision,
+          actor: { role: 'singer', id: guest.singerId }, command: { type: 'respondToSongOffer', offerId: change.offerId,
+            scope: scope || 'lan', response: change.action, requestId: commandId } }, settings, this.now(),
+          { songSeenBefore: version => songSeenBefore(this.db, version) });
+      recordQueuedSongs(this.db, state, applied.state);
+      this.save(applied.state);
+      this.db.prepare('INSERT INTO remote_receipts (guest_id, command_id, fingerprint, outcome) VALUES (?, ?, ?, ?)').run(guest.id, change.commandId, fingerprint, JSON.stringify(applied.outcome));
+      committed = applied.state;
+      return applied.outcome;
+    });
+    if (committed) this.onCommitted(committed);
+    return outcome;
+  }
+
+  submit(token: unknown, input: unknown, scope = '', offerTo?: string): Outcome {
     const guest = this.authenticate(token, scope);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw denied();
     const value = input as Record<string, unknown>;
     if (Object.keys(value).some(k => !['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'versionId'].includes(k)) || !validId(value.commandId) || !validId(value.showId) || !validId(value.hostEpoch) || !validId(value.versionId) || !Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0) throw denied();
     const request = value as RequestInput;
-    const fingerprint = digest(JSON.stringify([request.showId, request.hostEpoch, request.expectedRevision, request.versionId]));
+    const fingerprint = digest(JSON.stringify([request.showId, request.hostEpoch, request.expectedRevision, request.versionId, ...(offerTo ? [offerTo] : [])]));
     let committed: ShowState | undefined;
     const outcome = this.transaction(() => {
       const prior = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?').get(guest.id, request.commandId) as Receipt | undefined;
@@ -645,6 +728,8 @@ export class RemoteQueue {
         this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version)))) {
         return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision });
       }
+      if (offerTo && sameState && !this.listGuests(scope).some(singer => singer.singerId === offerTo))
+        return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'Choose a singer who has joined this room.', revision: state.revision });
       const online = !version && sameState ? this.remoteCatalog?.resolve(request.versionId, guest.id, state, preferences) : null;
       const commandId = `remote-${guest.id}-${request.commandId}`;
       let staged = state;
@@ -666,7 +751,8 @@ export class RemoteQueue {
         ? local.id : selected?.id ?? request.versionId;
       const applied = applyCommand(staged, { commandId, showId: request.showId, hostEpoch: request.hostEpoch,
         expectedRevision: online ? staged.revision : request.expectedRevision, actor: { role: 'singer', id: guest.singerId },
-        command: { type: 'request', requestId: commandId, singerId: guest.singerId, versionId } }, preferences, this.now(),
+        command: offerTo ? { type: 'offerSong', offerId: commandId, targetId: offerTo, scope: scope || 'lan', versionId }
+          : { type: 'request', requestId: commandId, singerId: guest.singerId, versionId } }, preferences, this.now(),
         { songSeenBefore: version => songSeenBefore(this.db, version) });
       if (staged !== state && !applied.outcome.ok) return reject({ ...applied.outcome, revision: state.revision });
       recordQueuedSongs(this.db, state, applied.state);

@@ -1,3 +1,4 @@
+import { MAX_SONG_OFFERS } from '../domain/song-offers';
 import { validTrackDate } from '../domain/latest-tracks';
 import { validStreamingSource } from '../domain/streaming-source';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
@@ -76,6 +77,29 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
       ['pending', 'accepted', 'staged', 'playing', 'completed', 'skipped', 'removed', 'rejected', 'withdrawn'].includes(String(request.status)) &&
       (request.round === null || whole(request.round)) && (request.order === null || whole(request.order)))) return false;
   const requests = value.requests as Record<string, unknown>[];
+  if (value.songOffers !== undefined) {
+    if (!Array.isArray(value.songOffers) || value.songOffers.length > MAX_SONG_OFFERS) return false;
+    const ids = new Set<string>(), claims = new Set<string>();
+    for (const offer of value.songOffers) {
+      if (!record(offer) || typeof offer.id !== 'string' || !/^[a-z0-9_-]{8,300}$/i.test(offer.id) || ids.has(offer.id) ||
+          typeof offer.scope !== 'string' || !/^(?:lan|relay-[a-f0-9-]{36})$/i.test(offer.scope) ||
+          !versions.has(offer.versionId) || !singers.has(offer.requesterId) || !singers.has(offer.targetId) || offer.requesterId === offer.targetId ||
+          typeof offer.status !== 'string' || !['offered', 'open', 'claimed', 'fulfilled', 'closed'].includes(offer.status)) return false;
+      ids.add(offer.id);
+      const claim = offer.claim;
+      if (claim === undefined) {
+        if (offer.status === 'claimed' || offer.status === 'fulfilled') return false;
+        continue;
+      }
+      if (!record(claim) || !singers.has(claim.singerId) || claim.singerId === offer.requesterId ||
+          !id(claim.requestId) || claims.has(claim.requestId) || offer.status === 'offered' || offer.status === 'open') return false;
+      const request = requests.find(item => item.id === claim.requestId);
+      if (!request || (offer.status === 'claimed' || offer.status === 'fulfilled') &&
+          (request.versionId !== offer.versionId || request.singerId !== claim.singerId ||
+            (offer.status === 'fulfilled' ? request.status !== 'completed' : !['pending', 'accepted', 'staged', 'playing'].includes(String(request.status))))) return false;
+      claims.add(claim.requestId);
+    }
+  }
   const archivedSingers = new Set(value.singers.filter(singer => (singer as Record<string, unknown>).archived === true).map(singer => (singer as Record<string, unknown>).id));
   if (requests.some(request => ['pending', 'accepted', 'staged', 'playing'].includes(String(request.status)) &&
       (archivedSingers.has(request.singerId) || archivedSingers.has(request.coSingerId)))) return false;

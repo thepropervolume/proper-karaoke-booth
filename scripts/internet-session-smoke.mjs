@@ -39,6 +39,7 @@ const video = join(temporary, 'Artist - Internet Sample.mp4'); await copyFile(fi
 if (!managed) await writeFile(join(profile, 'remote-queue-connection.json'), JSON.stringify({ baseUrl: publicOrigin, ownerToken }), { mode: 0o600 });
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, desktopUpdateMode: 'off', sharedCatalogEnabled: false,
   hostHandle: slug, hostSetupPending: false,
+  sourceVisibility: { local: true, karaokenerds: false, youtube: false, karafun: false, partytyme: false, sunfly: false, stingray: false },
   providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false, autoBumper: false, bumperOnLaunch: false,
   autoAdvance: false, autoStartQueued: false, mobileRoomDiscovery: false, masterVolume: 0 }));
 const { RelayStore } = await import(pathToFileURL(join(repo, 'src/relay/store.ts')).href);
@@ -337,6 +338,43 @@ try {
   assert.equal(performerAccount(applauded).points - performerAccount(active).points, 60);
   await badge.waitFor({ state: 'detached' });
   await host.evaluate(() => window.tpv.command({ type: 'stop' }));
+
+  const claimant = await context.newPage();
+  claimant.setDefaultTimeout(12000);
+  await claimant.goto(link);
+  await claimant.getByLabel('Your name').fill('Third QA Singer');
+  await claimant.getByRole('button', { name: 'Join the show', exact: true }).click();
+  await claimant.getByText('Hello, Third QA Singer!', { exact: true }).waitFor();
+  await mobile.getByRole('button', { name: 'Close Now Playing', exact: true }).click();
+  await nav.getByRole('tab', { name: 'Rooms', exact: true }).click();
+  await mobile.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await nav.getByRole('tab', { name: 'Search', exact: true }).click();
+  await mobile.getByRole('searchbox', { name: 'Song or artist', exact: true }).fill(version.title);
+  await mobile.getByRole('button', { name: 'Options for ' + version.title, exact: true }).click();
+  await mobile.getByRole('button', { name: 'Request for a singer', exact: true }).click();
+  await mobile.getByLabel('Choose a singer').selectOption({ label: 'Internet QA Singer' });
+  await mobile.getByRole('button', { name: 'Send offer', exact: true }).click();
+  await mobile.getByText('Offer sent to Internet QA Singer.', { exact: true }).waitFor();
+  await claimant.getByRole('button', { name: 'Refresh', exact: true }).click();
+  assert.equal(await claimant.getByRole('heading', { name: 'Open Requests', exact: true }).count(), 0);
+  assert.equal(await claimant.getByText('Mobile QA Listener requested this song for you.', { exact: false }).count(), 0);
+  await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await singer.getByRole('heading', { name: 'Requests for you', exact: true }).waitFor();
+  await singer.getByText('Mobile QA Listener requested this song for you.', { exact: false }).waitFor();
+  await singer.getByRole('button', { name: 'Decline', exact: true }).click();
+  await singer.getByRole('heading', { name: 'Open Requests', exact: true }).waitFor();
+  await claimant.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await claimant.getByRole('heading', { name: 'Open Requests', exact: true }).waitFor();
+  await claimant.getByRole('button', { name: 'Claim request', exact: true }).click();
+  await waitForHostCondition(host, async () => {
+    const state = await window.tpv.getState();
+    const singer = state.singers.find(item => item.name === 'Third QA Singer');
+    const requests = state.requests.filter(item => item.singerId === singer?.id);
+    return requests.length === 1 && ['accepted', 'staged'].includes(requests[0].status);
+  });
+  await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await singer.getByRole('button', { name: 'Claim request', exact: true }).waitFor({ state: 'detached' });
+  console.log('PASS: private phone-browser song offer, direct-link decline, and exclusive claim added one desktop request.');
 
   if (managed) await roomToggle.click();
   else await host.getByRole('button', { name: 'End Session', exact: true }).click();

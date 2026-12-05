@@ -7,6 +7,7 @@ import { albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOu
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
 import type { GuestNowPlaying } from '../domain/guest-stage';
+import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
 import { SingerClient, type GuestView, type Song } from '../remote/client';
 import { internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch } from './api';
@@ -197,6 +198,7 @@ export function SingerWorkspace({
   const joined = !!room && !!guest?.joined;
   const roomLive = joined && guest?.connection === 'live';
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
+  const incomingOffers = guest?.songOffers?.offers.filter(offer => offer.direction === 'incoming') ?? [];
   const notifications = useSingerNotifications({ snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk });
   const history = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : account?.email);
   const connectName = name ?? (store.profile.displayName || account?.name || '');
@@ -519,6 +521,12 @@ export function SingerWorkspace({
       </header>
       {notice && <p role="status" className="singer-workspace-status">{notice}</p>}
       {guest?.message && !sheet && <p role="status" className="singer-workspace-status">{guest.message}</p>}
+      {roomLive && !kiosk && tab !== 'queue' && incomingOffers.length > 0 &&
+        <div className="singer-connection-notice" role="status">
+          <button type="button" className="song-offers-button" onClick={() => changeTab('queue')}>
+            {incomingOffers.length === 1 ? 'New song request for you' : incomingOffers.length + ' song requests for you'}
+          </button>
+        </div>}
       {joined && room && guest && !roomLive && <div className="singer-connection-notice">
         <p role="status">Room connection interrupted.{lastUpdated ? ' Last updated at ' + lastUpdated + '.' : ''}</p>
         <button type="button" disabled={guest.busy} onClick={() => void room.client.reconnect(listener)}>Reconnect</button>
@@ -637,6 +645,7 @@ export function SingerWorkspace({
             {stage.queueTruncated && <p className="mobile-quiet">Showing the next {rotation.length} requests.</p>}
           </>}
           {!stage && <p className="mobile-quiet">This host shares your requests. Live room rotation requires a compatible host and relay.</p>}
+          {!kiosk && <SingerSongOffers client={room.client} view={guest} listen={listener} />}
           <SingerRequests client={room.client} view={guest} listen={listener} names={requestNames.current} />
         </> : <><p className="mobile-quiet">Join a room to see the queue and request songs.</p>
           <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room', true)}>Find a Room</IonButton></>}
@@ -761,6 +770,7 @@ export function SingerWorkspace({
             }}>{saving ? 'Requesting…' : 'Add to Queue'}</IonButton> :
             <p role="status">{sheet.browseSong ? 'Find an available room version of this song.' :
               'This recording is no longer available in this room.'}</p>}
+          {!kiosk && sheetCanQueue && sheetSong && <SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={guest} listen={listener} />}
           {!roomLive && <p className="mobile-quiet">Reconnect before sending a request.</p>}
           {sheetError && <p role="alert">{sheetError}</p>}
         </> : <IonButton type="button" className="singer-ion-action" expand="block" fill="outline" shape="round" onClick={() => {

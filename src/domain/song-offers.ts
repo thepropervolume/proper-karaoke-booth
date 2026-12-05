@@ -1,0 +1,70 @@
+export const SONG_OFFERS_HEADER = 'x-tpv-song-offers';
+
+export const SONG_OFFER_BONUS = 50;
+export const MAX_SONG_OFFERS = 100;
+export const MAX_OPEN_SONG_OFFERS = 30;
+export const MAX_OFFERS_PER_REQUESTER = 3;
+
+export type SongOfferStatus = 'offered' | 'open' | 'claimed' | 'fulfilled' | 'closed';
+export type SongOffer = {
+  id: string; scope: string; versionId: string; requesterId: string; targetId: string; status: SongOfferStatus;
+  claim?: { singerId: string; requestId: string };
+};
+type CommandIdentity = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number };
+export type SongOfferInput = CommandIdentity & (
+  { action: 'offer'; targetId: string; versionId: string } |
+  { action: 'accept' | 'decline' | 'claim'; offerId: string }
+);
+export type SongOfferBoard = {
+  revision: number;
+  pointsEnabled: boolean;
+  singers: { id: string; name: string }[];
+  offers: { id: string; title: string; artist: string; requester: string; target?: string;
+    status: SongOfferStatus; direction: 'incoming' | 'open' | 'sent' }[];
+};
+
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const exact = (value: Record<string, unknown>, fields: string[]) => Object.keys(value).length === fields.length &&
+  fields.every(field => Object.hasOwn(value, field));
+const id = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9_-]{8,128}$/i.test(value);
+const offerId = (value: unknown): value is string => typeof value === 'string' && value.length <= 300 && /^[a-z0-9_-]+$/i.test(value);
+const revision = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+export const validSongOfferLabel = (value: unknown, max: number, allowEmpty = false): value is string =>
+  typeof value === 'string' && value.length <= max && (allowEmpty || !!value.trim()) && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
+
+export function parseSongOfferInput(value: unknown): SongOfferInput | null {
+  if (!record(value) || !id(value.commandId) || !id(value.showId) || !id(value.hostEpoch) || !revision(value.expectedRevision)) return null;
+  const required = ['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'action'];
+  const identity = { commandId: value.commandId, showId: value.showId, hostEpoch: value.hostEpoch, expectedRevision: value.expectedRevision };
+  if (value.action === 'offer' && exact(value, [...required, 'targetId', 'versionId']) && id(value.targetId) && id(value.versionId))
+    return { ...identity, action: 'offer', targetId: value.targetId, versionId: value.versionId };
+  if (['accept', 'decline', 'claim'].some(action => action === value.action) && exact(value, [...required, 'offerId']) && offerId(value.offerId))
+    return { ...identity, action: value.action as 'accept' | 'decline' | 'claim', offerId: value.offerId };
+  return null;
+}
+
+/** Whitelist the public room projection. Private offer and account identifiers stay on the host. */
+export function parseSongOfferBoard(value: unknown): SongOfferBoard | null {
+  if (!record(value) || !exact(value, ['revision', 'pointsEnabled', 'singers', 'offers']) || !revision(value.revision) ||
+      typeof value.pointsEnabled !== 'boolean' || !Array.isArray(value.singers) || value.singers.length > 200 ||
+      !Array.isArray(value.offers) || value.offers.length > MAX_SONG_OFFERS) return null;
+  const singers: SongOfferBoard['singers'] = [], offers: SongOfferBoard['offers'] = [];
+  for (const singer of value.singers) {
+    if (!record(singer) || !exact(singer, ['id', 'name']) || !id(singer.id) || !validSongOfferLabel(singer.name, 100)) return null;
+    singers.push({ id: singer.id, name: singer.name });
+  }
+  for (const offer of value.offers) {
+    if (!record(offer) || !exact(offer, ['id', 'title', 'artist', 'requester', 'status', 'direction',
+      ...(Object.hasOwn(offer, 'target') ? ['target'] : [])]) ||
+      !offerId(offer.id) || !validSongOfferLabel(offer.title, 500) || !validSongOfferLabel(offer.artist, 500, true) ||
+      !validSongOfferLabel(offer.requester, 100) || typeof offer.status !== 'string' || !['offered', 'open', 'claimed', 'fulfilled', 'closed'].includes(offer.status) ||
+      typeof offer.direction !== 'string' || !['incoming', 'open', 'sent'].includes(offer.direction) ||
+      (offer.direction === 'incoming' && offer.status !== 'offered') || (offer.direction === 'open' && offer.status !== 'open') ||
+      (offer.direction !== 'sent' && Object.hasOwn(offer, 'target')) ||
+      (offer.target !== undefined && !validSongOfferLabel(offer.target, 100))) return null;
+    offers.push({ id: offer.id, title: offer.title, artist: offer.artist, requester: offer.requester,
+      status: offer.status as SongOfferStatus, direction: offer.direction as SongOfferBoard['offers'][number]['direction'],
+      ...(typeof offer.target === 'string' ? { target: offer.target } : {}) });
+  }
+  return { revision: value.revision, pointsEnabled: value.pointsEnabled, singers, offers };
+}

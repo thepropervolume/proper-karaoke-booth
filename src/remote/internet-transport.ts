@@ -1,5 +1,6 @@
 import { JoinRevisionConflict, type GuestTransport } from './client';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER } from '../domain/guest-sources';
+import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
 import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestOutcome, parseGuestOutcomeLookup, parseGuestSnapshot } from './guest-response';
@@ -62,7 +63,10 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (session) headers.Authorization = `Bearer ${session}`;
       if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
-      if (options.rotation && operation === 'snapshot') headers[GUEST_ROTATION_HEADER] = '1';
+      if (operation === 'snapshot') {
+        if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';
+        headers[SONG_OFFERS_HEADER] = '1';
+      }
       // WebKit sends Origin: null for no-referrer POSTs. Origin-only referrers preserve the relay's same-origin checks without sending the room page URL.
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',
         cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
@@ -85,6 +89,12 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     resume: resumeSecret => post('resume', { resumeSecret }, parseGuestJoin),
     snapshot: session => post('snapshot', {}, parseGuestSnapshot, session),
     catalog: (session, offset, limit, query) => post('catalog', { offset, limit, ...(query ? { query } : {}) }, value => parseGuestCatalog(value, offset, limit), session),
+    songOffers: session => post('song-offers', {}, value => {
+      const board = parseSongOfferBoard(value);
+      if (!board) throw new Error('Invalid song offer response.');
+      return board;
+    }, session),
+    changeSongOffer: (session, command) => post('song-offers', { command }, parseGuestOutcome, session),
     submit: (session, command) => post('request', { command }, parseGuestOutcome, session),
     withdraw: (session, command) => post('withdraw', { command }, parseGuestOutcome, session),
     setAvailability: (session, command) => post('availability', { command }, parseGuestOutcome, session),

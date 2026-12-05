@@ -2,6 +2,8 @@
  * Show-scoped applause credits and points. The owning show authority authenticates
  * actors and persists the resulting ledger together with the originating command.
  */
+import { SONG_OFFER_BONUS } from './song-offers';
+
 export type PointsAccount = { singerId: string; points: number; credits: number };
 export type PerformancePoints = {
   generationId: string;
@@ -35,7 +37,8 @@ export type PointsEvent =
   | (BaseEvent & { type: 'start'; generationId: string; performers: string[]; participants: string[] })
   | (BaseEvent & { type: 'applause'; actor: { role: 'host' } | { role: 'singer'; singerId: string }; generationId: string | null })
   | (BaseEvent & { type: 'finish'; generationId: string; completed: boolean })
-  | (BaseEvent & { type: 'suggestion' | 'photo'; singerId: string });
+  | (BaseEvent & { type: 'suggestion' | 'photo'; singerId: string })
+  | (BaseEvent & { type: 'fulfilledSongOffer'; requesterId: string; singerId: string });
 
 export function newPointsLedger(showId: string): PointsLedger {
   validId(showId);
@@ -207,6 +210,13 @@ export function applyPointsEvent(original: PointsLedger, event: PointsEvent, opt
       }
       break;
     }
+    case 'fulfilledSongOffer':
+      if (event.requesterId === event.singerId) throw new Error('A singer cannot fulfill their own offer.');
+      if (options.pointsEnabled) {
+        account(ledger, event.requesterId).points += SONG_OFFER_BONUS;
+        account(ledger, event.singerId).points += SONG_OFFER_BONUS;
+      }
+      break;
     case 'suggestion':
     case 'photo':
       if (options.pointsEnabled) account(ledger, event.singerId).points += event.type === 'suggestion' ? 10 : 24;

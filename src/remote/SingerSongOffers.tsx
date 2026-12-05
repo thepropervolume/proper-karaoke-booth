@@ -1,0 +1,85 @@
+import React, { useState } from 'react';
+import { SONG_OFFER_BONUS } from '../domain/song-offers';
+import type { GuestView, SingerClient, Song } from './client';
+import './singer-song-offers.css';
+
+type Props = { client: SingerClient; view: GuestView; listen: (view: GuestView) => void };
+const statusLabels = { offered: 'Waiting for a reply', open: 'Open to other singers',
+  claimed: 'Accepted', fulfilled: 'Completed', closed: 'Closed' };
+const locked = (view: GuestView) => view.busy || view.uncertain || view.connection !== 'live';
+
+export function SingerSongOfferComposer({ client, view, listen, song }: Props & { song: Song }) {
+  const board = view.songOffers;
+  const [open, setOpen] = useState(false);
+  const [targetId, setTargetId] = useState('');
+  const [sent, setSent] = useState('');
+  const [error, setError] = useState('');
+  if (!board) return null;
+  const target = board.singers.find(singer => singer.id === targetId);
+  const sender = view.snapshot?.singerName?.trim();
+  if (sent) return <p className="song-offers-note" role="status">Offer sent to {sent}.</p>;
+  if (!open) return <button type="button" className="song-offers-button" disabled={locked(view)}
+    onClick={() => setOpen(true)}>Request for a singer</button>;
+  return <div className="song-offers-composer">
+    <strong>Request for a singer</strong>
+    {sender ? <p className="song-offers-note">Requesting as {sender}</p> : <p className="song-offers-note">Join with a display name to send a request.</p>}
+    {board.singers.length ? <>
+      <label>Choose a singer<select value={target?.id ?? ''} disabled={locked(view)} onChange={event => setTargetId(event.target.value)}>
+        <option value="">Select a singer</option>
+        {board.singers.map(singer => <option key={singer.id} value={singer.id}>{singer.name}</option>)}
+      </select></label>
+      <p className="song-offers-note">They get the first chance to sing it. If they decline, other singers can claim it.</p>
+      <button type="button" className="song-offers-button song-offers-primary" disabled={locked(view) || !sender || !target}
+        onClick={async () => {
+          if (!target) return;
+          setError('');
+          if (await client.offerSong(song.id, target.id, listen)) setSent(target.name);
+          else setError(client.state().message || 'This request could not be sent.');
+        }}>Send offer</button>
+      {error && <p role="alert">{error}</p>}
+    </> : <p className="song-offers-note">Other singers can be selected after they join the room.</p>}
+  </div>;
+}
+
+export function SingerSongOffers({ client, view, listen }: Props) {
+  const board = view.songOffers;
+  if (!board) return null;
+  const incoming = board.offers.filter(row => row.direction === 'incoming');
+  const available = board.offers.filter(row => row.direction === 'open');
+  const sent = board.offers.filter(row => row.direction === 'sent');
+  if (!incoming.length && !available.length && !sent.length) return null;
+  return <section className="song-offers" aria-label="Audience song requests">
+    {incoming.length > 0 && <>
+      <h2>Requests for you</h2>
+      <ul>{incoming.map(offer => <li key={offer.id}>
+        <strong>{offer.title}</strong>
+        {offer.artist && <span>{offer.artist}</span>}
+        <p className="song-offers-note">{offer.requester} requested this song for you. Declining opens it to other singers.</p>
+        <div className="song-offers-actions">
+          <button type="button" className="song-offers-button song-offers-primary" disabled={locked(view)}
+            onClick={() => void client.respondToSongOffer(offer.id, 'accept', listen)}>Accept request</button>
+          <button type="button" className="song-offers-button" disabled={locked(view)}
+            onClick={() => void client.respondToSongOffer(offer.id, 'decline', listen)}>Decline</button>
+        </div>
+      </li>)}</ul>
+    </>}
+    {available.length > 0 && <>
+      <h2>Open Requests</h2>
+      <ul>{available.map(offer => <li key={offer.id}>
+        <strong>{offer.title}</strong>
+        {offer.artist && <span>{offer.artist}</span>}
+        <p className="song-offers-note">Requested by {offer.requester}</p>
+        <button type="button" className="song-offers-button" disabled={locked(view)}
+          onClick={() => void client.respondToSongOffer(offer.id, 'claim', listen)}>Claim request</button>
+      </li>)}</ul>
+    </>}
+    {sent.length > 0 && <details>
+      <summary>Offers you sent ({sent.length})</summary>
+      <ul>{sent.map(offer => <li key={offer.id}>
+        <strong>{offer.title}</strong>
+        <span>{offer.target ? offer.target + ' · ' : ''}{statusLabels[offer.status]}</span>
+      </li>)}</ul>
+    </details>}
+    {board.pointsEnabled && <p className="song-offers-note">The requester and singer each earn {SONG_OFFER_BONUS} bonus points when the song is completed.</p>}
+  </section>;
+}

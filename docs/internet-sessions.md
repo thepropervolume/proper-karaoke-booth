@@ -47,3 +47,9 @@ Reporting begins after the singer player confirms advancing playback. Starting t
 The main process enrolls with the managed room-owner bearer at the fixed queue origin. Automatic Live Queue access remains available without a managed connection and does not grant local reporting. The relay issues a separate short-lived writer for 20-second heartbeats. The app keeps that writer in memory, and heartbeat and close requests send no song, singer, show, machine or room-link fields. Local reporting stops when opening Live Queue and can resume after the hosted room is definitively closed. The relay gives a live internet room priority over a local report for the same private owner. Managed installations should use one owner per installation.
 
 Hosted rooms still use their existing authenticated host polls. The website projection is admin-only and reports local and internet activity separately. A local show cannot appear when the desktop cannot reach the relay.
+
+## Audience song requests
+
+After joining with a display name, open a song's options and choose **Request for a singer**. Pick one person who has joined the same room. Only that person gets the initial offer, shown in **Requests for you**. The requester can see the status of offers they sent. If the singer declines, the request appears under **Open Requests** and one singer can claim it. Accepting or claiming follows the host's existing approval and rotation settings. When the performance completes, the requester and performer each earn 50 bonus points if the host has points enabled. A skipped or removed song awards no request bonus.
+
+This flow supports desktop-hosted Internet and LAN sessions through the guest browser, including direct room links. Internet use requires compatible desktop, relay and guest web versions. The notification appears inside the open room. Phone-hosted rooms use their existing queue flow.

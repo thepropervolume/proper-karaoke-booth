@@ -2,13 +2,14 @@ import type { Outcome, RequestStatus } from '../domain';
 import type { SourceId } from '../domain/settings';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
+import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
 import type { GuestStage } from '../domain/guest-stage';
 import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
-  stage?: GuestStage;
+  stage?: GuestStage; songOffersEnabled?: boolean;
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestTransport = {
   admission(invitation: string): Promise<{ showId: string; hostEpoch: string; revision: number }>;
@@ -22,10 +23,13 @@ export type GuestTransport = {
   applaud?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number }): Promise<Outcome>;
   submitPhoto?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; dataUrl: string }): Promise<Outcome>;
   submitMissing(session: string, request: { commandId: string; title: string; artist: string }): Promise<Outcome>;
+  songOffers?(session: string): Promise<SongOfferBoard | null>;
+  changeSongOffer?(session: string, command: SongOfferInput): Promise<Outcome>;
   outcome(session: string, commandId: string): Promise<Outcome | null>;
 };
 
 export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs: Song[]; nextOffset: number | null; busy: boolean;
+  songOffers?: SongOfferBoard | null;
   message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean;
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null };
 type CatalogPage = Awaited<ReturnType<GuestTransport['catalog']>>;
@@ -39,6 +43,7 @@ type PendingRequest =
   | { kind: 'availability'; command: Parameters<NonNullable<GuestTransport['setAvailability']>>[1] }
   | { kind: 'applause'; command: Parameters<NonNullable<GuestTransport['applaud']>>[1] }
   | { kind: 'photo'; command: Parameters<NonNullable<GuestTransport['submitPhoto']>>[1] }
+  | { kind: 'song-offer'; command: SongOfferInput }
   | { kind: 'missing'; command: Parameters<GuestTransport['submitMissing']>[1] };
 function validOutcome(value: unknown): value is Outcome {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -54,6 +59,8 @@ export class SingerClient {
   private invitation: string;
   private catalogQuery = '';
   private catalogGeneration = 0;
+  private lastOfferCheck = 0;
+  private offerSequence = 0;
   private catalogDepth = 1;
   private catalogRevision: number | null = null;
   private catalogReadAt = 0;
@@ -122,13 +129,30 @@ export class SingerClient {
         const sources = new Set(snapshot.sources);
         changes.songs = this.view.songs.filter(song => !song.source || sources.has(song.source));
       }
+      if (newEpoch || !snapshot.songOffersEnabled) {
+        this.offerSequence++;
+        changes.songOffers = null;
+      }
       this.emit(listener, changes);
+      if (snapshot.songOffersEnabled && (!previous || newEpoch || previous.revision !== snapshot.revision || !this.view.songOffers || Date.now() - this.lastOfferCheck >= 25_000))
+        void this.refreshSongOffers(session, snapshot, listener);
       return snapshot;
     } catch (error) {
       if (!current()) return null;
       this.emit(listener, { connection: 'stale' });
       throw error;
     }
+  }
+  private async refreshSongOffers(session: string, snapshot: GuestSnapshot, listener: (view: GuestView) => void): Promise<void> {
+    if (!this.transport.songOffers) return;
+    const sequence = ++this.offerSequence;
+    this.lastOfferCheck = Date.now();
+    const board = await this.transport.songOffers(session).catch(() => null);
+    const current = this.view.snapshot;
+    if (sequence !== this.offerSequence || session !== this.session || !current ||
+        current.showId !== snapshot.showId || current.hostEpoch !== snapshot.hostEpoch) return;
+    if (board && board.revision < current.revision) return;
+    this.emit(listener, { songOffers: board });
   }
   private async catalogPages(snapshot: GuestSnapshot, depth: number, valid: () => boolean): Promise<CatalogPage | null> {
     const query = this.catalogQuery;
@@ -258,6 +282,27 @@ export class SingerClient {
     this.pendingRequest = { kind: 'song', command: { commandId: this.random(), showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, versionId } };
     return this.sendPending(listener);
   }
+  async offerSong(versionId: string, targetId: string, listener: (view: GuestView) => void): Promise<boolean> {
+    const board = this.view.songOffers;
+    if (!board?.singers.some(singer => singer.id === targetId) || !this.view.songs.some(song => song.id === versionId)) return false;
+    return this.sendSongOffer({ action: 'offer', versionId, targetId }, listener);
+  }
+  async respondToSongOffer(offerId: string, action: 'accept' | 'decline' | 'claim', listener: (view: GuestView) => void): Promise<boolean> {
+    const row = this.view.songOffers?.offers.find(offer => offer.id === offerId);
+    if (!row || row.direction !== (action === 'claim' ? 'open' : 'incoming')) return false;
+    return this.sendSongOffer({ action, offerId }, listener);
+  }
+  private async sendSongOffer(
+    payload: { action: 'offer'; targetId: string; versionId: string } | { action: 'accept' | 'decline' | 'claim'; offerId: string },
+    listener: (view: GuestView) => void,
+  ): Promise<boolean> {
+    const snapshot = this.view.snapshot, board = this.view.songOffers;
+    if (!snapshot || !board || !this.session || !this.transport.changeSongOffer || this.view.connection !== 'live' ||
+        this.view.busy || this.pendingRequest || !snapshot.singerName.trim()) return false;
+    this.pendingRequest = { kind: 'song-offer', command: { ...payload, commandId: this.random(), showId: snapshot.showId,
+      hostEpoch: snapshot.hostEpoch, expectedRevision: Math.max(snapshot.revision, board.revision) } };
+    return this.sendPending(listener);
+  }
   async withdraw(requestId: string, listener: (view: GuestView) => void): Promise<void> {
     const snapshot = this.view.snapshot;
     if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest || !snapshot.requests.some(item => item.id === requestId && ['pending', 'accepted', 'staged'].includes(item.status))) return;
@@ -306,7 +351,10 @@ export class SingerClient {
     this.emit(listener, { busy: true, message: '', retryAvailable: false });
     try {
       let result: Outcome;
-      if (pending.kind === 'song') result = await this.transport.submit(this.session, { ...pending.command });
+      if (pending.kind === 'song-offer') {
+        if (!this.transport.changeSongOffer) throw new Error('Song offers are unavailable.');
+        result = await this.transport.changeSongOffer(this.session, { ...pending.command });
+      } else if (pending.kind === 'song') result = await this.transport.submit(this.session, { ...pending.command });
       else if (pending.kind === 'withdraw') result = await this.transport.withdraw(this.session, { ...pending.command });
       else if (pending.kind === 'availability') {
         if (!this.transport.setAvailability) throw new Error('Availability controls are unavailable.');
@@ -321,7 +369,7 @@ export class SingerClient {
       // Even a malformed success response is outcome-unknown; do not lose the ID.
       if (!validOutcome(result)) throw new Error('Invalid request outcome.');
       this.pendingRequest = null;
-      await this.afterOutcome(result, listener, pending.kind);
+      await this.afterOutcome(result, listener, pending);
       return result.ok;
     } catch {
       const subject = pending.kind === 'withdraw' ? 'Withdrawal' : pending.kind === 'availability' ? 'Availability' : 'The request';
@@ -337,15 +385,19 @@ export class SingerClient {
       if (result === null) this.emit(listener, { retryAvailable: true, message: 'No outcome is available yet. You can check again or retry the original action safely.' });
       else {
         if (!validOutcome(result)) throw new Error('Invalid request outcome.');
-        const kind = this.pendingRequest.kind; this.pendingRequest = null;
-        await this.afterOutcome(result, listener, kind);
+        const pending = this.pendingRequest; this.pendingRequest = null;
+        await this.afterOutcome(result, listener, pending);
       }
     } catch { this.emit(listener, { message: 'Could not check the request. Reconnect and try again.' }); }
     finally { this.emit(listener, { busy: false }); }
   }
-  private async afterOutcome(result: Outcome, listener: (view: GuestView) => void, kind: 'song' | 'missing' | 'withdraw' | 'availability' | 'applause' | 'photo'): Promise<void> {
+  private async afterOutcome(result: Outcome, listener: (view: GuestView) => void, pending: PendingRequest): Promise<void> {
+    const kind = pending.kind;
     this.emit(listener, { uncertain: false, retryAvailable: false });
-    const success = kind === 'photo' ? 'Photo sent to the host.' : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
+    const success = pending.kind === 'song-offer'
+      ? pending.command.action === 'offer' ? 'Offer sent.' : pending.command.action === 'decline'
+        ? 'Request opened to other singers.' : 'Song request added to your requests.'
+      : kind === 'photo' ? 'Photo sent to the host.' : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
     const unavailable = kind === 'song' && !result.ok && result.code === 'NOT_AVAILABLE';
     const failure = !result.ok ? (unavailable ? 'This recording is no longer available in this room.' : result.message) : '';
     try { await this.loadSnapshot(listener, unavailable); }

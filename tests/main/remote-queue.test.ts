@@ -8,7 +8,7 @@ import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
 import { JoinRevisionConflict, RemoteQueue } from '../../src/main/remote-queue';
 
 const secret = () => randomBytes(32).toString('base64url');
-function setup() {
+function setup(preferences = DEFAULT_SETTINGS) {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE show_state (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
   const state = createInitialState('show-00001', 'epoch-0001');
@@ -16,7 +16,7 @@ function setup() {
   state.policy.ageRestricted = true;
   db.prepare('INSERT INTO show_state (id, value) VALUES (1, ?)').run(JSON.stringify(state));
   let time = 1000, committed = 0;
-  const service = () => new RemoteQueue(db, () => DEFAULT_SETTINGS, () => { committed++; }, () => time);
+  const service = () => new RemoteQueue(db, () => preferences, () => { committed++; }, () => time);
   const read = () => JSON.parse((db.prepare('SELECT value FROM show_state WHERE id = 1').get() as { value: string }).value) as ShowState;
   return { db, service, read, tick: (ms: number) => { time += ms; }, commits: () => committed };
 }
@@ -408,5 +408,84 @@ test('guest stage uses the host rotation and current-generation telemetry withou
     telemetryGeneration = 'old-generation';
     assert.equal(service.snapshot(a.session).stage?.nowPlaying?.timing, undefined);
     assert.throws(() => service.snapshot(secret()));
+  } finally { s.db.close(); }
+});
+
+test('a named audience offer is private until declined, claimed once, and rewarded only on completion', () => {
+  const preferences = { ...DEFAULT_SETTINGS, autoApprove: false, pointsEnabled: true };
+  const s = setup(preferences);
+  try {
+    const service = s.service();
+    const invite = service.createInvitation(5000);
+    const join = (n: number, name: string) => service.join(invite, 'offer-join-' + n, secret(), name, s.read().revision);
+    const viewer = join(1, 'Audience Member'), target = join(2, 'First Singer'), singer = join(3, 'Other Singer'), other = join(4, 'Third Singer');
+    const fields = (commandId: string) => {
+      const { showId, hostEpoch, revision } = s.read();
+      return { showId, hostEpoch, expectedRevision: revision, commandId };
+    };
+    const decide = (guest: typeof viewer, action: 'accept' | 'decline' | 'claim', offerId: string, commandId: string) =>
+      service.changeSongOffer(guest.session, { ...fields(commandId), action, offerId });
+    const offer = { ...fields('song-offer-1'), action: 'offer', targetId: target.singerId, versionId: 'version-clean' };
+    assert.throws(() => service.changeSongOffer(viewer.session, { ...offer, requesterId: other.singerId }));
+    assert.equal(service.changeSongOffer(viewer.session, { ...offer, commandId: 'fake-target-1', targetId: 'absent-recipient' }).ok, false);
+    const offered = service.changeSongOffer(viewer.session, offer);
+    assert.equal(offered.ok, true);
+    assert.deepEqual(service.changeSongOffer(viewer.session, offer), offered);
+    const sent = service.songOffers(viewer.session).offers[0];
+    assert.ok(sent, JSON.stringify({ offers: s.read().songOffers, singers: service.songOffers(viewer.session).singers }));
+    assert.equal(sent.direction, 'sent');
+    assert.equal(sent.target, 'First Singer');
+    assert.equal(service.songOffers(target.session).offers[0].requester, 'Audience Member');
+    assert.deepEqual(service.songOffers(singer.session).offers, []);
+    assert.equal(s.read().requests.length, 0);
+    assert.equal(decide(singer, 'accept', sent.id, 'wrong-accept-1').ok, false);
+    assert.equal(decide(singer, 'claim', sent.id, 'early-claim-1').ok, false);
+    assert.equal(decide(target, 'decline', sent.id, 'decline-1').ok, true);
+    assert.equal(service.songOffers(singer.session).offers[0].direction, 'open');
+    assert.equal(decide(viewer, 'claim', sent.id, 'self-claim-1').ok, false);
+
+    const claim = { ...fields('ordinary-claim-1'), action: 'claim', offerId: sent.id };
+    const claimed = service.changeSongOffer(singer.session, claim);
+    assert.equal(claimed.ok, true);
+    assert.equal(service.changeSongOffer(other.session, { ...claim, commandId: 'competing-claim-1' }).ok, false);
+    assert.deepEqual(service.changeSongOffer(singer.session, claim), claimed);
+    assert.equal(decide(other, 'claim', sent.id, 'late-claim-1').ok, false);
+    assert.equal(s.read().requests.length, 1);
+    const queued = s.read().requests[0];
+    assert.equal(queued.singerId, singer.singerId);
+    assert.equal(queued.status, 'pending');
+    const points = (id: string) => s.read().points?.accounts.find(account => account.singerId === id)?.points ?? 0;
+    const approvals = (command: Parameters<typeof applyCommand>[1]['command'], role: 'host' | 'engine' = 'host') => {
+      const state = s.read();
+      const result = applyCommand(state, { ...fields('approval-' + state.revision), actor: { role, id: 'fixture-host' }, command }, preferences, 4000);
+      assert.equal(result.outcome.ok, true, JSON.stringify(result.outcome));
+      s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(result.state));
+    };
+    const viewerBefore = points(viewer.singerId), singerBefore = points(singer.singerId);
+    approvals({ type: 'accept', requestId: queued.id });
+    approvals({ type: 'stage' });
+    approvals({ type: 'start', generationId: 'offer-generation' });
+    assert.equal(points(viewer.singerId), viewerBefore, 'The audience receives no bonus before completion.');
+    approvals({ type: 'complete', generationId: 'offer-generation' }, 'engine');
+    assert.equal(s.read().songOffers?.[0].status, 'fulfilled');
+    assert.equal(points(viewer.singerId) - viewerBefore, 50);
+    assert.equal(points(singer.singerId) - singerBefore, 50);
+    assert.equal(s.read().points?.receipts.filter(event => event.id === 'song-offer:' + sent.id).length, 1);
+
+    const second = { ...offer, ...fields('second-offer-1') };
+    assert.equal(service.changeSongOffer(viewer.session, second).ok, true);
+    const exclusive = service.songOffers(target.session).offers.find(item => item.direction === 'incoming');
+    assert.ok(exclusive);
+    assert.equal(decide(target, 'accept', exclusive.id, 'private-accept-1').ok, true);
+    assert.equal(service.songOffers(other.session).offers.length, 0);
+    const accepted = s.read().requests.find(item => item.singerId === target.singerId);
+    assert.ok(accepted);
+    approvals({ type: 'accept', requestId: accepted.id });
+    approvals({ type: 'stage' });
+    approvals({ type: 'start', generationId: 'skip-generation' });
+    const beforeSkip = [points(viewer.singerId), points(target.singerId)];
+    approvals({ type: 'skip', generationId: 'skip-generation', confirmed: true });
+    assert.equal(s.read().songOffers?.find(item => item.id === exclusive.id)?.status, 'closed');
+    assert.deepEqual([points(viewer.singerId), points(target.singerId)], beforeSkip);
   } finally { s.db.close(); }
 });
