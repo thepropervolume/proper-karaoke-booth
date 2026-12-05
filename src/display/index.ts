@@ -1,5 +1,6 @@
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, matchesShortcut, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
 import { AudioOutputRouter } from './audio-output';
+import { VideoPitch } from './video-pitch';
 import { createBumperPlayer, type BumperRequest } from './bumper-player';
 import { DESKTOP_APPLAUSE_REFERENCE, createApplausePlayer, type ApplauseRequest } from './applause-player';
 import { createApplauseOverlay } from './applause-overlay';
@@ -24,6 +25,8 @@ type DisplayState = { playback: PlaybackState | null; next: string[]; logo: stri
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; bumperDeviceChange(): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
+let pitch: VideoPitch | null = null;
+let lastVideoKey: { player: HTMLVideoElement; revision: number; task: Promise<void> } | null = null;
 let lastVideoTempo: { player: HTMLVideoElement; generation: string; revision: number } | null = null;
 const waiting = document.querySelector<HTMLElement>('#waiting')!;
 const intermissionRoot = document.querySelector<HTMLElement>('#singer-queue');
@@ -165,6 +168,19 @@ const photoDisplay = window.tpvDisplay as typeof window.tpvDisplay & { onPhoto?:
 const photoOverlay = createPhotoOverlay(result => photoDisplay.photoResult?.(result));
 photoDisplay.onPhoto?.(request => photoOverlay.show(request));
 window.addEventListener('beforeunload', () => photoOverlay.clear());
+function videoOutput(player: HTMLVideoElement) {
+  const graph = player === video ? pitch : null;
+  return {
+    get muted() { return player.muted; },
+    set muted(value: boolean) { player.muted = value; graph?.mute(value); },
+    pause() { player.pause(); graph?.clear(); },
+    async setSinkId(id: string) {
+      if (player.setSinkId) await player.setSinkId(id);
+      else if (id) throw new Error('This platform cannot select an audio output.');
+      await graph?.setSinkId(id);
+    },
+  };
+}
 const output = new AudioOutputRouter(async () => {
   if (!navigator.mediaDevices?.enumerateDevices) throw new Error('Audio output enumeration is unavailable.');
   return navigator.mediaDevices.enumerateDevices();
@@ -197,7 +213,7 @@ function reportOutputFailure(generation: string, message: string): void {
   ++outputRevision;
   rerouteRequested = false;
   ++updateSequence;
-  output.invalidate(video);
+  output.invalidate(videoOutput(video));
   window.tpvDisplay.event({ type: 'output-error', generation, revision: outputRevision, position: video.currentTime || 0, message });
 }
 navigator.mediaDevices?.addEventListener('devicechange', () => {
@@ -227,7 +243,7 @@ function reportVideoFailure(player: HTMLVideoElement, generation: string, code: 
   failedVideo = player;
   ++updateSequence;
   const position = player.currentTime || 0;
-  output.invalidate(player);
+  output.invalidate(videoOutput(player));
   window.tpvDisplay.event({ type: 'error', generation, code, position });
 }
 function applyVideoTempo(player: HTMLVideoElement, tempo: number): boolean {
@@ -259,7 +275,26 @@ function updateVideoTempo(player: HTMLVideoElement, generation: string, adjustme
   const applied = player !== failedVideo && applyVideoTempo(player, tempo);
   window.tpvDisplay.event(applied ? { type: 'tempoApplied', generation, revision, tempo } : { type: 'tempoUnavailable', generation, revision });
 }
-function playerFor(state: PlaybackState): HTMLVideoElement {
+function updateVideoKey(player: HTMLVideoElement, state: PlaybackState, adjustment?: DisplayTrackAdjustment): Promise<void> | undefined {
+  const key = adjustment?.key;
+  const { min, max } = TRACK_ADJUSTMENT_LIMITS.key;
+  const generation = state.generation;
+  if (!pitch || !key || adjustment.generation !== generation || !Number.isSafeInteger(key.revision) || key.revision < 0 ||
+      !Number.isInteger(key.value) || key.value < min || key.value > max) return;
+  if (lastVideoKey?.player === player && lastVideoKey.revision >= key.revision) return lastVideoKey.task;
+  const stillCurrent = () => video === player && failedVideo !== player && current?.generation === generation &&
+    current.outputId === state.outputId && lastVideoKey?.revision === key.revision;
+  const target = pitch;
+  const task = Promise.resolve().then(async () => {
+    if (!stillCurrent()) return;
+    const applied = await target.apply(key.value, state.outputId, stillCurrent).catch(() => false);
+    if (stillCurrent()) window.tpvDisplay.event(applied ? { type: 'keyApplied', generation, revision: key.revision, key: key.value }
+      : { type: 'keyUnavailable', generation, revision: key.revision });
+  });
+  lastVideoKey = { player, revision: key.revision, task };
+  return task;
+}
+function playerFor(state: PlaybackState, keySupported: boolean): HTMLVideoElement {
   const player = document.createElement('video');
   player.id = 'video';
   player.playsInline = true;
@@ -280,6 +315,13 @@ function playerFor(state: PlaybackState): HTMLVideoElement {
     if (Date.now() - lastCheckpoint > 5000) { lastCheckpoint = Date.now(); report('checkpoint'); }
   });
   video.pause();
+  pitch?.dispose();
+  pitch = keySupported ? new VideoPitch(player) : null;
+  if (keySupported) {
+    player.crossOrigin = 'anonymous';
+    player.addEventListener('seeking', () => { if (video === player) pitch?.clear(); });
+  }
+  lastVideoKey = null;
   video.replaceWith(player);
   video = player;
   failedVideo = null;
@@ -321,9 +363,10 @@ window.tpvDisplay.subscribe(async (view) => {
     current = null;
     failedVideo = null;
     lastVideoTempo = null;
+    pitch?.dispose(); pitch = null; lastVideoKey = null;
     outputRecoveryGeneration = null; rerouteRequested = false;
     nativeRecovery = null; nativeLoading = null; nativePlayer.stop(); stopNativeVisuals();
-    output.invalidate(video); video.removeAttribute('src'); video.load();
+    output.invalidate(videoOutput(video)); video.removeAttribute('src'); video.load();
     waiting.hidden = Boolean(intermission); caption.textContent = '';
     // invalidate() mutes and pauses synchronously before this acknowledgement.
     if (previousGeneration) window.tpvDisplay.event({ type: 'silenced', generation: previousGeneration });
@@ -342,7 +385,8 @@ window.tpvDisplay.subscribe(async (view) => {
     if (changed) {
       nativeRecovery = null; lastNativeCheckpoint = 0;
       lastVideoTempo = null;
-      output.invalidate(video); video.removeAttribute('src'); video.load();
+      pitch?.dispose(); pitch = null; lastVideoKey = null;
+      output.invalidate(videoOutput(video)); video.removeAttribute('src'); video.load();
       nativeLoading = { generation: state.generation, promise: nativePlayer.load({ generation: state.generation,
         stems: state.karaFun.stems, durationSeconds: state.karaFun.durationSeconds, position: state.position,
         volume: state.volume, outputId: state.outputId, stemVolumes: state.karaFun.stemVolumes }) };
@@ -370,22 +414,25 @@ window.tpvDisplay.subscribe(async (view) => {
     return;
   }
   if (nativePlayer.snapshot()) { nativePlayer.stop(); nativeLoading = null; nativeRecovery = null; stopNativeVisuals(); }
-  const player = changed || retry ? playerFor(state) : video;
+  const player = changed || retry ? playerFor(state, !!view.adjustment?.key) : video;
   player.volume = state.volume;
   updateVideoTempo(player, state.generation, view.adjustment);
+  const keyReady = updateVideoKey(player, state, view.adjustment);
   // Queue, caption, branding, shortcut and volume refreshes do not affect the
   // current route, including one which is still being prepared asynchronously.
   if (!transportChanged && !rerouteRequested) return;
   const sequence = ++updateSequence;
   if (outputRecoveryGeneration === state.generation) {
-    output.invalidate(player);
+    output.invalidate(videoOutput(player));
     return;
   }
   if (state.status === 'playing') {
     rerouteRequested = false;
     let ready = false;
     try {
-      ready = await output.prepare(player, state.outputId, () => sequence === updateSequence && video === player && current?.generation === state.generation && current.status === 'playing');
+      if (keyReady) await keyReady;
+      if (sequence !== updateSequence || video !== player || current?.status !== 'playing') return;
+      ready = await output.prepare(videoOutput(player), state.outputId, () => sequence === updateSequence && video === player && current?.generation === state.generation && current.status === 'playing');
     } catch (error) {
       if (sequence === updateSequence && video === player && current?.generation === state.generation) {
         reportOutputFailure(state.generation, error instanceof Error ? error.message : 'Could not use the selected output.');
@@ -395,7 +442,7 @@ window.tpvDisplay.subscribe(async (view) => {
       try { await player.play(); }
       catch (reason) { if (sequence === updateSequence) reportVideoFailure(player, state.generation, playFailure(reason)); }
     }
-  } else output.invalidate(player);
+  } else output.invalidate(videoOutput(player));
 });
 window.tpvDisplay.ready();
 export {};

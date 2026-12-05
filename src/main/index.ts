@@ -1124,6 +1124,7 @@ function publishDisplay(): void {
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
   const media = version && store.media(version.id);
   const singer = request && singerNames([request.singerId, request.coSingerId]);
+  const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube');
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
     trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint ?? version.id),
@@ -1131,7 +1132,8 @@ function publishDisplay(): void {
     trackTitle: version.title,
     artist: version.artist,
     singer: singer || '',
-    tempoSupported: !!media && (!version.source || version.source.provider === 'youtube'),
+    tempoSupported: adjustableVideo,
+    keySupported: adjustableVideo,
   } : null);
   if (!display || display.isDestroyed() || !displayReady) {
     queueDisplay.publish();
@@ -2610,6 +2612,8 @@ async function serveMedia(request: Request): Promise<Response> {
     if (!range) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
     const { start, end, partial } = range;
     const headers: Record<string, string> = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1), 'Cache-Control': 'no-store' };
+    // Only the application’s file-origin player needs CORS for Web Audio.
+    if (!partySource && request.headers.get('origin') === 'null') headers['Access-Control-Allow-Origin'] = 'null';
     if (partial) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
     const stream = file.createReadStream({ start, end, autoClose: true });
     file = undefined; // The stream now owns this exact verified handle.
@@ -3759,7 +3763,7 @@ else {
     if (storeClosed || shuttingDown && value.type !== 'seek-result') return;
     if(value.type==='silenced' && typeof value.generation==='string'){void automaticBumper.acknowledge(value.generation);return;}
     if(!state.playback || value.generation !== state.playback.generationId) return;
-    if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable') {
+    if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable' || value.type === 'keyApplied' || value.type === 'keyUnavailable') {
       if (displayReady) trackAdjustments.acknowledge(value);
       return;
     }

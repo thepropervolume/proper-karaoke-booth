@@ -56,7 +56,7 @@ karabooth-cli reports list --period 30 --page 0 --json
 
 Use IDs from `library search`, `singers list`, `queue list`, and `reports list` for the corresponding commands. An explicit room code must be 3–48 lowercase letters, digits, or internal hyphens. Reserved codes are rejected. Live Queue returns its public singer URL, which can differ from the desktop’s custom QR destination.
 
-Tempo uses 75–125 percent in increments of 5. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
+Tempo uses 75–125 percent in one-percentage-point increments. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
 
 ### Global options and output
 
@@ -160,7 +160,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `playback.pause`, `playback.stop`, `playback.skip`, `playback.restart` | No arguments. Use the normal desktop playback controls. |
 | `playback.seek` | `position` in seconds, a finite nonnegative number. The active player must be ready. |
 | `tempo.status` | No arguments. Returns current generation, track/singer context, and confirmed key/tempo capability and values. |
-| `tempo.set`, `tempo.reset`, `tempo.check` | `tempo.set` requires a `value` from 75–125 in steps of 5. Each accepts an optional `generation`. Reset requests 100 and check asks the singer player to confirm its state. |
+| `tempo.set`, `tempo.reset`, `tempo.check` | `tempo.set` requires a `value` from 75–125 in steps of 1. Each accepts an optional `generation`. Reset requests 100 and check asks the singer player to confirm its state. |
 | `tempo.save` | Requires `scope` of `track` or `singer`. Accepts an optional `generation`. Saves the last confirmed supported tempo as a default for the recording or its singer. |
 | `singers.list` | Zero-based `page`. Returns the current show’s unarchived singers as `{singers,total,nextPage}`, 100 per page. |
 | `shortcuts.set`, `shortcuts.reset` | `action` naming a registered shortcut. Set also accepts a `bindings` array of up to 16 canonical accelerators. An empty array disables it. |

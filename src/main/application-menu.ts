@@ -37,11 +37,12 @@ export type WorkspaceMenuContext = {
   canMoveQueueUp: boolean;
   canMoveQueueDown: boolean;
   canPromoteQueue: boolean;
+  canRemoveQueue: boolean;
 };
 
 export const INITIAL_WORKSPACE_MENU_CONTEXT: WorkspaceMenuContext = {
   busy: false, modal: false, videoImportBlocked: false, canPlay: false, canStop: false, performanceActive: false, canSeek: false,
-  canMoveQueueUp: false, canMoveQueueDown: false, canPromoteQueue: false,
+  canMoveQueueUp: false, canMoveQueueDown: false, canPromoteQueue: false, canRemoveQueue: false,
 };
 
 export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: ApplicationMenuAction) => void): MenuItemConstructorOptions[] {
@@ -123,6 +124,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
       { type: 'separator' },
       { label: 'Move Up', enabled: context.canMoveQueueUp, click: () => dispatch('queueMoveUp') },
       { label: 'Move Down', enabled: context.canMoveQueueDown, click: () => dispatch('queueMoveDown') },
+      { label: 'Remove from Queue', enabled: context.canRemoveQueue, click: () => dispatch('queueRemove') },
       { label: 'Move to Front', enabled: context.canPromoteQueue, click: () => dispatch('queuePromote') },
     ] },
     { type: 'separator' },

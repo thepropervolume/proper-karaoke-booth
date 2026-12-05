@@ -29,7 +29,7 @@ const community = Array.from({ length: 20 }, (_, index) => ({ artist: 'Synthetic
 const artistEncore = { artist: 'Synthetic Artist', title: 'Late Night Encore', brandSlug: 'DifferentBrand', brandCode: 'DB', youtubeId: 'knqa0000088', uploadDate: null };
 const brandEncore = { artist: 'Another Performer', title: 'Midnight Finale', brandSlug: 'SyntheticBrand', brandCode: 'QA', youtubeId: 'knqa0000089', uploadDate: null };
 const youtube = Array.from({ length: 5 }, (_, index) => ({ provider: 'youtube', videoId: `ytqa${String(index).padStart(7, '0')}`,
-  title: `YouTube Search Song ${index}`, artist: 'Synthetic Artist', videoTitle: `Synthetic Artist - Search Song ${index} Karaoke`,
+  title: `YouTube Search Song ${index}`, artist: index === 4 ? null : 'Synthetic Artist', videoTitle: `Synthetic Artist - Search Song ${index} Karaoke`,
   watchUrl: `https://www.youtube.com/watch?v=ytqa${String(index).padStart(7, '0')}`, channelId: 'UC' + 'A'.repeat(22),
   channelHandle: '@synthetic-karaoke', channelName: 'Synthetic Karaoke', channelUrl: 'https://www.youtube.com/channel/UC' + 'A'.repeat(22),
   durationSeconds: 180, dateAdded: '2024-04-15', channelApproval: 'karaoke-hint', metadataSource: 'youtube-metadata' }));
@@ -225,6 +225,16 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   const localRow = localRows.filter({ hasText: 'Local Search Song' });
   await localRow.getByText('0:02', { exact: true }).waitFor();
   assert.equal(await localRow.locator('[data-field="source"]').textContent(), 'Filesystem');
+  assert.equal(await songs.getByText('YouTube Search Song 4', { exact: true }).count(), 0);
+  const sourceBadges = await songs.locator('.song-option__source').evaluateAll(badges => badges.map(badge => ({
+    provider: badge.closest('[data-provider]').dataset.provider,
+    label: badge.textContent,
+    ink: getComputedStyle(badge).backgroundColor,
+    rowInk: getComputedStyle(badge.closest('[data-provider]')).borderLeftColor,
+  })));
+  assert.ok(sourceBadges.length > 4);
+  assert.ok(sourceBadges.every(badge => badge.ink === badge.rowInk));
+  assert.ok(sourceBadges.some(badge => badge.provider === 'youtube' && badge.label === 'YouTube' && badge.ink === 'rgb(48, 7, 13)'));
   await localRow.locator('[data-field="code"]').filter({ hasText: /^STUDIO$/ }).waitFor();
   await localRows.filter({ hasText: 'Zulu Search Song' }).getByText('A', { exact: true }).waitFor();
   await localRow.locator('[data-field="date"]').getByText(/\S/).waitFor();
@@ -340,7 +350,7 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   assert.equal(await songs.locator('[data-provider]:not([data-provider="youtube"]):not([data-provider="local"])').count(), 0);
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).librarySourceFilters, ['local', 'youtube']);
   const youtubeRow = songs.locator('[data-provider="youtube"]').first();
-  assert.equal(await youtubeRow.locator('[data-field="source"]').textContent(), 'Synthetic Karaoke');
+  assert.equal(await youtubeRow.locator('[data-field="source"]').textContent(), 'YouTube');
   assert.ok(await youtubeRow.locator('[data-field="date"]').textContent());
   await sourceOptions.getByRole('button', { name: 'Show all Sources', exact: true }).click();
   await host.keyboard.press('Escape');

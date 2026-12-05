@@ -4,7 +4,7 @@ export type TrackAdjustmentState = 'empty' | 'checking' | 'unavailable' | 'ready
 
 export const TRACK_ADJUSTMENT_LIMITS = {
   key: { min: -6, max: 6, step: 1, original: 0 },
-  tempo: { min: 75, max: 125, step: 5, original: 100 },
+  tempo: { min: 75, max: 125, step: 1, original: 100 },
 } as const;
 
 export type TrackAdjustmentValue = {
@@ -46,4 +46,4 @@ export type TrackAdjustmentsBridge = {
   check(input: TrackAdjustmentSelection): Promise<void>;
 };
 
-export type DisplayTrackAdjustment = { generation: string; revision: number; tempo: number };
+export type DisplayTrackAdjustment = { generation: string; revision: number; tempo: number; key?: { revision: number; value: number } };

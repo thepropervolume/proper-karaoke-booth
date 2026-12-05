@@ -689,7 +689,7 @@ components:
           required: [operation, value]
           properties:
             operation: {const: tempo.set}
-            value: {type: integer, minimum: 75, maximum: 125, multipleOf: 5}
+            value: {type: integer, minimum: 75, maximum: 125}
             generation: {$ref: '#/components/schemas/QueueId'}
         - type: object
           additionalProperties: false

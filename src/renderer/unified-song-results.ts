@@ -22,7 +22,11 @@ export const RESULT_PROVIDER_LABELS: Record<SongResultProvider, string> = {
   local: 'Filesystem', youtube: 'YouTube', karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme', sunfly: 'Sunfly', stingray: 'Stingray',
 };
 export const RESULT_PROVIDER_COLORS: Record<SongResultProvider, string> = {
-  local: '#601CE9', youtube: '#ff0033', karaokenerds: '#007bff', karafun: '#d5167a', partytyme: '#FACC15', sunfly: '#d18300', stingray: '#278b91',
+  local: '#601CE9', youtube: '#30070d', karaokenerds: '#007bff', karafun: '#d5167a', partytyme: '#FACC15', sunfly: '#d18300', stingray: '#278b91',
+};
+export const RESULT_PROVIDER_INK: Record<SongResultProvider, string> = {
+  local: '#fff', youtube: '#fff', karaokenerds: '#060d15', karafun: '#fff',
+  partytyme: '#201700', sunfly: '#140d02', stingray: '#050e0e',
 };
 // Artist/title are editable and different recordings can share them. Deduplicate
 // only exact provider identities so a host edit wins without merging versions.
@@ -81,8 +85,8 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
       karaFunReceipt: { searchId: input.karaFun.searchId, songId: song.songId, catalog: song.catalog },
     });
   }
-  if (input.youtube?.status === 'ok' && input.youtube.searchId) for (const song of input.youtube.songs) append({
-    id: `youtube-search:${song.videoId}`, title: song.title, artist: song.artist || '', rating: 'unrated', source: { provider: 'youtube', videoId: song.videoId },
+  if (input.youtube?.status === 'ok' && input.youtube.searchId) for (const song of input.youtube.songs) if (song.artist?.trim()) append({
+    id: `youtube-search:${song.videoId}`, title: song.title, artist: song.artist, rating: 'unrated', source: { provider: 'youtube', videoId: song.videoId },
     resultProvider: 'youtube', persisted: false, durationSeconds: song.durationSeconds, channelName: song.channelName, dateAdded: song.dateAdded,
     youtubeSearchReceipt: { searchId: input.youtube.searchId, videoId: song.videoId },
   });

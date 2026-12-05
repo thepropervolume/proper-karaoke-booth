@@ -76,6 +76,19 @@
 .song-option__title { display: flex; gap: 6px; align-items: center; }
 .song-option__title strong, .song-option__cell { overflow: hidden; text-overflow: ellipsis; }
 .song-option__cell { color: var(--muted); font-size: .8rem; }
+.song-option__source {
+  display: block;
+  justify-self: start;
+  max-width: 100%;
+  padding: 1px 6px;
+  color: var(--provider-ink);
+  background: var(--provider-color);
+  border: 1px solid color-mix(in srgb, var(--provider-color) 82%, var(--provider-ink));
+  border-radius: 4px;
+}
+.song-option[data-provider='youtube']:not(.selected):not([data-missing='true']):not(:hover) {
+  background: color-mix(in srgb, var(--provider-color) 15%, var(--panel));
+}
 .song-option__cell[data-field='duration'], .song-option__cell[data-field='bpm'] { font-variant-numeric: tabular-nums; }
 .song-option__actions { display: flex; justify-content: flex-end; align-items: center; }
 .song-option .song-star { display: grid; place-items: center; min-height: 28px; min-width: 30px; padding: 0 4px; font-size: 1.15rem; line-height: 1; }

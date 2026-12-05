@@ -721,6 +721,8 @@ function App() {
   const automaticQueueOrder = !state?.manualQueueOrder?.length && !state?.promotedRequestId;
   const eligibleFuture = state && future.some(r => r.status === 'accepted' && singerAvailable(state, r.singerId, clockMs) && singerAvailable(state, r.coSingerId ?? null, clockMs) && hostVersionAllowed(r.versionId));
   const staged = state?.requests.find(r => r.id === state.stagedRequestId);
+  const stagedPreparation = queuePreparation(state?.versions.find(version => version.id === staged?.versionId), downloadStatus, providerPreparations);
+  const featuredNext = staged?.id === future[0]?.id && staged && hostVersionAllowed(staged.versionId) && !stagedPreparation?.pending && !stagedPreparation?.failed ? staged : undefined;
   const stagedBlocked = !!(state && staged && !hostVersionAllowed(staged.versionId));
   const active = state?.requests.find(r => r.id === state.playback?.requestId);
   const stageOccupied = !!(active?.singerId || active?.coSingerId);
@@ -732,8 +734,8 @@ function App() {
   const canSeek = performanceActive && !!queueTimeline?.seekable && !queueTimeline.seeking;
   useEffect(() => {
     void window.tpv.updateMenuContext({ busy: busy || importPickerBusy, modal: modalOpen, videoImportBlocked: importActive,
-      canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue }).catch(() => {});
-  }, [busy, importPickerBusy, modalOpen, importActive, canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue]);
+      canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue, canRemoveQueue: !!selectedFuture }).catch(() => {});
+  }, [busy, importPickerBusy, modalOpen, importActive, canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue, selectedFuture]);
   const describe = (request?: SongRequest) => {
     const lead = request?.singerId == null ? 'Unassigned' : state?.singers.find(s => s.id === request.singerId)?.name ?? 'Unknown singer';
     const partner = request?.coSingerId ? state?.singers.find(s => s.id === request.coSingerId)?.name ?? 'Unknown singer' : '';
@@ -757,6 +759,14 @@ function App() {
     const beforeRequestId = future[selectedFutureIndex + (direction < 0 ? -1 : 2)]?.id ?? null;
     void command({ type: 'moveRequest', requestId: selectedFuture.id, beforeRequestId });
   }
+  function removeQueuedSong(request?: SongRequest) {
+    if (!request || busy || !['accepted', 'staged'].includes(request.status)) return;
+    const { title, singer } = describe(request);
+    if (!window.confirm('Remove "' + title + '" for ' + singer + ' from the queue?')) return;
+    setQueueMenu(null);
+    setSelectedRequestId('');
+    void command({ type: 'removeRequest', requestId: request.id }, 'Song removed from the queue.');
+  }
   function promoteSelectedQueueItem() {
     if (selectedFuture && canPromoteQueue)
       void command({ type: 'promoteRequest', requestId: selectedFuture.id }, 'Request moved to the front of the waiting queue.');
@@ -766,6 +776,59 @@ function App() {
     const last = future.at(-1);
     if (last) void command({ type: 'moveRequest', requestId: last.id, beforeRequestId: null }, 'Manual queue order enabled.');
   }
+  const renderQueueRow = (request: SongRequest, index: number) => {
+    const item = describe(request);
+    const version = state?.versions.find(version => version.id === request.versionId);
+    const preparation = queuePreparation(version, downloadStatus, providerPreparations);
+    const performers = state?.singers.filter(singer => singer.id === request.singerId || singer.id === request.coSingerId) ?? [];
+    const held = performers.some(singer => singer.unavailableUntilMs === SINGER_ON_HOLD);
+    const returnAt = Math.max(0, ...performers.map(singer => timedSingerReturnAt(singer.unavailableUntilMs)));
+    const unavailable = state && !hostVersionAllowed(request.versionId);
+    const wait = queueWaits.get(request.id);
+    const status = held ? 'Singer on hold'
+      : request.status === 'staged' ? (unavailable ? 'Next · unavailable under current policy' : 'Next in queue')
+      : returnAt > clockMs ? `Unavailable · back in ${Math.ceil((returnAt - clockMs) / 60000)} min`
+      : unavailable ? 'Unavailable under current policy'
+      : state?.promotedRequestId === request.id ? 'Promoted · next'
+      : settings.rotationMode === 'singer' ? `Round ${request.round}` : 'In request order';
+    return <div className={`queue-row ${request.id === featuredNext?.id ? 'queue-row--featured' : ''} ${preparation?.pending ? 'queue-row--preparing' : ''} ${selectedRequestId === request.id ? 'selected' : ''}`} key={request.id} role="option" aria-selected={selectedRequestId === request.id} tabIndex={(selectedFuture?.id ?? future[0]?.id) === request.id ? 0 : -1} onClick={() => setSelectedRequestId(request.id)} onFocus={() => setSelectedRequestId(request.id)}
+        draggable={!busy && ['accepted', 'staged'].includes(request.status)} onDragStart={event => { draggedRequest.current = request.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', request.id); }} onDragEnd={() => { draggedRequest.current = ''; }}
+        onDragOver={event => { if (!busy && ['accepted', 'staged'].includes(request.status) && draggedRequest.current && draggedRequest.current !== request.id) event.preventDefault(); }}
+        onDrop={event => { event.preventDefault(); const id = draggedRequest.current; draggedRequest.current = ''; if (!busy && id && id !== request.id && ['accepted', 'staged'].includes(request.status)) void command({ type: 'moveRequest', requestId: id, beforeRequestId: request.id }); }}
+        onContextMenu={event => { event.preventDefault(); setSelectedRequestId(request.id); setQueueMenu({ request, x: Math.max(0, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(0, Math.min(event.clientY, window.innerHeight - 230)) }); }}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || event.defaultPrevented) return;
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            const rect = event.currentTarget.getBoundingClientRect();
+            setQueueMenu({ request, x: Math.max(0, Math.min(rect.left, window.innerWidth - 240)), y: Math.max(0, Math.min(rect.top, window.innerHeight - 230)) });
+            return;
+          }
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          let destination: number;
+          switch (event.key) {
+            case 'ArrowUp': destination = Math.max(0, index - 1); break;
+            case 'ArrowDown': destination = Math.min(future.length - 1, index + 1); break;
+            case 'Home': destination = 0; break;
+            case 'End': destination = future.length - 1; break;
+            default: return;
+          }
+          event.preventDefault();
+          const row = event.currentTarget.closest('[data-queue-list]')?.querySelectorAll<HTMLElement>('[role="option"]').item(destination);
+          if (row instanceof HTMLElement) row.focus();
+        }}>
+      <div className="queue-row__head">
+        <span className="queue-row__number">{String(index + 1).padStart(2, '0')}</span>
+        <div>
+          <strong>{item.singer}</strong>
+          <small>{item.title}</small>
+          <small>{status}</small>
+          {preparation && <small className={preparation.failed ? 'queue-row__preparation is-failed' : 'queue-row__preparation'}>{preparation.label}</small>}
+          {wait != null && <small aria-label={`Approximate wait ${formatQueueWait(wait)}`}>{formatQueueWait(wait)}</small>}
+        </div>
+      </div>
+    </div>;
+  };
   const backupShow = async (retry = false) => {
     if (backupBusy) return;
     setBackupBusy(true); setNotice('');
@@ -982,6 +1045,7 @@ function App() {
       case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
       case 'queueMoveUp': moveSelectedQueueItem(-1); break;
       case 'queueMoveDown': moveSelectedQueueItem(1); break;
+      case 'queueRemove': removeQueuedSong(selectedFuture); break;
       case 'queuePromote': promoteSelectedQueueItem(); break;
       case 'saveWorkspaceView': setWorkspaceViewOpen(true); break;
       case 'chooseVisiblePanels': setHostPanelsOpen(true); break;
@@ -1204,44 +1268,30 @@ function App() {
           <small>{current.title} · {performancePaused ? 'Paused' : 'Playing'}</small>
         </> : <span className="muted">No singer on stage</span>}
       </div>
-      <div className="rotation__section-heading"><span className="eyebrow rotation__up-next">Up next · {future.length} waiting</span>
+      <div className="rotation__queue" role="listbox" aria-label="Singer Rotation" data-queue-list>
+        <div className={featuredNext ? 'rotation__next-card' : 'rotation__next-heading'}>
+      <div className="rotation__section-heading"><span className="eyebrow">Up next · {future.length} waiting</span>
         {future.length > 0 && <Tooltip text="Waits are approximate. Booth adds the current song’s remaining time, about four minutes per queued song, and the gap between songs. Estimates depend on uninterrupted playback, automatic advance, and ready songs and singers."><span tabIndex={0} aria-label="About wait estimates">ⓘ</span></Tooltip>}
       </div>
-      <div className="rotation__list" role="listbox" aria-label="Singer Rotation" data-queue-list>{future.map((request, index) => { const item = describe(request); const preparation = queuePreparation(state?.versions.find(version => version.id === request.versionId), downloadStatus, providerPreparations); const performers = state?.singers.filter(s => s.id === request.singerId || s.id === request.coSingerId) ?? []; const held = performers.some(s => s.unavailableUntilMs === SINGER_ON_HOLD); const returnAt = Math.max(0, ...performers.map(s => timedSingerReturnAt(s.unavailableUntilMs))); return <div className={`queue-row ${preparation?.pending ? 'queue-row--preparing' : ''} ${selectedRequestId === request.id ? 'selected' : ''}`} key={request.id} role="option" aria-selected={selectedRequestId === request.id} tabIndex={(selectedFuture?.id ?? future[0]?.id) === request.id ? 0 : -1} onClick={() => setSelectedRequestId(request.id)} onFocus={() => setSelectedRequestId(request.id)}
-        draggable={!busy && ['accepted', 'staged'].includes(request.status)} onDragStart={event => { draggedRequest.current = request.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', request.id); }} onDragEnd={() => { draggedRequest.current = ''; }}
-        onDragOver={event => { if (!busy && ['accepted', 'staged'].includes(request.status) && draggedRequest.current && draggedRequest.current !== request.id) event.preventDefault(); }}
-        onDrop={event => { event.preventDefault(); const id = draggedRequest.current; draggedRequest.current = ''; if (!busy && id && id !== request.id && ['accepted', 'staged'].includes(request.status)) void command({ type: 'moveRequest', requestId: id, beforeRequestId: request.id }); }}
-        onContextMenu={event => { event.preventDefault(); setSelectedRequestId(request.id); setQueueMenu({ request, x: Math.max(0, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(0, Math.min(event.clientY, window.innerHeight - 230)) }); }}
-        onKeyDown={event => {
-          if (event.target !== event.currentTarget || event.defaultPrevented) return;
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-            event.preventDefault();
-            const rect = event.currentTarget.getBoundingClientRect();
-            setQueueMenu({ request, x: Math.max(0, Math.min(rect.left, window.innerWidth - 240)), y: Math.max(0, Math.min(rect.top, window.innerHeight - 230)) });
-            return;
-          }
-          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          let destination: number;
-          switch (event.key) {
-            case 'ArrowUp': destination = Math.max(0, index - 1); break;
-            case 'ArrowDown': destination = Math.min(future.length - 1, index + 1); break;
-            case 'Home': destination = 0; break;
-            case 'End': destination = future.length - 1; break;
-            default: return;
-          }
-          event.preventDefault();
-          const row = event.currentTarget.parentElement?.children.item(destination);
-          if (row instanceof HTMLElement) row.focus();
-        }}><div className="queue-row__head"><span className="queue-row__number">{String(index + 1).padStart(2, '0')}</span><div><strong>{item.singer}</strong><small>{item.title}</small><small>{held ? 'Singer on hold' : request.status === 'staged' ? (state && !hostVersionAllowed(request.versionId) ? 'Next · unavailable under current policy' : 'Next in queue') : returnAt > clockMs ? `Unavailable · back in ${Math.ceil((returnAt - clockMs) / 60000)} min` : state && !hostVersionAllowed(request.versionId) ? 'Unavailable under current policy' : state?.promotedRequestId === request.id ? 'Promoted · next' : settings.rotationMode === 'singer' ? `Round ${request.round}` : 'In request order'}</small>{preparation && <small className={preparation.failed ? 'queue-row__preparation is-failed' : 'queue-row__preparation'}>{preparation.label}</small>}{queueWaits.get(request.id) != null && <small aria-label={`Approximate wait ${formatQueueWait(queueWaits.get(request.id)!)}`}>{formatQueueWait(queueWaits.get(request.id)!)}</small>}</div></div></div>; })}</div>
+          {featuredNext && renderQueueRow(featuredNext, 0)}
+        </div>
+        <div className="rotation__list">{future.map((request, index) =>
+          request.id === featuredNext?.id ? null : renderQueueRow(request, index))}</div>
+      </div>
       {!future.length && <p className="empty">Accepted requests will appear here.</p>}
       <div className="rotation__actions">
-        <div className="queue-actions">
-          <button disabled={busy || !canMoveQueueUp} onClick={() => moveSelectedQueueItem(-1)}>Move Up</button>
-          <button disabled={busy || !canMoveQueueDown} onClick={() => moveSelectedQueueItem(1)}>Move Down</button>
-          <Tooltip text="Move the selected request directly to the front of the waiting queue."><button disabled={busy || !canPromoteQueue} onClick={promoteSelectedQueueItem}>Move to Front</button></Tooltip>
+        <div className="rotation__action-row">
+          <label className="rotation__automatic-order"><input type="checkbox" checked={automaticQueueOrder} disabled={busy || automaticQueueOrder && !future.length}
+            onChange={event => setAutomaticQueueOrder(event.target.checked)} /> Automatic Order</label>
+          <div className="rotation__action-icons">
+            <Tooltip text="Move up in the queue" placement="above"><button type="button" className="icon-button" aria-label="Move Up"
+              disabled={busy || !canMoveQueueUp} onClick={() => moveSelectedQueueItem(-1)}><Icon name="arrow-up" /></button></Tooltip>
+            <Tooltip text="Move down in the queue" placement="above"><button type="button" className="icon-button" aria-label="Move Down"
+              disabled={busy || !canMoveQueueDown} onClick={() => moveSelectedQueueItem(1)}><Icon name="arrow-down" /></button></Tooltip>
+            <Tooltip text="Remove from queue" placement="above"><button type="button" className="icon-button rotation__remove" aria-label="Remove from Queue"
+              disabled={busy || !selectedFuture} onClick={() => removeQueuedSong(selectedFuture)}><Icon name="trash" /></button></Tooltip>
+          </div>
         </div>
-        <label className="rotation__automatic-order"><input type="checkbox" checked={automaticQueueOrder} disabled={busy || automaticQueueOrder && !future.length}
-          onChange={event => setAutomaticQueueOrder(event.target.checked)} /> Automatic Order</label>
         {!!state?.manualQueueOrder?.length && <p className="muted rotation__hint">Manual order · new requests follow the arranged queue.</p>}
       </div>
       </div>}
@@ -1281,7 +1331,7 @@ function App() {
       <button role="menuitem" disabled={busy || !['accepted', 'staged'].includes(queueMenu.request.status)} onClick={() => { const waiting = future.filter(r => r.id !== queueMenu.request.id); void command({ type: 'moveRequest', requestId: queueMenu.request.id, beforeRequestId: waiting[0]?.id ?? null }); setQueueMenu(null); }}>Move to first waiting</button>
       <button role="menuitem" disabled={busy || !['accepted', 'staged'].includes(queueMenu.request.status)} onClick={() => { void command({ type: 'moveRequest', requestId: queueMenu.request.id, beforeRequestId: null }); setQueueMenu(null); }}>Move to last waiting</button>
       <button role="menuitem" disabled={queueMenu.request.singerId === null} onClick={() => { navigateWorkspace('singers'); setQueueMenu(null); }}>Singer availability…</button>
-      <button role="menuitem" disabled={busy} onClick={() => { void command({ type: 'removeRequest', requestId: queueMenu.request.id }); setQueueMenu(null); }}>Remove request</button>
+      <button role="menuitem" disabled={busy} onClick={() => removeQueuedSong(queueMenu.request)}>Remove request</button>
     </div>}
     {editingRequest && state && <QueueEditDialog request={editingRequest} singers={state.singers.filter(s => !s.archived)} versions={versions} onClose={() => setEditingRequest(null)} onSave={async (singerId, versionId, coSingerId) => {
       const result = await window.tpv.command({ type: 'editRequest', requestId: editingRequest.id, singerId, versionId, coSingerId });

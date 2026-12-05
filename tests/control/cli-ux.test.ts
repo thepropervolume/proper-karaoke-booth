@@ -133,14 +133,14 @@ test('desktop operations keep playback opt-in separate and reject arbitrary or m
     assert.equal((await run('shortcuts', 'set', 'stop', 'Alt+Shift+KeyZ')).code, 0);
     playback = true;
     assert.equal((await run('playback', 'play', 'version-01')).code, 0);
-    assert.equal((await run('tempo', 'set', '95', '--generation', 'gen-01')).code, 0);
-    assert.equal((await run('tempo', 'set', '94')).code, 2);
+    assert.equal((await run('tempo', 'set', '94', '--generation', 'gen-01')).code, 0);
+    assert.equal((await run('tempo', 'set', '94.5')).code, 2);
     assert.equal((await run('singers', 'list', '--page', '1')).code, 0);
     assert.deepEqual(operations, [
       { operation: 'playback.status' },
       { operation: 'shortcuts.set', action: 'stop', bindings: ['Alt+Shift+KeyZ'] },
       { operation: 'playback.play', versionId: 'version-01' },
-      { operation: 'tempo.set', value: 95, generation: 'gen-01' },
+      { operation: 'tempo.set', value: 94, generation: 'gen-01' },
       { operation: 'singers.list', page: 1 },
     ]);
   }, { adapter: {

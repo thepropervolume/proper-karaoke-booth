@@ -15,3 +15,7 @@ Track changes must satisfy policy. Singer reassignment respects the destination'
 Timed absence accepts 1–60 whole minutes and permits at most one future request while away; existing extras remain but block additions. Available singers are eligible first. Saved return times restore eligibility under the FIFO/fair and manual-order rules. A prepared song does not prevent its singer from marking themselves away. Two-singer duets and approximate waits are supported; larger groups, indefinite holds, explicit skip-turn policy and a fuller edit audit remain planned.
 
 Commands persist through the single host authority. Snapshot validation accepts older shows without manual order, rejects repeated/unknown/terminal order IDs and retains the active slot when Stop makes it waiting again. Stale completion callbacks cannot consume a newer turn.
+
+### Next up and queue controls
+
+The orange outline includes the next ready singer and their song. The waiting list scrolls under that card. Select a waiting turn and use the arrow buttons beside **Automatic Order** to move it up or down. Use the trash button to remove that turn after confirming the song and singer. **Playback → Queue Controls** also includes **Move to Front** for a waiting turn.

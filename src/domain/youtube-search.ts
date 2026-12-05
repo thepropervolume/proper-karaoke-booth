@@ -58,9 +58,9 @@ export type YouTubeKaraokeSong = { provider: 'youtube'; videoId: string; title: 
   dateAdded?: string;
   metadataSource: 'youtube-metadata' | 'video-title' | 'unparsed-video-title' };
 export type YouTubeSearchFilterCounts = { examined: number; returned: number; invalid: number; duplicate: number;
-  live: number; duration: number; notKaraoke: number; channelNotApproved: number; blockedChannel: number; blockedSong: number; restricted: number };
+  live: number; duration: number; notKaraoke: number; channelNotApproved: number; blockedChannel: number; blockedSong: number; restricted: number; unknownArtist: number };
 export const emptyYouTubeSearchCounts = (): YouTubeSearchFilterCounts => ({ examined: 0, returned: 0, invalid: 0,
-  duplicate: 0, live: 0, duration: 0, notKaraoke: 0, channelNotApproved: 0, blockedChannel: 0, blockedSong: 0, restricted: 0 });
+  duplicate: 0, live: 0, duration: 0, notKaraoke: 0, channelNotApproved: 0, blockedChannel: 0, blockedSong: 0, restricted: 0, unknownArtist: 0 });
 export type YouTubeSearchStatus = 'ok' | 'disabled' | 'invalid-input' | 'configuration-error' | 'dependency-missing' |
   'unavailable' | 'invalid-response' | 'timed-out' | 'cancelled';
 export type YouTubeSearchResult = { provider: 'youtube'; status: YouTubeSearchStatus; searchId: string | null;
@@ -155,6 +155,13 @@ export function filterYouTubeSearchEntries(value: unknown, preferences: YouTubeS
     const karaokeHint = KARAOKE.test(channelName) || handles.some(handle => /karaoke/i.test(handle));
     if (!hostApproved && (preferences.youtubeSearchMode === 'approved-channels' || !karaokeHint)) { ++counts.channelNotApproved; continue; }
     const metadata = youtubeSongMetadata(title, record.artist, record.track, channelName);
+    const artist = metadata.artist;
+    // A channel/production tag in one half of a title does not identify the artist.
+    if (!artist || productionWords.test(artist) || /^(?:unknown(?: artist)?|various artists|n\/?a)$/i.test(artist) ||
+        (metadata.metadataSource === 'video-title' && artist.localeCompare(channelName, undefined, { sensitivity: 'base' }) === 0)) {
+      ++counts.unknownArtist;
+      continue;
+    }
     // Common video titles put artist and title in either order. Check both exact
     // candidates for exclusion while preserving the explicitly labelled display guess.
     const reverse = metadata.metadataSource === 'video-title' ? { artist: metadata.title, title: metadata.artist } : null;
