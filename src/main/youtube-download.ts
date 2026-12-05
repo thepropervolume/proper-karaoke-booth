@@ -203,6 +203,31 @@ export class YouTubeDownloads {
   private async run(input: YouTubeDownloadInput, controller: AbortController): Promise<YouTubeDownloadProgress | null> {
     const progress = this.progress!; let stage: Directory | null = null, parents: Directory[] = [], cleanupSafe = true, timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, this.options.timeoutMs ?? 30 * 60 * 1000);
+    const finalizeStage = async () => {
+      const finished = stage;
+      stage = null;
+      if (!finished) return;
+      let reason: DownloadCleanupReview['reason'] | null = cleanupSafe ? null : 'worker';
+      if (cleanupSafe) {
+        try { await finishStage(finished, parents); }
+        catch (error) { reason = transientCleanupError(error) ? 'busy' : 'changed'; }
+      } else {
+        // Removing an empty, unchanged directory cannot remove worker data.
+        // A new write racing with rmdir causes it to fail and leaves the path alone.
+        try { await verifyDirectories([...parents, finished]); await rmdir(finished.path); reason = null; }
+        catch { /* Unconfirmed workers keep their remaining files. */ }
+      }
+      if (reason) {
+        const parent = parents.at(-1)!;
+        progress.cleanupNeeded = true;
+        // A retained worker can only write to its unique staging directory.
+        // A later attempt takes a new directory and cannot publish those bytes.
+        try {
+          this.options.onCleanupReview?.({ id: progress.id, folder: finished.path, parent: parent.path,
+            parentDev: parent.dev, parentIno: parent.ino, dev: finished.dev, ino: finished.ino, reason });
+        } catch { /* A notice cannot change the download outcome. */ }
+      }
+    };
     try {
       abortIfNeeded(controller.signal);
       const destination = await targetDirectory(this.baseDirectory, input); parents = destination.parents;
@@ -261,6 +286,9 @@ export class YouTubeDownloads {
       // persistence fails, retain completed bytes for operator recovery.
       await link(video, target);
       await link(join(stage.path, 'ownership.json'), `${target}.tpv.json`);
+      // Unlinking a staging hard link updates the target inode's ctime on Linux.
+      // Finish that work before announcing media that a player can verify and open.
+      await finalizeStage();
       abortIfNeeded(controller.signal);
       this.commit({ versionId: input.versionId, videoId: input.videoId, path: target, fingerprint });
       progress.phase = 'completed'; progress.percent = 100; progress.message = 'Video saved permanently on the host drive.';
@@ -270,28 +298,7 @@ export class YouTubeDownloads {
         error instanceof DownloadFailure ? error.message : 'Video download failed. Check the destination and available disk space, then retry.';
     } finally {
       clearTimeout(timeout);
-      if (stage) {
-        let reason: DownloadCleanupReview['reason'] | null = cleanupSafe ? null : 'worker';
-        if (cleanupSafe) {
-          try { await finishStage(stage, parents); }
-          catch (error) { reason = transientCleanupError(error) ? 'busy' : 'changed'; }
-        } else {
-          // Removing an empty, unchanged directory cannot remove worker data.
-          // A new write racing with rmdir causes it to fail and leaves the path alone.
-          try { await verifyDirectories([...parents, stage]); await rmdir(stage.path); reason = null; }
-          catch { /* Unconfirmed workers keep their remaining files. */ }
-        }
-        if (reason) {
-          const parent = parents.at(-1)!;
-          progress.cleanupNeeded = true;
-          // A retained worker can only write to its unique staging directory.
-          // A later attempt takes a new directory and cannot publish those bytes.
-          try {
-            this.options.onCleanupReview?.({ id: progress.id, folder: stage.path, parent: parent.path,
-              parentDev: parent.dev, parentIno: parent.ino, dev: stage.dev, ino: stage.ino, reason });
-          } catch { /* A notice cannot change the download outcome. */ }
-        }
-      }
+      await finalizeStage();
       this.controller = null;
     }
     return this.snapshot();

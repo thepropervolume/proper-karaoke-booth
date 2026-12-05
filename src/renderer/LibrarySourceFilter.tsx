@@ -23,8 +23,8 @@ export function LibrarySourceFilter({ choices, selected, busy, canReset, onChang
   }
   return <div className="library-source-filter">
     <LibraryOptionsPopover className="library-source-trigger" label="Filter Sources"
-      tooltip="Choose sources to include. Drag them into priority order for results that otherwise sort equally."
       trigger={<>Filter Sources{selected.length > 0 && <span className="library-source-count">{selected.length}</span>} <span aria-hidden="true">▾</span></>}>
+        {choices.length > 1 && <p className="library-source-help">Drag sources to set their priority.</p>}
         {choices.map((source, index) => <div className="library-source-row" key={source} data-drop-target={dropTarget === source || undefined}
           onDragOver={event => {
             if (!busy && dragging.current && dragging.current !== source) {

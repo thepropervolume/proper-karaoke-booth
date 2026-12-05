@@ -2,7 +2,7 @@ import React, { useEffect, useId, useImperativeHandle, useRef, useState } from '
 import { Tooltip } from './Tooltip';
 
 export function LibraryOptionsPopover({ label, tooltip, children, trigger, triggerRef, className }: {
-  label: string; tooltip: string; children: React.ReactNode; trigger: React.ReactNode;
+  label: string; tooltip?: string; children: React.ReactNode; trigger: React.ReactNode;
   triggerRef?: React.Ref<HTMLButtonElement>; className?: string;
 }) {
   const id = useId();
@@ -54,7 +54,7 @@ export function LibraryOptionsPopover({ label, tooltip, children, trigger, trigg
     };
   }, []);
   return <>
-    <Tooltip text={expanded ? '' : tooltip}><button ref={button} type="button" className={className} aria-label={label}
+    <Tooltip text={expanded ? '' : tooltip ?? ''}><button ref={button} type="button" className={className} aria-label={label}
       aria-expanded={expanded} popoverTarget={id}>{trigger}</button></Tooltip>
     <div id={id} ref={popup} popover="auto" className="library-options-popover" aria-label={label} role="group">{children}</div>
   </>;

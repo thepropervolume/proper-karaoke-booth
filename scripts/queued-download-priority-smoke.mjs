@@ -106,10 +106,29 @@ try {
     await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
   }
   await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId === 'queue-priority-request');
-  const display = app.windows().find(page => page.url().includes('/display/'));
+  const display = app.windows().find(page => new URL(page.url()).pathname.endsWith('/display/index.html'));
   assert.ok(display);
   phase = 'singer video plays';
-  await waitForHostCondition(display, () => { const video = document.querySelector('video'); return video && !video.paused && video.currentTime > 0.1; });
+  try {
+    await waitForHostCondition(display, () => {
+      const video = document.getElementById('video');
+      return !!video && !video.paused && video.currentTime > 0.1;
+    }, undefined, { timeout: 10000 });
+  } catch (error) {
+    const media = await display.evaluate(() => {
+      const video = document.getElementById('video');
+      return video && { paused: video.paused, time: video.currentTime, ready: video.readyState, network: video.networkState,
+        error: video.error?.code, duration: video.duration, status: document.getElementById('waiting-message')?.textContent };
+    }).catch(() => null);
+    const transport = await host.evaluate(async () => {
+      const { playback } = await window.tpv.getState();
+      const timeline = await window.tpv.getTimeline();
+      return { status: playback?.status, timeline };
+    }).catch(() => null);
+    const notice = await notices.innerText().catch(() => '');
+    console.error('Rehearsal playback state:', { media, transport, notice });
+    throw error;
+  }
   phase = 'cache resumes';
   await writeFile(cacheRelease, 'go');
   await waitForHostCondition(host, async () => {

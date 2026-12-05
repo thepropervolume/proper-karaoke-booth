@@ -22,6 +22,7 @@
   overflow-y: auto; gap: 6px; padding: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
   box-shadow: var(--shadow-2);
 }
+.library-source-help { margin: 0; color: var(--muted); font-size: .76rem; }
 .library-source-row { display: flex; justify-content: space-between; align-items: center; min-height: 32px; gap: 8px; }
 .library-source-row[data-drop-target] { outline: 1px solid var(--accent); outline-offset: 1px; }
 .library-source-row label { flex: 1; min-height: 32px; overflow-wrap: anywhere; }

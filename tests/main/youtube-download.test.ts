@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, writeFile, mkdir, realpath, rm, rename, symlink, lstat, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -30,7 +31,11 @@ test('downloads exact recording with fixed shell-free arguments and commits perm
     assert.equal(args[args.indexOf('--output') + 1], 'video.%(ext)s');
     await fakeRun(exe, args, options);
   };
-  const job = new YouTubeDownloads(root, executable, value => { committed = value; }, { run });
+  const job = new YouTubeDownloads(root, executable, value => {
+    // A player can verify and open the asset during the commit callback.
+    assert.equal(statSync(value.path).nlink, 1, 'Staging must no longer share the published media inode.');
+    committed = value;
+  }, { run });
   job.start(input); const result = await job.wait();
   assert.equal(result?.phase, 'completed'); assert.equal(called, 1); assert.equal(committed?.path, expectedFile(root));
   assert.equal(committed?.fingerprint, createHash('sha256').update(movie).digest('hex'));
