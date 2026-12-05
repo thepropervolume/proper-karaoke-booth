@@ -29,6 +29,8 @@ final class TPVLaunchOverlay: UIView, WKScriptMessageHandler {
 
         // Match the system launch storyboard for a continuous handoff.
         wordmark.contentMode = .scaleAspectFit
+        wordmark.alpha = 0.32
+        wordmark.transform = CGAffineTransform(translationX: 0, y: 12)
         wordmark.translatesAutoresizingMaskIntoConstraints = false
         addSubview(wordmark)
         let preferredWidth = wordmark.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, multiplier: 0.78)
@@ -74,14 +76,15 @@ final class TPVLaunchOverlay: UIView, WKScriptMessageHandler {
         }
         started = true
         superview?.layoutIfNeeded()
-        addWordmarkSweep()
         UIView.animateKeyframes(withDuration: 0.78, delay: 0, options: [.calculationModeCubic, .allowUserInteraction]) {
-            UIView.addKeyframe(withRelativeStartTime: 0.08, relativeDuration: 0.52) {
-                self.wordmark.transform = CGAffineTransform(scaleX: 1.045, y: 1.045)
+            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.50) {
+                self.wordmark.alpha = 1
+                self.wordmark.transform = CGAffineTransform(translationX: 0, y: -2)
             }
-            UIView.addKeyframe(withRelativeStartTime: 0.60, relativeDuration: 0.40) {
+            UIView.addKeyframe(withRelativeStartTime: 0.50, relativeDuration: 0.20) {
                 self.wordmark.transform = .identity
             }
+            // Hold the settled artwork briefly before the app fades in.
         } completion: { [weak self] _ in
             self?.introFinished = true
             self?.revealWhenReady()
@@ -120,36 +123,5 @@ final class TPVLaunchOverlay: UIView, WKScriptMessageHandler {
         } completion: { _ in
             self.removeFromSuperview()
         }
-    }
-
-    private func addWordmarkSweep() {
-        let bounds = wordmark.bounds
-        guard bounds.width > 0, let image = wordmark.image?.cgImage else { return }
-
-        let highlight = CALayer()
-        highlight.frame = bounds
-        let mask = CALayer()
-        mask.frame = bounds
-        mask.contents = image
-        mask.contentsGravity = .resizeAspect
-        highlight.mask = mask
-        wordmark.layer.addSublayer(highlight)
-
-        let sweep = CAGradientLayer()
-        sweep.frame = bounds
-        sweep.startPoint = CGPoint(x: 0, y: 0.14)
-        sweep.endPoint = CGPoint(x: 1, y: 0.86)
-        sweep.locations = [0, 0.30, 0.50, 0.70, 1]
-        let clear = UIColor.white.withAlphaComponent(0).cgColor
-        sweep.colors = [clear, clear, UIColor.white.withAlphaComponent(0.26).cgColor, clear, clear]
-        sweep.transform = CATransform3DMakeTranslation(bounds.width, 0, 0)
-        highlight.addSublayer(sweep)
-
-        let motion = CABasicAnimation(keyPath: "transform.translation.x")
-        motion.fromValue = -bounds.width
-        motion.toValue = bounds.width
-        motion.duration = 0.73
-        motion.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        sweep.add(motion, forKey: "wordmarkSweep")
     }
 }
