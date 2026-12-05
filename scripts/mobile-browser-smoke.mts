@@ -4,7 +4,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { chromium } from 'playwright-core';
+import { chromium, type Route } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { RelayStore } from '../src/relay/store';
 import { RelayBroker } from '../src/relay/broker';
@@ -112,14 +112,16 @@ const polling = (async () => {
   } catch (error) { if (!stopPolling.signal.aborted) errors.push(String(error)); }
 })();
 
+const useLocalRelay = async (route: Route) => {
+  const request = route.request(), url = new URL(request.url());
+  const reply = await fetch(testOrigin + url.pathname + url.search, { method: request.method(), headers: request.headers(), redirect: 'manual',
+    ...(request.method() !== 'GET' && { body: request.postDataBuffer() }) });
+  await route.fulfill({ status: reply.status, headers: Object.fromEntries(reply.headers), body: Buffer.from(await reply.arrayBuffer()) });
+};
+
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
-  await context.route(origin + '/**', async route => {
-    const request = route.request(), url = new URL(request.url());
-    const reply = await fetch(testOrigin + url.pathname + url.search, { method: request.method(), headers: request.headers(), redirect: 'manual',
-      ...(request.method() !== 'GET' && { body: request.postDataBuffer() }) });
-    await route.fulfill({ status: reply.status, headers: Object.fromEntries(reply.headers), body: Buffer.from(await reply.arrayBuffer()) });
-  });
+  await context.route(origin + '/**', useLocalRelay);
   const login = await context.newPage();
   login.on('pageerror', error => errors.push(error.message));
   let checksForEmail = 0;
@@ -258,6 +260,60 @@ try {
   }
   await singer.setViewportSize({ width: 390, height: 844 });
   checks.push('Five workspace destinations, fits small phones and tablet, no mobile host controls.');
+
+  const iphone = await browser.newContext({ isMobile: true, hasTouch: true, colorScheme: 'light', serviceWorkers: 'block' });
+  await iphone.route(origin + '/**', useLocalRelay);
+  await iphone.addInitScript(() => localStorage.setItem('tpv-mobile-theme', 'day'));
+  const phone = await iphone.newPage();
+  phone.on('pageerror', error => errors.push(error.message));
+  const device = await iphone.newCDPSession(phone);
+  const phoneNav = phone.getByRole('navigation', { name: 'Singer workspace' });
+  for (const size of [{ width: 320, height: 568, top: 20, bottom: 0 }, { width: 402, height: 874, top: 62, bottom: 34 }]) {
+    await phone.setViewportSize({ width: size.width, height: size.height });
+    await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: size.top, bottom: size.bottom } });
+    await phone.goto(origin + roomPath);
+    await phone.getByRole('heading', { name: 'Rooms', exact: true }).waitFor();
+    const appearance = await phone.evaluate(() => ({
+      systemLight: matchMedia('(prefers-color-scheme: light)').matches,
+      obsoleteTheme: localStorage.getItem('tpv-mobile-theme'),
+      colorScheme: getComputedStyle(document.documentElement).colorScheme,
+      pageBackground: getComputedStyle(document.body).backgroundColor,
+    }));
+    assert.deepEqual(appearance, { systemLight: true, obsoleteTheme: 'day', colorScheme: 'dark', pageBackground: 'rgb(9, 14, 24)' },
+      'A saved Day selection on a light system must still render the dark app.');
+    assert.equal(await phoneNav.getByRole('tab').count(), 5);
+    for (const name of ['Search', 'Queue', 'Playlists', 'Account', 'Rooms']) {
+      const button = phoneNav.getByRole('tab', { name, exact: true });
+      const hitArea = await button.evaluate((tab, inset) => {
+        const label = tab.querySelector('span');
+        const range = document.createRange();
+        if (label) range.selectNodeContents(label);
+        const lines = Array.from(range.getClientRects());
+        const bounds = tab.getBoundingClientRect();
+        const viewportWidth = visualViewport?.width ?? innerWidth;
+        const viewportBottom = (visualViewport?.height ?? innerHeight) - inset;
+        // Probe both edges of each rendered line so overflow clipping or a covering dock is visible to this check.
+        const showsLabel = lines.length > 0 && lines.every(line => {
+          const x = line.x + line.width / 2;
+          return line.width > 0 && line.height > 0 && line.left >= bounds.left && line.right <= bounds.right &&
+            line.top >= bounds.top && line.bottom <= bounds.bottom &&
+            [line.top + 1, line.bottom - 1].every(y => tab.contains(document.elementFromPoint(x, y)));
+        });
+        return {
+          width: bounds.width, height: bounds.height, showsLabel,
+          insideSafeViewport: bounds.left >= 0 && bounds.right <= viewportWidth && bounds.top >= 0 && bounds.bottom <= viewportBottom,
+        };
+      }, size.bottom);
+      const description = name + ' tab at ' + size.width + '×' + size.height;
+      assert.ok(hitArea.insideSafeViewport && hitArea.showsLabel, description + ' must fit with its complete label inside the safe viewport.');
+      assert.ok(hitArea.width >= 44 && hitArea.height >= 44, description + ' must have at least a 44×44 touch target.');
+      await button.tap();
+      await phoneNav.getByRole('tab', { name, exact: true, selected: true }).waitFor();
+    }
+  }
+  await iphone.close();
+  checks.push('The iPhone singer app stays dark on a light system despite a saved Day theme. All five complete tab labels fit and respond to touch on small and home-indicator displays.');
+
   const songOptions = (title: string) => exactButton('Options for ' + title);
   await singer.getByRole('searchbox').fill('Oasis');
   const searchBounds = await singer.getByRole('searchbox').boundingBox();
@@ -360,7 +416,7 @@ try {
   // A failed snapshot must mark the cached view stale without dropping the singer or replaying a command.
   await tab('Rooms');
   const snapshotRoute = '**/guest/snapshot';
-  const offlineSnapshot = (route: import('playwright-core').Route) => route.fulfill({ status: 503, json: { error: 'Room offline' } });
+  const offlineSnapshot = (route: Route) => route.fulfill({ status: 503, json: { error: 'Room offline' } });
   await singer.route(snapshotRoute, offlineSnapshot);
   await exactButton('Refresh').click();
   await singer.getByText(/Room connection interrupted/).waitFor();

@@ -2,19 +2,42 @@ import UIKit
 import Capacitor
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    private static var hasConnectedScene = false
+    private weak var launchOverlay: TPVLaunchOverlay?
+
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         let window = UIWindow(windowScene: windowScene)
+        let controller = TPVBridgeViewController()
+        let launch = !Self.hasConnectedScene && !UIAccessibility.isReduceMotionEnabled
+            ? TPVLaunchOverlay(frame: .zero) : nil
+        Self.hasConnectedScene = true
+        controller.launchOverlay = launch
+        launchOverlay = launch
+        launch?.onDismiss = { [weak controller] in
+            controller?.webView?.configuration.userContentController
+                .removeScriptMessageHandler(forName: TPVLaunchOverlay.readyMessage)
+        }
+
         // Capacitor temporarily makes the WebView transparent while it loads its first page.
-        window.backgroundColor = UIColor(red: 9.0 / 255, green: 14.0 / 255, blue: 24.0 / 255, alpha: 1)
-        window.rootViewController = TPVBridgeViewController()
+        window.backgroundColor = TPVLaunchOverlay.navy
+        window.rootViewController = controller
         self.window = window
         window.makeKeyAndVisible()
 
+        launch?.attach(to: window)
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        launchOverlay?.start()
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        launchOverlay?.dismiss(animated: false)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
