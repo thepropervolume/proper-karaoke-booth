@@ -88,14 +88,15 @@ test('control keys are generated privately and survive opt-out and process resta
   assert.equal((await store.getConnection()).controlKey, undefined);
 });
 
-test('validation rejects unencrypted LAN brokers and preserves settings when secret storage fails', async t => {
+test('validation supports private LAN MQTT and preserves settings when secret storage fails', async t => {
   const fixtureState = await fixture(t);
   const store = fixtureState.store();
   const initial = await store.getSettings();
   const input = { ...initial, enabled: true, brokerHost: 'mqtt.home.arpa', username: 'booth' };
   await assert.rejects(store.save({ ...input, brokerHost: 'mqtts://mqtt.home.arpa:8883' }), /hostname or IP/);
   await assert.rejects(store.save({ ...input, brokerPort: 65536 }), /broker port/);
-  await assert.rejects(store.save({ ...input, useTls: false }), /loopback/);
+  await assert.rejects(store.save({ ...input, brokerHost: '203.0.113.9', useTls: false }), /private local address/);
+  await assert.rejects(store.save({ ...input, brokerHost: '[::ffff:203.0.113.9]', useTls: false }), /private local address/);
   await assert.rejects(store.save({ ...input, username: '', password: 'example' }), /username before/);
   fixtureState.disableSecureStorage();
   const before = await fixtureState.readFile();
@@ -109,4 +110,8 @@ test('validation rejects unencrypted LAN brokers and preserves settings when sec
   assert.equal(tunneled.hasPassword, false);
   const ipv6 = await store.save({ ...tunneled, brokerHost: '[0:0:0:0:0:0:0:1]' });
   assert.equal(ipv6.brokerHost, '::1');
+  const lan = await store.save({ ...input, brokerPort: 1883, useTls: false });
+  assert.equal(lan.brokerHost, 'mqtt.home.arpa');
+  assert.equal(lan.useTls, false);
+  assert.equal((await store.save({ ...lan, brokerHost: '192.168.1.20' })).brokerHost, '192.168.1.20');
 });

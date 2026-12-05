@@ -6,6 +6,7 @@ import { hostname } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { domainToASCII } from 'node:url';
 import type { HomeAssistantMqttPublicSettings, HomeAssistantMqttSettings, HomeAssistantMqttSettingsInput } from '../shared/home-assistant-settings';
+import { isLocalMqttAddress, LocalMqttAddressError } from './home-assistant-mqtt-network';
 import { secureKaraFunVaultBackend } from './karafun-session-vault';
 
 type StoredSettings = {
@@ -68,9 +69,8 @@ function parseSettings(value: unknown): HomeAssistantMqttSettings {
   const host = normalizeHost(input.brokerHost);
   const brokerHost = !input.useTls && host === 'localhost' ? '127.0.0.1' : host;
   if (input.enabled && !brokerHost) throw new Error('Enter the MQTT broker hostname or IP address.');
-  if (brokerHost && !input.useTls && brokerHost !== '::1' &&
-      !(isIP(brokerHost) === 4 && brokerHost.startsWith('127.'))) {
-    throw new Error('An MQTT connection without TLS requires a loopback broker address.');
+  if (!input.useTls && isIP(brokerHost) && !isLocalMqttAddress(brokerHost)) {
+    throw new LocalMqttAddressError();
   }
   if (typeof input.brokerPort !== 'number' || !Number.isInteger(input.brokerPort) || input.brokerPort < 1 || input.brokerPort > 65535) {
     throw new Error('Enter an MQTT broker port from 1 to 65535.');

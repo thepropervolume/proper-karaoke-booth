@@ -117,7 +117,7 @@ export function HomeAssistantSettings({ active }: { active: boolean }) {
     event.preventDefault();
     void save();
   }}>
-    <p className="muted">Connect KaraBooth to the MQTT broker Home Assistant uses. With the KaraBooth integration installed, discovery and status work without a Bridge URL or bridge token.</p>
+    <p className="muted">Use the same MQTT broker as Home Assistant. The KaraBooth integration discovers this device through MQTT.</p>
     <label className="settings-check"><input type="checkbox" checked={draft.enabled} disabled={busy} onChange={event => change({ enabled: event.currentTarget.checked })} /> Publish to Home Assistant</label>
     <div className="home-assistant-settings__broker">
       <label>Broker host<input value={draft.brokerHost} placeholder="mqtt.example.net" maxLength={253} autoComplete="off" disabled={busy} onChange={event => change({ brokerHost: event.currentTarget.value })} /></label>
@@ -129,8 +129,9 @@ export function HomeAssistantSettings({ active }: { active: boolean }) {
         const brokerPort = draft.brokerPort === (draft.useTls ? '8883' : '1883') ? (useTls ? '8883' : '1883') : draft.brokerPort;
         change({ useTls, brokerPort });
       }} /> Use TLS</label>
-      <SettingsHelp label="MQTT TLS help" text="Use TLS for a broker on another computer. The usual TLS port is 8883. An unencrypted connection can use port 1883 or a custom port on loopback, including through an existing local tunnel." />
+      <SettingsHelp label="MQTT TLS help" text="TLS encrypts the broker connection and usually uses port 8883. A broker on a trusted private network can use unencrypted MQTT, usually on port 1883." />
     </div>
+    {!draft.useTls && <p className="muted">Use unencrypted MQTT only on a trusted private network. Broker credentials travel without encryption.</p>}
     <div className="settings-field-pair">
       <label>Broker username<input value={draft.username} autoComplete="off" maxLength={256} disabled={busy} onChange={event => change({ username: event.currentTarget.value })} /></label>
       <label>Broker password<input type="password" value={draft.password} autoComplete="new-password" maxLength={1024} disabled={busy}

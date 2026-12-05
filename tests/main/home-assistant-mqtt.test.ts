@@ -147,7 +147,7 @@ test('desktop MQTT discovers both profiles and authorizes Live Queue per device'
   const replies = (host: typeof alpha) => messages(host, 'room/reply').map(payload);
   const statuses = (host: typeof alpha) => messages(host, 'status').map(payload);
 
-  await Promise.all([alpha.publisher.configure(alpha.settings), beta.publisher.configure(beta.settings)]);
+  await Promise.all([alpha.publisher.configure(alpha.settings), beta.publisher.configure({ ...beta.settings, brokerHost: 'localhost' })]);
   await waitFor(() => statuses(alpha).length > 0 && statuses(beta).length > 0, 'Both profiles should publish discovery and status');
   assert.notEqual(alpha.deviceId, beta.deviceId);
   for (const host of [alpha, beta]) {
@@ -208,4 +208,13 @@ test('desktop MQTT discovers both profiles and authorizes Live Queue per device'
   assert.equal(broker.retained.get(beta.topic('availability'))?.payload.toString(), 'offline');
   assert.equal(broker.retained.has(beta.topic('status')), false);
   assert.equal(broker.retained.get(alpha.topic('availability'))?.payload.toString(), 'online');
+});
+
+test('desktop MQTT blocks a public plaintext destination before creating a connection', async () => {
+  const host = desktop(1883, 'Front Booth');
+  await host.publisher.configure({ ...host.settings, brokerHost: '203.0.113.9' });
+  assert.equal(host.publisher.running(), false);
+  const status = host.publisher.status();
+  assert.equal(status.state, 'error');
+  assert.match(status.message ?? '', /private local address/);
 });

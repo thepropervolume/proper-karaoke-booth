@@ -1,9 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { getCACertificates } from 'node:tls';
-import { connect, type IClientPublishOptions, type MqttClient } from 'mqtt';
+import { createConnection, isIP } from 'node:net';
+import { getCACertificates, type ConnectionOptions } from 'node:tls';
+import { connect, MqttClient, type IClientOptions, type IClientPublishOptions } from 'mqtt';
 import { ControlError } from '../control/protocol';
 import { parseControlRoomAction, type ControlRoomStatus } from '../control/room';
 import type { HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
+import { createLocalMqttLookup, isLocalMqttAddress, LOCAL_MQTT_ADDRESS_REQUIRED, LocalMqttAddressError } from './home-assistant-mqtt-network';
 import type { HomeAssistantMqttConnectionSettings } from './home-assistant-settings';
 
 const STATUS_INTERVAL_MS = 12_000;
@@ -13,6 +15,7 @@ const ALLOWED_CLOCK_SKEW_SECONDS = 10;
 const MAX_RECEIPTS = 128;
 const RETAINED = { qos: 1, retain: true } as const;
 const COMMAND_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const localMqttLookup = createLocalMqttLookup();
 
 export type HomeAssistantRoomAction = { action: 'start'; slug?: string } | { action: 'stop' };
 type CommandError = 'busy' | 'invalid-request' | 'room-unavailable' | 'unavailable';
@@ -101,19 +104,15 @@ export class HomeAssistantMqtt {
     const generation = this.configurationGeneration;
     await closing;
     if (!settings.enabled || generation !== this.configurationGeneration) return;
+    if (!settings.useTls && isIP(settings.brokerHost) && !isLocalMqttAddress(settings.brokerHost)) {
+      this.connection = { state: 'error', message: LOCAL_MQTT_ADDRESS_REQUIRED };
+      return;
+    }
     this.connection = { state: 'connecting' };
     const topic = (suffix: string) => ['karabooth/v1', settings.deviceId, suffix].join('/');
-    const client = connect({
-      protocol: settings.useTls ? 'mqtts' : 'mqtt',
-      hostname: settings.brokerHost,
-      port: settings.brokerPort,
+    const options: IClientOptions = {
       username: settings.username || undefined,
       password: settings.password,
-      ...(settings.useTls ? {
-        minVersion: 'TLSv1.2' as const,
-        rejectUnauthorized: true,
-        ca: [...getCACertificates('default'), ...getCACertificates('system')],
-      } : {}),
       protocolVersion: 5,
       clientId: 'karabooth-' + settings.deviceId,
       clean: true,
@@ -124,10 +123,22 @@ export class HomeAssistantMqtt {
       resubscribe: false,
       properties: { maximumPacketSize: 16_384 },
       will: { topic: topic('availability'), payload: Buffer.from('offline'), ...RETAINED },
-    });
+    };
+    const { brokerHost: host, brokerPort: port } = settings;
+    const client = settings.useTls
+      ? connect({
+        ...options, protocol: 'mqtts', hostname: host, port,
+        ...({
+          minVersion: 'TLSv1.2', rejectUnauthorized: true,
+          ca: [...getCACertificates('default'), ...getCACertificates('system')],
+        } satisfies ConnectionOptions),
+      })
+      // The MQTT.js TCP builder does not pass through a lookup hook. Pin the
+      // socket to a checked address on every connection, including reconnects.
+      : new MqttClient(() => createConnection({ host, port, lookup: localMqttLookup }), options);
     const current: Connection = { settings, client, topic, ready: false, generation: 0, lastRefresh: 0 };
     this.active = current;
-    client.on('error', () => this.connectionFailed(current));
+    client.on('error', error => this.connectionFailed(current, error));
     client.on('close', () => {
       current.generation++;
       current.ready = false;
@@ -172,9 +183,14 @@ export class HomeAssistantMqtt {
     await hasAcknowledgement(client.endAsync(!ack), 200);
   }
 
-  private connectionFailed(current: Connection): void {
+  private connectionFailed(current: Connection, error?: Error): void {
     if (this.active === current) {
-      this.connection = { state: 'error', message: 'Check the MQTT broker, TLS certificate, credentials and topic permissions.' };
+      const code = (error as (Error & { code?: string | number }) | undefined)?.code;
+      const message = error instanceof LocalMqttAddressError ? error.message
+        : code === 0x86 || code === 0x87 ? 'The MQTT broker rejected the connection. Check the username, password and broker permissions.'
+        : current.settings.useTls ? 'Check the MQTT broker address, port, TLS certificate and credentials.'
+        : 'Check the MQTT broker address, port and credentials.';
+      this.connection = { state: 'error', message };
     }
   }
 
