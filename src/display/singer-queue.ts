@@ -35,7 +35,13 @@ function personCard(person: SingerQueuePerson, view: SingerQueueDisplayState, co
 }
 
 function appendTurn(parent: HTMLElement, turn: SingerQueueTurn, view: SingerQueueDisplayState, compact = false): HTMLDivElement | undefined {
-  for (const person of turn.singers) parent.append(personCard(person, view, compact));
+  if (turn.singers.length > 2) {
+    const group = element('div', 'sq-team');
+    for (const person of turn.singers) group.append(personCard(person, view, true));
+    parent.append(group);
+  } else {
+    for (const person of turn.singers) parent.append(personCard(person, view, compact));
+  }
   if (!turn.singers.length) parent.append(element('p', 'sq-name', 'Singer to be announced'));
   const song = turn.title ? element('div', 'sq-song', turn.title) : undefined;
   if (compact) {
@@ -72,6 +78,7 @@ function pageCapacity(view: SingerQueueDisplayState): number {
     return view.largeText || (totals && view.roster.some(person => person.name.length > 48)) ? 6 : 12;
   }
   if (view.upcoming.some(turn => turn.singers.length > 1 && turn.singers.some(person => person.name.length > 72))) return 2;
+  if (view.upcoming.some(turn => turn.singers.length > 2)) return 2;
   const duets = view.upcoming.some(turn => turn.singers.length > 1);
   const longNames = view.upcoming.some(turn => turn.singers.some(person => person.name.length > 30));
   if (view.largeText || duets && (totals || longNames)) return 4;

@@ -1,8 +1,10 @@
+import { MAX_QUEUE_PERFORMERS, validAdditionalSingers } from '../domain/performers';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { KJ_PICKS_ID, type CollectionsAction, type CollectionsSnapshot, type HistoryEntry, type Playlist, type PlaylistItem } from '../domain/collections';
 import { MAX_PLAYLIST_ENTRIES, type PlaylistDestination } from '../domain/playlist-transfer';
 import { ensureImportedPlaylists, importedPlaylistsSnapshot } from './imported-playlists';
+import { ensurePerformanceSingers } from './schema-migrations';
 import { ensurePlaylistActivity } from './playlist-activity';
 
 export { KJ_PICKS_ID };
@@ -19,22 +21,41 @@ export class Collections {
     db.prepare('INSERT OR IGNORE INTO playlists (id, name, singer_id) VALUES (?, ?, NULL)').run(KJ_PICKS_ID, 'KJ Picks');
     ensureImportedPlaylists(db);
     ensurePlaylistActivity(db);
+    ensurePerformanceSingers(db);
   }
 
   /** Call only within the same transaction that persists successful show completion. */
   record(entry: HistoryEntry): void {
     this.assertWritable();
+    const partners = entry.singerIds?.slice(1) ?? [];
+    if (entry.singerIds && (!validAdditionalSingers(partners, (id): id is string => validString(id)) ||
+        entry.singerIds[0] !== (entry.singerId ?? undefined) || partners.includes(entry.singerId!)))
+      throw new Error('Invalid performance singers.');
     if (!validString(entry.generationId) || entry.singerId !== null && !validString(entry.singerId) ||
-        typeof entry.singer !== 'string' || (entry.singerId === null ? entry.singer !== '' : !validString(entry.singer)) ||
+        typeof entry.singer !== 'string' || (entry.singerId === null ? entry.singer !== '' : !validString(entry.singer, MAX_QUEUE_PERFORMERS * 103)) ||
         !validString(entry.versionId) || !validString(entry.title) || typeof entry.artist !== 'string' || !validString(entry.at) || !['completed', 'skipped'].includes(entry.outcome)) throw new Error('Invalid performance history.');
-    this.db.prepare('INSERT OR IGNORE INTO performance_history (generation_id, singer_id, singer, version_id, title, artist, outcome, performed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    const result = this.db.prepare('INSERT OR IGNORE INTO performance_history (generation_id, singer_id, singer, version_id, title, artist, outcome, performed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(entry.generationId, entry.singerId, entry.singer, entry.versionId, entry.title, entry.artist, entry.outcome, entry.at);
+    if (result.changes && partners.length) {
+      const insert = this.db.prepare('INSERT INTO performance_singers (generation_id, singer_id) VALUES (?, ?)');
+      for (const id of partners) insert.run(entry.generationId, id);
+    }
   }
 
   snapshot(): CollectionsSnapshot {
     const playlists = this.db.prepare('SELECT id, name, singer_id AS singerId FROM playlists ORDER BY rowid').all() as unknown as Playlist[];
     const items = this.db.prepare('SELECT playlist_id AS playlistId, version_id AS versionId FROM playlist_items ORDER BY rowid').all() as unknown as PlaylistItem[];
     const history = this.db.prepare('SELECT generation_id AS generationId, singer_id AS singerId, singer, version_id AS versionId, title, artist, outcome, performed_at AS at FROM performance_history ORDER BY rowid DESC').all() as unknown as HistoryEntry[];
+    const partners = new Map<string, string[]>();
+    for (const row of this.db.prepare('SELECT generation_id AS generationId, singer_id AS singerId FROM performance_singers ORDER BY rowid').all() as { generationId: string; singerId: string }[]) {
+      const ids = partners.get(row.generationId) ?? [];
+      ids.push(row.singerId);
+      partners.set(row.generationId, ids);
+    }
+    for (const entry of history) {
+      const ids = partners.get(entry.generationId);
+      if (entry.singerId && ids) entry.singerIds = [entry.singerId, ...ids];
+    }
     const activity = this.db.prepare('SELECT version_id AS versionId FROM playlist_activity').all() as { versionId: string }[];
     return { playlists: playlists.map(p => ({ ...p })), items: items.map(i => ({ ...i })), history: history.map(h => ({ ...h })),
       imported: importedPlaylistsSnapshot(this.db), everPlaylistedVersionIds: activity.map(row => row.versionId) };

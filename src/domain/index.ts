@@ -1,6 +1,7 @@
 import { validStreamingSource, type StreamingSource } from './streaming-source';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { futureRequestLimitMessage } from './future-request-limit';
+import { assignPartners, partnerIds, performerIds, samePartners, validAdditionalSingers, type SingerPartners } from './performers';
 import { compileSongBlacklist, type SongBlacklistMatcher } from './song-blacklist';
 import { applyPointsEvent, newPointsLedger, type PointsLedger, type PointsEvent } from './points';
 import { sameSong } from './song-identity';
@@ -24,7 +25,7 @@ export type Policy = { ageRestricted: boolean; includeVersionIds: string[] | nul
 export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'completed' | 'skipped' | 'removed' | 'rejected' | 'withdrawn';
 // null means a song has no assigned person. Do not create a shared "anonymous"
 // singer: that would accidentally share request limits and fair-rotation turns.
-export type SongRequest = { id: string; singerId: string | null; coSingerId?: string | null; versionId: string; status: RequestStatus; round: number | null; order: number | null;
+export type SongRequest = SingerPartners & { id: string; singerId: string | null; versionId: string; status: RequestStatus; round: number | null; order: number | null;
   catalogRequestVideoId?: string };
 export type Playback = { requestId: string; generationId: string; status: 'playing' | 'paused' };
 export type Command =
@@ -36,7 +37,7 @@ export type Command =
   | { type: 'removeSinger'; singerId: string }
   | { type: 'setSingerAvailability'; singerId: string; minutes: number; releaseStaged?: boolean }
   | { type: 'holdSinger'; singerId: string }
-  | { type: 'request'; requestId: string; singerId: string | null; coSingerId?: string | null; versionId: string }
+  | ({ type: 'request'; requestId: string; singerId: string | null; versionId: string } & SingerPartners)
   | { type: 'offerSong'; offerId: string; versionId: string; targetId: string; scope: string }
   | { type: 'respondToSongOffer'; offerId: string; response: 'accept' | 'decline' | 'claim'; requestId: string; scope: string }
   | { type: 'accept'; requestId: string }
@@ -44,7 +45,7 @@ export type Command =
   | { type: 'promoteRequest'; requestId: string }
   | { type: 'moveRequest'; requestId: string; beforeRequestId: string | null }
   | { type: 'resetQueueOrder' }
-  | { type: 'editRequest'; requestId: string; singerId: string | null; coSingerId?: string | null; versionId: string }
+  | ({ type: 'editRequest'; requestId: string; singerId: string | null; versionId: string } & SingerPartners)
   | { type: 'rejectRequest'; requestId: string }
   | { type: 'withdrawRequest'; requestId: string }
   | { type: 'stage'; requestId?: string }
@@ -114,6 +115,10 @@ export function singerAvailable(state: ShowState, singerId: string | null, nowMs
   return deadline !== SINGER_ON_HOLD && deadline <= nowMs;
 }
 
+export function requestSingersAvailable(state: ShowState, request: SongRequest, nowMs: number): boolean {
+  return performerIds(request).every(id => singerAvailable(state, id, nowMs));
+}
+
 function singerRequestLimit(state: ShowState, singerId: string | null, configured: number | undefined, nowMs: number): string | null {
   if (singerId === null) return null;
   if (!singerAvailable(state, singerId, nowMs)) {
@@ -127,6 +132,25 @@ function singerRequestLimit(state: ShowState, singerId: string | null, configure
   return futureRequestLimitMessage(state.requests, singerId, configured);
 }
 
+function validatePartners(state: ShowState, input: SingerPartners, primary: string | null, fallback: readonly string[] = []): readonly string[] | null {
+  if (input.additionalSingerIds !== undefined && (input.coSingerId !== undefined || !validAdditionalSingers(input.additionalSingerIds, nonempty))) return null;
+  if (input.coSingerId != null && !nonempty(input.coSingerId)) return null;
+  const partners = input.additionalSingerIds === undefined && input.coSingerId === undefined ? fallback : partnerIds(input);
+  return partners.length && (primary === null || partners.includes(primary) ||
+    partners.some(id => !state.singers.some(singer => singer.id === id && !singer.archived))) ? null : partners;
+}
+
+function assignmentLimit(state: ShowState, primary: string | null, partners: readonly string[], settings: Partial<Pick<Settings, 'maxFutureRequestsPerSinger'>>, now: number, existing?: SongRequest): string | null {
+  if (primary === null) return null;
+  const prior = existing ? performerIds(existing) : [];
+  for (const id of [primary, ...partners]) {
+    if (prior.includes(id)) continue;
+    const limit = singerRequestLimit(state, id, settings.maxFutureRequestsPerSinger, now);
+    if (limit) return limit;
+  }
+  return null;
+}
+
 /** The staged request remains locked when the scheduling mode changes. */
 export function orderedFuture(state: ShowState, mode: Settings['rotationMode'], nowMs = 0): SongRequest[] {
   // Precompute each singer's position once. Spreading an entire retained
@@ -138,14 +162,14 @@ export function orderedFuture(state: ShowState, mode: Settings['rotationMode'], 
     const at = id == null ? 0 : deadlines.get(id) ?? 0;
     return id == null || (at !== SINGER_ON_HOLD && at <= nowMs);
   };
-  const requestAvailable = (request: SongRequest) => available(request.singerId) && available(request.coSingerId);
+  const requestAvailable = (request: SongRequest) => performerIds(request).every(available);
   const position = (request: SongRequest) => request.singerId === null ? request.order ?? Infinity : positions.get(request.singerId) ?? Infinity;
   const deadline = (id: string | null | undefined) => id == null ? 0 : deadlines.get(id) ?? 0;
-  const requestDeadline = (request: SongRequest) => Math.max(deadline(request.singerId), deadline(request.coSingerId));
+  const requestDeadline = (request: SongRequest) => Math.max(0, ...performerIds(request).map(deadline));
   const future: { request: SongRequest; index: number }[] = [];
   state.requests.forEach((request, index) => {
-    if (request.singerId !== null && request.order !== null && !['removed', 'withdrawn', 'rejected'].includes(request.status)) {
-      positions.set(request.singerId, Math.min(positions.get(request.singerId) ?? Infinity, request.order));
+    if (request.order !== null && !['removed', 'withdrawn', 'rejected'].includes(request.status)) {
+      for (const id of performerIds(request)) positions.set(id, Math.min(positions.get(id) ?? Infinity, request.order));
     }
     if (request.status === 'accepted' || request.status === 'staged') future.push({ request, index });
   });
@@ -168,7 +192,10 @@ function acceptRequest(state: ShowState, request: SongRequest): void {
   let round = state.currentRound + (state.finalTurnBegun ? 1 : 0);
   // An unassigned song is its own FIFO slot, never one synthetic singer with a
   // shared future-request limit or a turn reserved in every following round.
-  while (request.singerId !== null && state.requests.some(r => r.singerId === request.singerId && r.round === round && !['removed', 'withdrawn', 'rejected'].includes(r.status))) round++;
+  const singers = new Set(performerIds(request));
+  const reservedRounds = new Set(state.requests.filter(r => r !== request && r.round !== null &&
+    !['removed', 'withdrawn', 'rejected'].includes(r.status) && performerIds(r).some(id => singers.has(id))).map(r => r.round));
+  while (reservedRounds.has(round)) round++;
   request.status = 'accepted'; request.round = round; request.order = state.nextOrder++;
 }
 
@@ -185,7 +212,7 @@ function permitted(actor: Actor, command: Command): boolean {
   if (actor.role === 'host') return command.type !== 'complete' && command.type !== 'withdrawRequest' && command.type !== 'photo';
   if (actor.role === 'engine') return command.type === 'complete';
   if (actor.role === 'staff') return command.type === 'addSinger' || command.type === 'request' || command.type === 'accept';
-  return actor.role === 'singer' && (command.type === 'applause' || command.type === 'photo' || (command.type === 'request' && command.singerId === actor.id) || (command.type === 'setSingerAvailability' && command.singerId === actor.id && command.releaseStaged !== true) || command.type === 'withdrawRequest' || command.type === 'offerSong' || command.type === 'respondToSongOffer');
+  return actor.role === 'singer' && (command.type === 'applause' || command.type === 'photo' || (command.type === 'request' && command.singerId === actor.id && command.coSingerId == null && command.additionalSingerIds === undefined) || (command.type === 'setSingerAvailability' && command.singerId === actor.id && command.releaseStaged !== true) || command.type === 'withdrawRequest' || command.type === 'offerSong' || command.type === 'respondToSongOffer');
 }
 
 export type PointsHistoryContext = { songSeenBefore(version: Version): boolean };
@@ -208,13 +235,13 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   let state: ShowState = JSON.parse(JSON.stringify(original));
   const blacklist = blacklistMatcher(settings);
   const versionAllowed = (versionId: string) => allowedVersion(state, state.versions.find(version => version.id === versionId), blacklist);
-  const useLocalRecording = (versionId: string, coSingerId?: string | null): string => {
+  const useLocalRecording = (versionId: string, hasPartners: boolean): string => {
     if (!localRecordingFor) return versionId;
     const remote = original.versions.find(version => version.id === versionId);
     if (!remote?.source) return versionId;
     const localId = localRecordingFor(remote, original);
     const local = localId && state.versions.find(version => version.id === localId);
-    return local && !local.source && (!coSingerId || local.isDuet) && allowedVersion(state, local, blacklist) ? local.id : versionId;
+    return local && !local.source && (!hasPartners || !remote.isDuet || local.isDuet) && allowedVersion(state, local, blacklist) ? local.id : versionId;
   };
   const error: { value: { code: string; message: string } | null } = { value: null };
   const reject = (code: string, message: string) => { error.value = { code, message }; };
@@ -282,7 +309,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       const singer = state.singers.find(s => s.id === cmd.singerId && !s.archived);
       if (!singer) reject('INVALID', 'Singer is not in this show');
       else if (state.requests.some(request => ['pending', 'accepted', 'staged', 'playing'].includes(request.status) &&
-        (request.singerId === singer.id || request.coSingerId === singer.id)))
+        performerIds(request).includes(singer.id)))
         reject('LOCKED', 'Remove or reassign this singer’s active and queued songs first');
       else { singer.archived = true; delete singer.unavailableUntilMs; }
       break;
@@ -292,8 +319,8 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       const minutes = hold ? 0 : cmd.minutes;
       const returnAt = nowMs + minutes * 60000;
       const singer = state.singers.find(s => s.id === cmd.singerId && !s.archived);
-      const staged = state.requests.find(r => r.id === state.stagedRequestId && (r.singerId === cmd.singerId || r.coSingerId === cmd.singerId));
-      const playing = state.requests.find(r => r.id === state.playback?.requestId && (r.singerId === cmd.singerId || r.coSingerId === cmd.singerId));
+      const staged = state.requests.find(r => r.id === state.stagedRequestId && performerIds(r).includes(cmd.singerId));
+      const playing = state.requests.find(r => r.id === state.playback?.requestId && performerIds(r).includes(cmd.singerId));
       if (!singer) reject('INVALID', 'Singer is not in this show');
       else if (!hold && (!Number.isInteger(minutes) || minutes < 0 || minutes > 60 || !Number.isSafeInteger(nowMs) || nowMs < 0 || !Number.isSafeInteger(returnAt) || returnAt >= SINGER_ON_HOLD || (cmd.releaseStaged !== undefined && typeof cmd.releaseStaged !== 'boolean')))
         reject('INVALID', 'Choose a whole number of minutes from 0 to 60');
@@ -307,15 +334,17 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       break;
     }
     case 'request': {
-      const limitMessage = singerRequestLimit(state, cmd.singerId, settings.maxFutureRequestsPerSinger, nowMs);
+      const partners = validatePartners(state, cmd, cmd.singerId);
+      const limitMessage = partners && assignmentLimit(state, cmd.singerId, partners, settings, nowMs);
       if (!nonempty(cmd.requestId) || cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Invalid request or singer');
       else if (state.requests.some(r => r.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
-      else if (cmd.coSingerId != null && (cmd.singerId === null || cmd.singerId === cmd.coSingerId || !state.singers.some(s => s.id === cmd.coSingerId && !s.archived) || !state.versions.find(v => v.id === cmd.versionId)?.isDuet)) reject('INVALID', 'Choose another singer and mark this song as a duet');
+      else if (!partners) reject('INVALID', 'Choose different singers currently in this show');
       else if (limitMessage) reject('LIMIT', limitMessage);
       else {
-        const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId, ...(cmd.coSingerId ? { coSingerId: cmd.coSingerId } : {}),
-          versionId: useLocalRecording(cmd.versionId, cmd.coSingerId), status: 'pending', round: null, order: null };
+        const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId,
+          versionId: useLocalRecording(cmd.versionId, partners.length > 0), status: 'pending', round: null, order: null };
+        assignPartners(request, partners);
         state.requests.push(request);
         if (settings.autoApprove) acceptRequest(state, request);
       }
@@ -445,23 +474,28 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!request || !['pending', 'accepted', 'staged'].includes(request.status)) reject('LOCKED', 'Stop the active performance before editing');
       else if (cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Choose a singer in this show or leave it unassigned');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
-      else if (cmd.coSingerId !== undefined && cmd.coSingerId !== null && (cmd.singerId === null || cmd.singerId === cmd.coSingerId || !state.singers.some(s => s.id === cmd.coSingerId && !s.archived) || !state.versions.find(v => v.id === cmd.versionId)?.isDuet)) reject('INVALID', 'Choose another singer and mark this song as a duet');
-      else if (cmd.coSingerId === undefined && request.coSingerId && (cmd.singerId === null || cmd.singerId === request.coSingerId || !state.versions.find(v => v.id === cmd.versionId)?.isDuet)) reject('INVALID', 'Remove or change the duet singer first');
       else {
-        const changingSinger = request.singerId !== cmd.singerId;
-        const limit = changingSinger && singerRequestLimit(state, cmd.singerId, settings.maxFutureRequestsPerSinger, nowMs);
-        if (limit) reject('LIMIT', limit);
-        else {
-          const versionId = useLocalRecording(cmd.versionId, cmd.coSingerId === undefined ? request.coSingerId : cmd.coSingerId);
-          if (request.versionId !== versionId) {
-            delete request.catalogRequestVideoId;
-            request.versionId = versionId;
-          }
-          if (cmd.coSingerId !== undefined) request.coSingerId = cmd.coSingerId;
-          if (changingSinger) {
-            request.singerId = cmd.singerId;
-            // Reassign to the recipient's next free round; retain an explicit host slot.
-            if (request.status === 'accepted' || request.status === 'staged') { const previous = request.status; request.round = null; request.order = null; acceptRequest(state, request); request.status = previous; }
+        const partners = validatePartners(state, cmd, cmd.singerId, partnerIds(request));
+        if (!partners) { reject('INVALID', 'Choose different singers currently in this show'); break; }
+        const limit = assignmentLimit(state, cmd.singerId, partners, settings, nowMs, request);
+        if (limit) { reject('LIMIT', limit); break; }
+        const versionId = useLocalRecording(cmd.versionId, partners.length > 0);
+        if (request.versionId !== versionId) {
+          delete request.catalogRequestVideoId;
+          request.versionId = versionId;
+        }
+        const previousIds = performerIds(request);
+        request.singerId = cmd.singerId;
+        assignPartners(request, partners);
+        const nextIds = performerIds(request);
+        const membershipChanged = previousIds.length !== nextIds.length || nextIds.some(id => !previousIds.includes(id));
+        if (membershipChanged && request.status !== 'pending') {
+          const previous = request.status;
+          acceptRequest(state, request);
+          request.status = previous;
+          if (previous === 'staged' && !requestSingersAvailable(state, request, nowMs)) {
+            request.status = 'accepted';
+            state.stagedRequestId = null;
           }
         }
       }
@@ -469,7 +503,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     }
     case 'stage': {
       if (state.stagedRequestId) { reject('LOCKED', 'A song is already next in the queue'); break; }
-      const next = orderedFuture(state, settings.rotationMode, nowMs).find(r => r.status === 'accepted' && singerAvailable(state, r.singerId, nowMs) && singerAvailable(state, r.coSingerId ?? null, nowMs) && versionAllowed(r.versionId) && (cmd.requestId === undefined || r.id === cmd.requestId));
+      const next = orderedFuture(state, settings.rotationMode, nowMs).find(r => r.status === 'accepted' && requestSingersAvailable(state, r, nowMs) && versionAllowed(r.versionId) && (cmd.requestId === undefined || r.id === cmd.requestId));
       if (!next) reject('NOT_AVAILABLE', 'No eligible accepted request');
       else {
         next.status = 'staged'; state.stagedRequestId = next.id;
@@ -509,7 +543,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (state.playback) reject('INVALID_STATE', 'A track is already active');
       else if (!staged) reject('INVALID_STATE', 'No queued next song');
       else if (remainingPauseSeconds(state, nowMs)) reject('PAUSE_INTERVAL', `Wait ${remainingPauseSeconds(state, nowMs)} seconds before starting the next song.`);
-      else if (!singerAvailable(state, staged.singerId, nowMs) || !singerAvailable(state, staged.coSingerId ?? null, nowMs)) reject('UNAVAILABLE', 'A singer is unavailable; wait until they return or change the queue');
+      else if (!requestSingersAvailable(state, staged, nowMs)) reject('UNAVAILABLE', 'A singer is unavailable; wait until they return or change the queue');
       else if (!versionAllowed(staged.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
       else if (!nonempty(cmd.generationId) || state.usedGenerationIds.includes(cmd.generationId)) reject('INVALID', 'Playback generation must be new');
       else {
@@ -519,7 +553,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         // original slot without keeping a round open indefinitely.
         const heldSingers = new Set(state.singers.filter(singer => singer.unavailableUntilMs === SINGER_ON_HOLD).map(singer => singer.id));
         const waitingForRound = (r: SongRequest) => r.status === 'accepted' &&
-          !heldSingers.has(r.singerId ?? '') && !heldSingers.has(r.coSingerId ?? '');
+          performerIds(r).every(id => !heldSingers.has(id));
         const earlierWaiting = state.requests.some(r => waitingForRound(r) && r.round !== null &&
           r.round < staged.round! && versionAllowed(r.versionId));
         if (cmd.type === 'start' && staged.round! > state.currentRound && !earlierWaiting) { state.currentRound = staged.round!; state.finalTurnBegun = false; }
@@ -606,7 +640,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         // Freeze registered show participants at the moment playback starts.
         const participants = () => state.singers.filter(singer => !singer.archived).map(singer => singer.id);
         const start = (generationId: string, request: SongRequest | undefined) => {
-          const performers = [request?.singerId, request?.coSingerId].filter((id): id is string => typeof id === 'string');
+          const performers = request ? performerIds(request) : [];
           record({ type: 'start', eventId: `start:${generationId}`, generationId, performers, participants: participants() });
         };
         if (cmd.type === 'addSinger') record({ type: 'join', eventId: `join:${envelope.commandId}`, singerId: cmd.singer.id });
@@ -619,16 +653,18 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           });
           const seen = matching.length > 0 || (history ? history.songSeenBefore(version) : true);
           record({ type: 'rememberQueue', eventId: `queue-facts:${envelope.commandId}`, requestId: request.id, everQueuedOrSung: seen,
-            sungBy: [...new Set(matching.filter(request => request.status === 'completed').flatMap(request => [request.singerId, request.coSingerId].filter((id): id is string => typeof id === 'string')))] });
+            sungBy: [...new Set(matching.filter(request => request.status === 'completed').flatMap(performerIds))] });
           if (request.singerId !== null) record({ type: 'queue', eventId: `queue:${envelope.commandId}`, singerId: request.singerId,
             sungEarlierThisShow: matching.some(request => request.status === 'completed' &&
-              [request.singerId, request.coSingerId].some(id => typeof id === 'string' && id !== request.singerId)),
-            everQueuedOrSung: seen, isDuet: !!version.isDuet, requestId: request.id, ...(request.coSingerId ? { coSingerId: request.coSingerId } : {}) });
+              performerIds(request).some(id => id !== request.singerId)),
+            everQueuedOrSung: seen, isDuet: !!version.isDuet || partnerIds(request).length > 0, requestId: request.id });
+          for (const [index, singerId] of partnerIds(request).entries())
+            record({ type: 'duetPartner', eventId: `duet:${envelope.commandId}:${index}`, requestId: request.id, singerId });
         }
         if (cmd.type === 'editVersion' && cmd.isDuet === true && !original.versions.find(item => item.id === cmd.id)?.isDuet) {
           let sequence = 0;
           for (const request of state.requests.filter(item => item.versionId === cmd.id && ['pending', 'accepted', 'staged'].includes(item.status))) {
-            for (const singerId of [request.singerId, request.coSingerId]) {
+            for (const singerId of performerIds(request)) {
               if (singerId) record({ type: 'duetPartner', eventId: `duet:${envelope.commandId}:${sequence++}`, requestId: request.id, singerId });
             }
           }
@@ -638,10 +674,10 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           const previous = original.requests.find(item => item.id === cmd.requestId);
           if (request.singerId && request.singerId !== previous?.singerId)
             record({ type: 'assignQueue', eventId: `queue-assignment:${envelope.commandId}`, requestId: request.id, singerId: request.singerId });
-          if ((state.versions.find(item => item.id === request.versionId)?.isDuet || request.coSingerId) &&
-              (request.versionId !== previous?.versionId || request.singerId !== previous?.singerId || request.coSingerId !== previous?.coSingerId)) {
+          if ((state.versions.find(item => item.id === request.versionId)?.isDuet || partnerIds(request).length > 0) &&
+              (request.versionId !== previous?.versionId || request.singerId !== previous?.singerId || !samePartners(partnerIds(request), previous ? partnerIds(previous) : []))) {
             let sequence = 0;
-            for (const singerId of [request.singerId, request.coSingerId]) {
+            for (const singerId of performerIds(request)) {
               if (singerId) record({ type: 'duetPartner', eventId: `duet:${envelope.commandId}:${sequence++}`, requestId: request.id, singerId });
             }
           }

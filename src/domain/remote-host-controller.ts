@@ -1,3 +1,4 @@
+import { performerIds } from './performers';
 import { orderedFuture, type ShowState, type SongRequest } from './index';
 import type { RotationMode } from './settings';
 
@@ -28,7 +29,7 @@ export function projectHostControllerShow(state: ShowState, rotation: RotationMo
   const names = new Map(state.singers.map(singer => [singer.id, singer.name]));
   const request = (value: SongRequest) => {
     const version = versions.get(value.versionId);
-    const singer = [value.singerId, value.coSingerId].map(id => id ? names.get(id) : undefined).filter(Boolean).join(' & ');
+    const singer = performerIds(value).map(id => id ? names.get(id) : undefined).filter(Boolean).join(' & ');
     return { id: value.id, title: version?.title.slice(0, 500) ?? 'Unavailable song', artist: version?.artist.slice(0, 500) ?? '',
       singer: singer.slice(0, 250) };
   };

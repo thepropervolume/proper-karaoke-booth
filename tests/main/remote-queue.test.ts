@@ -490,3 +490,32 @@ test('a named audience offer is private until declined, claimed once, and reward
     assert.deepEqual([points(viewer.singerId), points(target.singerId)], beforeSkip);
   } finally { s.db.close(); }
 });
+
+test('each guest in a host-assigned group sees one turn without gaining withdrawal rights', () => {
+  const s = setup();
+  try {
+    const service = new RemoteQueue(s.db, () => DEFAULT_SETTINGS, () => {}, () => 1000, undefined, undefined, undefined, undefined, undefined,
+      () => ({ timeline: { generation: null, position: 0, duration: 0, seekable: false, seeking: false }, preparingVersionIds: new Set() }));
+    const invite = service.createInvitation(5000);
+    const lead = service.join(invite, 'join-id-0001', secret(), 'Alex', 0);
+    const second = service.join(invite, 'join-id-0002', secret(), 'Jules', 1);
+    const third = service.join(invite, 'join-id-0003', secret(), 'Robin', 2);
+    const visitor = service.join(invite, 'join-id-0004', secret(), 'Casey', 3);
+    const initial = s.read();
+    const group = applyCommand(initial, {
+      commandId: 'host-command-01', showId: initial.showId, hostEpoch: initial.hostEpoch, expectedRevision: initial.revision,
+      actor: { role: 'host', id: 'host' }, command: { type: 'request', requestId: 'group-request',
+        versionId: 'version-clean', singerId: lead.singerId, additionalSingerIds: [second.singerId, third.singerId] },
+    }, DEFAULT_SETTINGS, 1000);
+    assert.ok(group.outcome.ok);
+    s.db.prepare('UPDATE show_state SET value = ?').run(JSON.stringify(group.state));
+    assert.equal(service.snapshot(lead.session).stage?.queue[0]?.ownRequestId, 'group-request');
+    for (const singer of [second, third]) {
+      const snapshot = service.snapshot(singer.session);
+      assert.deepEqual(snapshot.stage?.queue, [{ title: 'Clean', artist: 'Artist', singer: 'Alex & Jules & Robin',
+        position: 1, status: 'queued', participating: true }]);
+      assert.equal(snapshot.requests.length, 0);
+    }
+    assert.equal(service.snapshot(visitor.session).stage?.queue[0]?.participating, undefined);
+  } finally { s.db.close(); }
+});
