@@ -1,9 +1,10 @@
+import { assignPartners, MAX_QUEUE_PERFORMERS, partnerIds, performerIds, validAdditionalSingers, type SingerPartners } from '../domain/performers';
 import { applyPointsEvent, newPointsLedger, type PointsEvent, type PointsLedger } from '../domain/points';
 import { sameSong } from '../domain/song-identity';
 
 /** Portable mobile show state. No provider sessions or room capabilities are persisted. */
 export type MobileSong = { id: string; title: string; artist: string; provider: 'karaokenerds' | 'youtube' | 'local'; videoId?: string; fileName?: string; brand?: string; isDuet?: boolean };
-export type MobileRequest = { id: string; songId: string; singer: string; singerId: string | null; coSingerId?: string | null; status: 'accepted' | 'playing' | 'completed' | 'skipped' | 'withdrawn' };
+export type MobileRequest = SingerPartners & { id: string; songId: string; singer: string; singerId: string | null; status: 'accepted' | 'playing' | 'completed' | 'skipped' | 'withdrawn' };
 export type MobileShowState = { format: 1; name: string; songs: MobileSong[]; queue: MobileRequest[]; currentId: string | null; positionSeconds: number; favorites: string[];
   history: { songId: string; singer: string; at: number }[]; missingRequests: { singer: string; title: string; artist: string }[]; volume: number; autoAdvance: boolean; gapSeconds: number;
   applauseEnabled: boolean; pointsEnabled: boolean; singers: { id: string; name: string }[]; points: PointsLedger | null };
@@ -15,6 +16,10 @@ export function validMobileSong(value: unknown): value is MobileSong {
   return text(v.id, 128) && ID.test(v.id) && text(v.title, 500) && text(v.artist, 500, true) &&
     (v.provider === 'local' ? text(v.fileName, 500) && v.videoId === undefined : ['youtube', 'karaokenerds'].includes(v.provider) && typeof v.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(v.videoId)) &&
     (v.brand === undefined || text(v.brand, 200)) && (v.isDuet === undefined || typeof v.isDuet === 'boolean');
+}
+export function mobilePerformerLabel(request: MobileRequest, singers: MobileShowState['singers']): string {
+  return [request.singer, ...partnerIds(request).map(id => singers.find(singer => singer.id === id)?.name)]
+    .filter(Boolean).join(' & ');
 }
 export function newMobileShow(): MobileShowState { return { format: 1, name: 'My Karaoke Room', songs: [], queue: [], currentId: null, positionSeconds: 0, favorites: [], history: [], missingRequests: [], volume: 0.8, autoAdvance: true, gapSeconds: 5, applauseEnabled: true, pointsEnabled: true, singers: [], points: null }; }
 /** Restores the queue paused. Playing is process state, never an instruction saved on disk. */
@@ -40,11 +45,14 @@ export function restoreMobileShow(value: unknown): MobileShowState {
       (r.singerId === null || text(r.singerId, 128) && ID.test(r.singerId)) &&
       (r.coSingerId === undefined || r.coSingerId === null || typeof r.coSingerId === 'string' && ID.test(r.coSingerId) &&
         r.singerId !== null && r.singerId !== r.coSingerId && v.singers.some(s => s.id === r.coSingerId)) &&
+      (r.additionalSingerIds === undefined || r.coSingerId === undefined && r.singerId !== null &&
+        validAdditionalSingers(r.additionalSingerIds, (value): value is string => typeof value === 'string' && ID.test(value)) &&
+        r.additionalSingerIds.length >= 2 && r.additionalSingerIds.every(id => id !== r.singerId && v.singers.some(s => s.id === id))) &&
       ['accepted', 'playing', 'completed', 'skipped', 'withdrawn'].includes(r.status)) ||
     new Set(v.queue.map(r => r.id)).size !== v.queue.length || (v.currentId !== null && !v.queue.some(r => r.id === v.currentId && r.status === 'playing')) ||
     v.queue.filter(r => r.status === 'playing').length !== (v.currentId ? 1 : 0) || typeof v.positionSeconds !== 'number' || !Number.isFinite(v.positionSeconds) || v.positionSeconds < 0 || v.positionSeconds > 86400 || (!v.currentId && v.positionSeconds !== 0) || !Array.isArray(v.favorites) || v.favorites.length > 2000 ||
     !v.favorites.every(id => v.songs.some(s => s.id === id)) || !Array.isArray(v.history) || v.history.length > 1000 ||
-    !v.history.every(h => h && v.songs.some(s => s.id === h.songId) && text(h.singer, 100, true) && Number.isSafeInteger(h.at) && h.at >= 0) ||
+    !v.history.every(h => h && v.songs.some(s => s.id === h.songId) && text(h.singer, MAX_QUEUE_PERFORMERS * 103, true) && Number.isSafeInteger(h.at) && h.at >= 0) ||
     !Array.isArray(v.missingRequests) || v.missingRequests.length > 200 || !v.missingRequests.every(r => r && text(r.singer, 100) && text(r.title, 200) && text(r.artist, 200, true)) ||
     typeof v.volume !== 'number' || !Number.isFinite(v.volume) || v.volume < 0 || v.volume > 1 || typeof v.autoAdvance !== 'boolean' ||
     !Number.isInteger(v.gapSeconds) || v.gapSeconds < 0 || v.gapSeconds > 3600 ||
@@ -93,7 +101,7 @@ export class MobileShow {
   private startPoints(ledger: PointsLedger, request: MobileRequest): PointsLedger {
     if (ledger.performances.some(item => item.generationId === request.id)) return ledger;
     return this.record(ledger, { type: 'start', eventId: `start:${request.id}`, generationId: request.id,
-      performers: [request.singerId, request.coSingerId].filter((id): id is string => typeof id === 'string'), participants: this.value.singers.map(singer => singer.id) });
+      performers: performerIds(request), participants: this.value.singers.map(singer => singer.id) });
   }
   registerSinger(id: string, name: string): void {
     if (!ID.test(id) || !text(name, 100)) throw new Error('Invalid singer.');
@@ -123,8 +131,6 @@ export class MobileShow {
   setDuet(songId: string, isDuet: boolean): void {
     const song = this.value.songs.find(item => item.id === songId);
     if (!song || typeof isDuet !== 'boolean') throw new Error('Song is unavailable.');
-    if (!isDuet && this.value.queue.some(request => request.songId === songId && request.coSingerId && ['accepted', 'playing'].includes(request.status)))
-      throw new Error('Remove the co-singer from waiting performances before changing this song.');
     song.isDuet = isDuet;
     this.changed();
   }
@@ -149,7 +155,7 @@ export class MobileShow {
     this.setLocalCopy(id, false);
     try { await remove(id); } catch (error) { this.setLocalCopy(id, available); throw error; }
   }
-  request(songId: string, singer = '', singerId: string | null = null, id: string = crypto.randomUUID(), coSinger = ''): string {
+  request(songId: string, singer = '', singerId: string | null = null, id: string = crypto.randomUUID(), coSingers: string | readonly string[] = []): string {
     const song = this.value.songs.find(item => item.id === songId);
     if (!song || !text(singer, 100, true) || !ID.test(id)) throw new Error('Choose an available song and a name of up to 100 characters.');
     if (this.value.queue.some(r => r.id === id)) return id;
@@ -159,19 +165,25 @@ export class MobileShow {
     let personId = singerId;
     if (!personId && name) personId = this.value.singers.find(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())?.id ?? crypto.randomUUID();
     if (personId && !ID.test(personId)) throw new Error('Invalid singer.');
-    const coName = coSinger.trim();
-    if (coName && (!text(coName, 100) || !personId || !song.isDuet || coName.toLocaleLowerCase() === name.toLocaleLowerCase()))
-      throw new Error('Choose a different co-singer for a duet.');
-    const coId = coName ? this.value.singers.find(item => item.name.toLocaleLowerCase() === coName.toLocaleLowerCase())?.id ?? crypto.randomUUID() : null;
-    if (coId && coId === personId) throw new Error('Choose a different co-singer for a duet.');
-    if (personId && this.value.queue.filter(r => r.singerId === personId && r.status === 'accepted').length >= (this.unavailableUntil(personId) > this.now() ? 1 : 3))
-      throw new Error('You have reached your upcoming request limit. Withdraw a request first.');
-    const person = personId && !this.value.singers.some(item => item.id === personId) ? { id: personId, name: name || 'Singer' } : null;
-    const partner = coId && !this.value.singers.some(item => item.id === coId) ? { id: coId, name: coName } : null;
-    if (this.value.singers.length + Number(!!person) + Number(!!partner) > 2000) throw new Error('The singer list is full.');
+    const partnerNames = (typeof coSingers === 'string' ? [coSingers] : coSingers).map(value => value.trim()).filter(Boolean);
+    const names = [name, ...partnerNames].map(value => value.toLocaleLowerCase());
+    if (partnerNames.length >= MAX_QUEUE_PERFORMERS || !partnerNames.every(value => text(value, 100)) ||
+        partnerNames.length && (!personId || new Set(names).size !== names.length ||
+          (typeof coSingers === 'string' && !song.isDuet)))
+      throw new Error('Choose different singers for this performance.');
+    const partners = partnerNames.map(name => this.value.singers.find(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase()) ??
+      { id: crypto.randomUUID(), name });
+    const ids = partners.map(item => item.id);
+    if (personId && ids.includes(personId)) throw new Error('Choose different singers for this performance.');
+    for (const id of (personId ? [personId, ...ids] : [])) {
+      if (this.value.queue.filter(r => r.status === 'accepted' && performerIds(r).includes(id)).length >= (this.unavailableUntil(id) > this.now() ? 1 : 3))
+        throw new Error('A singer has reached their upcoming request limit. Withdraw a request first.');
+    }
+    const previousSingers = new Set(this.value.singers.map(item => item.id));
+    const fresh = [...(personId ? [{ id: personId, name: name || 'Singer' }] : []), ...partners].filter(item => !previousSingers.has(item.id));
+    if (this.value.singers.length + fresh.length > 2000) throw new Error('The singer list is full.');
     let points = this.ledger();
-    if (person) points = this.record(points, { type: 'join', eventId: `join:${person.id}`, singerId: person.id });
-    if (partner) points = this.record(points, { type: 'join', eventId: `join:${partner.id}`, singerId: partner.id });
+    for (const person of fresh) points = this.record(points, { type: 'join', eventId: 'join:' + person.id, singerId: person.id });
     if (personId) {
       const matches = this.value.queue.filter(request => {
         const prior = this.value.songs.find(item => item.id === request.songId);
@@ -179,22 +191,24 @@ export class MobileShow {
       });
       const otherSang = matches.some(request => request.status === 'completed' &&
         ((request.singerId ? request.singerId !== personId : request.singer.toLocaleLowerCase() !== name.toLocaleLowerCase()) ||
-          !!request.coSingerId && request.coSingerId !== personId));
+          partnerIds(request).some(id => id !== personId)));
       points = this.record(points, { type: 'queue', eventId: `queue:${id}`, requestId: id, singerId: personId,
         // Mobile retains only the current show, so it cannot prove lifetime novelty.
         sungEarlierThisShow: otherSang, everQueuedOrSung: true,
-        isDuet: !!song.isDuet, ...(coId ? { coSingerId: coId } : {}) });
+        isDuet: !!song.isDuet || ids.length > 0 });
+      for (const singerId of ids) points = this.record(points, { type: 'duetPartner', eventId: 'duet:' + id + ':' + singerId, requestId: id, singerId });
     }
-    if (person) this.value.singers.push(person);
-    if (partner) this.value.singers.push(partner);
+    const request: MobileRequest = { id, songId, singer: name, singerId: personId, status: 'accepted' };
+    assignPartners(request, ids);
+    this.value.singers.push(...fresh);
     this.value.points = points;
-    this.value.queue.push({ id, songId, singer: name, singerId: personId, ...(coId ? { coSingerId: coId } : {}), status: 'accepted' }); this.changed(); return id;
+    this.value.queue.push(request); this.changed(); return id;
   }
   current(): MobileRequest | null { return this.value.queue.find(r => r.id === this.value.currentId) ?? null; }
   next(): MobileRequest | null {
     const ready = new Set(this.value.songs.filter(song => this.canRequest(song)).map(song => song.id));
     const now = this.now();
-    return this.value.queue.find(r => r.status === 'accepted' && ready.has(r.songId) && (!r.singerId || this.unavailableUntil(r.singerId) <= now)) ?? null;
+    return this.value.queue.find(r => r.status === 'accepted' && ready.has(r.songId) && performerIds(r).every(id => this.unavailableUntil(id) <= now)) ?? null;
   }
   start(): MobileRequest | null {
     if (this.current()) return this.current();
@@ -207,7 +221,7 @@ export class MobileShow {
     if (current) {
       const started = this.startPoints(this.ledger(), current);
       this.value.points = this.record(started, { type: 'finish', eventId: `finish:${current.id}`, generationId: current.id, completed: !skipped });
-      current.status = skipped ? 'skipped' : 'completed'; if (!skipped) this.value.history.unshift({ songId: current.songId, singer: current.singer, at: this.now() });
+      current.status = skipped ? 'skipped' : 'completed'; if (!skipped) this.value.history.unshift({ songId: current.songId, singer: mobilePerformerLabel(current, this.value.singers), at: this.now() });
     }
     this.playing = false;
     this.value.history = this.value.history.slice(0, 1000); this.value.currentId = null; this.value.positionSeconds = 0; this.changed();

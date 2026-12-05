@@ -16,7 +16,12 @@ import { ensurePlaylistActivity } from './playlist-activity';
 // Version 9 records the original private path for new CDG and LRC conversions.
 // Version 10 groups imports separately from singer playlists and KJ Picks.
 // Version 11 remembers that a recording was added to an intentional playlist.
-export const SHOW_SCHEMA_VERSION = 11;
+// Version 12 preserves every performer’s identity in group queue and history records.
+export const SHOW_SCHEMA_VERSION = 12;
+
+export function ensurePerformanceSingers(db: DatabaseSync): void {
+  db.exec("CREATE TABLE IF NOT EXISTS performance_singers (generation_id TEXT NOT NULL REFERENCES performance_history(generation_id), singer_id TEXT NOT NULL, PRIMARY KEY (generation_id, singer_id))");
+}
 const required: Record<string, readonly string[]> = {
   show_state: ['id', 'value'], media: ['id', 'path', 'fingerprint'], checkpoint: ['id', 'generation', 'position'],
   missing_song_requests: ['id', 'singer', 'title', 'artist', 'created_at'], missing_song_request_reviews: ['request_id', 'status', 'updated_at'], playlists: ['id', 'name', 'singer_id'],
@@ -28,6 +33,7 @@ const required: Record<string, readonly string[]> = {
   library_media_origins: ['version_id', 'source_path'],
   imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
   playlist_activity: ['version_id'],
+  performance_singers: ['generation_id', 'singer_id'],
 };
 const primaryKeys: Record<string, readonly string[]> = {
   show_state: ['id'], media: ['id'], checkpoint: ['id'], missing_song_requests: ['id'], missing_song_request_reviews: ['request_id'], playlists: ['id'],
@@ -38,6 +44,7 @@ const primaryKeys: Record<string, readonly string[]> = {
   library_media_origins: ['version_id'],
   imported_playlists: ['id'], imported_playlist_items: ['version_id'],
   playlist_activity: ['version_id'],
+  performance_singers: ['generation_id', 'singer_id'],
 };
 const notNull: Record<string, readonly string[]> = {
   show_state: ['value'], media: ['path', 'fingerprint'], checkpoint: ['generation', 'position'],
@@ -50,9 +57,10 @@ const notNull: Record<string, readonly string[]> = {
   library_media_origins: ['version_id', 'source_path'],
   imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
   playlist_activity: ['version_id'],
+  performance_singers: ['generation_id', 'singer_id'],
 };
 const tableSchemaVersions: Readonly<Record<string, number>> = {
-  playlist_activity: 11, imported_playlists: 10, imported_playlist_items: 10, library_media_origins: 9, song_queue_history: 7,
+  performance_singers: 12, playlist_activity: 11, imported_playlists: 10, imported_playlist_items: 10, library_media_origins: 9, song_queue_history: 7,
   local_song_ratings: 3, missing_song_request_reviews: 2,
 };
 
@@ -98,6 +106,9 @@ function validateExisting(db: DatabaseSync, complete: boolean, schemaVersion = S
     } else if (db.prepare('SELECT 1 FROM missing_song_request_reviews review LEFT JOIN missing_song_requests request ON request.id = review.request_id WHERE request.id IS NULL LIMIT 1').get())
       throw new Error('Show database has orphaned missing-song reviews.');
   }
+  if (tables.has('performance_singers') && db.prepare(
+    'SELECT 1 FROM performance_singers AS singer LEFT JOIN performance_history AS turn USING(generation_id) WHERE turn.generation_id IS NULL OR length(trim(singer.singer_id)) NOT BETWEEN 1 AND 500 LIMIT 1'
+  ).get()) throw new Error('Show database has invalid performance singers.');
   if (tables.has('local_song_ratings') && db.prepare(`SELECT 1 FROM local_song_ratings
     WHERE typeof(fingerprint) <> 'text' OR length(fingerprint) <> 64 OR fingerprint GLOB '*[^0-9a-f]*'
     OR typeof(value) <> 'integer' OR value < 1 OR value > 10 OR typeof(updated_at) <> 'text' LIMIT 1`).get())
@@ -209,6 +220,7 @@ export function migrateReservedShowSchema(db: DatabaseSync, current: number): vo
     ensurePlaylistActivity(db);
     // IF NOT EXISTS also tolerates a same-named view; verify the complete
     // resulting table layout before declaring this migration successful.
+    ensurePerformanceSingers(db);
     validateExisting(db, true);
     db.exec(`PRAGMA user_version = ${SHOW_SCHEMA_VERSION}`);
 }

@@ -1,3 +1,4 @@
+import { performerIds } from '../domain/performers';
 import { isVersionAllowed, singerAvailable, type ShowState } from '../domain';
 import type { Settings } from '../domain/settings';
 
@@ -11,9 +12,7 @@ export class StartIntentFence {
   observe(state: ShowState, settings: Policy, now: number): void {
     const request = state.requests.find(item => item.id === state.stagedRequestId && item.status === 'staged');
     const key = JSON.stringify([state.showId, state.hostEpoch, state.playback?.generationId ?? null, request?.id ?? null,
-      request?.versionId ?? null, request?.singerId ?? null, request?.coSingerId ?? null,
-      request ? singerAvailable(state, request.singerId, now) : false,
-      request ? singerAvailable(state, request.coSingerId ?? null, now) : false,
+      request?.versionId ?? null, request ? performerIds(request).map(id => [id, singerAvailable(state, id, now)]) : [],
       request ? isVersionAllowed(state, request.versionId, settings) : false]);
     if (key !== this.last) { this.last = key; this.epoch++; }
   }

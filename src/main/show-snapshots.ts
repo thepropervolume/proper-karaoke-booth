@@ -1,3 +1,4 @@
+import { validAdditionalSingers } from '../domain/performers';
 import { MAX_SONG_OFFERS } from '../domain/song-offers';
 import { validTrackDate } from '../domain/latest-tracks';
 import { validStreamingSource } from '../domain/streaming-source';
@@ -73,6 +74,9 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
   if (value.points !== undefined && !validPoints(value.points, value.showId, singers)) return false;
   if (!value.requests.every(request => record(request) && id(request.id) && (allowUnassigned && request.singerId === null || singers.has(request.singerId)) && versions.has(request.versionId) &&
       (request.coSingerId === undefined || request.coSingerId === null || (singers.has(request.coSingerId) && request.coSingerId !== request.singerId && request.singerId !== null)) &&
+      (request.additionalSingerIds === undefined || request.coSingerId === undefined && request.singerId !== null &&
+        validAdditionalSingers(request.additionalSingerIds, id) && request.additionalSingerIds.length >= 2 &&
+        request.additionalSingerIds.every(singer => singer !== request.singerId && singers.has(singer))) &&
       (request.catalogRequestVideoId === undefined || typeof request.catalogRequestVideoId === 'string' && /^[\w-]{11}$/.test(request.catalogRequestVideoId)) &&
       ['pending', 'accepted', 'staged', 'playing', 'completed', 'skipped', 'removed', 'rejected', 'withdrawn'].includes(String(request.status)) &&
       (request.round === null || whole(request.round)) && (request.order === null || whole(request.order)))) return false;
@@ -102,7 +106,8 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
   }
   const archivedSingers = new Set(value.singers.filter(singer => (singer as Record<string, unknown>).archived === true).map(singer => (singer as Record<string, unknown>).id));
   if (requests.some(request => ['pending', 'accepted', 'staged', 'playing'].includes(String(request.status)) &&
-      (archivedSingers.has(request.singerId) || archivedSingers.has(request.coSingerId)))) return false;
+      (archivedSingers.has(request.singerId) || archivedSingers.has(request.coSingerId) ||
+        Array.isArray(request.additionalSingerIds) && request.additionalSingerIds.some(id => archivedSingers.has(id))))) return false;
   if (new Set(requests.map(request => request.id)).size !== requests.length) return false;
   if (value.manualQueueOrder !== undefined && (!Array.isArray(value.manualQueueOrder) || !value.manualQueueOrder.every(id) ||
       new Set(value.manualQueueOrder).size !== value.manualQueueOrder.length ||
@@ -147,6 +152,8 @@ export function inspectShowSnapshot(db: DatabaseSync): SnapshotSummary {
   if (version < 7 && (state.points !== undefined ||
     (state.versions as Record<string, unknown>[]).some(item => item.isDuet !== undefined) ||
     (state.requests as Record<string, unknown>[]).some(item => item.coSingerId !== undefined)))
+    throw new Error('Backup show state is incomplete or incompatible.');
+  if (version < 12 && (state.requests as Record<string, unknown>[]).some(item => item.additionalSingerIds !== undefined))
     throw new Error('Backup show state is incomplete or incompatible.');
   if (version < 8 && (state.singers as Record<string, unknown>[]).some(singer => singer.unavailableUntilMs === SINGER_ON_HOLD))
     throw new Error('Backup show state is incomplete or incompatible.');

@@ -26,6 +26,7 @@ export type PartyTymeBridge = {
         searchId: string;
         videoId: string;
         singerId: string | null;
+        additionalSingerIds?: readonly string[];
         requestId: string;
     }): Promise<{
         ok: boolean;

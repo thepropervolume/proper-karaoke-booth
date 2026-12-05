@@ -86,6 +86,11 @@ export function SingerPage({ client }: { client: SingerClient }) {
           const artist = request.artist ?? song?.artist;
           return <li key={request.id}>{artist ? `${artist} — ${title}` : title} <strong>{request.status === 'staged' || request.status === 'accepted' ? 'Queued' : request.status}</strong>{['pending', 'accepted', 'staged'].includes(request.status) && <button disabled={locked} onClick={() => void client.withdraw(request.id, setView)}>Withdraw</button>}</li>;
         })}</ul> : <p>You have no current requests.</p>}{view.snapshot.requestsTruncated && <p>Showing up to 50 requests, prioritizing active requests.</p>}</section>
+        {!!view.snapshot.stage?.queue.some(turn => turn.participating) && <section>
+          <h2>Your group turns</h2>
+          <ul>{view.snapshot.stage.queue.filter(turn => turn.participating).map(turn =>
+            <li key={turn.position}><strong>{turn.title}</strong> · {turn.singer} · Queue position {turn.position}</li>)}</ul>
+        </section>}
         <section><h2>Song library</h2><label>Search host library<input type="search" disabled={!view.snapshot} maxLength={200} value={query} onChange={event => { const value = event.target.value; setQuery(value); void client.search(value, setView); }} /></label>
           {view.searching ? <p>Searching…</p> : !songs.length && <p>No songs match your search.</p>}
           {singerProfile.storageError && <p role="status">Starred songs are unavailable in this browser.</p>}

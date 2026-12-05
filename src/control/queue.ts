@@ -1,3 +1,4 @@
+import { performerIds, validAdditionalSingers } from '../domain/performers';
 import { orderedFuture, type Command, type Envelope, type ShowState, type SongRequest } from '../domain';
 import type { Settings } from '../domain/settings';
 import { ControlError } from './protocol';
@@ -8,7 +9,7 @@ export type ControlQueueCommand = Extract<Command, { type: QueueCommandType }>;
 export type ControlQueueEnvelope = Omit<Envelope, 'actor' | 'command'> & { command: ControlQueueCommand };
 export type ControlQueueView = Pick<Envelope, 'showId' | 'hostEpoch'> & {
   revision: number;
-  requests: Array<Pick<SongRequest, 'id' | 'singerId' | 'versionId'> & { status: 'pending' | 'queued'; title: string; artist: string; singer: string }>;
+  requests: Array<Pick<SongRequest, 'id' | 'singerId' | 'versionId'> & { status: 'pending' | 'queued'; title: string; artist: string; singer: string; singerIds?: string[] }>;
   truncated: boolean;
 };
 
@@ -26,11 +27,13 @@ function parseQueueCommand(command: unknown): ControlQueueCommand | null {
   switch (type) {
     case 'request':
     case 'editRequest': {
-      const { versionId, singerId, coSingerId } = command;
-      const fields = ['type', 'requestId', 'versionId', 'singerId', ...(Object.hasOwn(command, 'coSingerId') ? ['coSingerId'] : [])];
+      const { versionId, singerId, coSingerId, additionalSingerIds } = command;
+      const fields = ['type', 'requestId', 'versionId', 'singerId', ...['coSingerId', 'additionalSingerIds'].filter(field => Object.hasOwn(command, field))];
       if (!exact(command, fields) || !id(versionId) || (singerId !== null && !id(singerId)) ||
-          (coSingerId !== undefined && coSingerId !== null && !id(coSingerId))) return null;
-      return { type, requestId, versionId, singerId, ...(coSingerId === undefined ? {} : { coSingerId }) };
+          (coSingerId !== undefined && coSingerId !== null && !id(coSingerId)) ||
+          (additionalSingerIds !== undefined && (coSingerId !== undefined || !validAdditionalSingers(additionalSingerIds, id)))) return null;
+      return { type, requestId, versionId, singerId, ...(coSingerId === undefined ? {} : { coSingerId }),
+        ...(additionalSingerIds === undefined ? {} : { additionalSingerIds }) };
     }
     case 'moveRequest':
       return exact(command, ['type', 'requestId', 'beforeRequestId']) && (command.beforeRequestId === null || id(command.beforeRequestId))
@@ -61,8 +64,9 @@ export function projectControlQueue(state: ShowState, rotation: Settings['rotati
   return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision, truncated: requests.length > maximumRequests,
     requests: requests.slice(0, maximumRequests).map(request => {
       const version = versions.get(request.versionId);
-      const singer = [request.singerId, request.coSingerId].flatMap(id => id ? [singers.get(id) ?? ''] : []).filter(Boolean).join(' & ');
-      return { id: request.id, versionId: request.versionId, singerId: request.singerId,
+      const singerIds = performerIds(request);
+      const singer = singerIds.map(id => singers.get(id)).filter(Boolean).join(' & ');
+      return { id: request.id, versionId: request.versionId, singerId: request.singerId, ...(singerIds.length > 1 ? { singerIds } : {}),
         status: request.status === 'pending' ? 'pending' : 'queued', title: version?.title ?? 'Unknown song', artist: version?.artist ?? '', singer };
     }) };
 }

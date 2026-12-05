@@ -454,7 +454,7 @@ export function SingerWorkspace({
   const stage = snapshot?.stage;
   const rotation = stage?.queue ?? [];
   const playing = stage?.nowPlaying;
-  const turn = rotation.find(entry => entry.ownRequestId);
+  const turn = rotation.find(entry => entry.ownRequestId || entry.participating);
   const next = rotation[0];
   const playingRecording: SingerPlaylistRecording | undefined = playing && room ? {
     title: playing.title, artist: playing.artist, source: playing.source, recordingKey: playing.recordingId, id: playing.versionId, roomId: room.id,
@@ -643,7 +643,7 @@ export function SingerWorkspace({
               {rotation.map(row => <li className="singer-queue-row" key={row.position}>
                 <span className="singer-queue-position">{String(row.position).padStart(2, '0')}</span>
                 <div className="singer-copy"><strong>{row.title}</strong><small>{row.singer || row.artist}</small></div>
-                <span className={'singer-badge' + (row.ownRequestId ? ' singer-badge-mine' : '')}>{row.status === 'preparing' ? 'Preparing' : row.position === 1 ? 'Up Next' : 'Queued'}</span>
+                <span className={'singer-badge' + (row.ownRequestId || row.participating ? ' singer-badge-mine' : '')}>{row.status === 'preparing' ? 'Preparing' : row.position === 1 ? 'Up Next' : 'Queued'}</span>
               </li>)}
             </ol> : <p className="mobile-quiet">No songs are queued yet.</p>}
           </>}

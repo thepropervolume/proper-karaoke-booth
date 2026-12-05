@@ -8,11 +8,13 @@ When your host enables applause, tap **Applause** to play a clap sound. You begi
 
 The desktop singer screen shows a brief **Applause** badge when Booth accepts a clap, including claps from a room guest.
 
-Earn points for queueing songs, singing duets, applauding other performers, suggesting a missing song and sending a photo. Singers also earn points when others applaud their performances. Your host can turn the points system off.
+Earn points for queueing songs, singing duets and group numbers, applauding other performers, suggesting a missing song and sending a photo. Singers also earn points when others applaud their performances. Your host can turn the points system off.
 
 To share a photo, choose **Share a photo**, select a JPEG or PNG, and tap **Send to singer display**. With a desktop host, a successful photo appears immediately for about ten seconds and can earn points. It may also appear in enabled singer-screen mirrors. If the display is unavailable or showing another photo, try again later. Booth reduces photos for transmission and keeps them out of the host’s show database.
 
 Your host can hide sources from the singer catalog. Songs you already requested stay in your queue; an unavailable source cannot be used for a new request. An old result may remain visible until the page refreshes, normally within 15 seconds.
+
+For a duet or group number, ask the host to add everyone to the same turn. Your group appears in the room queue and waits if anyone is away. Ask the host to change your assignment if you need to leave the group.
 
 When a requested online song is still downloading at its turn, the host can continue with the next ready song. Your request stays in the rotation and is reconsidered after each performance.
 
