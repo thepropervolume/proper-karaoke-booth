@@ -22,6 +22,18 @@
   overflow-y: auto; gap: 6px; padding: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
   box-shadow: var(--shadow-2);
 }
+.library-source-help { margin: 0; color: var(--muted); font-size: .76rem; }
+.library-source-row { display: flex; justify-content: space-between; align-items: center; min-height: 32px; gap: 8px; }
+.library-source-row[data-drop-target] { outline: 1px solid var(--accent); outline-offset: 1px; }
+.library-source-row label { flex: 1; min-height: 32px; overflow-wrap: anywhere; }
+.library-source-row .library-source-grip {
+  display: grid; place-items: center; flex: 0 0 32px; cursor: grab; min-height: 32px;
+  padding: 0; margin: 0; border-color: transparent; background: transparent; color: var(--muted);
+}
+.library-source-row .library-source-grip:hover { background: var(--panel-raised); color: var(--text); }
+.library-source-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.library-source-row .library-source-grip:active { cursor: grabbing; }
+.library-source-row .library-source-grip[aria-disabled="true"] { cursor: default; opacity: .55; }
 .library-options-popover:popover-open { display: grid; }
 .library-options-popover label { display: flex; align-items: center; flex-direction: row; gap: 8px; font-size: .85rem; }
 .library-options-popover input { margin: 0; }
@@ -64,6 +76,19 @@
 .song-option__title { display: flex; gap: 6px; align-items: center; }
 .song-option__title strong, .song-option__cell { overflow: hidden; text-overflow: ellipsis; }
 .song-option__cell { color: var(--muted); font-size: .8rem; }
+.song-option__source {
+  display: block;
+  justify-self: start;
+  max-width: 100%;
+  padding: 1px 6px;
+  color: var(--provider-ink);
+  background: var(--provider-color);
+  border: 1px solid color-mix(in srgb, var(--provider-color) 82%, var(--provider-ink));
+  border-radius: 4px;
+}
+.song-option[data-provider='youtube']:not(.selected):not([data-missing='true']):not(:hover) {
+  background: color-mix(in srgb, var(--provider-color) 15%, var(--panel));
+}
 .song-option__cell[data-field='duration'], .song-option__cell[data-field='bpm'] { font-variant-numeric: tabular-nums; }
 .song-option__actions { display: flex; justify-content: flex-end; align-items: center; }
 .song-option .song-star { display: grid; place-items: center; min-height: 28px; min-width: 30px; padding: 0 4px; font-size: 1.15rem; line-height: 1; }

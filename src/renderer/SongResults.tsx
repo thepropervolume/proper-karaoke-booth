@@ -3,7 +3,7 @@ import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, isCustom
   libraryDuration, libraryMusicalKey, type BuiltInLibraryResultField, type LibraryColumn,
   type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
 import { capturedMetadataValue } from '../domain/metadata';
-import { RESULT_PROVIDER_COLORS, RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
+import { RESULT_PROVIDER_COLORS, RESULT_PROVIDER_INK, RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import { LibraryFieldPicker } from './LibraryFieldPicker';
 import { Tooltip } from './Tooltip';
 import { useLibraryResultMetadata, type LibraryMetadataReader } from './use-library-result-metadata';
@@ -36,7 +36,7 @@ function resultValue(field: LibraryResultField, row: SongResult, file: string | 
   switch (field) {
     case 'title': return row.title;
     case 'artist': return row.artist;
-    case 'source': return row.channelName || RESULT_PROVIDER_LABELS[row.resultProvider];
+    case 'source': return RESULT_PROVIDER_LABELS[row.resultProvider];
     case 'duration': return libraryDuration(capturedMetadataValue(row.metadataFields, 'duration')) ?? row.durationSeconds ?? metadata?.durationSeconds;
     case 'code': return djCodeForLibraryResult(row, metadata);
     case 'brand': return brandForLibraryResult(row, metadata);
@@ -131,7 +131,8 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
     {orderedRows.map((row, index) => {
       const missing = missingMedia?.has(row.id);
       return <div key={row.id} className={`track-row song-option ${row.id === selected ? 'selected' : ''}`} data-provider={row.resultProvider} data-missing={missing || undefined}
-      style={{ '--provider-color': RESULT_PROVIDER_COLORS[row.resultProvider] } as React.CSSProperties} role="option" aria-selected={row.id === selected} tabIndex={0}
+      style={{ '--provider-color': RESULT_PROVIDER_COLORS[row.resultProvider],
+        '--provider-ink': RESULT_PROVIDER_INK[row.resultProvider] } as React.CSSProperties} role="option" aria-selected={row.id === selected} tabIndex={0}
       onClick={() => onSelect(row.id)} onDoubleClick={() => { onSelect(row.id); if (!missing) onQueue(row); }}
       onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY, metadata.get(row.id)); }}
       onKeyDown={event => {
@@ -158,7 +159,11 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
             title={`Browse songs from ${value}`} aria-label={`Browse songs from ${value}`}
             onClick={event => { event.stopPropagation(); onBrowseBrand(browse); }} onDoubleClick={event => event.stopPropagation()}>{value}</button>;
         }
-        if (field === 'source' && row.catalogOnly) return <Tooltip key={field} text="Catalog search only. Playback is not connected for this service."><span className="song-option__cell">{value} · Catalog</span></Tooltip>;
+        if (field === 'source') {
+          const label = <span className="song-option__cell song-option__source" data-field={field} key={field}
+            title={row.catalogOnly ? undefined : value}>{value}{row.catalogOnly ? ' · Catalog' : ''}</span>;
+          return row.catalogOnly ? <Tooltip key={field} text="Catalog search only. Playback is not connected for this service.">{label}</Tooltip> : label;
+        }
         return <span className="song-option__cell" data-field={field} key={field} title={value || undefined}>{value}</span>;
       })}
       <span className="song-option__actions">{star(row)}</span>

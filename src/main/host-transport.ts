@@ -1,4 +1,5 @@
-export type TransportResult = { ok: boolean; error?: string; preparing?: true };
+export type MediaRecovery = { kind: 'relink' | 'retry-download' | 'sources'; versionId: string; filename?: string };
+export type TransportResult = { ok: boolean; error?: string; preparing?: true; mediaRecovery?: MediaRecovery };
 
 export class PlaybackPreparationPending extends Error {}
 export type TransportAction = 'playPause' | 'restart' | 'playNow';

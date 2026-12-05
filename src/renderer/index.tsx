@@ -33,6 +33,7 @@ import { Icon } from './Icon';
 import { CollectionsPanel } from './CollectionsPanel';
 import { PlaybackTimeline } from './PlaybackTimeline';
 import { HostNotice, type NoticeTone } from './HostNotice';
+import type { MediaRecovery } from '../main/host-transport';
 import { KaraFunMixControl } from './KaraFunMixControl';
 import { TrackAdjustmentsControl, useTrackAdjustmentsStatus } from './TrackAdjustmentsControl';
 import type { TrackAdjustmentsBridge } from '../shared/track-adjustments';
@@ -73,6 +74,8 @@ import { RoomToggleButton } from './RoomToggleButton';
 import { HostSetupDialog } from './HostSetupDialog';
 import { isLibraryResultSort, libraryColumns, type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
 import type { MetadataApplyResult, MetadataApplySelection, MetadataProposal } from '../main/metadata-preview';
+import { EventLogs } from './EventLogs';
+import type { EventLogsBridge } from '../shared/event-logs';
 import { LibrarySourceFilter } from './LibrarySourceFilter';
 import { useKaraFunSearch, useYouTubeSearch, usePartyTymeSearch } from './use-streaming-search';
 import { brandBrowse, catalogBrowseFilter, matchesLibraryBrowse, type LibraryBrowse } from './library-browse';
@@ -115,16 +118,18 @@ type BrandSearchResults = {
 };
 type LibraryBrowseSession = { facet: LibraryBrowse | null; sources: SongResultProvider[]; brandResults: BrandSearchResults | null };
 type Screen = 'library' | 'sources' | 'requests' | 'singers' | 'playlists' | 'remote';
-type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true };
+type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true; mediaRecovery?: MediaRecovery };
 type QueueSelection = LibrarySearchVersion & { youtubeSearchReceipt?: { searchId: string; videoId: string }; partyTymeReceipt?: { searchId: string; videoId: string }; karaFunReceipt?: { searchId: string; songId: string; catalog: 'catalog' | 'community' } };
 declare global {
   interface Window {
+    tpvEventLogs?: EventLogsBridge;
     tpv: {
       mediaToolStatus: (channel: import('../domain/media-tools').YtDlpChannel) => Promise<import('../domain/media-tools').MediaToolStatus>;
       prepareMediaDownloader: (channel: import('../domain/media-tools').YtDlpChannel) => Promise<{ ok: boolean; error?: string }>;
       installFfmpeg: () => Promise<{ ok: boolean; error?: string }>;
       showAnalyticsDocumentation(): Promise<void>;
       remoteHostController: import('../domain/remote-host-controller').RemoteHostSettingsBridge;
+      openEventLogs: (context: string) => Promise<void>;
       getHomeAssistantMqttStatus: () => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       saveHomeAssistantMqttSettings: (input: import('../shared/home-assistant-settings').HomeAssistantMqttSettingsInput) => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       copyHomeAssistantMqttControlKey: () => Promise<void>;
@@ -195,7 +200,7 @@ declare global {
       saveShortcuts: (value: Shortcuts) => Promise<Shortcuts>;
       editShortcutsFile: () => Promise<void>;
       playPause: () => Promise<Result>;
-      onShowNotice: (callback: (message: string, tone: 'info' | 'error') => void) => () => void;
+      onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: MediaRecovery) => void) => () => void;
       playSongNow: (selection: string | KjDiscoverySelection) => Promise<Result & { versionId?: string }>;
       installControlCli: () => Promise<{ ok: boolean; command?: string; message: string; files?: string[] }>;
       applause?: { trigger: () => Promise<Result> };
@@ -282,6 +287,7 @@ function App() {
   const [selectedVersionId, setSelectedVersionId] = useState('');
   const [cachedVideoIds, setCachedVideoIds] = useState<string[]>([]);
   const [downloadStatus, setDownloadStatus] = useState<YouTubeDownloadStatus | null>(null);
+  const [hiddenBulkId, setHiddenBulkId] = useState<number | null>(null);
   const providerPreparations = useQueuePreparations(window.tpv.karaFun, window.tpv.partyTyme);
   const [selectedRequestId, setSelectedRequestId] = useState('');
   const [editingRequest, setEditingRequest] = useState<SongRequest | null>(null);
@@ -303,16 +309,17 @@ function App() {
   const [missingArtist, setMissingArtist] = useState('');
   const [notice, setNoticeState] = useState('');
   const [noticeTone, setNoticeTone] = useState<NoticeTone>('info');
+  const [noticeRecovery, setNoticeRecovery] = useState<MediaRecovery>();
   const noticeTimer = useRef<number | null>(null);
-  const setNotice = useCallback((message: string, tone: NoticeTone = 'info') => {
+  const setNotice = useCallback((message: string, tone: NoticeTone = 'info', recovery?: MediaRecovery) => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
     noticeTimer.current = null;
-    setNoticeState(message); setNoticeTone(tone);
-    if (message && tone !== 'error') noticeTimer.current = window.setTimeout(() => setNoticeState(current => current === message ? '' : current), 8000);
+    setNoticeState(message); setNoticeTone(tone); setNoticeRecovery(recovery);
+    if (message && tone !== 'error' && !recovery) noticeTimer.current = window.setTimeout(() => setNoticeState(current => current === message ? '' : current), 8000);
   }, []);
   const dismissNotice = () => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = null; setNoticeState('');
+    noticeTimer.current = null; setNoticeState(''); setNoticeRecovery(undefined);
   };
   useEffect(() => window.tpv.onShowNotice(setNotice), [setNotice]);
   useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current); }, []);
@@ -513,7 +520,7 @@ function App() {
   const columnChoices = useMemo(() => libraryColumns(versions, settings.libraryResultFields), [versions, settings.libraryResultFields]);
   const hostVersionAllowed = (versionId: string) => !!(state && isVersionAllowed(state, versionId) && !blacklist.isBlocked(state.versions.find(version => version.id === versionId) ?? {}));
   const communityCatalogScope = JSON.stringify([settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility]);
-  const sourceChoices = SOURCE_IDS.filter(provider => settings.sourceVisibility[provider]);
+  const sourceChoices = settings.librarySourceOrder.filter(provider => settings.sourceVisibility[provider]);
   const sourceFilters = browseSession?.sources ?? settings.librarySourceFilters;
   const sourceFilterKey = sourceFilters.join(',');
   const offersSource = (provider: SongResultProvider) => (!activeLibraryTag || provider === 'local') &&
@@ -562,12 +569,12 @@ function App() {
     karaFun: libraryFilter === 'all' || duetsOnly ? retained?.karaFun ?? karaFunSearch.result : null,
     partyTyme: libraryFilter === 'all' ? retained?.partyTyme ?? partyTymeSearch.result : null, partyTymeConnected: partyTymeAccount.state === 'connected',
     youtube: youtubeSearch.result, catalogs: libraryFilter === 'all' ? retained?.catalogs ?? providerSearch.results : null,
-    karaFunConnected: karaFunAccount.state === 'connected', sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters,
+    karaFunConnected: karaFunAccount.state === 'connected', sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters, sourceOrder: settings.librarySourceOrder,
     filenames: libraryFilenames, missingMedia: missingLocalMedia,
     matches: row => !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
       (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
   }), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymeAccount.state, youtubeSearch.result, providerSearch.results,
-    retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, libraryBrowse, browseMetadata.values,
+    retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, settings.librarySourceOrder, libraryBrowse, browseMetadata.values,
     activeLibraryTag, libraryFilter, duetsOnly, libraryFilenames, missingLocalMedia]);
 
   const [latestCollectionOpen, setLatestCollectionOpen] = useState(false);
@@ -709,11 +716,20 @@ function App() {
     intervalSeconds: settings.pauseIntervalSeconds, items: future.map(request => ({ id: request.id,
       ready: !!state && singerAvailable(state, request.singerId, clockMs) && singerAvailable(state, request.coSingerId ?? null, clockMs) && hostVersionAllowed(request.versionId) &&
         !queuePreparation(state.versions.find(version => version.id === request.versionId), downloadStatus, providerPreparations)?.pending })) });
-  const selectedFuture = future.find(request => request.id === selectedRequestId);
+  const selectedFutureIndex = future.findIndex(request => request.id === selectedRequestId);
+  const selectedFuture = future[selectedFutureIndex];
+  const canMoveQueueUp = selectedFutureIndex > 0;
+  const canMoveQueueDown = selectedFutureIndex >= 0 && selectedFutureIndex < future.length - 1;
+  const canPromoteQueue = canMoveQueueUp && selectedFuture?.status === 'accepted' && hostVersionAllowed(selectedFuture.versionId);
+  const automaticQueueOrder = !state?.manualQueueOrder?.length && !state?.promotedRequestId;
   const eligibleFuture = state && future.some(r => r.status === 'accepted' && singerAvailable(state, r.singerId, clockMs) && singerAvailable(state, r.coSingerId ?? null, clockMs) && hostVersionAllowed(r.versionId));
   const staged = state?.requests.find(r => r.id === state.stagedRequestId);
+  const stagedPreparation = queuePreparation(state?.versions.find(version => version.id === staged?.versionId), downloadStatus, providerPreparations);
+  const featuredNext = staged?.id === future[0]?.id && staged && hostVersionAllowed(staged.versionId) && !stagedPreparation?.pending && !stagedPreparation?.failed ? staged : undefined;
   const stagedBlocked = !!(state && staged && !hostVersionAllowed(staged.versionId));
   const active = state?.requests.find(r => r.id === state.playback?.requestId);
+  const stageOccupied = !!(active?.singerId || active?.coSingerId);
+  const performancePaused = state?.playback?.status === 'paused';
   const pauseRemaining = state ? remainingPauseSeconds(state, clockMs) : 0;
   const canPlay = !busy && !transportBusy && (!!active || (!stagedBlocked && !pauseRemaining && !!(staged || eligibleFuture)));
   const canStop = !!state;
@@ -721,8 +737,8 @@ function App() {
   const canSeek = performanceActive && !!queueTimeline?.seekable && !queueTimeline.seeking;
   useEffect(() => {
     void window.tpv.updateMenuContext({ busy: busy || importPickerBusy, modal: modalOpen, videoImportBlocked: importActive,
-      canPlay, canStop, performanceActive, canSeek }).catch(() => {});
-  }, [busy, importPickerBusy, modalOpen, importActive, canPlay, canStop, performanceActive, canSeek]);
+      canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue, canRemoveQueue: !!selectedFuture }).catch(() => {});
+  }, [busy, importPickerBusy, modalOpen, importActive, canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue, selectedFuture]);
   const describe = (request?: SongRequest) => {
     const lead = request?.singerId == null ? 'Unassigned' : state?.singers.find(s => s.id === request.singerId)?.name ?? 'Unknown singer';
     const partner = request?.coSingerId ? state?.singers.find(s => s.id === request.coSingerId)?.name ?? 'Unknown singer' : '';
@@ -730,17 +746,92 @@ function App() {
     const song = state?.versions.find(v => v.id === request?.versionId);
     return { singer, title: song?.title ?? 'Unknown song', artist: song?.artist ?? '' };
   };
-  const run = async (operation: () => Promise<Result | void>, success?: string) => {
+  const run = async (operation: () => Promise<Result | void>, success?: string, preserveRecovery = false) => {
     setBusy(true);
     try {
       const result = await operation();
       if (result?.cancelled) return;
-      if (result && !result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error');
-      else setNotice(result?.notice || success || '', success ? 'success' : 'info');
+      if (result && !result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
+      else if (!(preserveRecovery && noticeRecovery)) setNotice(result?.notice || success || '', success ? 'success' : 'info');
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error), 'error'); }
     finally { setBusy(false); }
   };
-  const command = (payload: Command, success?: string) => run(() => window.tpv.command(payload), success);
+  const command = (payload: Command, success?: string) => run(() => window.tpv.command(payload), success, payload.type === 'stop');
+  function moveSelectedQueueItem(direction: -1 | 1) {
+    if (!selectedFuture || !(direction < 0 ? canMoveQueueUp : canMoveQueueDown)) return;
+    const beforeRequestId = future[selectedFutureIndex + (direction < 0 ? -1 : 2)]?.id ?? null;
+    void command({ type: 'moveRequest', requestId: selectedFuture.id, beforeRequestId });
+  }
+  function removeQueuedSong(request?: SongRequest) {
+    if (!request || busy || !['accepted', 'staged'].includes(request.status)) return;
+    const { title, singer } = describe(request);
+    if (!window.confirm('Remove "' + title + '" for ' + singer + ' from the queue?')) return;
+    setQueueMenu(null);
+    setSelectedRequestId('');
+    void command({ type: 'removeRequest', requestId: request.id }, 'Song removed from the queue.');
+  }
+  function promoteSelectedQueueItem() {
+    if (selectedFuture && canPromoteQueue)
+      void command({ type: 'promoteRequest', requestId: selectedFuture.id }, 'Request moved to the front of the waiting queue.');
+  }
+  function setAutomaticQueueOrder(automatic: boolean) {
+    if (automatic) { void command({ type: 'resetQueueOrder' }, 'Automatic queue order restored.'); return; }
+    const last = future.at(-1);
+    if (last) void command({ type: 'moveRequest', requestId: last.id, beforeRequestId: null }, 'Manual queue order enabled.');
+  }
+  const renderQueueRow = (request: SongRequest, index: number) => {
+    const item = describe(request);
+    const version = state?.versions.find(version => version.id === request.versionId);
+    const preparation = queuePreparation(version, downloadStatus, providerPreparations);
+    const performers = state?.singers.filter(singer => singer.id === request.singerId || singer.id === request.coSingerId) ?? [];
+    const held = performers.some(singer => singer.unavailableUntilMs === SINGER_ON_HOLD);
+    const returnAt = Math.max(0, ...performers.map(singer => timedSingerReturnAt(singer.unavailableUntilMs)));
+    const unavailable = state && !hostVersionAllowed(request.versionId);
+    const wait = queueWaits.get(request.id);
+    const status = held ? 'Singer on hold'
+      : request.status === 'staged' ? (unavailable ? 'Next · unavailable under current policy' : 'Next in queue')
+      : returnAt > clockMs ? `Unavailable · back in ${Math.ceil((returnAt - clockMs) / 60000)} min`
+      : unavailable ? 'Unavailable under current policy'
+      : state?.promotedRequestId === request.id ? 'Promoted · next'
+      : settings.rotationMode === 'singer' ? `Round ${request.round}` : 'In request order';
+    return <div className={`queue-row ${request.id === featuredNext?.id ? 'queue-row--featured' : ''} ${preparation?.pending ? 'queue-row--preparing' : ''} ${selectedRequestId === request.id ? 'selected' : ''}`} key={request.id} role="option" aria-selected={selectedRequestId === request.id} tabIndex={(selectedFuture?.id ?? future[0]?.id) === request.id ? 0 : -1} onClick={() => setSelectedRequestId(request.id)} onFocus={() => setSelectedRequestId(request.id)}
+        draggable={!busy && ['accepted', 'staged'].includes(request.status)} onDragStart={event => { draggedRequest.current = request.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', request.id); }} onDragEnd={() => { draggedRequest.current = ''; }}
+        onDragOver={event => { if (!busy && ['accepted', 'staged'].includes(request.status) && draggedRequest.current && draggedRequest.current !== request.id) event.preventDefault(); }}
+        onDrop={event => { event.preventDefault(); const id = draggedRequest.current; draggedRequest.current = ''; if (!busy && id && id !== request.id && ['accepted', 'staged'].includes(request.status)) void command({ type: 'moveRequest', requestId: id, beforeRequestId: request.id }); }}
+        onContextMenu={event => { event.preventDefault(); setSelectedRequestId(request.id); setQueueMenu({ request, x: Math.max(0, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(0, Math.min(event.clientY, window.innerHeight - 230)) }); }}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || event.defaultPrevented) return;
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            const rect = event.currentTarget.getBoundingClientRect();
+            setQueueMenu({ request, x: Math.max(0, Math.min(rect.left, window.innerWidth - 240)), y: Math.max(0, Math.min(rect.top, window.innerHeight - 230)) });
+            return;
+          }
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          let destination: number;
+          switch (event.key) {
+            case 'ArrowUp': destination = Math.max(0, index - 1); break;
+            case 'ArrowDown': destination = Math.min(future.length - 1, index + 1); break;
+            case 'Home': destination = 0; break;
+            case 'End': destination = future.length - 1; break;
+            default: return;
+          }
+          event.preventDefault();
+          const row = event.currentTarget.closest('[data-queue-list]')?.querySelectorAll<HTMLElement>('[role="option"]').item(destination);
+          if (row instanceof HTMLElement) row.focus();
+        }}>
+      <div className="queue-row__head">
+        <span className="queue-row__number">{String(index + 1).padStart(2, '0')}</span>
+        <div>
+          <strong>{item.singer}</strong>
+          <small>{item.title}</small>
+          <small>{status}</small>
+          {preparation && <small className={preparation.failed ? 'queue-row__preparation is-failed' : 'queue-row__preparation'}>{preparation.label}</small>}
+          {wait != null && <small aria-label={`Approximate wait ${formatQueueWait(wait)}`}>{formatQueueWait(wait)}</small>}
+        </div>
+      </div>
+    </div>;
+  };
   const backupShow = async (retry = false) => {
     if (backupBusy) return;
     setBackupBusy(true); setNotice('');
@@ -814,7 +905,11 @@ function App() {
       return;
     }
     transportBusyRef.current = true; setTransportBusy(true);
-    try { const result = await window.tpv.playPause(); if (!result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error'); }
+    try {
+      const result = await window.tpv.playPause();
+      if (!result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
+      else if (noticeRecovery) dismissNotice();
+    }
     catch (error) { setNotice(error instanceof Error ? error.message : String(error), 'error'); }
     finally { transportBusyRef.current = false; setTransportBusy(false); }
   };
@@ -950,6 +1045,11 @@ function App() {
     if (action === 'stop') { void command({ type: 'stop' }); return; }
     if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
     switch (action) {
+      case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
+      case 'queueMoveUp': moveSelectedQueueItem(-1); break;
+      case 'queueMoveDown': moveSelectedQueueItem(1); break;
+      case 'queueRemove': removeQueuedSong(selectedFuture); break;
+      case 'queuePromote': promoteSelectedQueueItem(); break;
       case 'saveWorkspaceView': setWorkspaceViewOpen(true); break;
       case 'chooseVisiblePanels': setHostPanelsOpen(true); break;
       case 'playPause': void playPause(); break;
@@ -978,6 +1078,25 @@ function App() {
   const previewMaximum = Math.max(90, Math.min(HOST_PANEL_LIMITS.preview[1], libraryLayout ? fittedPanels.libraryQueue - 100 : viewport.height * .4));
   const previewSize = Math.min(fittedPanels.preview, previewMaximum);
   const panelStyle = { '--sidebar-width': `${fittedPanels.sidebar}px`, '--queue-width': `${Math.min(fittedPanels.queue, queueMaximum)}px`, '--preview-height': `${previewSize}px`, '--library-queue-height': `${fittedPanels.libraryQueue}px` } as React.CSSProperties;
+  const recoveryTrack = versions.find(version => version.id === noticeRecovery?.versionId);
+  const recoveryFilename = noticeRecovery?.filename;
+  const recoveryBlocked = !!noticeRecovery && noticeRecovery.kind !== 'sources' && active?.versionId === noticeRecovery.versionId;
+  const mediaNoticeAction = noticeRecovery && recoveryTrack ? {
+    label: { relink: 'Relink File…', 'retry-download': 'Retry Download', sources: 'Open Sources' }[noticeRecovery.kind],
+    disabled: recoveryBlocked || busy || relinkBusy || transportBusy,
+    run: () => {
+      const { kind, versionId } = noticeRecovery;
+      if (kind === 'sources') { setScreen('sources'); dismissNotice(); return; }
+      if (kind === 'relink') {
+        void relinkSong(versionId).then(result => {
+          if (result.cancelled || !result.ok) setNotice(result.error || notice, 'error', noticeRecovery);
+        });
+        return;
+      }
+      void window.tpv.youtubeDownloads.start(versionId).then(dismissNotice).catch(() =>
+        setNotice('Could not retry the download. Check the video cache folder and try again.', 'error', noticeRecovery));
+    },
+  } : undefined;
   const preview = hostVisiblePanels.preview ? <SingerPreview bridge={window.tpv.singerScreens} onOpen={() => void run(() => window.tpv.openDisplay())} /> : null;
   const previewSeparator = preview && hostVisiblePanels.queue ? <PanelSeparator className="preview-separator" label="Resize Singer Preview" orientation="horizontal" value={previewSize} minimum={90} maximum={previewMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.preview} reverse={settings.hostPreviewPosition === 'below'} onChange={value => changePanelSize('preview', value)} onCommit={value => commitPanelSize('preview', value)} /> : null;
 
@@ -986,8 +1105,8 @@ function App() {
     data-right-hidden={!hasRightPanels || undefined} data-queue-hidden={!hostVisiblePanels.queue || undefined}>
     <header className="topbar">
       <div className="brand">
-        <img className="brand__logo brand__logo--dark" src={brandLogoDark} alt="The Proper Volume Karaoke Booth" width="220" height="52" />
-        <img className="brand__logo brand__logo--light" src={brandLogoLight} alt="The Proper Volume Karaoke Booth" width="220" height="52" />
+        <img className="brand__logo brand__logo--dark" src={brandLogoDark} alt="KaraBooth" width="220" height="52" />
+        <img className="brand__logo brand__logo--light" src={brandLogoLight} alt="KaraBooth" width="220" height="52" />
       </div>
       <div className="topbar__identity">
         <h1>{settings.boothName}</h1>
@@ -1043,7 +1162,15 @@ function App() {
             <Tooltip text="Narrow results by duet status, metadata review status or content rating."><label>Filter<select aria-label="Filter songs" value={libraryFilter} onChange={event => setLibraryFilter(event.target.value as LibraryFilter)}>
               <option value="all">All songs</option><option value="duets">Duets</option><option value="review">Needs metadata review</option><option value="missing-artist">Missing artist</option><option value="clean">Clean</option><option value="explicit">Explicit</option><option value="unrated">Unrated</option><option value="uncertain">Uncertain rating</option>
             </select></label></Tooltip>
-            <LibrarySourceFilter choices={sourceChoices} selected={sourceFilters} busy={savingLibrarySources} onChange={selected => {
+            <LibrarySourceFilter choices={sourceChoices} selected={sourceFilters} busy={savingLibrarySources || busy}
+              canReset={SOURCE_IDS.some((source, index) => settings.librarySourceOrder[index] !== source)}
+              onReset={() => void savePreferencePatch({ librarySourceOrder: [...SOURCE_IDS] })}
+              onReorder={visible => {
+                const reordered = [...visible];
+                void savePreferencePatch({ librarySourceOrder: settings.librarySourceOrder.map(source =>
+                  sourceChoices.includes(source) ? reordered.shift()! : source) });
+              }}
+              onChange={selected => {
               if (browseSession) setBrowseSession({ ...browseSession, sources: selected });
               else void saveLibrarySources(selected);
             }} />
@@ -1091,7 +1218,12 @@ function App() {
             </form>
           </details>
         </>}
-        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} /><ProviderCatalogPanel bridge={window.tpv} enabled={settings.providerCatalogEnabled} sourceVisibility={settings.sourceVisibility} karaFunConnected={karaFunAccount.state === 'connected'} partyTymeConnected={partyTymeAccount.state === 'connected'} partyTymePremium={partyTymeAccount.premium} scope={providerCatalogScope} onConfigurationChanged={() => setProviderCatalogRevision(value => value + 1)} /></div>}
+        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} /><ProviderCatalogPanel bridge={window.tpv} enabled={settings.providerCatalogEnabled} sourceVisibility={settings.sourceVisibility} karaFunConnected={karaFunAccount.state === 'connected'} partyTymeConnected={partyTymeAccount.state === 'connected'} partyTymePremium={partyTymeAccount.premium} scope={providerCatalogScope} onConfigurationChanged={() => setProviderCatalogRevision(value => value + 1)} />
+          {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
+            <h3>Karaoke Nerds Cache</h3>
+            <button type="button" onClick={() => setHiddenBulkId(null)}>Show Cache Progress</button>
+          </section>}
+        </div>}
         {screen === 'requests' && <>
           <h2>Requests</h2><p className="muted">Review requests before they enter the rotation.</p>
           {pending.map(request => { const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small>{item.title}{item.artist ? ` · ${item.artist}` : ''}</small></div><div><button disabled={busy} onClick={() => void command({ type: 'accept', requestId: request.id })}>Accept</button> <button disabled={busy} onClick={() => void command({ type: 'rejectRequest', requestId: request.id })}>Reject</button></div></div>; })}
@@ -1127,45 +1259,44 @@ function App() {
       {hostVisiblePanels.queue && <div className="rotation">
       <div className="rotation__heading">
         <div><span className="eyebrow">Host queue</span><h2>{settings.rotationMode === 'singer' ? 'Singer Rotation' : 'Request Queue'}</h2></div>
-        <span className="badge">{settings.autoApprove ? 'Auto-approve' : 'Host moderated'}</span>
+        <Tooltip text="Auto-approve puts incoming song requests directly into the queue. Turn it off to review requests before they enter the rotation.">
+          <button type="button" className="badge queue-approval" aria-pressed={settings.autoApprove} disabled={busy}
+            onClick={() => void savePreferencePatch({ autoApprove: !settings.autoApprove })}>Auto-Approve <span className="queue-approval__state">{settings.autoApprove ? 'On' : 'Off'}</span></button>
+        </Tooltip>
       </div>
-      <div className="on-stage">
-        <div className="on-stage__status"><span className={`status-dot ${active ? 'is-live' : ''}`} aria-hidden="true" /><span className="eyebrow">{active ? (state?.playback?.status === 'paused' ? 'Paused' : 'Playing now') : 'On stage'}</span></div>
-        {active ? <><strong>{current.singer}</strong><small>{current.title} · {state?.playback?.status === 'paused' ? 'Paused' : 'Playing'}</small></> : <span className="muted">No singer on stage</span>}
+      <div className={`on-stage ${stageOccupied ? 'on-stage--occupied' : 'on-stage--empty'}`}>
+        <div className="on-stage__status"><span className={`status-dot ${active && stageOccupied && !performancePaused ? 'is-live' : ''}`} aria-hidden="true" /><span className="eyebrow">On stage</span></div>
+        {active ? <>
+          <strong>{stageOccupied ? current.singer : 'No singer assigned'}</strong>
+          <small>{current.title} · {performancePaused ? 'Paused' : 'Playing'}</small>
+        </> : <span className="muted">No singer on stage</span>}
       </div>
-      <div className="rotation__section-heading"><span className="eyebrow">Up next · {future.length} waiting</span>{future.some(request => queueWaits.get(request.id) == null) && <Tooltip text="Waits are unavailable when playback is stopped or paused, automatic advance is off, the current timing is unknown, or a song or singer is not ready."><span tabIndex={0}>Some waits unavailable ⓘ</span></Tooltip>}</div>
-      <div className="rotation__actions">
-        <button disabled={busy || !selectedFuture || selectedFuture.status !== 'accepted' || !state || !hostVersionAllowed(selectedFuture.versionId) || state.promotedRequestId === selectedFuture.id} onClick={() => { if (selectedFuture) void command({ type: 'promoteRequest', requestId: selectedFuture.id }, 'Request promoted to the front of the waiting queue.'); }}>Promote selected</button>
-        <div className="queue-actions"><button disabled={busy || !selectedFuture || future.findIndex(r => r.id === selectedFuture.id) < 1} onClick={() => { if (!selectedFuture) return; const i = future.findIndex(r => r.id === selectedFuture.id); if (i > 0) void command({ type: 'moveRequest', requestId: selectedFuture.id, beforeRequestId: future[i - 1].id }); }}>Move up</button> <button disabled={busy || !selectedFuture || future.at(-1)?.id === selectedFuture.id} onClick={() => { if (!selectedFuture) return; const i = future.findIndex(r => r.id === selectedFuture.id); if (i >= 0 && i < future.length - 1) void command({ type: 'moveRequest', requestId: selectedFuture.id, beforeRequestId: future[i + 2]?.id ?? null }); }}>Move down</button> <button disabled={busy || (!state?.manualQueueOrder?.length && !state?.promotedRequestId)} onClick={() => void command({ type: 'resetQueueOrder' }, 'Automatic queue order restored.')}>Automatic order</button></div>
+      <div className="rotation__queue" role="listbox" aria-label="Singer Rotation" data-queue-list>
+        <div className={featuredNext ? 'rotation__next-card' : 'rotation__next-heading'}>
+      <div className="rotation__section-heading"><span className="eyebrow">Up next · {future.length} waiting</span>
+        {future.length > 0 && <Tooltip text="Waits are approximate. Booth adds the current song’s remaining time, about four minutes per queued song, and the gap between songs. Estimates depend on uninterrupted playback, automatic advance, and ready songs and singers."><span tabIndex={0} aria-label="About wait estimates">ⓘ</span></Tooltip>}
       </div>
-      {state?.manualQueueOrder?.length ? <p className="muted rotation__hint">Manual order · new requests follow the arranged queue.</p> : null}
-      <div role="listbox" aria-label="Singer Rotation" data-queue-list>{future.map((request, index) => { const item = describe(request); const preparation = queuePreparation(state?.versions.find(version => version.id === request.versionId), downloadStatus, providerPreparations); const performers = state?.singers.filter(s => s.id === request.singerId || s.id === request.coSingerId) ?? []; const held = performers.some(s => s.unavailableUntilMs === SINGER_ON_HOLD); const returnAt = Math.max(0, ...performers.map(s => timedSingerReturnAt(s.unavailableUntilMs))); return <div className={`queue-row ${preparation?.pending ? 'queue-row--preparing' : ''} ${selectedRequestId === request.id ? 'selected' : ''}`} key={request.id} role="option" aria-selected={selectedRequestId === request.id} tabIndex={0} onClick={() => setSelectedRequestId(request.id)} onFocus={() => setSelectedRequestId(request.id)}
-        draggable={!busy && ['accepted', 'staged'].includes(request.status)} onDragStart={event => { draggedRequest.current = request.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', request.id); }} onDragEnd={() => { draggedRequest.current = ''; }}
-        onDragOver={event => { if (!busy && ['accepted', 'staged'].includes(request.status) && draggedRequest.current && draggedRequest.current !== request.id) event.preventDefault(); }}
-        onDrop={event => { event.preventDefault(); const id = draggedRequest.current; draggedRequest.current = ''; if (!busy && id && id !== request.id && ['accepted', 'staged'].includes(request.status)) void command({ type: 'moveRequest', requestId: id, beforeRequestId: request.id }); }}
-        onContextMenu={event => { event.preventDefault(); setSelectedRequestId(request.id); setQueueMenu({ request, x: Math.max(0, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(0, Math.min(event.clientY, window.innerHeight - 230)) }); }}
-        onKeyDown={event => {
-          if (event.target !== event.currentTarget || event.defaultPrevented) return;
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-            event.preventDefault();
-            const rect = event.currentTarget.getBoundingClientRect();
-            setQueueMenu({ request, x: Math.max(0, Math.min(rect.left, window.innerWidth - 240)), y: Math.max(0, Math.min(rect.top, window.innerHeight - 230)) });
-            return;
-          }
-          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-          let destination: number;
-          switch (event.key) {
-            case 'ArrowUp': destination = Math.max(0, index - 1); break;
-            case 'ArrowDown': destination = Math.min(future.length - 1, index + 1); break;
-            case 'Home': destination = 0; break;
-            case 'End': destination = future.length - 1; break;
-            default: return;
-          }
-          event.preventDefault();
-          const row = event.currentTarget.parentElement?.children.item(destination);
-          if (row instanceof HTMLElement) row.focus();
-        }}><div className="queue-row__head"><span className="queue-row__number">{String(index + 1).padStart(2, '0')}</span><div><strong>{item.singer}</strong><small>{item.title}</small><small>{held ? 'Singer on hold' : request.status === 'staged' ? (state && !hostVersionAllowed(request.versionId) ? 'Next · unavailable under current policy' : 'Next in queue') : returnAt > clockMs ? `Unavailable · back in ${Math.ceil((returnAt - clockMs) / 60000)} min` : state && !hostVersionAllowed(request.versionId) ? 'Unavailable under current policy' : state?.promotedRequestId === request.id ? 'Promoted · next' : settings.rotationMode === 'singer' ? `Round ${request.round}` : 'In request order'}</small>{preparation && <small className={preparation.failed ? 'queue-row__preparation is-failed' : 'queue-row__preparation'}>{preparation.label}</small>}{queueWaits.get(request.id) != null && <Tooltip text="Approximate wait assumes four minutes per queued song, the configured gap, uninterrupted playback, and playable files. Actual wait can change."><small tabIndex={0} aria-label={`Approximate wait ${formatQueueWait(queueWaits.get(request.id)!)}`}>{formatQueueWait(queueWaits.get(request.id)!)}</small></Tooltip>}</div></div></div>; })}</div>
+          {featuredNext && renderQueueRow(featuredNext, 0)}
+        </div>
+        <div className="rotation__list">{future.map((request, index) =>
+          request.id === featuredNext?.id ? null : renderQueueRow(request, index))}</div>
+      </div>
       {!future.length && <p className="empty">Accepted requests will appear here.</p>}
+      <div className="rotation__actions">
+        <div className="rotation__action-row">
+          <label className="rotation__automatic-order"><input type="checkbox" checked={automaticQueueOrder} disabled={busy || automaticQueueOrder && !future.length}
+            onChange={event => setAutomaticQueueOrder(event.target.checked)} /> Automatic Order</label>
+          <div className="rotation__action-icons">
+            <Tooltip text="Move up in the queue" placement="above"><button type="button" className="icon-button" aria-label="Move Up"
+              disabled={busy || !canMoveQueueUp} onClick={() => moveSelectedQueueItem(-1)}><Icon name="arrow-up" /></button></Tooltip>
+            <Tooltip text="Move down in the queue" placement="above"><button type="button" className="icon-button" aria-label="Move Down"
+              disabled={busy || !canMoveQueueDown} onClick={() => moveSelectedQueueItem(1)}><Icon name="arrow-down" /></button></Tooltip>
+            <Tooltip text="Remove from queue" placement="above"><button type="button" className="icon-button rotation__remove" aria-label="Remove from Queue"
+              disabled={busy || !selectedFuture} onClick={() => removeQueuedSong(selectedFuture)}><Icon name="trash" /></button></Tooltip>
+          </div>
+        </div>
+        {!!state?.manualQueueOrder?.length && <p className="muted rotation__hint">Manual order · new requests follow the arranged queue.</p>}
+      </div>
       </div>}
       {settings.hostPreviewPosition === 'below' && <>{previewSeparator}{preview}</>}
     </aside>}
@@ -1203,7 +1334,7 @@ function App() {
       <button role="menuitem" disabled={busy || !['accepted', 'staged'].includes(queueMenu.request.status)} onClick={() => { const waiting = future.filter(r => r.id !== queueMenu.request.id); void command({ type: 'moveRequest', requestId: queueMenu.request.id, beforeRequestId: waiting[0]?.id ?? null }); setQueueMenu(null); }}>Move to first waiting</button>
       <button role="menuitem" disabled={busy || !['accepted', 'staged'].includes(queueMenu.request.status)} onClick={() => { void command({ type: 'moveRequest', requestId: queueMenu.request.id, beforeRequestId: null }); setQueueMenu(null); }}>Move to last waiting</button>
       <button role="menuitem" disabled={queueMenu.request.singerId === null} onClick={() => { navigateWorkspace('singers'); setQueueMenu(null); }}>Singer availability…</button>
-      <button role="menuitem" disabled={busy} onClick={() => { void command({ type: 'removeRequest', requestId: queueMenu.request.id }); setQueueMenu(null); }}>Remove request</button>
+      <button role="menuitem" disabled={busy} onClick={() => removeQueuedSong(queueMenu.request)}>Remove request</button>
     </div>}
     {editingRequest && state && <QueueEditDialog request={editingRequest} singers={state.singers.filter(s => !s.archived)} versions={versions} onClose={() => setEditingRequest(null)} onSave={async (singerId, versionId, coSingerId) => {
       const result = await window.tpv.command({ type: 'editRequest', requestId: editingRequest.id, singerId, versionId, coSingerId });
@@ -1282,8 +1413,13 @@ function App() {
     }} />}
     {playlistVersion && state && <AddToPlaylistDialog song={playlistVersion} singers={state.singers.filter(s => !s.archived)} playlists={collections.playlists} onClose={() => setPlaylistVersion(null)} onSave={async playlistId => { if (!await mutateCollections({ type: 'add', playlistId, versionId: playlistVersion.id })) throw new Error('Could not add the song.'); }} />}
     <div className="host-notices" aria-label="Notifications">
-      <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus} />
-      {notice && <HostNotice tone={noticeTone} message={notice} onDismiss={dismissNotice} />}
+      <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
+        hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
+        onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
+      {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
+        {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
+        {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}
+      </HostNotice>}
     </div>
     {mediaManagerOpen && state && <LibraryMediaManager bridge={window.tpv} versions={state.versions} refresh={filenameRefresh}
       importing={importActive || importPickerBusy} fileOperation={relinkBusy} onAdd={beginImport} onRemove={removeLibraryMedia} onClose={() => setMediaManagerOpen(false)} />}
@@ -1291,4 +1427,5 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const eventLogsBridge = window.tpvEventLogs;
+createRoot(document.getElementById('root')!).render(eventLogsBridge ? <EventLogs bridge={eventLogsBridge} /> : <App />);

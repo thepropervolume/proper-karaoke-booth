@@ -7,6 +7,7 @@ import { sameSong } from './song-identity';
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
+import { MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS, type SongOffer } from './song-offers';
 import { validTrackDate } from './latest-tracks';
 
 /** Pure show rules. Callers authenticate actors and must persist the returned state,
@@ -36,6 +37,8 @@ export type Command =
   | { type: 'setSingerAvailability'; singerId: string; minutes: number; releaseStaged?: boolean }
   | { type: 'holdSinger'; singerId: string }
   | { type: 'request'; requestId: string; singerId: string | null; coSingerId?: string | null; versionId: string }
+  | { type: 'offerSong'; offerId: string; versionId: string; targetId: string; scope: string }
+  | { type: 'respondToSongOffer'; offerId: string; response: 'accept' | 'decline' | 'claim'; requestId: string; scope: string }
   | { type: 'accept'; requestId: string }
   | { type: 'removeRequest'; requestId: string }
   | { type: 'promoteRequest'; requestId: string }
@@ -68,6 +71,7 @@ export type ShowState = {
   nextStartAtMs?: number;
   /** Missing in older shows; each show starts its own scores and credits. */
   points?: PointsLedger;
+  songOffers?: SongOffer[];
   receipts: Receipt[];
 };
 export type CommandResult = { state: ShowState; outcome: Outcome };
@@ -181,7 +185,7 @@ function permitted(actor: Actor, command: Command): boolean {
   if (actor.role === 'host') return command.type !== 'complete' && command.type !== 'withdrawRequest' && command.type !== 'photo';
   if (actor.role === 'engine') return command.type === 'complete';
   if (actor.role === 'staff') return command.type === 'addSinger' || command.type === 'request' || command.type === 'accept';
-  return actor.role === 'singer' && (command.type === 'applause' || command.type === 'photo' || (command.type === 'request' && command.singerId === actor.id) || (command.type === 'setSingerAvailability' && command.singerId === actor.id && command.releaseStaged !== true) || command.type === 'withdrawRequest');
+  return actor.role === 'singer' && (command.type === 'applause' || command.type === 'photo' || (command.type === 'request' && command.singerId === actor.id) || (command.type === 'setSingerAvailability' && command.singerId === actor.id && command.releaseStaged !== true) || command.type === 'withdrawRequest' || command.type === 'offerSong' || command.type === 'respondToSongOffer');
 }
 
 export type PointsHistoryContext = { songSeenBefore(version: Version): boolean };
@@ -215,6 +219,8 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   const error: { value: { code: string; message: string } | null } = { value: null };
   const reject = (code: string, message: string) => { error.value = { code, message }; };
   const cmd = envelope.command;
+  let audienceQueue: SongRequest | undefined;
+  let fulfilledOffer: SongOffer | undefined;
   // Applause and photos are independent guest actions, so another singer's
   // concurrent action should not invalidate them. Show/epoch, actor and receipt
   // checks still apply, and the output layer rechecks eligibility at delivery.
@@ -312,6 +318,55 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           versionId: useLocalRecording(cmd.versionId, cmd.coSingerId), status: 'pending', round: null, order: null };
         state.requests.push(request);
         if (settings.autoApprove) acceptRequest(state, request);
+      }
+      break;
+    }
+    case 'offerSong': {
+      const requesterId = envelope.actor.id;
+      const active = (state.songOffers ?? []).filter(offer => ['offered', 'open', 'claimed'].includes(offer.status));
+      if (envelope.actor.role !== 'singer' || !nonempty(cmd.offerId) || !nonempty(cmd.scope) || cmd.targetId === requesterId ||
+          !state.singers.some(singer => singer.id === requesterId && !singer.archived) ||
+          !state.singers.some(singer => singer.id === cmd.targetId && !singer.archived)) reject('INVALID', 'Choose another singer in this room.');
+      else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (state.songOffers?.some(offer => offer.id === cmd.offerId) ||
+          active.some(offer => offer.scope === cmd.scope && offer.requesterId === requesterId && offer.targetId === cmd.targetId && offer.versionId === cmd.versionId))
+        reject('DUPLICATE', 'This song request is already active.');
+      else if (active.filter(offer => offer.scope === cmd.scope).length >= MAX_OPEN_SONG_OFFERS ||
+          active.filter(offer => offer.scope === cmd.scope && offer.requesterId === requesterId).length >= MAX_OFFERS_PER_REQUESTER)
+        reject('LIMIT', 'The room or your active song requests are full.');
+      else {
+        if (state.songOffers && state.songOffers.length >= MAX_SONG_OFFERS) {
+          const terminal = state.songOffers.findIndex(offer => offer.status === 'closed' || offer.status === 'fulfilled');
+          if (terminal >= 0) state.songOffers.splice(terminal, 1);
+        }
+        // A full retained history with no terminal entries may span old rooms.
+        // Keep active or claimed entries intact.
+        if ((state.songOffers?.length ?? 0) >= MAX_SONG_OFFERS) reject('LIMIT', 'This show has reached its song request limit.');
+        else (state.songOffers ??= []).push({ id: cmd.offerId, scope: cmd.scope, versionId: cmd.versionId, requesterId, targetId: cmd.targetId, status: 'offered' });
+      }
+      break;
+    }
+    case 'respondToSongOffer': {
+      const actorId = envelope.actor.id;
+      const offer = state.songOffers?.find(item => item.id === cmd.offerId && item.scope === cmd.scope);
+      if (envelope.actor.role !== 'singer' || !offer || offer.requesterId === actorId ||
+          !state.singers.some(singer => singer.id === actorId && !singer.archived) ||
+          !(offer.status === 'open' ? cmd.response === 'claim' : offer.status === 'offered' && offer.targetId === actorId &&
+            (cmd.response === 'accept' || cmd.response === 'decline'))) {
+        reject('NOT_AVAILABLE', 'This request is no longer available to you.');
+        break;
+      }
+      if (cmd.response === 'decline') { offer.status = 'open'; break; }
+      const limit = singerRequestLimit(state, actorId, settings.maxFutureRequestsPerSinger, nowMs);
+      if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists.');
+      else if (!versionAllowed(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (limit) reject('LIMIT', limit);
+      else {
+        audienceQueue = { id: cmd.requestId, singerId: actorId, versionId: offer.versionId, status: 'pending', round: null, order: null };
+        state.requests.push(audienceQueue);
+        if (settings.autoApprove) acceptRequest(state, audienceQueue);
+        offer.status = 'claimed';
+        offer.claim = { requestId: audienceQueue.id, singerId: actorId };
       }
       break;
     }
@@ -528,8 +583,21 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     default: reject('INVALID', 'Unknown command');
   }
   if (!error.value) {
+    for (const offer of state.songOffers ?? []) {
+      if (offer.status === 'offered' && state.singers.some(singer => singer.id === offer.targetId && singer.archived)) {
+        offer.status = 'closed';
+      }
+      if (offer.status !== 'claimed' || !offer.claim) continue;
+      const request = state.requests.find(item => item.id === offer.claim?.requestId);
+      if (!request || request.singerId !== offer.claim.singerId || request.versionId !== offer.versionId ||
+          ['skipped', 'removed', 'rejected', 'withdrawn'].includes(request.status)) offer.status = 'closed';
+      else if (cmd.type === 'complete' && request.id === original.playback?.requestId && request.status === 'completed') {
+        offer.status = 'fulfilled';
+        fulfilledOffer = offer;
+      }
+    }
     const options = { pointsEnabled: settings.pointsEnabled !== false, applauseEnabled: settings.applauseEnabled !== false };
-    const relevant = ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'playNow', 'applause', 'photo', 'complete', 'skip', 'stop'].includes(cmd.type);
+    const relevant = !!audienceQueue || ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'playNow', 'applause', 'photo', 'complete', 'skip', 'stop'].includes(cmd.type);
     if (relevant) {
       try {
         let points = state.points ?? newPointsLedger(state.showId);
@@ -542,20 +610,20 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           record({ type: 'start', eventId: `start:${generationId}`, generationId, performers, participants: participants() });
         };
         if (cmd.type === 'addSinger') record({ type: 'join', eventId: `join:${envelope.commandId}`, singerId: cmd.singer.id });
-        if (cmd.type === 'request') {
-          const request = state.requests.find(item => item.id === cmd.requestId)!;
+        if (cmd.type === 'request' || audienceQueue) {
+          const request = audienceQueue ?? state.requests.find(item => cmd.type === 'request' && item.id === cmd.requestId)!;
           const version = state.versions.find(item => item.id === request.versionId)!;
           const matching = original.requests.filter(request => {
             const other = original.versions.find(item => item.id === request.versionId);
             return !!other && sameSong(version, other);
           });
           const seen = matching.length > 0 || (history ? history.songSeenBefore(version) : true);
-          record({ type: 'rememberQueue', eventId: `queue-facts:${envelope.commandId}`, requestId: cmd.requestId, everQueuedOrSung: seen,
+          record({ type: 'rememberQueue', eventId: `queue-facts:${envelope.commandId}`, requestId: request.id, everQueuedOrSung: seen,
             sungBy: [...new Set(matching.filter(request => request.status === 'completed').flatMap(request => [request.singerId, request.coSingerId].filter((id): id is string => typeof id === 'string')))] });
-          if (cmd.singerId !== null) record({ type: 'queue', eventId: `queue:${envelope.commandId}`, singerId: cmd.singerId,
+          if (request.singerId !== null) record({ type: 'queue', eventId: `queue:${envelope.commandId}`, singerId: request.singerId,
             sungEarlierThisShow: matching.some(request => request.status === 'completed' &&
-              [request.singerId, request.coSingerId].some(id => typeof id === 'string' && id !== cmd.singerId)),
-            everQueuedOrSung: seen, isDuet: !!version.isDuet, requestId: cmd.requestId, ...(cmd.coSingerId ? { coSingerId: cmd.coSingerId } : {}) });
+              [request.singerId, request.coSingerId].some(id => typeof id === 'string' && id !== request.singerId)),
+            everQueuedOrSung: seen, isDuet: !!version.isDuet, requestId: request.id, ...(request.coSingerId ? { coSingerId: request.coSingerId } : {}) });
         }
         if (cmd.type === 'editVersion' && cmd.isDuet === true && !original.versions.find(item => item.id === cmd.id)?.isDuet) {
           let sequence = 0;
@@ -589,6 +657,8 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         if (cmd.type === 'photo') record({ type: 'photo', eventId: `photo:${envelope.commandId}`, singerId: envelope.actor.id });
         if (oldPlayback && (cmd.type === 'complete' || cmd.type === 'skip' || cmd.type === 'stop' || cmd.type === 'playNow'))
           record({ type: 'finish', eventId: `finish:${oldPlayback.generationId}`, generationId: oldPlayback.generationId, completed: cmd.type === 'complete' });
+        if (fulfilledOffer?.claim) record({ type: 'fulfilledSongOffer', eventId: 'song-offer:' + fulfilledOffer.id,
+          requesterId: fulfilledOffer.requesterId, singerId: fulfilledOffer.claim.singerId });
         if (cmd.type === 'start' || cmd.type === 'playNow')
           start(cmd.generationId, state.requests.find(item => item.id === state.playback?.requestId));
         state.points = points;

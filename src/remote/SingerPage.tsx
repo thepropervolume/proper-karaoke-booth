@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { SingerClient, takeInvitation, type GuestView } from './client';
+import { SingerSongOfferComposer, SingerSongOffers } from './SingerSongOffers';
 import { httpsGuestTransport } from './transport';
 import './singer-page.css';
 import { prepareGuestPhoto } from './photo';
@@ -78,6 +79,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
             <button disabled={locked} onClick={() => void client.setAvailability(0, setView)}>I'm back</button>
           </>}
         </section>
+        <SingerSongOffers client={client} view={view} listen={setView} />
         <section><h2>Your requests</h2>{view.snapshot.requests.length ? <ul>{view.snapshot.requests.map(request => {
           const song = view.songs.find(item => item.id === request.versionId);
           const title = request.title ?? song?.title ?? 'Song';
@@ -90,7 +92,8 @@ export function SingerPage({ client }: { client: SingerClient }) {
           <ul className="singer-songs">{songs.map(song => <li key={song.id}><span><strong>{song.title}</strong><br />{song.artist}</span>
             <SingerStarButton store={singerProfile} recording={{ title: song.title, artist: song.artist, source: song.source,
               recordingKey: song.recordingId, roomId: view.snapshot?.showId, id: song.id }} />
-            <button disabled={locked} onClick={() => void client.request(song.id, setView)}>Request</button></li>)}</ul>
+            <button disabled={locked} onClick={() => void client.request(song.id, setView)}>Request</button>
+            <SingerSongOfferComposer song={song} client={client} view={view} listen={setView} /></li>)}</ul>
           {view.nextOffset !== null && <button disabled={view.busy || view.connection !== 'live'} onClick={() => void client.more(setView)}>Load more songs</button>}
         </section>
         {starred && <details>

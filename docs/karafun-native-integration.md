@@ -20,7 +20,7 @@ The actual Windows packaged executable also passed eight account-window isolatio
 
 1. Open **Sources → KaraFun**, choose **Sign In to KaraFun** and complete the official sign-in window. Its audio is muted; sign-in does not create a show, request a recording or start playback.
 2. Search at least two characters in **Song Library**. Connected native results appear in the same list as local, Karaoke Nerds, YouTube and other catalog matches, with a pink provider border and the same right-click menu. Choose a result and add it to the queue. Singer assignment is optional in 0.7.1; leave it blank, choose a singer or enter a new name. The host can assign or clear it later.
-3. Accepted or staged requests dispatch private background preparation. With manual moderation, accept the request first. Check **Sources → KaraFun → Song Preparation** and use **Retry** after a reported failure. Approved requests automatically prepare the next queue slot. Preparation alone never starts the first performance; during an already running show, natural completion or confirmed Skip advances after the configured gap once the next recording is ready.
+3. Accepted or staged requests dispatch private background preparation. With manual moderation, accept the request first. Check **Sources → KaraFun → Song Preparation** and use **Retry** after a reported failure. Approved requests automatically prepare the next queue slot. With queued-request autoplay enabled, an idle queue can start when a freshly approved request finishes preparing. During a running show, natural completion or confirmed Skip can advance after the configured gap.
 4. Press **Play/Pause** when ready. Each start/resume obtains a fresh account media authorization; a cached path alone cannot authorize playback. TPV supplies the transport, one audio clock, timed lyrics, selected silent backdrop, preview and visual LAN mirror. Stop returns the ordinary request to the queue.
 5. Sign out to revoke local account use and cancel preparation. An active native performance is paused and silenced. Restarting retains the show paused; TPV checks the remembered session before reuse. Press Play deliberately to resume karaoke after a restart.
 
@@ -94,7 +94,7 @@ Bounded account/search, independent format/cache/queue handling and synthetic na
 ### Phase 3 Normal TPV Queue Playback
 
 - Search returns library rows labeled KaraFun. Selecting a result uses TPV's ordinary singer dialog, acceptance and durable queue; it never creates a KHost queue entry.
-- Preparation does not start playback. A host Play action starts the selected authorized recording through the TPV singer renderer; one completed generation consumes one turn.
+- Manual Play or an armed automatic start plays the selected authorized recording through the singer renderer. One completed generation consumes one turn.
 - Test a real account and eligible recording end to end: search, queue, acquisition, lyrics/audio, pause, seek, completion, next singer, restart and recovery.
 - Recheck relevant entitlement at acquisition/start according to observed/provider-approved behavior. A valid login alone must not be presented as proof that every recording, commercial use or offline retention is allowed.
 - Keep the existing external bridge available as a clearly labeled optional path until native verification succeeds; do not silently switch a normal TPV request to external playback.

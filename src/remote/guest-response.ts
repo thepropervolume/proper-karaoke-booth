@@ -48,12 +48,13 @@ export function parseGuestCatalog(value: unknown, offset: number, limit: number)
 }
 
 export function parseGuestSnapshot(value: unknown): GuestSnapshot {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage']) ||
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled']) ||
       !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision) || !id(value.singerId) || !text(value.singerName, 100) ||
       value.unavailableUntilMs !== undefined && !integer(value.unavailableUntilMs) || value.serverNowMs !== undefined && !integer(value.serverNowMs) ||
       value.requestsTruncated !== undefined && typeof value.requestsTruncated !== 'boolean' ||
       value.applauseEnabled !== undefined && typeof value.applauseEnabled !== 'boolean' ||
       value.photoEnabled !== undefined && typeof value.photoEnabled !== 'boolean' ||
+      value.songOffersEnabled !== undefined && value.songOffersEnabled !== true ||
       value.sources !== undefined && !isGuestSourceList(value.sources) ||
       value.applauseCredits !== undefined && (!integer(value.applauseCredits) || value.applauseCredits > 5) ||
       value.points !== undefined && !integer(value.points) || !Array.isArray(value.requests) || value.requests.length > 50) return invalid();
@@ -71,6 +72,7 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
   if (stage === null) return invalid();
   return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision, singerId: value.singerId, singerName: value.singerName,
     catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requests, ...(stage ? { stage } : {}),
+    ...(value.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
     ...(value.unavailableUntilMs !== undefined ? { unavailableUntilMs: value.unavailableUntilMs as number } : {}),
     ...(value.serverNowMs !== undefined ? { serverNowMs: value.serverNowMs as number } : {}),
     ...(value.requestsTruncated !== undefined ? { requestsTruncated: value.requestsTruncated as boolean } : {}),

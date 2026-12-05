@@ -52,7 +52,7 @@ try {
     const saveMedia = db.prepare('INSERT INTO media (id, path, fingerprint) VALUES (?, ?, ?)');
     for (const [id, color] of [['v1', 'blue'], ['v2', 'red']]) {
       const path = join(temp, `${id}.mp4`);
-      const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=c=${color}:s=320x180:r=25`, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+      const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=c=${color}:s=320x180:r=25`, '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
         '-t', '60', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', path], { windowsHide: true });
       assert.equal(made.status, 0, made.stderr?.toString());
       saveMedia.run(id, path, createHash('sha256').update(await readFile(path)).digest('hex'));
@@ -73,15 +73,17 @@ try {
   assert.equal(await queue.getByText('Next in queue', { exact: true }).count(), 1);
   assert.equal(await queue.getByText(/locked/i).count(), 0);
   await queue.getByText('Alex', { exact: true }).click();
-  await host.getByRole('button', { name: 'Move down', exact: true }).click();
+  await host.getByRole('button', { name: 'Move Down', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).stagedRequestId === 'b1');
   await host.waitForFunction(() => Array.from(document.querySelectorAll('[data-queue-list] strong')).map(e => e.textContent).join(',') === 'Ben,Alex,Casey');
   await queue.getByText('Alex', { exact: true }).click();
-  await host.getByRole('button', { name: 'Move up', exact: true }).click();
+  await host.getByRole('button', { name: 'Move Up', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).stagedRequestId === 'a1');
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Changing the next song must never start playback.');
   await queue.getByText('Casey', { exact: true }).click();
-  await host.getByRole('button', { name: 'Move up', exact: true }).click();
+  assert.match(await host.locator('.rotation__next-card').textContent(), /Alex/);
+  assert.doesNotMatch(await host.locator('.rotation__next-card').textContent(), /Casey/);
+  await host.getByRole('button', { name: 'Move Up', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).manualQueueOrder?.[1] === 'c1');
   await host.waitForFunction(() => Array.from(document.querySelectorAll('[data-queue-list] strong')).map(e => e.textContent).join(',') === 'Alex,Casey,Ben');
   assert.deepEqual(await queue.locator('strong').allTextContents(), ['Alex', 'Casey', 'Ben']);
@@ -126,11 +128,63 @@ try {
   assert.equal(await host.getByRole('menuitem', { name: 'Add to Queue' }).isDisabled(), true);
   assert.equal(await host.getByRole('menuitem', { name: 'Play Song Now' }).isDisabled(), true);
   const missing = await host.evaluate(() => window.tpv.command({ type: 'request', requestId: 'missing-request', singerId: null, versionId: 'missing-media' }));
-  assert.equal(missing.ok, false); assert.match(missing.error, /Relink File/);
+  assert.equal(missing.ok, false); assert.match(missing.error, /saved song file is unavailable|Relink File/);
   await host.keyboard.press('Escape');
 
+  const display = app.windows().find(window => window.url().replaceAll('\\', '/').includes('/display/index.html'));
+  assert.ok(display);
+  const displayErrors = [];
+  display.on('console', message => { if (message.type() === 'error') displayErrors.push(message.text()); });
+  await display.evaluate(() => {
+    const NativeWorklet = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends NativeWorklet {
+      constructor(context, ...args) {
+        super(context, ...args);
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 8192;
+        this.connect(analyser);
+        window.qaPitchAnalyser = analyser;
+      }
+    };
+  });
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
   await waitForHostCondition(host, async () => (await window.tpv.getTimeline()).seekable);
+  const adjustment = async () => host.evaluate(() => window.tpv.trackAdjustments.get());
+  await waitForHostCondition(host, async () => (await window.tpv.trackAdjustments.get()).key.state === 'ready');
+  const setAdjustment = async (kind, value) => {
+    const { generation } = await adjustment();
+    await host.evaluate(input => window.tpv.trackAdjustments.apply(input), { generation, kind, value });
+    await waitForHostCondition(host, async ({ kind, value }) => {
+      const state = (await window.tpv.trackAdjustments.get())[kind];
+      return state.state === 'ready' && state.value === value;
+    }, { kind, value }, { timeout: 9000 }).catch(error => {
+      throw new Error(`${error.message}; display console: ${displayErrors.join(' | ')}`);
+    });
+  };
+  await setAdjustment('tempo', 101);
+  assert.equal(await display.locator('#video').evaluate(video => video.playbackRate), 1.01);
+  const expectPitch = (expected) => display.waitForFunction(expected => {
+    const analyser = window.qaPitchAnalyser;
+    if (!analyser) return false;
+    const db = new Float32Array(analyser.frequencyBinCount);
+    analyser.getFloatFrequencyData(db);
+    let loudest = 1;
+    for (let i = 2; i < db.length; i++) if (db[i] > db[loudest]) loudest = i;
+    return db[loudest] > -60 && Math.abs(loudest * analyser.context.sampleRate / analyser.fftSize - expected) < 26;
+  }, expected, { timeout: 8000 });
+  await setAdjustment('key', 6);
+  await expectPitch(622);
+  await setAdjustment('key', -6);
+  await expectPitch(311);
+  await setAdjustment('key', 0);
+  await expectPitch(440);
+  assert.equal(await display.locator('#video').evaluate(video => video.playbackRate), 1.01);
+  await setAdjustment('key', 2);
+  const { generation } = await adjustment();
+  await host.evaluate(generation => window.tpv.trackAdjustments.save({ generation, kind: 'key', scope: 'track' }), generation);
+  assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
+  assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
+  assert.equal((await adjustment()).key.value, 2);
   await host.getByRole('listbox', { name: 'Songs' }).getByText('First song', { exact: true }).click({ button: 'right' });
   assert.equal(await host.getByRole('menuitem', { name: /blacklist/i }).count(), 0);
   await host.getByRole('menuitem', { name: 'Play Song Now' }).click();
@@ -139,7 +193,22 @@ try {
   assert.equal(state.requests.find(request => request.id === state.playback.requestId).versionId, 'v1');
   assert.equal(state.requests.find(request => request.id === 'a1').status, 'staged');
   assert.deepEqual(state.manualQueueOrder, ['a1', 'c1', 'b1']);
-  console.log('Queue edits, restart persistence, missing-file rejection and in-show Play Song Now passed in an isolated muted profile with external networking disabled.');
+  await waitForHostCondition(host, async () => {
+    const { key, tempo } = await window.tpv.trackAdjustments.get();
+    return key.state === 'ready' && key.value === 0 && tempo.state === 'ready' && tempo.value === 100;
+  });
+  await queue.getByText('Casey', { exact: true }).click();
+  const remove = host.getByRole('button', { name: 'Remove from Queue', exact: true });
+  host.once('dialog', async dialog => {
+    assert.match(dialog.message(), /Replacement song/);
+    await dialog.dismiss();
+  });
+  await remove.click();
+  assert.equal((await host.evaluate(() => window.tpv.getState())).requests.find(r => r.id === 'a1').status, 'staged');
+  host.once('dialog', dialog => dialog.accept());
+  await remove.click();
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).requests.find(r => r.id === 'a1').status === 'removed');
+  console.log('Queue reorder, confirmed removal, file recovery, 1% tempo, measured video pitch shifts, and next-song reset passed with isolated media.');
 } finally {
   if (app) await app.close();
   if (temp.startsWith(tempRoot + sep) && (await realpath(temp)) === temp) await rm(temp, { recursive: true, force: true });

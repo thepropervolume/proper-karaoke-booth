@@ -79,10 +79,11 @@
     grid-template-rows: max-content var(--stacked-sidebar-row) var(--stacked-library-row) var(--stacked-right-row) max-content;
     overflow-y: auto;
   }
+  .app:not([data-queue-hidden]) { --stacked-right-row: minmax(310px, 44vh); }
   .app[data-sidebar-hidden] { --stacked-sidebar-row: 0px; }
   .app[data-library-hidden]:not([data-right-hidden]) {
     --stacked-library-row: 0px;
-    --stacked-right-row: minmax(160px, 1fr);
+    --stacked-right-row: minmax(310px, 1fr);
   }
   .app[data-right-hidden] { --stacked-right-row: 0px; }
   .app > .sidebar { grid-column: 1; grid-row: 2; }
@@ -101,5 +102,7 @@
   .sidebar:has(.room-share-card) .sidebar__host { grid-area: host; justify-content: flex-end; }
   .room-share-card { grid-area: qr; width: 68px; margin: 0 6px; }
   .singer-preview { padding: 6px 10px; }
+  .app:not([data-queue-hidden]) .singer-preview { max-height: 88px; }
+  .host-queue-panel > .rotation { padding-block: 10px; gap: 8px; }
   .singer-preview > small { display: none; }
 }

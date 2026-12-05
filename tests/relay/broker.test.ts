@@ -317,3 +317,23 @@ test('aborting a database gate clears its deadline and observes late rejection w
     assert.deepEqual(await poll, { requests: [] });
   });
 });
+
+test('audience offer RPC stays off until the current host advertises support', () => fixture(async (broker, _store, clock, owner, room) => {
+  await online(broker, clock, owner, room);
+  const session = 's'.repeat(43);
+  const offer = { operation: 'song-offers', payload: {}, session } as const;
+  const snapshot = { operation: 'snapshot', payload: {}, session } as const;
+  await assert.rejects(broker.invoke(room, offer), code(404, 'song-offers-unavailable'));
+  const pending = broker.invoke(room, snapshot);
+  const { requests: [request] } = await broker.poll(owner, room);
+  await broker.reply(owner, { ...roomIdentity(room), responses: [{ requestId: request.requestId, status: 200, body: {
+    ...body, singerId: 'singer-fixture', singerName: 'Fixture', catalog: [], catalogNextOffset: null, requests: [], songOffersEnabled: true,
+  } }] });
+  assert.equal((await pending).body?.songOffersEnabled, true);
+  const board = broker.invoke(room, offer);
+  const { requests: [delivery] } = await broker.poll(owner, room);
+  assert.equal(delivery.operation, 'song-offers');
+  const publicBoard = { revision: 1, pointsEnabled: true, singers: [], offers: [] };
+  await broker.reply(owner, { ...roomIdentity(room), responses: [{ requestId: delivery.requestId, status: 200, body: publicBoard }] });
+  assert.deepEqual((await board).body, publicBoard);
+}));

@@ -29,7 +29,7 @@ const community = Array.from({ length: 20 }, (_, index) => ({ artist: 'Synthetic
 const artistEncore = { artist: 'Synthetic Artist', title: 'Late Night Encore', brandSlug: 'DifferentBrand', brandCode: 'DB', youtubeId: 'knqa0000088', uploadDate: null };
 const brandEncore = { artist: 'Another Performer', title: 'Midnight Finale', brandSlug: 'SyntheticBrand', brandCode: 'QA', youtubeId: 'knqa0000089', uploadDate: null };
 const youtube = Array.from({ length: 5 }, (_, index) => ({ provider: 'youtube', videoId: `ytqa${String(index).padStart(7, '0')}`,
-  title: `YouTube Search Song ${index}`, artist: 'Synthetic Artist', videoTitle: `Synthetic Artist - Search Song ${index} Karaoke`,
+  title: `YouTube Search Song ${index}`, artist: index === 4 ? null : 'Synthetic Artist', videoTitle: `Synthetic Artist - Search Song ${index} Karaoke`,
   watchUrl: `https://www.youtube.com/watch?v=ytqa${String(index).padStart(7, '0')}`, channelId: 'UC' + 'A'.repeat(22),
   channelHandle: '@synthetic-karaoke', channelName: 'Synthetic Karaoke', channelUrl: 'https://www.youtube.com/channel/UC' + 'A'.repeat(22),
   durationSeconds: 180, dateAdded: '2024-04-15', channelApproval: 'karaoke-hint', metadataSource: 'youtube-metadata' }));
@@ -189,14 +189,22 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   assert.deepEqual(reparse.version.metadataFields, [{ name: 'Genre', value: 'Synth Pop' }]);
   const songs = host.getByRole('listbox', { name: 'Songs', exact: true });
   assert.equal(await songs.getByRole('option').count(), 0, 'Unfiltered library stays blank until the host searches or selects a source.');
-  const sourceFilter = host.getByRole('button', { name: 'Filter by source', exact: true });
-  const sourceOptions = host.getByRole('group', { name: 'Filter by source', exact: true });
+  const sourceFilter = host.getByRole('button', { name: 'Filter Sources', exact: true });
+  const sourceOptions = host.getByRole('group', { name: 'Filter Sources', exact: true });
   await sourceFilter.click();
+  await sourceOptions.getByText('Drag sources to set their priority.', { exact: true }).waitFor();
+  await host.keyboard.press('Escape');
+  assert.equal(await host.getByRole('tooltip').count(), 0);
+  await sourceFilter.click();
+  await sourceOptions.getByRole('button', { name: 'Reorder Filesystem', exact: true }).press('ArrowDown');
+  await host.waitForFunction(async () => (await window.tpv.getSettings()).settings.librarySourceOrder[0] !== 'local');
+  await sourceOptions.getByRole('button', { name: 'Reset to Default', exact: true }).click();
+  await host.waitForFunction(async () => (await window.tpv.getSettings()).settings.librarySourceOrder[0] === 'local');
   await sourceOptions.getByRole('checkbox', { name: 'Filesystem', exact: true }).click();
   await songs.getByText('Local Search Song', { exact: true }).waitFor();
   assert.equal(await songs.getByRole('option').count(), 2);
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).librarySourceFilters, ['local']);
-  await sourceOptions.getByRole('button', { name: 'Clear sources', exact: true }).click();
+  await sourceOptions.getByRole('button', { name: 'Show all Sources', exact: true }).click();
   await songs.getByText('Local Search Song', { exact: true }).waitFor({ state: 'detached' });
   await host.keyboard.press('Escape');
   const saved = await host.evaluate(() => window.tpv.addYouTube({ url: 'knqa0000000', title: 'Saved Metadata Override', artist: 'Synthetic Artist', brandSlug: 'SyntheticBrand' }));
@@ -217,6 +225,16 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   const localRow = localRows.filter({ hasText: 'Local Search Song' });
   await localRow.getByText('0:02', { exact: true }).waitFor();
   assert.equal(await localRow.locator('[data-field="source"]').textContent(), 'Filesystem');
+  assert.equal(await songs.getByText('YouTube Search Song 4', { exact: true }).count(), 0);
+  const sourceBadges = await songs.locator('.song-option__source').evaluateAll(badges => badges.map(badge => ({
+    provider: badge.closest('[data-provider]').dataset.provider,
+    label: badge.textContent,
+    ink: getComputedStyle(badge).backgroundColor,
+    rowInk: getComputedStyle(badge.closest('[data-provider]')).borderLeftColor,
+  })));
+  assert.ok(sourceBadges.length > 4);
+  assert.ok(sourceBadges.every(badge => badge.ink === badge.rowInk));
+  assert.ok(sourceBadges.some(badge => badge.provider === 'youtube' && badge.label === 'YouTube' && badge.ink === 'rgb(48, 7, 13)'));
   await localRow.locator('[data-field="code"]').filter({ hasText: /^STUDIO$/ }).waitFor();
   await localRows.filter({ hasText: 'Zulu Search Song' }).getByText('A', { exact: true }).waitFor();
   await localRow.locator('[data-field="date"]').getByText(/\S/).waitFor();
@@ -332,9 +350,9 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   assert.equal(await songs.locator('[data-provider]:not([data-provider="youtube"]):not([data-provider="local"])').count(), 0);
   assert.deepEqual(JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8')).librarySourceFilters, ['local', 'youtube']);
   const youtubeRow = songs.locator('[data-provider="youtube"]').first();
-  assert.equal(await youtubeRow.locator('[data-field="source"]').textContent(), 'Synthetic Karaoke');
+  assert.equal(await youtubeRow.locator('[data-field="source"]').textContent(), 'YouTube');
   assert.ok(await youtubeRow.locator('[data-field="date"]').textContent());
-  await sourceOptions.getByRole('button', { name: 'Clear sources', exact: true }).click();
+  await sourceOptions.getByRole('button', { name: 'Show all Sources', exact: true }).click();
   await host.keyboard.press('Escape');
   await songs.getByText('KaraFun Search Song', { exact: true }).waitFor();
   const columns = host.getByRole('group', { name: 'Choose result columns', exact: true });
@@ -350,7 +368,7 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   await columns.getByRole('button', { name: 'Restore Defaults', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getSettings()).settings.libraryResultFields.includes('duration'));
   await host.keyboard.press('Escape');
-  const colors = { local: 'rgb(96, 28, 233)', karafun: 'rgb(213, 22, 122)', karaokenerds: 'rgb(0, 123, 255)', youtube: 'rgb(255, 0, 51)', partytyme: 'rgb(250, 204, 21)' };
+  const colors = { local: 'rgb(96, 28, 233)', karafun: 'rgb(213, 22, 122)', karaokenerds: 'rgb(0, 123, 255)', youtube: 'rgb(48, 7, 13)', partytyme: 'rgb(250, 204, 21)' };
   for (const [provider, color] of Object.entries(colors)) {
     const row = songs.locator(`[data-provider="${provider}"]`).first(); await row.waitFor();
     const actual = await row.evaluate(node => ({ color: getComputedStyle(node).borderLeftColor, width: parseFloat(getComputedStyle(node).borderLeftWidth) }));

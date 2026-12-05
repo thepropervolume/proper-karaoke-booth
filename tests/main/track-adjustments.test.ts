@@ -33,7 +33,7 @@ test('uses renderer confirmation, rejects stale and invalid changes, and preserv
   assert.equal(player.snapshot().tempo.state, 'checking');
   assert.equal(player.snapshot().key.state, 'unavailable');
   confirm(player);
-  assert.throws(() => player.apply({ ...tempo, value: 108 }), /5-point/);
+  assert.throws(() => player.apply({ ...tempo, value: 108.5 }), /whole percentage/);
   assert.throws(() => player.apply({ ...tempo, kind: 'key', value: 1 }), /unavailable/);
   player.apply({ ...tempo, value: 115 });
   const first = player.displayAdjustment()!;

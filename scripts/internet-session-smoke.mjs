@@ -39,8 +39,9 @@ const video = join(temporary, 'Artist - Internet Sample.mp4'); await copyFile(fi
 if (!managed) await writeFile(join(profile, 'remote-queue-connection.json'), JSON.stringify({ baseUrl: publicOrigin, ownerToken }), { mode: 0o600 });
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, desktopUpdateMode: 'off', sharedCatalogEnabled: false,
   hostHandle: slug, hostSetupPending: false,
+  sourceVisibility: { local: true, karaokenerds: false, youtube: false, karafun: false, partytyme: false, sunfly: false, stingray: false },
   providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false, autoBumper: false, bumperOnLaunch: false,
-  autoAdvance: false, mobileRoomDiscovery: false, masterVolume: 0 }));
+  autoAdvance: false, autoStartQueued: false, mobileRoomDiscovery: false, masterVolume: 0 }));
 const { RelayStore } = await import(pathToFileURL(join(repo, 'src/relay/store.ts')).href);
 const { RelayBroker } = await import(pathToFileURL(join(repo, 'src/relay/broker.ts')).href);
 const { startQueueRelayService } = await import(pathToFileURL(join(repo, 'src/relay/http.ts')).href);
@@ -121,11 +122,15 @@ try {
     Menu.prototype.popup = function () { globalThis.tpvLastQrMenu = this.items; };
   });
   const openedUrl = () => app.evaluate(() => globalThis.tpvLastOpenedExternal);
-  const contextAction = label => app.evaluate((_electron, label) => {
-    const item = globalThis.tpvLastQrMenu.find(item => item.label === label);
+  const contextAction = (...path) => app.evaluate((_electron, path) => {
+    let items = globalThis.tpvLastQrMenu, item;
+    for (const label of path) {
+      item = items.find(entry => entry.label === label);
+      items = item?.submenu?.items ?? [];
+    }
     if (!item?.enabled) throw new Error('QR menu item is unavailable.');
     item.click();
-  }, label);
+  }, path);
   const nativeAction = (path) => app.evaluate(({ Menu }, path) => {
     let items = Menu.getApplicationMenu().items, item;
     for (const label of path) {
@@ -143,12 +148,12 @@ try {
   assert.equal(await openedUrl(), custom);
   await qr.click({ button: 'right' });
   assert.deepEqual(await app.evaluate(() => globalThis.tpvLastQrMenu.map(item => item.label)), [
-    'Disable Live Queue Mode', 'Copy Link To Clipboard', 'Hide QR Code Only', 'Open Live Queue URL', 'Copy QR Code to Clipboard',
+    'Enable Live Queue Mode', 'Show QR Code', 'Open URL', 'Copy to Clipboard',
   ]);
-  await contextAction('Copy Link To Clipboard');
+  await contextAction('Copy to Clipboard', 'Live Queue URL');
   await host.getByText('Live Queue URL copied.', { exact: true }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), custom);
-  await contextAction('Copy QR Code to Clipboard');
+  await contextAction('Copy to Clipboard', 'QR Code Image');
   await host.getByText('Live Queue QR code copied.', { exact: true }).waitFor();
   assert.equal(await app.evaluate(({ clipboard }) => clipboard.has('image/png')), true);
   const expectedColor = (selector, root, ink) => root.waitForFunction(({ selector, ink }) => {
@@ -165,7 +170,7 @@ try {
   await host.evaluate(() => window.tpv.saveSettings({ appearance: 'system' }));
   await assertTheme('#090E18');
   assert.equal(await host.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 14, 24)');
-  await contextAction('Copy QR Code to Clipboard');
+  await contextAction('Copy to Clipboard', 'QR Code Image');
   await host.getByText('Live Queue QR code copied.', { exact: true }).waitFor();
   assert.equal(await app.evaluate(async ({ clipboard, nativeImage }) => {
     const [item] = await clipboard.read();
@@ -196,11 +201,11 @@ try {
       `Sidebar QR wasn't centered at ${size.join(' × ')}: ${JSON.stringify(coordinates)}`);
   }
   await setSize(existingSize);
-  await contextAction('Hide QR Code Only');
+  await contextAction('Show QR Code');
   await qr.waitFor({ state: 'detached' });
   await audienceQr.waitFor({ state: 'detached' });
   assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).state, 'online');
-  await nativeAction(['View', 'Live Queue', 'Show QR Code Only']);
+  await nativeAction(['View', 'Live Queue', 'Show QR Code']);
   await qr.waitFor();
   await audienceQr.waitFor();
   await host.evaluate(() => window.tpv.saveSettings({ roomQrUrl: '' }));
@@ -311,7 +316,7 @@ try {
   assert.deepEqual(performance.eligibleListeners, [listener.id]);
   await mobile.getByRole('button', { name: 'Refresh', exact: true }).click();
   await nav.getByRole('tab', { name: 'Queue', exact: true }).click();
-  await mobile.getByRole('button', { name: `Now Playing: ${version.title}`, exact: true }).click();
+  await mobile.getByRole('button', { name: `Open Now Playing: ${version.title}`, exact: true }).click();
   const display = app.windows().find(page => /\/display\/index\.html$/.test(page.url()));
   assert.ok(display, 'Expected the actual desktop singer renderer.');
   const playingQr = display.locator('#singer-room-qr:not([hidden]) img[src^="data:image/svg+xml"]');
@@ -334,13 +339,54 @@ try {
   await badge.waitFor({ state: 'detached' });
   await host.evaluate(() => window.tpv.command({ type: 'stop' }));
 
+  const claimant = await context.newPage();
+  claimant.setDefaultTimeout(12000);
+  await claimant.goto(link);
+  await claimant.getByLabel('Your name').fill('Third QA Singer');
+  await claimant.getByRole('button', { name: 'Join the show', exact: true }).click();
+  await claimant.getByText('Hello, Third QA Singer!', { exact: true }).waitFor();
+  await mobile.getByRole('button', { name: 'Close Now Playing', exact: true }).click();
+  await nav.getByRole('tab', { name: 'Rooms', exact: true }).click();
+  await mobile.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await nav.getByRole('tab', { name: 'Search', exact: true }).click();
+  await mobile.getByRole('searchbox', { name: 'Song or artist', exact: true }).fill(version.title);
+  await mobile.getByRole('button', { name: 'Options for ' + version.title, exact: true }).click();
+  await mobile.getByRole('button', { name: 'Request for a singer', exact: true }).click();
+  await mobile.getByLabel('Choose a singer').selectOption({ label: 'Internet QA Singer' });
+  await mobile.getByRole('button', { name: 'Send offer', exact: true }).click();
+  await mobile.getByText('Offer sent to Internet QA Singer.', { exact: true }).waitFor();
+  await claimant.getByRole('button', { name: 'Refresh', exact: true }).click();
+  assert.equal(await claimant.getByRole('heading', { name: 'Open Requests', exact: true }).count(), 0);
+  assert.equal(await claimant.getByText('Mobile QA Listener requested this song for you.', { exact: false }).count(), 0);
+  await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await singer.getByRole('heading', { name: 'Requests for you', exact: true }).waitFor();
+  await singer.getByText('Mobile QA Listener requested this song for you.', { exact: false }).waitFor();
+  await singer.getByRole('button', { name: 'Decline', exact: true }).click();
+  await singer.getByRole('heading', { name: 'Open Requests', exact: true }).waitFor();
+  await claimant.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await claimant.getByRole('heading', { name: 'Open Requests', exact: true }).waitFor();
+  await claimant.getByRole('button', { name: 'Claim request', exact: true }).click();
+  await waitForHostCondition(host, async () => {
+    const state = await window.tpv.getState();
+    const singer = state.singers.find(item => item.name === 'Third QA Singer');
+    const requests = state.requests.filter(item => item.singerId === singer?.id);
+    return requests.length === 1 && ['accepted', 'staged'].includes(requests[0].status);
+  });
+  await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await singer.getByRole('button', { name: 'Claim request', exact: true }).waitFor({ state: 'detached' });
+  console.log('PASS: private phone-browser song offer, direct-link decline, and exclusive claim added one desktop request.');
+
   if (managed) await roomToggle.click();
   else await host.getByRole('button', { name: 'End Session', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).state === 'stopped');
   assert.equal(relayStore.lookup(slug)?.active, false);
   await audienceQr.waitFor({ state: 'detached' });
-  await singer.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await singer.getByText('This session ended or changed. Check with the host before joining again.', { exact: true }).waitFor();
+  const endedNotice = singer.getByText('This session ended or changed. Check with the host before joining again.', { exact: true });
+  await Promise.race([
+    endedNotice.waitFor(),
+    singer.getByRole('button', { name: 'Refresh', exact: true }).click(),
+  ]);
+  await endedNotice.waitFor();
   await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
   await host.getByRole('button', { name: 'Start Session', exact: true }).click();
   await host.getByLabel('Singer link').waitFor(); assert.equal(relayStore.lookup(slug)?.active, true);

@@ -34,7 +34,7 @@ import { PreferenceCategory, type PreferenceTopic } from './PreferenceCategory';
 import { preferenceSearchTerms, preferenceTopicMatches } from './preference-search';
 import '../styles/settings.scss';
 
-const groupForSection = { blacklist: 'library', ratings: 'library', youtube: 'library' } as const;
+const groupForSection = { blacklist: 'library', ratings: 'library', youtube: 'library', 'karaoke-nerds-cache': 'library' } as const;
 
 
 export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, onSave, onClose }: {
@@ -162,7 +162,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <MediaToolSettings channel={draft.ytDlpChannel} customExecutable={draft.ytDlpExecutable} changeChannel={ytDlpChannel => setDraft(current => ({ ...current, ytDlpChannel }))} />
             <label>Custom yt-dlp executable<input type="text" value={draft.ytDlpExecutable} onChange={event => setDraft({ ...draft, ytDlpExecutable: event.target.value })} placeholder="Leave blank to use the managed build" /></label>
             <div className="settings-inline-help">
-              <label className="settings-check"><input type="checkbox" checked={draft.karaokeNerdsAutoCache} disabled={!draft.retainRemoteMedia} onChange={event => setDraft({ ...draft, karaokeNerdsAutoCache: event.target.checked })} /> Automatically cache selected Karaoke Nerds brands and artists</label>
+              <label className="settings-check" data-settings-section="karaoke-nerds-cache"><input type="checkbox" checked={draft.karaokeNerdsAutoCache} disabled={!draft.retainRemoteMedia} onChange={event => setDraft({ ...draft, karaokeNerdsAutoCache: event.target.checked })} /> Automatically cache selected Karaoke Nerds brands and artists</label>
               <SettingsHelp label="Automatic video caching help" text="Enable downloaded-track retention first. The batch begins after saving or launching. Queued songs take priority. View progress or stop the batch in Sources." />
             </div>
             <div className="settings-inline-help"><label htmlFor="kn-cache-brands">Brands to cache (1-per-line)</label>
@@ -226,6 +226,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <SettingsHelp label="Singer rotation help" text="Give each singer a turn before their next song. Turn this off to use request order. The next song stays first when changing modes." />
           </div>
             <div className="settings-control-help"><label className="settings-check"><input type="checkbox" checked={draft.autoApprove} onChange={event => setDraft({ ...draft, autoApprove: event.target.checked })} /> Automatically approve new requests</label><SettingsHelp label="Request approval help" text="Approved requests prepare automatically. Turn this off to review new singer requests before they enter the rotation. Existing pending requests stay pending." /></div>
+            <div className="settings-control-help"><label className="settings-check"><input type="checkbox" checked={draft.autoStartQueued} onChange={event => setDraft({ ...draft, autoStartQueued: event.target.checked })} /> Automatically play queued requests</label><SettingsHelp label="Queued request playback help" text="When the player is idle, a newly approved request can start as soon as the next song and singer are ready. A paused song stays paused. Press Stop to cancel a pending start." /></div>
             <div className="settings-control-help"><label className="settings-check"><input type="checkbox" checked={draft.autoAdvance} onChange={event => setDraft({ ...draft, autoAdvance: event.target.checked })} /> Automatically play the next song</label><SettingsHelp label="Automatic playback help" text="When a song ends or is skipped, start the next ready song after the configured pause. Press Stop to cancel automatic advance." /></div>
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.pointsEnabled} onChange={event => setDraft({ ...draft, pointsEnabled: event.target.checked })} /> Enable singer points</label><SettingsHelp label="Singer points help" text="Award points for show participation such as queuing songs and sending applause." /></div>
             <div className="settings-field">

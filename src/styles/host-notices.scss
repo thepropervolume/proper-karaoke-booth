@@ -39,7 +39,29 @@
 .host-notice li + li { margin-top: 6px; }
 .host-notice button { min-height: 26px; padding: 2px 5px; font-size: inherit; }
 .host-notice .host-notice__dismiss { min-height: 20px; width: 20px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.host-notice .host-notice__primary {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+}
+.host-notice__action-label {
+  color: var(--link-color, var(--accent));
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.host-notice__primary:disabled .host-notice__action-label { color: inherit; }
 .host-notice__dismiss svg { width: 14px; height: 14px; }
 .host-notice__actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .host-notice__actions button.link { padding-inline: 0; }
 .host-notice progress { display: block; width: 100%; height: 8px; margin-top: 4px; }
+
+.cache-notice-actions { gap: 6px 8px; }
+.cache-notice-actions button { min-height: 30px; }

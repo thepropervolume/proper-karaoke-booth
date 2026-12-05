@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, writeFile, mkdir, realpath, rm, rename, symlink, lstat, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -30,7 +31,11 @@ test('downloads exact recording with fixed shell-free arguments and commits perm
     assert.equal(args[args.indexOf('--output') + 1], 'video.%(ext)s');
     await fakeRun(exe, args, options);
   };
-  const job = new YouTubeDownloads(root, executable, value => { committed = value; }, { run });
+  const job = new YouTubeDownloads(root, executable, value => {
+    // A player can verify and open the asset during the commit callback.
+    assert.equal(statSync(value.path).nlink, 1, 'Staging must no longer share the published media inode.');
+    committed = value;
+  }, { run });
   job.start(input); const result = await job.wait();
   assert.equal(result?.phase, 'completed'); assert.equal(called, 1); assert.equal(committed?.path, expectedFile(root));
   assert.equal(committed?.fingerprint, createHash('sha256').update(movie).digest('hex'));
@@ -197,4 +202,26 @@ test('real process cancellation terminates a spawned descendant before cleanup i
   await assert.rejects(result, error => error instanceof YouTubeDownloadRunError && error.cleanupSafe);
   await new Promise(resolve => setTimeout(resolve, 1800));
   await assert.rejects(lstat(sentinel), (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+}));
+
+test('separate yt-dlp streams keep one job and switch to indeterminate overall progress', async () => fixture(async root => {
+  const job: YouTubeDownloads = new YouTubeDownloads(root, executable, () => {}, {
+    run: async (_exec, _args, options) => {
+      const id = job.snapshot()?.id;
+      options.onLine(`TPV_ID:${input.videoId}`);
+      options.onLine('TPV_PROGRESS: 75%');
+      assert.equal(job.snapshot()?.percent, 75);
+      options.onLine('TPV_PROGRESS: 100%');
+      assert.equal(job.snapshot()?.percent, 99);
+      options.onLine('TPV_PROGRESS: 10%');
+      assert.equal(job.snapshot()?.id, id);
+      assert.equal(job.snapshot()?.percent, null);
+      options.onLine('TPV_PROGRESS: 90%');
+      assert.equal(job.snapshot()?.percent, null);
+      await writeFile(join(options.cwd, 'video.mp4'), movie);
+    },
+  });
+  job.start(input);
+  assert.equal((await job.wait())?.phase, 'completed');
+  assert.equal(job.snapshot()?.percent, 100);
 }));

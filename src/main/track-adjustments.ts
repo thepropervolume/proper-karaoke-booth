@@ -13,6 +13,7 @@ type Performance = {
   artist: string;
   singer: string;
   tempoSupported: boolean;
+  keySupported?: boolean;
 };
 const confirmationMs = 3000;
 const maxDefaults = 25000;
@@ -75,13 +76,18 @@ export class TrackAdjustmentDefaults {
   }
 }
 
+const adjustmentKinds = ['tempo', 'key'] as const;
+type AdjustmentChannel = { value: TrackAdjustmentValue; command?: { revision: number; value: number }; timer?: ReturnType<typeof setTimeout> };
+
 export class TrackAdjustments {
   private performance: Performance | null = null;
-  private tempo: TrackAdjustmentValue = EMPTY_TRACK_ADJUSTMENTS.tempo;
-  private command: DisplayTrackAdjustment | undefined;
+  private readonly channels: Record<TrackAdjustmentKind, AdjustmentChannel> = {
+    tempo: { value: EMPTY_TRACK_ADJUSTMENTS.tempo },
+    key: { value: EMPTY_TRACK_ADJUSTMENTS.key },
+  };
   private revision = 0;
   private connected = false;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private displayCommand: DisplayTrackAdjustment | undefined;
 
   constructor(private readonly defaults: TrackAdjustmentDefaults, private readonly changed: () => void) {}
 
@@ -89,109 +95,134 @@ export class TrackAdjustments {
     const previous = this.performance;
     this.performance = performance;
     if (previous?.generation === performance?.generation && previous?.tempoSupported === performance?.tempoSupported &&
-        previous?.trackId === performance?.trackId && previous?.singerId === performance?.singerId) {
+        previous?.keySupported === performance?.keySupported && previous?.trackId === performance?.trackId && previous?.singerId === performance?.singerId) {
       if (previous?.trackTitle !== performance?.trackTitle || previous?.artist !== performance?.artist || previous?.singer !== performance?.singer) this.changed();
       return;
     }
-    this.clearTimer();
-    this.command = undefined;
-    if (!performance) {
-      this.tempo = EMPTY_TRACK_ADJUSTMENTS.tempo;
-    } else if (!performance.tempoSupported) {
-      this.tempo = { state: 'unavailable', value: 100, target: null, reason: 'Tempo adjustment is unavailable for this playback source.' };
-    } else {
-      this.tempo = { state: 'checking', value: 100, target: null, reason: 'Checking tempo support.' };
-      this.send(this.defaults.get('tempo', performance.trackId, performance.singerId), 'checking');
-      return;
+    for (const kind of adjustmentKinds) {
+      const channel = this.channels[kind];
+      this.clearTimer(channel);
+      channel.command = undefined;
+      channel.value = EMPTY_TRACK_ADJUSTMENTS[kind];
+      if (performance && this.supports(kind)) {
+        this.send(kind, this.defaults.get(kind, performance.trackId, performance.singerId), 'checking');
+      } else if (performance) {
+        channel.value = { state: 'unavailable', value: TRACK_ADJUSTMENT_LIMITS[kind].original, target: null,
+          reason: `${kind === 'key' ? 'Key' : 'Tempo'} adjustment is unavailable for this playback source.` };
+      }
     }
-    this.changed();
+    this.publishCommand();
   }
 
   snapshot(): TrackAdjustmentSnapshot {
     if (!this.performance) return EMPTY_TRACK_ADJUSTMENTS;
     const { generation, trackTitle, artist, singer, singerId } = this.performance;
     return { generation, trackTitle, artist, singer, canSaveForSinger: singerId !== null,
-      key: { state: 'unavailable', value: 0, target: null, reason: 'Independent key adjustment is unavailable for this playback source.' },
-      tempo: this.tempo };
+      key: this.channels.key.value, tempo: this.channels.tempo.value };
   }
 
-  displayAdjustment(): DisplayTrackAdjustment | undefined { return this.command; }
+  displayAdjustment(): DisplayTrackAdjustment | undefined { return this.displayCommand; }
 
   apply(input: unknown): void {
-    this.validateSelection(input);
-    if (this.tempo.state !== 'ready') throw new Error('Tempo is not ready to change.');
-    if (!isAdjustment('tempo', input.value)) throw new Error('Choose a tempo from 75% to 125% in 5-point increments.');
-    if (input.value !== this.tempo.value) this.send(input.value, 'applying');
+    const { kind, options, channel } = this.selection(input);
+    if (channel.value.state !== 'ready') throw new Error(`The ${kind} is not ready to change.`);
+    if (!isAdjustment(kind, options.value)) throw new Error(kind === 'tempo'
+      ? 'Choose a whole percentage from 75% to 125%.' : 'Choose a key change from −6 to +6 semitones.');
+    if (options.value === channel.value.value) return;
+    this.send(kind, options.value, 'applying');
+    this.publishCommand();
   }
 
   save(input: unknown): void {
-    this.validateSelection(input);
+    const { kind, options, channel } = this.selection(input);
     const performance = this.performance!;
-    if (input.scope !== 'track' && input.scope !== 'singer') throw new Error('Choose where to save the tempo.');
-    if (this.tempo.state !== 'ready') throw new Error('Wait for the player to confirm the tempo before saving.');
-    if (input.scope === 'singer' && !performance.singerId) throw new Error('Assign one singer to save a personal default.');
-    this.defaults.save('tempo', performance.trackId, input.scope === 'singer' ? performance.singerId : null, this.tempo.value);
+    if (options.scope !== 'track' && options.scope !== 'singer') throw new Error(`Choose where to save the ${kind}.`);
+    if (channel.value.state !== 'ready') throw new Error(`Wait for the player to confirm the ${kind} before saving.`);
+    if (options.scope === 'singer' && !performance.singerId) throw new Error('Assign one singer to save a personal default.');
+    this.defaults.save(kind, performance.trackId, options.scope === 'singer' ? performance.singerId : null, channel.value.value);
   }
 
   check(input: unknown): void {
-    this.validateSelection(input);
-    if (this.tempo.state !== 'unconfirmed' || !this.command) throw new Error('Tempo does not need to be checked.');
-    this.send(this.command.tempo, 'applying');
+    const { kind, channel } = this.selection(input);
+    if (channel.value.state !== 'unconfirmed' || !channel.command) throw new Error(`The ${kind} does not need to be checked.`);
+    this.send(kind, channel.command.value, 'applying');
+    this.publishCommand();
   }
 
   outputLost(): void {
     if (!this.connected) return;
     this.connected = false;
-    if (!this.command) return;
-    this.clearTimer();
-    this.tempo = { ...this.tempo, state: 'checking', reason: 'Waiting for the singer player to reconnect.' };
+    for (const channel of Object.values(this.channels)) {
+      if (!channel.command) continue;
+      this.clearTimer(channel);
+      channel.value = { ...channel.value, state: 'checking', reason: 'Waiting for the singer player to reconnect.' };
+    }
     this.changed();
   }
 
   outputReady(): void {
     if (this.connected) return;
     this.connected = true;
-    if (this.command) this.send(this.command.tempo, 'checking');
+    for (const kind of adjustmentKinds) {
+      const { command } = this.channels[kind];
+      if (command) this.send(kind, command.value, 'checking');
+    }
+    this.publishCommand();
   }
 
   acknowledge(value: Record<string, unknown>): void {
-    const command = this.command;
-    if (!this.connected || !command || value.generation !== command.generation || value.revision !== command.revision ||
-        (this.tempo.state !== 'checking' && this.tempo.state !== 'applying' && this.tempo.state !== 'unconfirmed')) return;
-    if (value.type === 'tempoApplied' && value.tempo === command.tempo) {
-      this.clearTimer();
-      this.tempo = { state: 'ready', value: command.tempo, target: null, reason: '' };
-    } else if (value.type === 'tempoUnavailable') {
-      this.clearTimer();
-      // A replacement decoder must receive the last confirmed rate, never a rejected target.
-      this.command = { ...command, tempo: this.tempo.value };
-      this.tempo = { ...this.tempo, state: 'unavailable', target: null, reason: 'The singer player could not apply pitch-preserving tempo.' };
-    } else {
-      return;
+    if (!this.connected || value.generation !== this.performance?.generation) return;
+    const kind = value.type === 'keyApplied' || value.type === 'keyUnavailable' ? 'key' : 'tempo';
+    const channel = this.channels[kind], command = channel.command;
+    if (!command || value.revision !== command.revision ||
+        (channel.value.state !== 'checking' && channel.value.state !== 'applying' && channel.value.state !== 'unconfirmed')) return;
+    if (value.type === `${kind}Applied` && value[kind] === command.value) {
+      this.clearTimer(channel);
+      channel.value = { state: 'ready', value: command.value, target: null, reason: '' };
+      this.changed();
+    } else if (value.type === `${kind}Unavailable`) {
+      this.clearTimer(channel);
+      // New decoders receive the last confirmed value, never a rejected target.
+      channel.command = { ...command, value: channel.value.value };
+      channel.value = { ...channel.value, state: 'unavailable', target: null, reason: kind === 'tempo'
+        ? 'The singer player could not apply pitch-preserving tempo.' : 'The singer player could not change the key on this audio output.' };
+      this.publishCommand();
     }
-    this.changed();
   }
 
-  private validateSelection(input: unknown): asserts input is Record<string, unknown> {
+  private supports(kind: TrackAdjustmentKind): boolean {
+    return (kind === 'key' ? this.performance?.keySupported : this.performance?.tempoSupported) === true;
+  }
+
+  private selection(input: unknown): { kind: TrackAdjustmentKind; options: Record<string, unknown>; channel: AdjustmentChannel } {
     if (!isRecord(input) || !this.performance || input.generation !== this.performance.generation) throw new Error('The song changed.');
-    if (input.kind !== 'tempo' || !this.performance.tempoSupported) throw new Error('This adjustment is unavailable for this song.');
+    const kind = input.kind;
+    if ((kind !== 'tempo' && kind !== 'key') || !this.supports(kind)) throw new Error('This adjustment is unavailable for this song.');
+    return { kind, options: input, channel: this.channels[kind] };
   }
 
-  private send(tempo: number, state: 'checking' | 'applying'): void {
-    this.clearTimer();
-    this.command = { generation: this.performance!.generation, revision: ++this.revision, tempo };
-    this.tempo = { ...this.tempo, state, target: tempo, reason: state === 'checking' ? 'Checking with the singer player.' : '' };
-    const command = this.command;
-    if (this.connected) {
-      this.timer = setTimeout(() => {
-        if (this.command !== command) return;
-        this.tempo = { ...this.tempo, state: 'unconfirmed', reason: 'Couldn’t confirm the tempo with the singer player.' };
-        this.changed();
-      }, confirmationMs);
-      this.timer.unref();
-    }
+  private send(kind: TrackAdjustmentKind, value: number, state: 'checking' | 'applying'): void {
+    const channel = this.channels[kind];
+    this.clearTimer(channel);
+    const command = { revision: ++this.revision, value };
+    channel.command = command;
+    channel.value = { ...channel.value, state, target: value, reason: state === 'checking' ? 'Checking with the singer player.' : '' };
+    if (!this.connected) return;
+    channel.timer = setTimeout(() => {
+      if (channel.command !== command) return;
+      channel.value = { ...channel.value, state: 'unconfirmed', reason: `Couldn’t confirm the ${kind} with the singer player.` };
+      this.changed();
+    }, confirmationMs);
+    channel.timer.unref();
+  }
+
+  private publishCommand(): void {
+    const tempo = this.channels.tempo.command, key = this.channels.key.command;
+    this.displayCommand = this.performance && tempo
+      ? { generation: this.performance.generation, revision: tempo.revision, tempo: tempo.value, ...(key ? { key } : {}) }
+      : undefined;
     this.changed();
   }
 
-  private clearTimer(): void { clearTimeout(this.timer); this.timer = undefined; }
+  private clearTimer(channel: AdjustmentChannel): void { clearTimeout(channel.timer); channel.timer = undefined; }
 }

@@ -1,3 +1,4 @@
+import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 /** Exact-origin, guest-only relay boundary. The desktop remains the show authority. */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -337,9 +338,10 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       // Earlier native apps strictly validate the fields they negotiated.
       const includeSources = request.headers[GUEST_CATALOG_HEADER] === GUEST_CATALOG_WITH_SOURCES;
       const includeRotation = request.headers[GUEST_ROTATION_HEADER] === '1';
+      const includeSongOffers = request.headers[SONG_OFFERS_HEADER] === '1';
       if (result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
-          (!includeSources || !includeRotation)) {
-        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation);
+          (!includeSources || !includeRotation || !includeSongOffers)) {
+        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }
