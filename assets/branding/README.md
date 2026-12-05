@@ -3,8 +3,7 @@
 On 13 November 2026 the owner selected the supplied **Microphone Play** reference
 (`mic-play`) as the provisional application identity. Its vintage microphone and
 play outline supersede the earlier Velvet Script selection. The application icon
-must contain **no visible text**. The full logo uses **TPV** and **KARAOKE BOOTH**;
-the extra E in the reference's karaoke lettering has been corrected.
+must contain **no visible text**. The full logo uses **KaraBooth** and **THE PROPER VOLUME**.
 
 Reference palette: orange `#F68713`, pink `#ED0D63`, navy `#131457`, and gray
 `#E9E9E9`. Keep matching dark and light editions. This identity is separate from
@@ -20,7 +19,7 @@ masters, include accessible SVG titles, and avoid external fonts, images or scri
 Earlier explorations remain design history. Preserve the included font licenses:
 Velvet Script used Lobster by Pablo Impallari under the SIL Open Font License
 (`LICENSE-Lobster.txt`) and outlined Lato by Łukasz Dziedzic for supporting text.
-The new lettering is vector geometry reproduced from the owner's supplied image, not an embedded font. Reference/hash provenance is under `design/branding/2026-11-13-microphone-play`; the previous masters, README, manifest and license are archived under `design/branding-history/2026-11-12-velvet-script`.
+The KaraBooth lettering is outlined from DejaVu Sans Bold. Packaged logos and icons contain no embedded font. Reference/hash provenance is under `design/branding/2026-11-13-microphone-play`; the previous masters, README, manifest and license are archived under `design/branding-history/2026-11-12-velvet-script`.
 
 `scripts/generate-brand-assets.py` reproduces the exports from those masters using
 CairoSVG and Pillow. Install those dependencies in an isolated Python environment,

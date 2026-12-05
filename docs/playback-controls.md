@@ -2,6 +2,8 @@
 
 Version 0.7.0 prepares approved requests automatically. Press **Play/Pause** to begin the staged first turn; it reveals the singer window on its remembered connected monitor, then the closest non-host screen, then the host screen. Preview works before that window is shown because one hidden singer renderer already exists. Closing the visible window hides it and retains the same preview/audio authority.
 
+**Automatically play queued requests** in Playback Settings defaults on. A newly approved request can start idle playback as soon as the performer and media are ready. Pending requests still need approval, and an active paused performance stays paused. Turn this setting off to start an idle queue manually.
+
 Natural completion or confirmed Skip automatically starts the next eligible song after the saved gap and required media preparation when automatic advancement is enabled. Pending requests still need acceptance in moderation mode. A positive gap can play bumper music; zero permits a seamless next start. Stop cancels pending advancement and bumper audio even without an active karaoke generation. Pause retains the active turn. Errors and output/display loss require deliberate recovery; launch/restart never starts karaoke. Startup bumper is a separate enabled-by-default preference.
 
 In **Preferences → Audio & Display → Audio Controls**, use **Applause Volume** to set the clapping level. It defaults to 75%. Set it to 65% to match the previous sound level. Global Volume still scales applause and mutes it at zero. Both host- and singer-triggered applause use the same desktop level. Native KaraFun count-ins display compact beat dots that follow the track's timing.

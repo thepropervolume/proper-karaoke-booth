@@ -13,7 +13,7 @@ export function Tooltip({ text, children }: {
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [position, setPosition] = useState({ left: 8, top: 8, ready: false });
-  const open = (hovered || focused) && !dismissed;
+  const open = !!text && (hovered || focused) && !dismissed;
   useLayoutEffect(() => {
     if (!open) return;
     const update = () => {

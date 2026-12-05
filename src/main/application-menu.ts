@@ -21,10 +21,10 @@ export type QueueDisplayAction = 'open' | 'move' | 'toggleFullscreen' | 'previou
 export type QueueDisplayMenuContext = { visible: boolean; canMove: boolean; canPage?: boolean };
 const INITIAL_QUEUE_DISPLAY_MENU_CONTEXT: QueueDisplayMenuContext = { visible: false, canMove: false };
 
-export const BOOTH_PRODUCT_NAME = 'The Proper Volume Karaoke Booth';
+export const BOOTH_PRODUCT_NAME = 'KaraBooth';
 export const BOOTH_PUBLISHER_NAME = 'The Proper Volume';
 export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
-  'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction };
+  'viewEventLogs' | 'toggleEventLogs' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction };
 
 export type WorkspaceMenuContext = {
   busy: boolean;
@@ -34,28 +34,34 @@ export type WorkspaceMenuContext = {
   canStop: boolean;
   performanceActive: boolean;
   canSeek: boolean;
+  canMoveQueueUp: boolean;
+  canMoveQueueDown: boolean;
+  canPromoteQueue: boolean;
 };
 
 export const INITIAL_WORKSPACE_MENU_CONTEXT: WorkspaceMenuContext = {
   busy: false, modal: false, videoImportBlocked: false, canPlay: false, canStop: false, performanceActive: false, canSeek: false,
+  canMoveQueueUp: false, canMoveQueueDown: false, canPromoteQueue: false,
 };
 
-export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: ApplicationMenuAction) => void, origin: 'view' | 'qr') {
+export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: ApplicationMenuAction) => void): MenuItemConstructorOptions[] {
   const item = (label: string, action: LiveQueueAction, enabled: boolean): MenuItemConstructorOptions =>
     ({ label, enabled, click: () => dispatch({ type: 'liveQueue', action }) });
   return [
-    item(context.active ? 'Disable Live Queue Mode' : 'Enable Live Queue Mode', 'toggle', context.available && !context.busy),
-    item(origin === 'qr' ? 'Copy Link To Clipboard' : 'Copy URL To Clipboard', 'copyLink', context.shareable),
-    item(context.showQr ? 'Hide QR Code Only' : 'Show QR Code Only', 'toggleQr', context.active && !context.busy),
-    item('Open Live Queue URL', 'openLink', context.shareable),
-    item('Copy QR Code to Clipboard', 'copyQr', context.shareable),
+    { ...item('Enable Live Queue Mode', 'toggle', context.available && !context.busy), type: 'checkbox', checked: context.active },
+    { ...item('Show QR Code', 'toggleQr', context.active && !context.busy), type: 'checkbox', checked: context.active && context.showQr },
+    item('Open URL', 'openLink', context.shareable),
+    { label: 'Copy to Clipboard', enabled: context.shareable, submenu: [
+      item('QR Code Image', 'copyQr', context.shareable),
+      item('Live Queue URL', 'copyLink', context.shareable),
+    ] },
   ];
 }
 
-export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout' | 'hostVisiblePanels'>,
+export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout' | 'hostVisiblePanels'> & Partial<Pick<Settings, 'autoApprove'>>,
   dispatch: (action: ApplicationMenuAction) => void, platform = process.platform,
   context = INITIAL_WORKSPACE_MENU_CONTEXT, singerDisplayVisible = false, liveQueue = INITIAL_LIVE_QUEUE_MENU_CONTEXT,
-  queueDisplay = INITIAL_QUEUE_DISPLAY_MENU_CONTEXT): MenuItemConstructorOptions[] {
+  queueDisplay = INITIAL_QUEUE_DISPLAY_MENU_CONTEXT, eventLogsVisible = false): MenuItemConstructorOptions[] {
   const fileEnabled = !context.busy && !context.modal;
   const preferences: MenuItemConstructorOptions = { label: 'Preferences…', click: () => dispatch('preferences') };
   const about: MenuItemConstructorOptions = { label: 'About', enabled: !context.modal, click: () => dispatch('about') };
@@ -100,7 +106,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
       { label: 'Wide Song Library', type: 'radio', checked: settings.layout === 'library', click: () => dispatch('layoutLibrary') },
     ] },
     { type: 'separator' },
-    { label: 'Live Queue', enabled: !context.modal, submenu: liveQueueMenu(liveQueue, dispatch, 'view') },
+    { label: 'Live Queue', enabled: !context.modal, submenu: liveQueueMenu(liveQueue, dispatch) },
     { type: 'separator' },
     { label: 'Zoom In', accelerator: 'CommandOrControl+=', click: () => dispatch('zoomIn') },
     { label: 'Zoom Out', accelerator: 'CommandOrControl+-', click: () => dispatch('zoomOut') },
@@ -111,6 +117,14 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { label: 'Stop', enabled: context.canStop, click: () => dispatch('stop') },
     { label: 'Restart Current Song', enabled: fileEnabled && context.performanceActive, click: () => dispatch('previous') },
     { label: 'Skip Song…', enabled: fileEnabled && context.performanceActive, click: () => dispatch('skip') },
+    { type: 'separator' },
+    { label: 'Queue Controls', enabled: fileEnabled, submenu: [
+      { label: 'Auto-Approve Requests', type: 'checkbox', checked: settings.autoApprove ?? true, click: () => dispatch('toggleAutoApprove') },
+      { type: 'separator' },
+      { label: 'Move Up', enabled: context.canMoveQueueUp, click: () => dispatch('queueMoveUp') },
+      { label: 'Move Down', enabled: context.canMoveQueueDown, click: () => dispatch('queueMoveDown') },
+      { label: 'Move to Front', enabled: context.canPromoteQueue, click: () => dispatch('queuePromote') },
+    ] },
     { type: 'separator' },
     { label: 'Rewind 10 Seconds', enabled: fileEnabled && context.canSeek, click: () => dispatch('seekBackward') },
     { label: 'Forward 10 Seconds', enabled: fileEnabled && context.canSeek, click: () => dispatch('seekForward') },
@@ -130,8 +144,9 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
       { label: 'Save Current View…', click: () => dispatch('saveWorkspaceView') },
     ] },
     { type: 'separator' },
-    { label: 'Open Singer Display', enabled: fileEnabled, click: () => dispatch('singerDisplay') },
+    { label: 'Open Singer Display', type: 'checkbox', checked: singerDisplayVisible, enabled: fileEnabled, click: () => dispatch('singerDisplay') },
     { label: 'Toggle Singer Display Full Screen', enabled: fileEnabled && singerDisplayVisible, click: () => dispatch('toggleFullscreen') },
+    { label: 'Show Event Logs', type: 'checkbox', checked: eventLogsVisible, click: () => dispatch('toggleEventLogs') },
     { label: 'Queue Display', enabled: fileEnabled, submenu: [
       { label: 'Open Queue Display', enabled: fileEnabled, click: () => dispatch({ type: 'queueDisplay', action: 'open' }) },
       { label: 'Move to Display…', enabled: fileEnabled && queueDisplay.visible && queueDisplay.canMove, click: () => dispatch({ type: 'queueDisplay', action: 'move' }) },
@@ -143,6 +158,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
   ] });
   result.push({ label: 'Help', submenu: [
     { label: 'Documentation', click: () => dispatch('documentation') },
+    { label: 'View Logs', click: () => dispatch('viewEventLogs') },
     { label: 'Keyboard Shortcuts', click: () => dispatch('keybindings') },
     { type: 'separator' },
     { label: "What's New", click: () => dispatch('whatsNew') },

@@ -4,7 +4,7 @@
 
 Search from **Song Library** with **All Songs** selected. KaraBooth searches enabled sources together. Generic YouTube results follow matches from other sources. The video’s channel appears in the **Source** column when available. Results with the same exact YouTube ID reuse an existing recording and its edited library metadata. Different versions of a song can still appear separately. [Search sources and fields](host-workspace.md#catalog-and-kj-picks)
 
-Double-click a result, press Enter, or choose **Add to Queue** from its context menu. The download starts after the request is approved. With default auto-approval this happens immediately. A manual request waits for the host to approve it. Press Play to start the show. In an already running show, completed preparation can let an armed automatic transition continue. A failed download keeps the request in the queue.
+Double-click a result, press Enter, or choose **Add to Queue** from its context menu. The download starts after the request is approved. With default auto-approval this happens immediately. A manual request waits for the host to approve it. By default, a newly approved request can start the idle queue once preparation completes. Press Play when queued-request autoplay is off or a previous start was cancelled. A failed download keeps the request in the queue.
 
 Use **Sources → Custom YouTube Video Importer** to save an exact link, title and optional artist. Then queue the track or choose **Download Video / Retry** from its context menu. Use **Sources → Karaoke Nerds → Preview YouTube** for a separate internet player with manual controls. Preview plays through system audio and closes on blur, minimize or hide. Close it before starting karaoke or bumper playback.
 

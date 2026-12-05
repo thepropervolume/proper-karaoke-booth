@@ -31,12 +31,14 @@ export type YouTubeDownloadBridge = {
   cacheUsage(): Promise<CacheUsage>;
 };
 
-export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId, onHideBulk }: {
+export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId, onHideBulk, onViewCacheSettings, onViewCacheDetails }: {
   bridge: YouTubeDownloadBridge;
   onCached(ids: string[]): void;
   onStatus?(value: YouTubeDownloadStatus | null): void;
   hiddenBulkId: number | null;
   onHideBulk(id: number): void;
+  onViewCacheSettings(): void;
+  onViewCacheDetails(context: string): Promise<void>;
 }) {
   const [state, setState] = useState<YouTubeDownloadStatus | null>(null);
   const [requestError, setRequestError] = useState('');
@@ -76,6 +78,7 @@ export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId
   const jobActive = job && ['preparing', 'downloading', 'verifying', 'cancelling'].includes(job.phase);
   const bulk = state?.bulk?.id === hiddenBulkId ? null : state?.bulk;
   const bulkActive = bulk && ['planning', 'caching', 'stopping'].includes(bulk.phase);
+  const bulkHasIssues = bulk && (bulk.phase === 'failed' || bulk.failed || bulk.skipped || bulk.unresolved || bulk.unmatched);
   const queue = state?.queue;
   const latestFailures = queue?.failures.slice(-5) ?? [];
   const failureKey = JSON.stringify(latestFailures);
@@ -83,22 +86,25 @@ export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId
   const cleanup = state?.cleanupReview?.id === dismissedCleanup ? null : state?.cleanupReview;
   const waiting = queue?.pendingVersionIds.length ?? 0;
   const openDownloads = { label: 'Open Downloads Folder', run: () => act(() => bridge.revealFolder('downloads'), 'Could not open the downloads folder.') };
-  const openCache = { label: 'Open Cache Directory', run: () => act(() => bridge.revealFolder('karaokenerds'), 'Could not open the Karaoke Nerds cache directory.') };
+  const openCache = { label: 'Show Files', run: () => act(() => bridge.revealFolder('karaokenerds'), 'Could not open the Karaoke Nerds cache directory.') };
   const showJob = state?.preparing || waiting > 0 || jobVisible && (job?.phase !== 'failed' || !latestFailures.length);
   const jobMessage = jobVisible && !(job.phase === 'failed' && latestFailures.length)
     ? [job.title, job.message].filter(Boolean).join(' · ') : undefined;
 
   return <>
     {bulk && <HostNotice title="Karaoke Nerds Cache" tone={bulk.phase === 'failed' ? 'error' : 'info'} message={bulk.message}
-      action={openCache} onDismiss={() => onHideBulk(bulk.id)}>
+      action={bulkActive ? openCache : undefined} onDismiss={() => onHideBulk(bulk.id)}>
       {!!bulk.selected && <p>{bulk.processed} of {bulk.selected} checked · {bulk.saved} saved · {bulk.reused} reused</p>}
       {!!(bulk.failed || bulk.skipped || bulk.unresolved) && <p>{bulk.failed} failed · {bulk.skipped} skipped · {bulk.unresolved} without dates</p>}
-      <div className="host-notice__actions">
+      <div className="host-notice__actions cache-notice-actions">
         {bulkActive
           ? <button type="button" disabled={bulk.phase === 'stopping'} onClick={() => act(() => bridge.stopBulk(), 'Could not stop the cache batch.')}>Stop batch</button>
-          : state?.bulkAvailable && <button type="button" onClick={() => act(async () => {
-            if (!await bridge.startBulk()) setRequestError('Enable automatic caching in Preferences to run this batch.');
-          }, 'Could not restart the cache batch.')}>Run again</button>}
+          : <>
+            <button type="button" onClick={openCache.run}>Show Files</button>
+            <button type="button" onClick={onViewCacheSettings}>View In Settings</button>
+          </>}
+        {!bulkActive && !!bulkHasIssues && <button type="button"
+          onClick={() => act(() => onViewCacheDetails(bulk.logContext), 'Could not open Event Logs.')}>View Details</button>}
         {bulkActive && <button type="button" onClick={() => onHideBulk(bulk.id)}>Run in Background</button>}
       </div>
     </HostNotice>}

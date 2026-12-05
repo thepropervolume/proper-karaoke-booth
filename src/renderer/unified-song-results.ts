@@ -35,6 +35,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   partyTyme?: PartyTymeSearchReply | null; partyTymeConnected?: boolean;
   sourceVisibility?: Partial<Record<SongResultProvider, boolean>>;
   sourceFilters?: readonly SongResultProvider[];
+  sourceOrder?: readonly SongResultProvider[];
   matches?: (row: SongResult) => boolean;
   filenames?: Readonly<Record<string, string>>;
   missingMedia?: ReadonlySet<string>;
@@ -103,9 +104,13 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
     const reverse = song?.metadataSource === 'video-title' ? songKey(row.title, row.artist) : null;
     return !(key && (availableSongs.has(key) || discovery(row) && savedYouTubeSongs.has(key)) || reverse && (availableSongs.has(reverse) || discovery(row) && savedYouTubeSongs.has(reverse)));
   });
+  const sourceRank = new Map(input.sourceOrder?.map((source, index) => [source, index]));
   const priority = (row: SongResult) => row.resultProvider !== 'youtube' ? 0 : discovery(row) ? 2 : 1;
   const compare = (a: string, b: string) => a.localeCompare(b, 'en-US', { sensitivity: 'base', numeric: true });
-  return showNewestVerifiedRevisions(visible, input.filenames, input.missingMedia).sort((a, b) => priority(a) - priority(b) ||
-    (input.sort.startsWith('title-') ? (input.sort === 'title-desc' ? -1 : 1) * (compare(a.title, b.title) || compare(a.artist, b.artist)) :
-      input.sort.startsWith('artist-') ? (input.sort === 'artist-desc' ? -1 : 1) * (compare(a.artist, b.artist) || compare(a.title, b.title)) : 0));
+  return showNewestVerifiedRevisions(visible, input.filenames, input.missingMedia).sort((a, b) => {
+    const byField = input.sort.startsWith('title-') ? (input.sort === 'title-desc' ? -1 : 1) * (compare(a.title, b.title) || compare(a.artist, b.artist)) :
+      input.sort.startsWith('artist-') ? (input.sort === 'artist-desc' ? -1 : 1) * (compare(a.artist, b.artist) || compare(a.title, b.title)) : 0;
+    const bySource = (sourceRank.get(a.resultProvider) ?? sourceRank.size) - (sourceRank.get(b.resultProvider) ?? sourceRank.size);
+    return input.sourceOrder ? byField || bySource || priority(a) - priority(b) : priority(a) - priority(b) || byField;
+  });
 }

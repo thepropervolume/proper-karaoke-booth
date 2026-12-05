@@ -1,6 +1,6 @@
 import { controlCliBuildMetadata, controlCliDefines } from './control-cli-build.mjs';
 import { build } from 'esbuild';
-await Promise.all(['main/index', 'preload/index', 'preload/queue-display'].map((entry) => build({
+await Promise.all(['main/index', 'preload/index', 'preload/queue-display', 'preload/event-logs'].map((entry) => build({
   entryPoints: [`src/${entry}.ts`],
   outfile: `dist/${entry}.cjs`,
   bundle: true,

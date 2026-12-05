@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { EventLevel } from '../shared/event-logs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { karaokeBrand } from '../domain/karaoke-brand';
 import { selectLatestByArtistTrack, type CacheVideo } from './karaokenerds-cache-plan';
@@ -11,6 +13,8 @@ export type BulkCacheStatus = {
   id: number; phase: 'planning' | 'caching' | 'stopping' | 'finished' | 'stopped' | 'failed';
   selected: number; processed: number; saved: number; reused: number; failed: number; skipped: number; unresolved: number;
   message: string;
+  unmatched: number;
+  logContext: string;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,7 +30,7 @@ export async function planDesktopCache(selection: Selection, search: Search, rea
   let pages = 0, revision: string | undefined;
   const selectors = [...new Set(selection.brands.map(brandKey))].map(brandSlug => ({ brandSlug, matches: brandVideos }));
   const filters = [...selectors, ...selection.artists.map(artist => ({ artist, matches: artistVideos }))];
-  let unmatched = 0;
+  const unmatchedSelections: { kind: 'brand' | 'artist'; label: string }[] = [];
   for (const { matches, ...filter } of filters) {
     let cursor: string | null = null, found = false;
     do {
@@ -44,7 +48,10 @@ export async function planDesktopCache(selection: Selection, search: Search, rea
       for (const item of result.items) matches.set(item.youtubeId, item);
       found ||= result.items.length > 0;
     } while (cursor);
-    if (!found) unmatched++;
+    if (!found) {
+      if ('brandSlug' in filter) unmatchedSelections.push({ kind: 'brand', label: selection.brands.find(brand => brandKey(brand) === filter.brandSlug) ?? filter.brandSlug });
+      else unmatchedSelections.push({ kind: 'artist', label: filter.artist });
+    }
   }
   const format = (track: SharedCatalogTrack): CacheVideo => ({ id: track.youtubeId, artist: track.artist, title: track.title,
     provider: 'karaokenerds', brandSlug: track.brandSlug, extension: 'mp4', publishedAt: track.publicationDate ?? track.uploadDate });
@@ -64,7 +71,7 @@ export async function planDesktopCache(selection: Selection, search: Search, rea
     const track = artistVideos.get(video.id)!;
     brandVideos.set(video.id, track.publicationDate || track.uploadDate ? track : { ...track, uploadDate: video.publishedAt ?? null });
   }
-  return { tracks: [...brandVideos.values()], unresolved: latest.unresolved.length, unmatched };
+  return { tracks: [...brandVideos.values()], unresolved: latest.unresolved.length, unresolvedTracks: latest.unresolved, unmatched: unmatchedSelections.length, unmatchedSelections };
 }
 
 export class DesktopBulkCache {
@@ -77,6 +84,7 @@ export class DesktopBulkCache {
   private sequence = 0;
 
   constructor(private readonly options: {
+    record?(level: EventLevel, message: string, context: string): void;
     openSearch(): Promise<Search>;
     readDate: ReadDate;
     acquire(track: SharedCatalogTrack, signal: AbortSignal): Promise<Acquisition>;
@@ -120,7 +128,8 @@ export class DesktopBulkCache {
     clearTimeout(this.timer);
     const selection = this.selection, active = this.active = new AbortController();
     this.status = { id: ++this.sequence, phase: 'planning', selected: 0, processed: 0, saved: 0, reused: 0,
-      failed: 0, skipped: 0, unresolved: 0, message: 'Checking the shared Karaoke Nerds catalog…' };
+      failed: 0, skipped: 0, unresolved: 0, unmatched: 0, logContext: 'cache:' + randomUUID(), message: 'Checking the shared Karaoke Nerds catalog…' };
+    this.record('info', 'Checking ' + selection.brands.length + ' brands and ' + selection.artists.length + ' artists.');
     void this.run(selection, active.signal).finally(() => {
       this.active = null;
       if (!active.signal.aborted && this.selection) {
@@ -131,18 +140,28 @@ export class DesktopBulkCache {
     });
   }
 
+  private record(level: EventLevel, message: string): void {
+    if (this.status) this.options.record?.(level, message, this.status.logContext);
+  }
+
   private async run(selection: Selection, signal: AbortSignal): Promise<void> {
     try {
       const search = await this.options.openSearch();
       const plan = await planDesktopCache(selection, search, this.options.readDate, signal);
       const status = this.status!;
-      this.update({ phase: 'caching', selected: plan.tracks.length, unresolved: plan.unresolved, message: 'Caching Karaoke Nerds videos…' });
+      for (const { kind, label } of plan.unmatchedSelections) this.record('warning', 'No matches for ' + kind + ' "' + label + '".');
+      for (const group of plan.unresolvedTracks)
+        this.record('warning', 'Missing dates for "' + group.title + '" by "' + group.artist + '". Could not identify the newest of ' + group.videoIds.length + ' recordings.');
+      this.update({ phase: 'caching', selected: plan.tracks.length, unresolved: plan.unresolved, unmatched: plan.unmatched, message: 'Caching Karaoke Nerds videos…' });
       let consecutiveFailures = 0;
       for (const track of plan.tracks) {
         signal.throwIfAborted();
         const result = await this.options.acquire(track, signal).catch(() => 'failed' as const);
         signal.throwIfAborted();
         if (result === 'blocked') throw new Error('Review the temporary download files before resuming the batch.');
+        if (result === 'failed' || result === 'skipped')
+          this.record(result === 'failed' ? 'error' : 'warning', (result === 'failed' ? 'Could not cache ' : 'Skipped ') +
+            '"' + track.title + '" by "' + track.artist + '" (' + track.brandSlug + ').');
         status[result]++;
         status.processed++;
         consecutiveFailures = result === 'failed' ? consecutiveFailures + 1 : 0;
@@ -150,8 +169,12 @@ export class DesktopBulkCache {
       }
       signal.throwIfAborted();
       this.update({ phase: 'finished', message: plan.unmatched ?
-        `Batch finished. ${plan.unmatched} brand or artist selections had no matches.` : 'Karaoke Nerds cache batch finished.' });
+        `Batch finished. ${plan.unmatched} brand or artist ${plan.unmatched === 1 ? 'selection' : 'selections'} had no matches.` : 'Karaoke Nerds cache batch finished.' });
+      this.record(plan.unmatched || status.failed || status.skipped || status.unresolved ? 'warning' : 'success',
+        'Batch finished. Checked ' + status.processed + ', saved ' + status.saved + ', reused ' + status.reused +
+        ', failed ' + status.failed + ', skipped ' + status.skipped + ', undated ' + status.unresolved + ', unmatched selections ' + status.unmatched + '.');
     } catch (error) {
+      this.record(signal.aborted ? 'info' : 'error', signal.aborted ? 'Batch stopped.' : 'Batch failed. Check catalog access, temporary files and recent download errors.');
       this.update(signal.aborted ? { phase: 'stopped', message: 'Karaoke Nerds cache batch stopped.' } :
         { phase: 'failed', message: error instanceof Error ? error.message : 'The Karaoke Nerds cache batch could not finish.' });
     }

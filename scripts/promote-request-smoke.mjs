@@ -51,7 +51,7 @@ try {
   assert.ok(outcomes.every(result => result.ok));
   const rotation = host.getByRole('listbox', { name: 'Singer Rotation' });
   await rotation.getByRole('option').filter({ hasText: 'Singer Charlie' }).click();
-  await host.getByRole('button', { name: 'Promote selected' }).click();
+  await host.getByRole('button', { name: 'Move to Front' }).click();
   for (let n = 0; n < 200; n++) { if ((await host.evaluate(() => window.tpv.getState())).promotedRequestId === 'c1') break; await host.waitForTimeout(50); }
   let state = await host.evaluate(() => window.tpv.getState());
   assert.equal(state.stagedRequestId, 'a1');

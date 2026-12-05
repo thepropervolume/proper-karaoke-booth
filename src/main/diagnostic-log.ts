@@ -7,9 +7,10 @@ type EventCode = 'startup' | 'startup-failed' | 'renderer-exited' | 'room-start-
 /** Store fixed event labels only. Paths, URLs, names and exception text stay out of the log. */
 export class DiagnosticLog {
   readonly path: string;
-  constructor(directory: string) { this.path = join(directory, 'karabooth.log'); }
+  constructor(directory: string, private readonly observe?: (event: EventCode) => void) { this.path = join(directory, 'karabooth.log'); }
 
   record(event: EventCode): void {
+    try { this.observe?.(event); } catch { /* The legacy diagnostic is still written. */ }
     try {
       const line = `${JSON.stringify({ time: new Date().toISOString(), event })}\n`;
       const info = (() => { try { return lstatSync(this.path); } catch (error) {
