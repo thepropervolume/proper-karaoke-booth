@@ -5,7 +5,8 @@
   min-height: 100dvh;
   max-height: 100dvh;
   overflow-y: auto;
-  padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+  padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right))
+    max(1.25rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
   color: var(--text);
 }
 .intro-welcome {
@@ -17,13 +18,14 @@
 }
 .intro-brand img { width: 7.75rem; height: 7.75rem; object-fit: contain; }
 .intro-shell h1 { margin: 0; font-size: clamp(2rem, 10vw, 2.45rem); line-height: 1.08; letter-spacing: -.04em; font-weight: 800; }
-.intro-shell p { margin: .6rem 0; color: var(--muted); line-height: 1.45; }
-.intro-actions, .intro-form { display: grid; gap: .65rem; }
-.intro-form { margin: 1rem 0; }
-.intro-form label { display: grid; gap: .4rem; font-size: .95rem; font-weight: 700; }
-.intro-shell input {
+.intro-shell p { margin: .6rem 0; color: var(--muted); font-size: 1.0625rem; line-height: 1.45; }
+.intro-actions, .intro-form { display: grid; gap: .75rem; }
+.intro-form { margin: 1.25rem 0; }
+.intro-form label { display: grid; gap: .45rem; font-size: 1rem; font-weight: 750; }
+.intro-shell .intro-form input {
   font: inherit;
-  min-height: 3rem;
+  min-height: 3.25rem;
+  margin: 0;
   padding: .55rem .85rem;
   border: 1px solid var(--line);
   border-radius: .85rem;
@@ -61,5 +63,5 @@
   margin-bottom: 1rem;
 }
 .intro-shell ion-icon { font-size: 1.375rem; }
-.intro-shell .intro-status { font-size: .9rem; border-left: 2px solid var(--accent); padding-left: .65rem; }
+.intro-shell .intro-status { font-size: 1rem; border-left: 2px solid var(--accent); padding-left: .65rem; }
 .intro-hidden[hidden] { display: none !important; }

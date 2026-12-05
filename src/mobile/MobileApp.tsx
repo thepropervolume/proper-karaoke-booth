@@ -40,6 +40,18 @@ export function MobileApp() {
   const restore = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (Capacitor.getPlatform() !== 'ios') return;
+    const nativeWindow = window as Window & {
+      webkit?: { messageHandlers?: { tpvLaunchReady?: { postMessage: (message: null) => void } } };
+    };
+    let paint = requestAnimationFrame(() => {
+      // Let the first screen paint before the native launch overlay hands off.
+      paint = requestAnimationFrame(() => nativeWindow.webkit?.messageHandlers?.tpvLaunchReady?.postMessage(null));
+    });
+    return () => cancelAnimationFrame(paint);
+  }, []);
+
+  useEffect(() => {
     let lastCheck = 0;
     function reconcile() {
       restore.current?.abort();

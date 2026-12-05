@@ -1,5 +1,6 @@
 import Foundation
 import Capacitor
+import WebKit
 
 @objc(TPVRoomDiscoveryPlugin)
 public class TPVRoomDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrowserDelegate, NetServiceDelegate {
@@ -72,8 +73,13 @@ public class TPVRoomDiscoveryPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrow
 }
 
 class TPVBridgeViewController: CAPBridgeViewController {
+    weak var launchOverlay: TPVLaunchOverlay?
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(TPVRoomDiscoveryPlugin())
         bridge?.registerPluginInstance(TPVLiveActivityPlugin())
+        if let launchOverlay {
+            webView?.configuration.userContentController.add(launchOverlay, name: TPVLaunchOverlay.readyMessage)
+        }
     }
 }

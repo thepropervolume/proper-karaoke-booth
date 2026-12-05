@@ -16,6 +16,7 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		A07602000000000000000001 /* TPVLaunchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07602000000000000000002 /* TPVLaunchOverlay.swift */; };
 		A07600000000000000000001 /* TPVRoomDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07600000000000000000002 /* TPVRoomDiscovery.swift */; };
 		A07601000000000000000001 /* TPVRoomActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0760100000000000000000B /* TPVRoomActivityAttributes.swift */; };
 		A07601000000000000000002 /* TPVLiveActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0760100000000000000000C /* TPVLiveActivityPlugin.swift */; };
@@ -63,6 +64,7 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		A07602000000000000000002 /* TPVLaunchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TPVLaunchOverlay.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A07600000000000000000002 /* TPVRoomDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TPVRoomDiscovery.swift; sourceTree = "<group>"; };
 		A0760100000000000000000B /* TPVRoomActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TPVRoomActivityAttributes.swift; sourceTree = "<group>"; };
@@ -122,6 +124,7 @@
 			isa = PBXGroup;
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
+				A07602000000000000000002 /* TPVLaunchOverlay.swift */,
 				A07600000000000000000002 /* TPVRoomDiscovery.swift */,
 				A0760100000000000000000B /* TPVRoomActivityAttributes.swift */,
 				A0760100000000000000000C /* TPVLiveActivityPlugin.swift */,
@@ -266,6 +269,7 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				A07602000000000000000001 /* TPVLaunchOverlay.swift in Sources */,
 				A07600000000000000000001 /* TPVRoomDiscovery.swift in Sources */,
 				A07601000000000000000001 /* TPVRoomActivityAttributes.swift in Sources */,
 				A07601000000000000000002 /* TPVLiveActivityPlugin.swift in Sources */,
