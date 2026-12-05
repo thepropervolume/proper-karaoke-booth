@@ -163,6 +163,7 @@ contextBridge.exposeInMainWorld('tpv', {
   requestCatalogTrack: (input: unknown) => ipcRenderer.invoke('host:request-catalog-track', input),
   youtubeDownloads: {
     status: () => ipcRenderer.invoke('host:youtube-download-status'),
+    revealFolder: (scope: 'downloads' | 'karaokenerds') => ipcRenderer.invoke('host:reveal-download-folder', scope),
     viewCleanupDirectory: (id: string) => ipcRenderer.invoke('host:youtube-download-view-cleanup', id),
     cacheUsage: () => ipcRenderer.invoke('host:video-cache-usage') as Promise<import('../domain/media-cache').CacheUsage>,
     start: (versionId: string) => ipcRenderer.invoke('host:youtube-download', versionId),
@@ -177,8 +178,9 @@ contextBridge.exposeInMainWorld('tpv', {
   saveShortcuts: (value: unknown) => ipcRenderer.invoke('host:save-shortcuts', value),
   editShortcutsFile: () => ipcRenderer.invoke('host:edit-shortcuts-file'),
   playPause: () => ipcRenderer.invoke('host:play-pause'),
-  onShowNotice: (callback: (message: string, tone: 'info' | 'error') => void) => {
-    const listener = (_event: unknown, message: string, tone: 'info' | 'error') => callback(message, tone);
+  onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: import('../main/host-transport').MediaRecovery) => void) => {
+    const listener = (_event: unknown, message: string, tone: 'info' | 'error', recovery?: import('../main/host-transport').MediaRecovery) =>
+      callback(message, tone, recovery);
     ipcRenderer.on('host:show-notice', listener);
     return () => ipcRenderer.removeListener('host:show-notice', listener);
   },

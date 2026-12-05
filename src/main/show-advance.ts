@@ -1,8 +1,8 @@
-import type { TransportResult } from './host-transport';
+import type { MediaRecovery, TransportResult } from './host-transport';
 
 export type ShowAdvanceSnapshot = {
   enabled: boolean; playing: boolean; requestId: string | null;
-  notBeforeMs: number; ready: boolean; error?: string;
+  notBeforeMs: number; ready: boolean; error?: string; mediaRecovery?: MediaRecovery;
 };
 type Timer = { cancel(): void; unref?(): void };
 export type ShowAdvanceClock = { now(): number; schedule(callback: () => void, delay: number): Timer };
@@ -21,7 +21,7 @@ export class ShowAdvance {
   private starting = false;
   constructor(private readonly snapshot: () => ShowAdvanceSnapshot,
     private readonly start: (requestId: string, stillCurrent: () => boolean) => Promise<TransportResult>,
-    private readonly report: (message: string, preparing?: true) => void = () => {}, private readonly time: ShowAdvanceClock = clock) {}
+    private readonly report: (message: string, preparing?: true, recovery?: MediaRecovery) => void = () => {}, private readonly time: ShowAdvanceClock = clock) {}
 
   arm(): void { this.cancel(); if (this.closed || !this.snapshot().enabled) return; this.armed = true; this.changed(); }
   cancel(): void { this.armed = false; this.revision++; this.timer?.cancel(); this.timer = null; }
@@ -42,7 +42,7 @@ export class ShowAdvance {
     if (!this.armed || this.closed || revision !== this.revision || this.starting) return;
     const selected = this.snapshot();
     if (!selected.enabled || selected.playing) { this.cancel(); return; }
-    if (selected.error) { this.cancel(); this.report(selected.error); return; }
+    if (selected.error) { this.cancel(); this.report(selected.error, undefined, selected.mediaRecovery); return; }
     if (!selected.requestId || !selected.ready || selected.notBeforeMs > this.time.now()) { this.changed(); return; }
     const requestId = selected.requestId;
     const current = () => {
@@ -55,7 +55,7 @@ export class ShowAdvance {
       const result = await this.start(requestId, current);
       if (revision !== this.revision || this.closed) return;
       this.cancel();
-      if (!result.ok) this.report(result.error || 'The next song could not start. Check it and press Play.', result.preparing);
+      if (!result.ok) this.report(result.error || 'The next song could not start. Check it and press Play.', result.preparing, result.mediaRecovery);
     } catch {
       if (revision === this.revision && !this.closed) { this.cancel(); this.report('The next song could not start. Check it and press Play.'); }
     } finally { this.starting = false; if (this.armed) this.changed(); }

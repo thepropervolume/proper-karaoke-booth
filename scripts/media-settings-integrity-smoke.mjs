@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -12,9 +12,13 @@ import { waitForHostWindow } from './wait-for-host-window.mjs';
 const repo = await realpath(resolve(process.argv[2] ?? '.')), parent = await realpath(tmpdir());
 const require = createRequire(join(repo, 'package.json')), { _electron: electron } = require('playwright-core');
 const root = await mkdtemp(join(parent, 'tpv-media-settings-qa-')), profile = join(root, 'profile'); await mkdir(profile);
-await writeFile(join(profile, 'settings.json'), JSON.stringify({ bumperOnLaunch: false, sharedCatalogEnabled: false,
-  providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false }));
+const videoCache = join(root, 'video-cache');
+const nerdsCache = join(videoCache, 'karaokenerds');
+await mkdir(nerdsCache, { recursive: true });
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ karaokeNerdsCacheDirectory: videoCache, bumperOnLaunch: false, sharedCatalogEnabled: false,
+  providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false, desktopUpdateMode: 'off' }));
 const blue = join(root, 'QA Artist - Original.mp4'), red = join(root, 'Replacement.mp4');
+const relinked = join(root, 'Relinked.mp4'), moved = join(root, 'Moved Again.mp4');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 let app;
 try {
@@ -28,15 +32,20 @@ try {
   await writeFile(bootstrap, `const {app,dialog}=require('electron');const fs=require('node:fs');
 app.setPath('userData',process.env.TPV_QA_PROFILE);app.setAppPath(process.env.TPV_QA_REPO);
 if(fs.realpathSync(app.getPath('userData'))!==fs.realpathSync(process.env.TPV_QA_PROFILE))throw Error('Unsafe profile');
-globalThis.__tpvQaMediaWarnings=0;
-dialog.showOpenDialog=async()=>({canceled:false,filePaths:[process.env.TPV_QA_FILE]});
-dialog.showMessageBox=async(_window,options)=>{if(options?.message==='Song source changed or became unavailable')globalThis.__tpvQaMediaWarnings++;return{response:0,checkboxChecked:false};};
+globalThis.fetch=async()=>{throw Error('External requests disabled in media integrity rehearsal');};
+dialog.showOpenDialog=async(_window,options)=>{
+  globalThis.__tpvQaLastPicker=options;
+  return {canceled:false,filePaths:[globalThis.__tpvQaRelinkPath??process.env.TPV_QA_FILE]};
+};
+dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});
 require(process.env.TPV_QA_ENTRY);`);
   const env = { ...process.env, TPV_QA_PROFILE: profile, TPV_QA_REPO: repo, TPV_QA_FILE: blue, TPV_QA_ENTRY: join(repo, 'dist/main/index.cjs'),
     APPDATA: join(root, 'appdata'), LOCALAPPDATA: join(root, 'localappdata'), XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
   delete env.ELECTRON_RUN_AS_NODE;
   const launch = async () => {
-    app = await electron.launch({ executablePath: require('electron'), args: [bootstrap, `--user-data-dir=${profile}`, '--mute-audio'], cwd: repo, env });
+    const args = [bootstrap, `--user-data-dir=${profile}`, '--mute-audio'];
+    if (process.env.TPV_TEST_NO_SANDBOX === '1') args.push('--no-sandbox');
+    app = await electron.launch({ executablePath: require('electron'), args, cwd: repo, env });
     assert.equal(await realpath(await app.evaluate(({ app }) => app.getPath('userData'))), await realpath(profile));
     const host = await waitForHostWindow(app); await host.waitForFunction(() => !!window.tpv?.playPause); return host;
   };
@@ -77,12 +86,19 @@ require(process.env.TPV_QA_ENTRY);`);
   assert.equal(state.playback.status, 'paused'); assert.equal(state.playback.generationId, generation);
   assert.equal(state.playback.requestId, 'integrity-request'); assert.equal(state.requests[0].status, 'playing'); assert.equal(state.usedGenerationIds.length, 1);
   assert.equal((await fetchMedia({})).status, 409);
-  assert.equal(await app.evaluate(() => globalThis.__tpvQaMediaWarnings), 1, 'One recovery warning per generation.');
+  let notices = host.locator('.host-notices');
+  let blockedRelink = notices.getByRole('button', { name: 'Relink File…', exact: true });
+  await blockedRelink.waitFor();
+  assert.equal(await blockedRelink.count(), 1, 'One recovery notice per generation.');
+  assert.ok(await blockedRelink.isDisabled());
+  await notices.getByText('QA Artist - Original.mp4', { exact: true }).waitFor();
 
   // Restoration and an explicit reopen/resume recover the original turn.
   await writeFile(blue, original);
   await app.close(); app = undefined;
   host = await launch();
+  notices = host.locator('.host-notices');
+  blockedRelink = notices.getByRole('button', { name: 'Relink File…', exact: true });
   state = await host.evaluate(() => window.tpv.getState()); assert.equal(state.playback.status, 'paused');
   assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
     .filter(window => window.webContents.getURL().includes('/display/')).every(window => !window.isVisible())));
@@ -93,7 +109,59 @@ require(process.env.TPV_QA_ENTRY);`);
   assert.equal(digest(Buffer.from((await fetchMedia({})).bytes, 'base64')), originalHash);
   state = await host.evaluate(() => window.tpv.getState()); assert.equal(state.playback.generationId, generation); assert.equal(state.usedGenerationIds.length, 1);
   await host.evaluate(() => window.tpv.command({ type: 'stop' }));
-  console.log('Verified file-handle HTTP ranges/seek, replacement rejection with safe pause and retained turn, restored paused-generation recovery, and atomic partial settings patches passed in an isolated muted show.');
+
+  // A changed queued file needs one click to reach the chooser even with no
+  // song selected in the library. Selecting the original preserves its turn.
+  await copyFile(blue, relinked);
+  await copyFile(red, blue);
+  const play = host.getByRole('button', { name: 'Play/Pause', exact: true });
+  await play.click();
+  await notices.getByRole('alert').filter({ hasText: 'The saved song file has changed' }).waitFor();
+  await notices.getByText('QA Artist - Original.mp4', { exact: true }).waitFor();
+  await app.evaluate((_electron, path) => { globalThis.__tpvQaRelinkPath = path; }, relinked);
+  await blockedRelink.click();
+  await notices.getByText('Song file relinked.', { exact: true }).waitFor();
+  assert.equal(await app.evaluate(() => globalThis.__tpvQaLastPicker.defaultPath), blue);
+  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Relinking never starts playback.');
+  assert.equal((await host.evaluate(() => window.tpv.getLibraryFilenames()))[library.versions[0].id], 'Relinked.mp4');
+
+  await rename(relinked, moved);
+  await play.click();
+  await notices.getByRole('alert').filter({ hasText: 'The saved song file could not be found.' }).waitFor();
+  await notices.getByText('Relinked.mp4', { exact: true }).waitFor();
+  await app.evaluate((_electron, path) => { globalThis.__tpvQaRelinkPath = path; }, moved);
+  await blockedRelink.click();
+  await notices.getByText('Song file relinked.', { exact: true }).waitFor();
+  await play.click();
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId === 'integrity-request');
+  assert.equal(digest(await readFile(moved)), originalHash);
+  // Exercise the real host IPC and folder actions with controlled download
+  // snapshots and a harmless file-manager spy.
+  await app.evaluate(({ ipcMain, shell }) => {
+    const channel = 'host:youtube-download-status';
+    const currentStatus = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    globalThis.__tpvQaCacheProcessed = 2;
+    globalThis.__tpvQaFolders = [];
+    shell.openPath = async path => { globalThis.__tpvQaFolders.push(path); return ''; };
+    ipcMain.handle(channel, async event => ({
+      ...await currentStatus(event),
+      job: { id: 'qa-download', versionId: 'qa-video', videoId: 'abcdefghijk', phase: 'downloading',
+        percent: 25, message: 'Downloading video to the host drive.', cleanupNeeded: false },
+      bulk: { id: 37, phase: 'caching', selected: 8, processed: globalThis.__tpvQaCacheProcessed, saved: 2,
+        reused: 0, failed: 0, skipped: 0, unresolved: 0, message: 'Caching Karaoke Nerds videos…' },
+    }));
+  });
+  await notices.getByRole('button', { name: 'Open Downloads Folder', exact: true }).click();
+  await notices.getByRole('button', { name: 'Open Cache Directory', exact: true }).click();
+  assert.deepEqual(await app.evaluate(() => globalThis.__tpvQaFolders), [videoCache, nerdsCache]);
+  await notices.getByRole('button', { name: 'Run in Background', exact: true }).click();
+  await notices.getByText('Karaoke Nerds Cache', { exact: true }).waitFor({ state: 'hidden' });
+  await app.evaluate(() => { globalThis.__tpvQaCacheProcessed = 4; });
+  await host.getByRole('button', { name: 'Sources', exact: true }).click();
+  await host.getByRole('button', { name: 'Show Cache Progress', exact: true }).click();
+  await notices.getByText(/^4 of 8 checked/).waitFor();
+  console.log('Verified named file recovery, direct relinking without autoplay, both folder actions, and hiding and restoring cache progress.');
 } finally {
   if (app) await app.close().catch(() => {});
   const actual = await realpath(root);

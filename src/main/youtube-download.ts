@@ -183,6 +183,7 @@ export class YouTubeDownloads {
     if (!isAbsolute(baseDirectory) || !isAbsolute(executable)) throw new DownloadFailure('Choose absolute video-cache and yt-dlp paths.');
     if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 30 * 60 * 1000)) throw new DownloadFailure('Invalid download timeout.');
   }
+  folder(): string { return this.baseDirectory; }
   snapshot(): YouTubeDownloadProgress | null { return this.progress && { ...this.progress }; }
   active(): boolean { return !!this.controller; }
   start(input: YouTubeDownloadInput): YouTubeDownloadProgress {
@@ -224,6 +225,7 @@ export class YouTubeDownloads {
       stage = await directoryInfo(await mkdtemp(join(dirname(target), '.tpv-youtube-')));
       progress.phase = 'downloading'; progress.message = 'Downloading video to the host drive.';
       let identityConfirmed = false, wrongIdentity = false;
+      let previousPercent: number | null = null, multipleSteps = false;
       const ffmpeg = await findFfmpegTool('ffmpeg');
       abortIfNeeded(controller.signal);
       const args = ['--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--no-simulate', '--no-overwrites', '--no-write-info-json', '--no-write-thumbnail', '--no-write-subs', '--no-write-auto-subs',
@@ -237,13 +239,20 @@ export class YouTubeDownloads {
         await (this.options.run ?? runYouTubeDownload)(this.executable, args, { cwd: stage.path, signal: controller.signal, managedRuntime: !!this.options.nodeExecutable, onLine: line => {
           if (line.startsWith('TPV_ID:')) { if (line === `TPV_ID:${input.videoId}`) identityConfirmed = true; else wrongIdentity = true; }
           const match = /^TPV_PROGRESS:\s*(\d+(?:\.\d+)?)%$/.exec(line);
-          if (match && !controller.signal.aborted) progress.percent = Math.max(0, Math.min(100, Number(match[1])));
+          if (match && !controller.signal.aborted) {
+            const percent = Math.min(100, Number(match[1]));
+            // yt-dlp reports a new percentage for separate streams and retries.
+            // Once that happens, the remaining overall progress is unknown.
+            multipleSteps ||= previousPercent !== null && percent < previousPercent;
+            previousPercent = percent;
+            progress.percent = multipleSteps ? null : Math.min(99, percent);
+          }
         } });
         cleanupSafe = true;
       } catch (error) { if (error instanceof YouTubeDownloadRunError) cleanupSafe = error.cleanupSafe; throw new DownloadFailure('yt-dlp could not download this video. Check yt-dlp/FFmpeg installation, the connection and video availability, then retry.'); }
       abortIfNeeded(controller.signal);
       if (!identityConfirmed || wrongIdentity) throw new DownloadFailure('The download did not confirm the selected YouTube recording.');
-      progress.phase = 'verifying'; progress.message = 'Verifying the saved video.';
+      progress.phase = 'verifying'; progress.message = 'Verifying the saved video.'; progress.percent = null;
       await verifyDirectories([...parents, stage]); const video = join(stage.path, 'video.mp4'); await mp4Identity(video);
       const fingerprint = await hashImportFile(video, controller.signal); abortIfNeeded(controller.signal);
       await writeFile(join(stage.path, 'ownership.json'), JSON.stringify({ format: 1, provider: 'youtube', videoId: input.videoId, fingerprint }) + '\n', { flag: 'wx', mode: 0o600 });

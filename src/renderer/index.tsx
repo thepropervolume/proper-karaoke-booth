@@ -33,6 +33,7 @@ import { Icon } from './Icon';
 import { CollectionsPanel } from './CollectionsPanel';
 import { PlaybackTimeline } from './PlaybackTimeline';
 import { HostNotice, type NoticeTone } from './HostNotice';
+import type { MediaRecovery } from '../main/host-transport';
 import { KaraFunMixControl } from './KaraFunMixControl';
 import { TrackAdjustmentsControl, useTrackAdjustmentsStatus } from './TrackAdjustmentsControl';
 import type { TrackAdjustmentsBridge } from '../shared/track-adjustments';
@@ -115,7 +116,7 @@ type BrandSearchResults = {
 };
 type LibraryBrowseSession = { facet: LibraryBrowse | null; sources: SongResultProvider[]; brandResults: BrandSearchResults | null };
 type Screen = 'library' | 'sources' | 'requests' | 'singers' | 'playlists' | 'remote';
-type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true };
+type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true; mediaRecovery?: MediaRecovery };
 type QueueSelection = LibrarySearchVersion & { youtubeSearchReceipt?: { searchId: string; videoId: string }; partyTymeReceipt?: { searchId: string; videoId: string }; karaFunReceipt?: { searchId: string; songId: string; catalog: 'catalog' | 'community' } };
 declare global {
   interface Window {
@@ -192,7 +193,7 @@ declare global {
       saveShortcuts: (value: Shortcuts) => Promise<Shortcuts>;
       editShortcutsFile: () => Promise<void>;
       playPause: () => Promise<Result>;
-      onShowNotice: (callback: (message: string, tone: 'info' | 'error') => void) => () => void;
+      onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: MediaRecovery) => void) => () => void;
       playSongNow: (selection: string | KjDiscoverySelection) => Promise<Result & { versionId?: string }>;
       installControlCli: () => Promise<{ ok: boolean; command?: string; message: string; files?: string[] }>;
       applause?: { trigger: () => Promise<Result> };
@@ -279,6 +280,7 @@ function App() {
   const [selectedVersionId, setSelectedVersionId] = useState('');
   const [cachedVideoIds, setCachedVideoIds] = useState<string[]>([]);
   const [downloadStatus, setDownloadStatus] = useState<YouTubeDownloadStatus | null>(null);
+  const [hiddenBulkId, setHiddenBulkId] = useState<number | null>(null);
   const providerPreparations = useQueuePreparations(window.tpv.karaFun, window.tpv.partyTyme);
   const [selectedRequestId, setSelectedRequestId] = useState('');
   const [editingRequest, setEditingRequest] = useState<SongRequest | null>(null);
@@ -300,16 +302,17 @@ function App() {
   const [missingArtist, setMissingArtist] = useState('');
   const [notice, setNoticeState] = useState('');
   const [noticeTone, setNoticeTone] = useState<NoticeTone>('info');
+  const [noticeRecovery, setNoticeRecovery] = useState<MediaRecovery>();
   const noticeTimer = useRef<number | null>(null);
-  const setNotice = useCallback((message: string, tone: NoticeTone = 'info') => {
+  const setNotice = useCallback((message: string, tone: NoticeTone = 'info', recovery?: MediaRecovery) => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
     noticeTimer.current = null;
-    setNoticeState(message); setNoticeTone(tone);
-    if (message && tone !== 'error') noticeTimer.current = window.setTimeout(() => setNoticeState(current => current === message ? '' : current), 8000);
+    setNoticeState(message); setNoticeTone(tone); setNoticeRecovery(recovery);
+    if (message && tone !== 'error' && !recovery) noticeTimer.current = window.setTimeout(() => setNoticeState(current => current === message ? '' : current), 8000);
   }, []);
   const dismissNotice = () => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = null; setNoticeState('');
+    noticeTimer.current = null; setNoticeState(''); setNoticeRecovery(undefined);
   };
   useEffect(() => window.tpv.onShowNotice(setNotice), [setNotice]);
   useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current); }, []);
@@ -727,17 +730,17 @@ function App() {
     const song = state?.versions.find(v => v.id === request?.versionId);
     return { singer, title: song?.title ?? 'Unknown song', artist: song?.artist ?? '' };
   };
-  const run = async (operation: () => Promise<Result | void>, success?: string) => {
+  const run = async (operation: () => Promise<Result | void>, success?: string, preserveRecovery = false) => {
     setBusy(true);
     try {
       const result = await operation();
       if (result?.cancelled) return;
-      if (result && !result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error');
-      else setNotice(result?.notice || success || '', success ? 'success' : 'info');
+      if (result && !result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
+      else if (!(preserveRecovery && noticeRecovery)) setNotice(result?.notice || success || '', success ? 'success' : 'info');
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error), 'error'); }
     finally { setBusy(false); }
   };
-  const command = (payload: Command, success?: string) => run(() => window.tpv.command(payload), success);
+  const command = (payload: Command, success?: string) => run(() => window.tpv.command(payload), success, payload.type === 'stop');
   const backupShow = async (retry = false) => {
     if (backupBusy) return;
     setBackupBusy(true); setNotice('');
@@ -811,7 +814,11 @@ function App() {
       return;
     }
     transportBusyRef.current = true; setTransportBusy(true);
-    try { const result = await window.tpv.playPause(); if (!result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error'); }
+    try {
+      const result = await window.tpv.playPause();
+      if (!result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
+      else if (noticeRecovery) dismissNotice();
+    }
     catch (error) { setNotice(error instanceof Error ? error.message : String(error), 'error'); }
     finally { transportBusyRef.current = false; setTransportBusy(false); }
   };
@@ -975,6 +982,25 @@ function App() {
   const previewMaximum = Math.max(90, Math.min(HOST_PANEL_LIMITS.preview[1], libraryLayout ? fittedPanels.libraryQueue - 100 : viewport.height * .4));
   const previewSize = Math.min(fittedPanels.preview, previewMaximum);
   const panelStyle = { '--sidebar-width': `${fittedPanels.sidebar}px`, '--queue-width': `${Math.min(fittedPanels.queue, queueMaximum)}px`, '--preview-height': `${previewSize}px`, '--library-queue-height': `${fittedPanels.libraryQueue}px` } as React.CSSProperties;
+  const recoveryTrack = versions.find(version => version.id === noticeRecovery?.versionId);
+  const recoveryFilename = noticeRecovery?.filename;
+  const recoveryBlocked = !!noticeRecovery && noticeRecovery.kind !== 'sources' && active?.versionId === noticeRecovery.versionId;
+  const mediaNoticeAction = noticeRecovery && recoveryTrack ? {
+    label: { relink: 'Relink File…', 'retry-download': 'Retry Download', sources: 'Open Sources' }[noticeRecovery.kind],
+    disabled: recoveryBlocked || busy || relinkBusy || transportBusy,
+    run: () => {
+      const { kind, versionId } = noticeRecovery;
+      if (kind === 'sources') { setScreen('sources'); dismissNotice(); return; }
+      if (kind === 'relink') {
+        void relinkSong(versionId).then(result => {
+          if (result.cancelled || !result.ok) setNotice(result.error || notice, 'error', noticeRecovery);
+        });
+        return;
+      }
+      void window.tpv.youtubeDownloads.start(versionId).then(dismissNotice).catch(() =>
+        setNotice('Could not retry the download. Check the video cache folder and try again.', 'error', noticeRecovery));
+    },
+  } : undefined;
   const preview = hostVisiblePanels.preview ? <SingerPreview bridge={window.tpv.singerScreens} onOpen={() => void run(() => window.tpv.openDisplay())} /> : null;
   const previewSeparator = preview && hostVisiblePanels.queue ? <PanelSeparator className="preview-separator" label="Resize Singer Preview" orientation="horizontal" value={previewSize} minimum={90} maximum={previewMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.preview} reverse={settings.hostPreviewPosition === 'below'} onChange={value => changePanelSize('preview', value)} onCommit={value => commitPanelSize('preview', value)} /> : null;
 
@@ -1088,7 +1114,12 @@ function App() {
             </form>
           </details>
         </>}
-        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} /><ProviderCatalogPanel bridge={window.tpv} enabled={settings.providerCatalogEnabled} sourceVisibility={settings.sourceVisibility} karaFunConnected={karaFunAccount.state === 'connected'} partyTymeConnected={partyTymeAccount.state === 'connected'} partyTymePremium={partyTymeAccount.premium} scope={providerCatalogScope} onConfigurationChanged={() => setProviderCatalogRevision(value => value + 1)} /></div>}
+        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} /><ProviderCatalogPanel bridge={window.tpv} enabled={settings.providerCatalogEnabled} sourceVisibility={settings.sourceVisibility} karaFunConnected={karaFunAccount.state === 'connected'} partyTymeConnected={partyTymeAccount.state === 'connected'} partyTymePremium={partyTymeAccount.premium} scope={providerCatalogScope} onConfigurationChanged={() => setProviderCatalogRevision(value => value + 1)} />
+          {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
+            <h3>Karaoke Nerds Cache</h3>
+            <button type="button" onClick={() => setHiddenBulkId(null)}>Show Cache Progress</button>
+          </section>}
+        </div>}
         {screen === 'requests' && <>
           <h2>Requests</h2><p className="muted">Review requests before they enter the rotation.</p>
           {pending.map(request => { const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small>{item.title}{item.artist ? ` · ${item.artist}` : ''}</small></div><div><button disabled={busy} onClick={() => void command({ type: 'accept', requestId: request.id })}>Accept</button> <button disabled={busy} onClick={() => void command({ type: 'rejectRequest', requestId: request.id })}>Reject</button></div></div>; })}
@@ -1279,8 +1310,12 @@ function App() {
     }} />}
     {playlistVersion && state && <AddToPlaylistDialog song={playlistVersion} singers={state.singers.filter(s => !s.archived)} playlists={collections.playlists} onClose={() => setPlaylistVersion(null)} onSave={async playlistId => { if (!await mutateCollections({ type: 'add', playlistId, versionId: playlistVersion.id })) throw new Error('Could not add the song.'); }} />}
     <div className="host-notices" aria-label="Notifications">
-      <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus} />
-      {notice && <HostNotice tone={noticeTone} message={notice} onDismiss={dismissNotice} />}
+      <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
+        hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId} />
+      {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
+        {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
+        {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}
+      </HostNotice>}
     </div>
     {mediaManagerOpen && state && <LibraryMediaManager bridge={window.tpv} versions={state.versions} refresh={filenameRefresh}
       importing={importActive || importPickerBusy} fileOperation={relinkBusy} onAdd={beginImport} onRemove={removeLibraryMedia} onClose={() => setMediaManagerOpen(false)} />}
