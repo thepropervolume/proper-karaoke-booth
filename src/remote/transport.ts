@@ -1,3 +1,5 @@
+import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { parseGuestOutcome } from './guest-response';
 import { JoinRevisionConflict, type GuestTransport } from './client';
 
 /** Same-origin HTTPS only. This adapter exposes no host operations. */
@@ -7,6 +9,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
   async function post<T>(path: string, body: unknown, session?: string): Promise<T> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (session) headers.Authorization = `Bearer ${session}`;
+    if (path === '/api/v1/snapshot') headers[SONG_OFFERS_HEADER] = '1';
     const response = await fetcher(new URL(path, base), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
       mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin' });
     if (!response.ok) {
@@ -24,6 +27,8 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     resume: resumeSecret => post('/api/v1/resume', { resumeSecret }),
     snapshot: session => post('/api/v1/snapshot', {}, session),
     catalog: (session, offset, limit, query) => post('/api/v1/catalog', { offset, limit, ...(query ? { query } : {}) }, session),
+    songOffers: async session => parseSongOfferBoard(await post('/api/v1/song-offers', {}, session)),
+    changeSongOffer: async (session, command) => parseGuestOutcome(await post('/api/v1/song-offers', { command }, session)),
     submit: (session, command) => post('/api/v1/request', { command }, session),
     setAvailability: (session, command) => post('/api/v1/availability', { command }, session),
     applaud: (session, command) => post('/api/v1/applause', { command }, session),

@@ -144,6 +144,8 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
           join: (invitation, joinId, resumeSecret, name, revision) => { requireActive(); const result = queue!.join(invitation, joinId, resumeSecret, name, revision); safeNotify(input.onGuestsChanged); return result; },
           resume: secret => { requireActive(); return queue!.resume(secret); },
           snapshot: token => { requireActive(); return queue!.snapshot(token); },
+          songOffers: token => { requireActive(); return queue!.songOffers(token); },
+          changeSongOffer: (token, command) => { requireActive(); return queue!.changeSongOffer(token, command); },
           catalog: (token, offset, limit, query) => { requireActive(); return queue!.catalog(token, offset, limit, query); },
           searchCatalog: async (token, offset, limit, query) => {
             requireActive();

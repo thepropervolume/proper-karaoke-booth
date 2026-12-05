@@ -21,7 +21,7 @@ export class RemoteRelayScope {
     admissionInfo: (invitation: unknown) => { this.requireActive(); return this.queue.admissionInfo(invitation, this.scope); },
     join: (invitation: unknown, id: unknown, secret: unknown, name: unknown, revision: unknown) => { this.requireActive(); const result = this.queue.join(invitation, id, secret, name, revision, this.scope); this.changed(this.notify.guests); return result; },
     resume: (secret: unknown) => { this.requireActive(); return this.queue.resume(secret, this.scope); },
-    snapshot: (session: unknown) => { this.requireActive(); return this.queue.snapshot(session, this.scope); },
+    snapshot: (session: unknown) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope), songOffersEnabled: true }; },
     catalog: (session: unknown, offset = 0, limit = 50, query = '') => { this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope); },
     searchCatalog: async (session: unknown, offset = 0, limit = 50, query = '') => {
       this.requireActive();
@@ -30,6 +30,8 @@ export class RemoteRelayScope {
       return result;
     },
     outcome: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.outcome(session, command, this.scope); },
+    songOffers: (session: unknown) => { this.requireActive(); return this.queue.songOffers(session, this.scope); },
+    changeSongOffer: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.changeSongOffer(session, command, this.scope); },
     submit: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.submit(session, command, this.scope); },
     setAvailability: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.setAvailability(session, command, this.scope); },
     applaud: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.applaud(session, command, this.scope); },

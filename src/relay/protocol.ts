@@ -1,9 +1,10 @@
 /** Bounded relay DTOs. No host control, file path, or provider credential belongs on this wire. */
 import { isGuestRecordingId, isGuestSource, isGuestSourceList } from '../domain/guest-sources';
 import { MAX_PHOTO_BODY_BYTES, MAX_PHOTO_DATA_URL, validPhotoDataUrl } from '../domain/photo';
+import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers';
 import { projectGuestStage } from '../domain/guest-stage';
 import type { Song } from '../remote/client';
-export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo'] as const;
+export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
 export const MAX_GUEST_BODY_BYTES = 8192;
@@ -91,6 +92,12 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
       case 'catalog':
         if (!(exact(input, ['offset', 'limit']) || exact(input, ['offset', 'limit', 'query'])) || (input.query !== undefined && !text(input.query, 200, true)) || !integer(input.offset) || !integer(input.limit) || input.limit < 1 || input.limit > 100) return null;
         payload = { offset: input.offset, limit: input.limit, ...(input.query === undefined ? {} : { query: input.query }) }; break;
+      case 'song-offers': {
+        if (exact(input, [])) { payload = {}; break; }
+        const command = exact(input, ['command']) ? parseSongOfferInput(input.command) : null;
+        if (!command) return null;
+        payload = { command }; break;
+      }
       case 'outcome':
         if (!exact(input, ['commandId']) || !domainId(input.commandId)) return null;
         payload = { commandId: input.commandId }; break;
@@ -148,7 +155,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 }
 
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
-export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true): GuestResponse | null {
+export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true, includeSongOffers = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -171,6 +178,9 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         if (!items || !integer(input.revision) || !(input.nextOffset === null || integer(input.nextOffset))) return null;
         body = { revision: input.revision, items, nextOffset: input.nextOffset }; break;
       }
+      case 'song-offers':
+        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input);
+        break;
       case 'snapshot': {
         const catalog = songs(input.catalog, includeSources);
         if (!catalog || !domainId(input.showId) || !domainId(input.hostEpoch) || !integer(input.revision) || !domainId(input.singerId) ||
@@ -196,6 +206,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         if (stage === null) return null;
         body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision, singerId: input.singerId, singerName: input.singerName,
           catalog, catalogNextOffset: input.catalogNextOffset, requests, ...(stage ? { stage } : {}),
+          ...(includeSongOffers && input.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
           ...(input.unavailableUntilMs === undefined ? {} : { unavailableUntilMs: input.unavailableUntilMs }),
           ...(input.serverNowMs === undefined ? {} : { serverNowMs: input.serverNowMs }),
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),

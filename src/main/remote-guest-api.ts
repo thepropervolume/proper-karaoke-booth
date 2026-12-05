@@ -1,9 +1,10 @@
+import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, type RemoteQueue } from './remote-queue';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 
-export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> & Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog'>>;
+export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> & Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer'>>;
 const MAX_BODY = 8192, MAX_RESPONSE = 2 * 1024 * 1024;
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 function exact(value: Record<string, unknown>, fields: string[]): boolean { return Object.keys(value).every(key => fields.includes(key)) && fields.every(key => key in value); }
@@ -67,12 +68,20 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           result = authority.resume(payload.resumeSecret); break;
         case '/api/v1/snapshot':
           if (!exact(payload, []) || !bearer) throw new Error();
-          result = authority.snapshot(bearer); break;
+          result = authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1'
+            ? { ...authority.snapshot(bearer), songOffersEnabled: true }
+            : authority.snapshot(bearer); break;
         case '/api/v1/catalog':
           if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || !bearer || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') throw new Error();
           result = authority.searchCatalog && payload.query
             ? await authority.searchCatalog(bearer, payload.offset, payload.limit, payload.query as string)
             : authority.catalog(bearer, payload.offset, payload.limit, payload.query as string | undefined); break;
+        case '/api/v1/song-offers':
+          if (!bearer) throw new Error();
+          if (exact(payload, []) && authority.songOffers) result = authority.songOffers(bearer);
+          else if (exact(payload, ['command']) && authority.changeSongOffer) result = authority.changeSongOffer(bearer, payload.command);
+          else throw new Error();
+          break;
         case '/api/v1/outcome':
           if (!exact(payload, ['commandId']) || !bearer) throw new Error();
           result = authority.outcome(bearer, payload.commandId); break;
