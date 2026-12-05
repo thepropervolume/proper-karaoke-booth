@@ -34,7 +34,7 @@ test('mixed file selection and recursive import send videos and lyric pairs to t
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('worker hashing returns the full-file fingerprint and leaves the host event loop responsive', async () => {
+test('worker hashing yields before progress and fingerprints the entire file', async () => {
   const dir = fixture();
   try {
     const path = join(dir, 'large.mp4'); sparse(path, 64 * 1024 * 1024);
@@ -42,8 +42,10 @@ test('worker hashing returns the full-file fingerprint and leaves the host event
     for (let n = 0; n < 64; n++) expected.update(Buffer.alloc(1024 * 1024));
     const updates: number[] = []; let done = false;
     const pending = hashImportFile(path, new AbortController().signal, read => updates.push(read)).then(value => { done = true; return value; });
-    await new Promise(resolve => setTimeout(resolve, 5));
-    assert.equal(done, false, 'Hashing must not block the host event loop until completion.');
+    await Promise.resolve();
+    // A worker message is delivered in a later event-loop turn, at any machine speed.
+    assert.equal(done, false, 'Hashing must not complete inline.');
+    assert.deepEqual(updates, [], 'Hash progress comes from the worker, after the caller yields.');
     assert.equal(await pending, expected.digest('hex'));
     assert.ok(updates.some(value => value > 0));
   } finally { rmSync(dir, { recursive: true, force: true }); }

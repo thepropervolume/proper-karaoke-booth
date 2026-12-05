@@ -449,11 +449,11 @@ Maintain the accepted desktop structure: a host workspace and persistent player,
   "brand_logos": {
     "Night": {
       "path": "../assets/branding/logo-dark.png",
-      "sha256": "575cf6e956e335e2c6be2de5538aa07ec90fa6bfb916daaaa1a875cb890e4437"
+      "sha256": "f9318a6ea88dae9a4e1bcbc00801c217f7c6b1486b3c25eeab7ee52355ace86c"
     },
     "Day": {
       "path": "../assets/branding/logo-light.png",
-      "sha256": "086e8b5794933534ae9238f55b943faf41fea9218c8d81bafa1f395fc0e3ad44"
+      "sha256": "4e7d7a2b3155491f8d4ab073fd41bef3d4b330f23e2a8571d930246ab0be9960"
     }
   }
 }
