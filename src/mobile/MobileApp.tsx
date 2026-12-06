@@ -1,8 +1,9 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { SingerWorkspace } from './SingerWorkspace';
 import { AccountAccess, Welcome } from './MobileOnboarding';
 import { MobileHttpError } from './api';
+import { readSingerVibe, saveSingerVibe, type SingerVibe } from './SingerVibe';
 import {
   accountLinkToken, knownSessionToken, readAccount, rememberSessionToken, signOut,
   type SignedInAccount,
@@ -37,7 +38,10 @@ export function MobileApp() {
   const [accountStatus, setAccountStatus] = useState<'checking' | 'unavailable'>();
   const [accountRetry, setAccountRetry] = useState(0);
   const [accountDashboardRequest, setAccountDashboardRequest] = useState(0);
+  const [vibe, setVibe] = useState(readSingerVibe);
   const restore = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => { document.documentElement.dataset.mobileVibe = vibe; }, [vibe]);
 
   useEffect(() => {
     if (Capacitor.getPlatform() !== 'ios') return;
@@ -123,6 +127,11 @@ export function MobileApp() {
     }
   }
 
+  function changeVibe(next: SingerVibe) {
+    saveSingerVibe(next);
+    setVibe(next);
+  }
+
   function enter() {
     try { localStorage.setItem(enteredKey, 'yes'); } catch { /* Guest access does not require storage. */ }
     setEntered(true);
@@ -160,6 +169,7 @@ export function MobileApp() {
     {entered && <div className="intro-hidden" hidden={showAccount} inert={showAccount}>
       <SingerWorkspace accountSession={session} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut}
         accountDashboardRequest={accountDashboardRequest} onAccountSessionEnded={endAccountSession}
+        vibe={vibe} onVibeChange={changeVibe} notificationInvitationBlocked={showAccount}
         accountStatus={accountStatus} onRetryAccount={() => setAccountRetry(attempt => attempt + 1)} />
     </div>}
     {showAccount

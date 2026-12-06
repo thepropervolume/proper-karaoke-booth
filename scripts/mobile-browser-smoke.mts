@@ -311,8 +311,27 @@ try {
       await phoneNav.getByRole('tab', { name, exact: true, selected: true }).waitFor();
     }
   }
+  await phoneNav.getByRole('tab', { name: 'Account', exact: true }).tap();
+  await phone.locator('.singer-vibe-setting summary').tap();
+  const vibe = phone.getByRole('group', { name: 'Vibe color' });
+  assert.ok(await vibe.getByRole('radio', { name: 'Blue' }).isChecked());
+  for (const [color, accent] of [['Purple', 'rgb(172, 131, 255)'], ['Pink', 'rgb(255, 128, 186)']]) {
+    await vibe.getByRole('radio', { name: color }).check();
+    assert.equal(await phoneNav.getByRole('tab', { name: 'Account' }).evaluate(tab => getComputedStyle(tab).color), accent);
+  }
+  await phoneNav.getByRole('tab', { name: 'Search', exact: true }).tap();
+  await phone.reload();
+  const searchTab = phoneNav.getByRole('tab', { name: 'Search', selected: true });
+  await searchTab.waitFor();
+  assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(255, 128, 186)');
+  assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 14, 24)');
+  await phone.evaluate(() => localStorage.setItem('tpv-mobile-vibe', 'unknown'));
+  await phone.reload();
+  await searchTab.waitFor();
+  assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(14, 183, 255)');
   await iphone.close();
   checks.push('The iPhone singer app stays dark on a light system despite a saved Day theme. All five complete tab labels fit and respond to touch on small and home-indicator displays.');
+  checks.push('Vibe applies the selected accent throughout the app, persists on reload, and falls back to Blue for an unknown saved value.');
 
   const songOptions = (title: string) => exactButton('Options for ' + title);
   await singer.getByRole('searchbox').fill('Oasis');

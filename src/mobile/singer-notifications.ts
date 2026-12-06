@@ -5,6 +5,7 @@ import type { DiscoveredRoom } from './discovery';
 export type SingerNoticePreferences = { enabled: boolean; turn: 0 | 1 | 2 | 3; nearby: boolean; ready: boolean };
 export const DEFAULT_SINGER_NOTICE_PREFERENCES: SingerNoticePreferences = { enabled: false, turn: 2, nearby: false, ready: true };
 export type SingerNotice = { title: string; body: string };
+export type SingerNoticeInvitation = 'waiting' | 'pending' | 'offered' | 'seen' | 'dismissed';
 type Sample = {
   snapshot?: GuestSnapshot | null;
   nearby: readonly DiscoveredRoom[];
@@ -12,6 +13,18 @@ type Sample = {
   active: boolean;
 };
 type OwnRow = GuestRotationEntry & { ownRequestId: string };
+
+export function advanceSingerNoticeInvitation(
+  current: SingerNoticeInvitation,
+  { active, nearby, joined, snapshot }: Sample,
+  canPresent: boolean,
+): SingerNoticeInvitation {
+  if (current === 'seen') return canPresent ? current : 'dismissed';
+  if (!active || current === 'dismissed') return current;
+  // A valid event can arrive while a join or account sheet is still open.
+  if (current === 'waiting' && !nearby.length && !(joined && snapshot?.singerId)) return current;
+  return canPresent ? 'offered' : 'pending';
+}
 
 export function parseSingerNoticePreferences(value: string | null): SingerNoticePreferences {
   try {

@@ -122,46 +122,56 @@ try {
 
   // Simulate another browser tab replacing the persistent token before this editor opens.
   await page.evaluate(() => localStorage.setItem('tpv-mobile-account-session', 'b'.repeat(43)));
-  const profileToggle = button('Singing Profile');
-  const bio = page.getByLabel('Bio', { exact: true });
-  const editor = page.locator('.singer-profile-details');
+  const profileToggle = button('Edit Profile');
+  const editor = page.getByRole('dialog', { name: 'Edit Singing Profile' });
+  const profileForm = page.locator('.singer-profile-editor');
+  const bio = profileForm.getByLabel('Bio', { exact: true });
+  const profileCard = page.locator('.singer-profile-card');
   await profileToggle.click();
+  await editor.waitFor();
   assert.equal(await editor.count(), 1);
   assert.equal(await page.getByLabel('Pronouns').count(), 0);
   await bio.fill('I like a duet.');
-  await page.getByLabel('Profile photo', { exact: true }).setInputFiles({
+  const fileChooser = page.waitForEvent('filechooser');
+  await button('Choose Photo').click();
+  await (await fileChooser).setFiles({
     name: 'profile.png',
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=', 'base64'),
   });
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
   profileSaveStatus = 503;
-  await button('Save Singing Profile').click();
+  await button('Save Changes').click();
   await page.getByText('Couldn’t save your profile. Try again.', { exact: true }).waitFor();
   assert.equal(await bio.inputValue(), 'I like a duet.');
   assert.equal(await editor.count(), 1);
   assert.equal(profileSaves, 1);
 
   profileSaveStatus = 200;
-  await editor.locator('form').evaluate(form => {
+  await profileForm.evaluate(form => {
     const profileForm = form as HTMLFormElement;
     profileForm.requestSubmit();
     profileForm.requestSubmit();
   });
   await page.getByText('Profile saved.', { exact: true }).waitFor();
   assert.equal(profileSaves, 2, 'Submitting twice while saving sends one update.');
-  assert.equal(await editor.count(), 1, 'Saving leaves one Singing Profile section.');
-  assert.equal(await profileToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await editor.count(), 1, 'Saving leaves a single open editor.');
   assert.equal(profiles.get(existing.email)?.pronouns, 'legacy value');
-  await profileToggle.click();
-  assert(await bio.isHidden());
+  await button('Close').click();
+  await editor.waitFor({ state: 'hidden' });
+  await profileCard.getByText('I like a duet.', { exact: true }).waitFor();
+  assert.equal(await profileCard.locator('img').count(), 1, 'The saved photo replaces the account initials.');
   await profileToggle.click();
   assert.equal(await bio.inputValue(), 'I like a duet.');
   assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('I like a duet.'))), false);
   await bio.fill('Retained across tabs');
+  await page.goBack();
+  await editor.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: 'Account', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Search', exact: true }).click();
   await page.getByRole('heading', { name: 'Search', exact: true }).waitFor();
   await accountTab();
+  await profileToggle.click();
   assert.equal(await bio.inputValue(), 'Retained across tabs', 'The unsaved editor survives a tab switch.');
   await button('Discard Changes').click();
   assert.equal(await bio.inputValue(), 'I like a duet.');
@@ -179,6 +189,8 @@ try {
   await profileToggle.click();
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
   assert.equal(await bio.inputValue(), 'I like a duet.');
+  await button('Close').click();
+  await editor.waitFor({ state: 'hidden' });
   await button('Sign Out').click();
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(newEmail);
@@ -187,7 +199,7 @@ try {
   await page.getByLabel('Create a password').fill(password);
   await button('Create Account').click();
   await page.getByText(newEmail, { exact: true }).waitFor();
-  assert.equal(await editor.count(), 1, 'Immediate signup shows a single profile.');
+  assert.equal(await profileCard.count(), 1, 'Immediate signup shows a single profile.');
 
   // An already-issued password reset can still finish without leaving its token in the address.
   await page.goto(origin + '/app/?account=1#accountLink=' + resetToken);

@@ -8,7 +8,9 @@ Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse,
 
 Enter your email address and choose **Continue**. If KaraBooth recognizes the address, enter your Booth or Proper Volume password to sign in. Otherwise, enter the name you sing under and choose a password of at least 12 characters. KaraBooth signs you in as soon as it creates the account.
 
-Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Booth Support** in Account if you need help with an existing account. Playlists live on this device. Use **Account → Singing Profile** to update your photo or bio. Edits stay in the profile while you switch tabs. Save to publish a change or discard to go back to the saved profile.
+Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Booth Support** in Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. Use **Singer Name** to change the name this device offers when joining a room.
+
+Use **Account → Vibe** to choose a Blue, Purple, or Pink accent for the dark interface. The choice is saved on this device.
 
 ## Discover a room
 
@@ -36,7 +38,7 @@ Room actions such as applause, attendance, unavailable-song requests, and photo 
 
 When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. If the host enables photo casting, choose **Send a Photo to the Screen** in Rooms or Now Playing. The singer display shows the image briefly.
 
-In a native build, open **Account → Singer Notifications** to opt in. Choose how many songs away to get an alert, whether to hear about nearby Wi-Fi rooms, and whether to hear when a song becomes available. These alerts require Booth to receive live updates. Android can also show the host’s current song on the lock screen and hides old status when updates stop.
+The installed app offers alerts when it first finds a nearby show or you join a room. Choose **Turn On Notifications** to ask the device for permission, or **Not Now** to continue. You can opt in later from **Account → Notifications** and choose how many songs away to get an alert, whether to hear about nearby Wi-Fi rooms, and whether to hear when a song becomes available. These alerts require Booth to receive live updates. Android can also show the host’s current song on the lock screen and hides old status when updates stop.
 
 See [mobile requirements](mobile-requirements.md) for version and device test coverage.
 
