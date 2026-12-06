@@ -5,11 +5,13 @@ import type { RecordingKey } from '../domain/song-rating';
 import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
 import type { GuestStage } from '../domain/guest-stage';
 import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
+import type { GuestSongMetadata } from '../domain/guest-song-metadata';
 
-export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey };
+export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
-  stage?: GuestStage; songOffersEnabled?: boolean;
+  stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true;
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestTransport = {
   admission(invitation: string): Promise<{ showId: string; hostEpoch: string; revision: number }>;
@@ -17,7 +19,7 @@ export type GuestTransport = {
   resume(resumeSecret: string): Promise<{ session: string; singerId: string }>;
   snapshot(session: string): Promise<GuestSnapshot>;
   catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null }>;
-  submit(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string }): Promise<Outcome>;
+  submit(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments }): Promise<Outcome>;
   withdraw(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; requestId: string }): Promise<Outcome>;
   setAvailability?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; minutes: number }): Promise<Outcome>;
   applaud?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number }): Promise<Outcome>;
@@ -268,18 +270,30 @@ export class SingerClient {
     } catch { if (valid()) this.emit(listener, { message: 'Could not load more songs. Refresh and try again.' }); }
     finally { this.emit(listener, { busy: false }); }
   }
-  async request(versionId: string, listener: (view: GuestView) => void): Promise<boolean> {
+  async request(versionId: string, listener: (view: GuestView) => void, adjustments?: SingerRequestAdjustments): Promise<boolean> {
     const snapshot = this.view.snapshot;
     if (!this.session || !snapshot || this.view.busy || this.pendingRequest) return false;
     if (this.view.connection !== 'live') {
       this.emit(listener, { message: 'Reconnect to the room before adding this song.' });
       return false;
     }
-    if (!this.view.songs.some(song => song.id === versionId)) {
+    const song = this.view.songs.find(item => item.id === versionId);
+    if (!song) {
       this.emit(listener, { message: 'This recording is no longer available in this room.' });
       return false;
     }
-    this.pendingRequest = { kind: 'song', command: { commandId: this.random(), showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, versionId } };
+    if (adjustments !== undefined) {
+      if (!snapshot.requestAdjustments || !supportsSingerRequestAdjustments(song.source)) {
+        this.emit(listener, { message: 'Key and tempo changes are unavailable for this recording.' });
+        return false;
+      }
+      if (!isSingerRequestAdjustments(adjustments)) {
+        this.emit(listener, { message: 'Choose whole-number key and tempo values within the supported ranges.' });
+        return false;
+      }
+    }
+    this.pendingRequest = { kind: 'song', command: { commandId: this.random(), showId: snapshot.showId, hostEpoch: snapshot.hostEpoch,
+      expectedRevision: snapshot.revision, versionId, ...(adjustments ? { adjustments: { ...adjustments } } : {}) } };
     return this.sendPending(listener);
   }
   async offerSong(versionId: string, targetId: string, listener: (view: GuestView) => void): Promise<boolean> {

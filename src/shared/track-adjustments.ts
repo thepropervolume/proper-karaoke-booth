@@ -7,6 +7,26 @@ export const TRACK_ADJUSTMENT_LIMITS = {
   tempo: { min: 75, max: 125, step: 1, original: 100 },
 } as const;
 
+export type SingerRequestAdjustments = Partial<Record<TrackAdjustmentKind, number>>;
+export const GUEST_REQUEST_ADJUSTMENTS_HEADER = 'x-tpv-guest-request-adjustments';
+
+export function isTrackAdjustmentValue(kind: TrackAdjustmentKind, value: unknown): value is number {
+  const { min, max, step } = TRACK_ADJUSTMENT_LIMITS[kind];
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max && (value - min) % step === 0;
+}
+
+export function isSingerRequestAdjustments(value: unknown): value is SingerRequestAdjustments {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length > 0 && keys.every(key => (key === 'key' || key === 'tempo') &&
+    isTrackAdjustmentValue(key, (value as Record<string, unknown>)[key]));
+}
+
+/** These sources all play through the desktop's audio-adjustable video player. */
+export function supportsSingerRequestAdjustments(source?: string): boolean {
+  return source === undefined || source === 'local' || source === 'youtube' || source === 'karaokenerds';
+}
+
 export type TrackAdjustmentValue = {
   state: TrackAdjustmentState;
   value: number;

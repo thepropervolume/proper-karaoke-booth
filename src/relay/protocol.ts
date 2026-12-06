@@ -3,7 +3,9 @@ import { isGuestRecordingId, isGuestSource, isGuestSourceList } from '../domain/
 import { MAX_PHOTO_BODY_BYTES, MAX_PHOTO_DATA_URL, validPhotoDataUrl } from '../domain/photo';
 import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers';
 import { projectGuestStage } from '../domain/guest-stage';
+import { projectSongMetadata } from '../domain/guest-song-metadata';
 import type { Song } from '../remote/client';
+import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
@@ -121,19 +123,21 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
             expectedRevision: command.expectedRevision, dataUrl: command.dataUrl } }; break;
         }
         const field = op === 'request' ? 'versionId' : op === 'withdraw' ? 'requestId' : 'minutes';
-        if (!exact(command, ['commandId', 'showId', 'hostEpoch', 'expectedRevision', field]) || !domainId(command.commandId) ||
+        const adjustments = op === 'request' && Object.hasOwn(command, 'adjustments');
+        if (!exact(command, ['commandId', 'showId', 'hostEpoch', 'expectedRevision', field, ...(adjustments ? ['adjustments'] : [])]) ||
+            adjustments && !isSingerRequestAdjustments(command.adjustments) || !domainId(command.commandId) ||
             !domainId(command.showId) || !domainId(command.hostEpoch) || !integer(command.expectedRevision)) return null;
         if (op === 'request' ? !domainId(command.versionId) : op === 'withdraw' ? !requestId(command.requestId) :
             !integer(command.minutes) || command.minutes > 60) return null;
         payload = { command: { commandId: command.commandId, showId: command.showId, hostEpoch: command.hostEpoch,
-          expectedRevision: command.expectedRevision, [field]: command[field] } };
+          expectedRevision: command.expectedRevision, [field]: command[field], ...(adjustments ? { adjustments: command.adjustments } : {}) } };
       }
     }
     return { operation: op, payload, ...(anonymous ? {} : { session: session as string }) };
   } catch { return null; }
 }
 
-function songs(input: unknown, includeSources: boolean): Song[] | null {
+function songs(input: unknown, includeSources: boolean, includeMetadata: boolean): Song[] | null {
   if (!Array.isArray(input) || input.length > 100) return null;
   const output: Song[] = [], ids = new Set<string>();
   for (const song of input) {
@@ -141,9 +145,10 @@ function songs(input: unknown, includeSources: boolean): Song[] | null {
     const source = song.source, recordingId = song.recordingId;
     if (source !== undefined && !isGuestSource(source) || recordingId !== undefined && !isGuestRecordingId(recordingId, source)) return null;
     ids.add(song.id);
+    const metadata = includeMetadata ? projectSongMetadata(song.metadata) : undefined;
     output.push({ id: song.id, title: song.title, artist: song.artist,
       ...(includeSources && source !== undefined ? { source } : {}),
-      ...(includeSources && recordingId !== undefined ? { recordingId } : {}) });
+      ...(includeSources && recordingId !== undefined ? { recordingId } : {}), ...(metadata ? { metadata } : {}) });
   }
   return output;
 }
@@ -155,7 +160,8 @@ function outcome(input: unknown): Record<string, unknown> | null {
 }
 
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
-export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true, includeSongOffers = true): GuestResponse | null {
+export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
+  includeSongOffers = true, includeMetadata = true, includeAdjustments = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -174,7 +180,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         if (!isRelaySecret(input.session) || !domainId(input.singerId)) return null;
         body = { session: input.session, singerId: input.singerId }; break;
       case 'catalog': {
-        const items = songs(input.items, includeSources);
+        const items = songs(input.items, includeSources, includeMetadata);
         if (!items || !integer(input.revision) || !(input.nextOffset === null || integer(input.nextOffset))) return null;
         body = { revision: input.revision, items, nextOffset: input.nextOffset }; break;
       }
@@ -182,7 +188,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input);
         break;
       case 'snapshot': {
-        const catalog = songs(input.catalog, includeSources);
+        const catalog = songs(input.catalog, includeSources, includeMetadata);
         if (!catalog || !domainId(input.showId) || !domainId(input.hostEpoch) || !integer(input.revision) || !domainId(input.singerId) ||
             !text(input.singerName, 100, true) || !(input.catalogNextOffset === null || integer(input.catalogNextOffset)) ||
             !Array.isArray(input.requests) || input.requests.length > 50 ||
@@ -207,6 +213,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision, singerId: input.singerId, singerName: input.singerName,
           catalog, catalogNextOffset: input.catalogNextOffset, requests, ...(stage ? { stage } : {}),
           ...(includeSongOffers && input.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
+          ...(includeAdjustments && input.requestAdjustments === true ? { requestAdjustments: true } : {}),
           ...(input.unavailableUntilMs === undefined ? {} : { unavailableUntilMs: input.unavailableUntilMs }),
           ...(input.serverNowMs === undefined ? {} : { serverNowMs: input.serverNowMs }),
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),

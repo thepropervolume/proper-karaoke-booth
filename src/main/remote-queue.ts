@@ -13,14 +13,15 @@ import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { recordingKeyFor } from '../domain/song-rating';
 import { songSearchIdentity } from '../domain/song-identity';
 import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
-import { guestCatalogSong, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
+import { RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
+import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 
 type Guest = { id: string; singerId: string; showId: string };
 type Receipt = { fingerprint: string; outcome: string };
-type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string };
+type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
   Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility'>>;
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
@@ -286,7 +287,7 @@ export class RemoteQueue {
     return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision, singerId: guest.singerId, singerName,
       ...(stage ? { stage } : {}),
       unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: this.now(),
-      catalog: catalog.items, catalogNextOffset: catalog.nextOffset,
+      catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requestAdjustments: true as const,
       ...(this.remoteCatalog ? { sources: this.remoteCatalog.sources() } : {}),
       requests: selected.map(({ request }) => {
         const version = visible.get(request.versionId);
@@ -344,7 +345,7 @@ export class RemoteQueue {
       (!sources || sources.has(sourceForVersion(version))) && matchesCatalogQuery(version, query));
   }
   private catalogSong(version: ShowState['versions'][number]): Song {
-    return this.remoteCatalog ? guestCatalogSong(version) : { id: version.id, title: version.title, artist: version.artist };
+    return this.remoteCatalog ? this.remoteCatalog.savedSong(version) : { id: version.id, title: version.title, artist: version.artist };
   }
   catalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
     this.authenticate(token, scope);
@@ -711,9 +712,13 @@ export class RemoteQueue {
     const guest = this.authenticate(token, scope);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw denied();
     const value = input as Record<string, unknown>;
-    if (Object.keys(value).some(k => !['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'versionId'].includes(k)) || !validId(value.commandId) || !validId(value.showId) || !validId(value.hostEpoch) || !validId(value.versionId) || !Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0) throw denied();
+    if (Object.keys(value).some(k => !['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'versionId', 'adjustments'].includes(k)) ||
+        !validId(value.commandId) || !validId(value.showId) || !validId(value.hostEpoch) || !validId(value.versionId) ||
+        !Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0 ||
+        Object.hasOwn(value, 'adjustments') && (offerTo || !isSingerRequestAdjustments(value.adjustments))) throw denied();
     const request = value as RequestInput;
-    const fingerprint = digest(JSON.stringify([request.showId, request.hostEpoch, request.expectedRevision, request.versionId, ...(offerTo ? [offerTo] : [])]));
+    const fingerprint = digest(JSON.stringify([request.showId, request.hostEpoch, request.expectedRevision, request.versionId, ...(offerTo ? [offerTo] : []),
+      ...(request.adjustments ? [request.adjustments.key ?? null, request.adjustments.tempo ?? null] : [])]));
     let committed: ShowState | undefined;
     const outcome = this.transaction(() => {
       const prior = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?').get(guest.id, request.commandId) as Receipt | undefined;
@@ -753,7 +758,8 @@ export class RemoteQueue {
         expectedRevision: online ? staged.revision : request.expectedRevision, actor: { role: 'singer', id: guest.singerId },
         command: offerTo ? { type: 'offerSong', offerId: 'offer-' + digest(JSON.stringify([scope, guest.id, request.commandId])),
           targetId: offerTo, scope: scope || 'lan', versionId }
-          : { type: 'request', requestId: commandId, singerId: guest.singerId, versionId } }, preferences, this.now(),
+          : { type: 'request', requestId: commandId, singerId: guest.singerId, versionId,
+            ...(request.adjustments ? { adjustments: request.adjustments } : {}) } }, preferences, this.now(),
         { songSeenBefore: version => songSeenBefore(this.db, version) });
       if (staged !== state && !applied.outcome.ok) return reject({ ...applied.outcome, revision: state.revision });
       recordQueuedSongs(this.db, state, applied.state);

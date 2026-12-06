@@ -5,6 +5,7 @@ import type { SourceId } from '../domain/settings';
 import type { RecordingKey } from '../domain/song-rating';
 import type { GuestSnapshot, Song } from './client';
 import { projectGuestStage } from '../domain/guest-stage';
+import { projectSongMetadata } from '../domain/guest-song-metadata';
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const fields = (value: Record<string, unknown>, required: string[], optional: string[] = []) =>
@@ -19,12 +20,13 @@ function songs(value: unknown, limit: number): Song[] {
   if (!Array.isArray(value) || value.length > limit) return invalid();
   const seen = new Set<string>(), result: Song[] = [];
   for (const item of value) {
-    if (!record(item) || !fields(item, ['id', 'title', 'artist'], ['source', 'recordingId']) || !id(item.id) || seen.has(item.id) || !text(item.title, 500, 1) || !text(item.artist, 500) ||
+    if (!record(item) || !fields(item, ['id', 'title', 'artist'], ['source', 'recordingId', 'metadata']) || !id(item.id) || seen.has(item.id) || !text(item.title, 500, 1) || !text(item.artist, 500) ||
         item.source !== undefined && !isGuestSource(item.source) || item.recordingId !== undefined && !isGuestRecordingId(item.recordingId, item.source)) return invalid();
     seen.add(item.id);
+    const metadata = projectSongMetadata(item.metadata);
     result.push({ id: item.id, title: item.title, artist: item.artist,
       ...(item.source !== undefined ? { source: item.source as SourceId } : {}),
-      ...(item.recordingId !== undefined ? { recordingId: item.recordingId as RecordingKey } : {}) });
+      ...(item.recordingId !== undefined ? { recordingId: item.recordingId as RecordingKey } : {}), ...(metadata ? { metadata } : {}) });
   }
   return result;
 }
@@ -48,13 +50,14 @@ export function parseGuestCatalog(value: unknown, offset: number, limit: number)
 }
 
 export function parseGuestSnapshot(value: unknown): GuestSnapshot {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled']) ||
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled', 'requestAdjustments']) ||
       !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision) || !id(value.singerId) || !text(value.singerName, 100) ||
       value.unavailableUntilMs !== undefined && !integer(value.unavailableUntilMs) || value.serverNowMs !== undefined && !integer(value.serverNowMs) ||
       value.requestsTruncated !== undefined && typeof value.requestsTruncated !== 'boolean' ||
       value.applauseEnabled !== undefined && typeof value.applauseEnabled !== 'boolean' ||
       value.photoEnabled !== undefined && typeof value.photoEnabled !== 'boolean' ||
       value.songOffersEnabled !== undefined && value.songOffersEnabled !== true ||
+      value.requestAdjustments !== undefined && value.requestAdjustments !== true ||
       value.sources !== undefined && !isGuestSourceList(value.sources) ||
       value.applauseCredits !== undefined && (!integer(value.applauseCredits) || value.applauseCredits > 5) ||
       value.points !== undefined && !integer(value.points) || !Array.isArray(value.requests) || value.requests.length > 50) return invalid();
@@ -73,6 +76,7 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
   return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision, singerId: value.singerId, singerName: value.singerName,
     catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requests, ...(stage ? { stage } : {}),
     ...(value.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
+    ...(value.requestAdjustments === true ? { requestAdjustments: true } : {}),
     ...(value.unavailableUntilMs !== undefined ? { unavailableUntilMs: value.unavailableUntilMs as number } : {}),
     ...(value.serverNowMs !== undefined ? { serverNowMs: value.serverNowMs as number } : {}),
     ...(value.requestsTruncated !== undefined ? { requestsTruncated: value.requestsTruncated as boolean } : {}),

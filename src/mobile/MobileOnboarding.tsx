@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type Ref } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
-import { chevronBackOutline } from 'ionicons/icons';
+import { chevronBackOutline, eyeOffOutline, eyeOutline } from 'ionicons/icons';
 import { MobileHttpError } from './api';
 import { accountError, createAccount, lookupAccount, redeemAccountLink, signIn, type SignedInAccount } from './account';
 import './onboarding.css';
@@ -9,6 +9,26 @@ const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png'
 
 type AuthStep = 'email' | 'sign-in' | 'create-account';
 type LinkPassword = 'verify' | 'reset';
+
+function PasswordField({ label, inputRef, autoComplete = 'current-password', minLength }: {
+  label: string;
+  inputRef?: Ref<HTMLInputElement>;
+  autoComplete?: 'new-password' | 'current-password';
+  minLength?: number;
+}) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  return <div className="intro-field intro-password">
+    <label className="intro-field-label" htmlFor={id}>{label}</label>
+    <input ref={inputRef} id={id} name="password" type={shown ? 'text' : 'password'} required
+      minLength={minLength} maxLength={128} placeholder={label}
+      autoComplete={autoComplete} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+    <button type="button" aria-controls={id} aria-label={shown ? 'Hide password' : 'Show password'}
+      onClick={() => setShown(value => !value)}>
+      <IonIcon icon={shown ? eyeOffOutline : eyeOutline} aria-hidden="true" />
+    </button>
+  </div>;
+}
 
 export function Welcome({ onGuest, onSignIn }: { onGuest: () => void; onSignIn: () => void }) {
   return <main className="intro-shell intro-welcome" aria-labelledby="welcome-heading">
@@ -36,6 +56,8 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   const [linkPassword, setLinkPassword] = useState<LinkPassword>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const emailId = useId();
+  const nameId = useId();
   const nextField = useRef<HTMLInputElement>(null);
   const running = useRef(false);
   const mounted = useRef(true);
@@ -130,9 +152,9 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   const creating = step === 'create-account';
   const heading = priorLink ? (linkPassword === 'reset' ? 'Set Your Password' : linkPassword === 'verify' ? 'Confirm Your Account' : 'Opening Account') :
     creating ? 'Create Account' : 'Sign In';
-  const description = priorLink ? (linkPassword === 'reset' ? 'Choose a new password for your KaraBooth account.' :
+  const description = priorLink ? (linkPassword === 'reset' ? 'Choose a password with at least 12 characters.' :
     linkPassword === 'verify' ? 'Enter the password you chose to finish creating your account.' : 'Checking your account…') :
-    creating ? 'Choose a singer name and a password.' : step === 'sign-in' ? 'Enter your Booth or Proper Volume password.' : 'Enter your email to continue.';
+    creating ? 'Use at least 12 characters for your password.' : step === 'sign-in' ? 'Enter your Booth or Proper Volume password.' : 'Enter your email to continue.';
 
   return <main className="intro-shell intro-auth" aria-labelledby="auth-heading">
     <IonButton shape="round" className="intro-back" type="button" aria-label="Back" disabled={busy} onClick={goBack}>
@@ -142,21 +164,25 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
     <p>{description}</p>
     <form className="intro-form" onSubmit={submit} aria-busy={busy}>
       {priorLink ? linkPassword && <>
-        <label>{linkPassword === 'reset' ? 'New password' : 'Password'}
-          <input ref={nextField} type="password" name="password" required minLength={12} maxLength={128}
-            autoComplete={linkPassword === 'reset' ? 'new-password' : 'current-password'} />
-        </label>
+        <PasswordField key={linkPassword} label={linkPassword === 'reset' ? 'New password' : 'Password'}
+          inputRef={nextField} autoComplete={linkPassword === 'reset' ? 'new-password' : 'current-password'}
+          minLength={12} />
         <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>Continue</IonButton>
       </> : <>
-        <label>Email address<input name="email" value={email} type="email" inputMode="email" autoComplete="username"
-          autoCapitalize="none" placeholder="you@example.com" maxLength={254} required disabled={busy}
-          onChange={event => { setEmail(event.target.value); setStep('email'); setMessage(''); }} /></label>
-        {creating && <label>Singer name<input ref={nextField} name="name" maxLength={60} autoComplete="nickname" required /></label>}
-        {step !== 'email' && <label>{creating ? 'Create a password' : 'Password'}
-          <input ref={creating ? undefined : nextField} key={step} name="password" type="password" required
-            minLength={creating ? 12 : undefined} maxLength={128} placeholder={creating ? 'At least 12 characters' : undefined}
-            autoComplete={creating ? 'new-password' : 'current-password'} />
-        </label>}
+        <div className="intro-field">
+          <label className="intro-field-label" htmlFor={emailId}>Email address</label>
+          <input id={emailId} name="email" value={email} type="email" inputMode="email" autoComplete="username"
+            autoCapitalize="none" placeholder="Email address" maxLength={254} required disabled={busy}
+            onChange={event => { setEmail(event.target.value); setStep('email'); setMessage(''); }} />
+        </div>
+        {creating && <div className="intro-field">
+          <label className="intro-field-label" htmlFor={nameId}>Singer name</label>
+          <input ref={nextField} id={nameId} name="name" maxLength={60} autoComplete="nickname"
+            placeholder="Singer name" required />
+        </div>}
+        {step !== 'email' && <PasswordField key={step} label={creating ? 'Create a password' : 'Password'}
+          inputRef={creating ? undefined : nextField} autoComplete={creating ? 'new-password' : 'current-password'}
+          minLength={creating ? 12 : undefined} />}
         <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>
           {creating ? 'Create Account' : step === 'sign-in' ? 'Sign In' : 'Continue'}
         </IonButton>

@@ -108,6 +108,13 @@ try {
 
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
+  // WebKit can cancel intercepted GETs when the next fixture transition replaces
+  // the document or account. Wait for each sign-in's response bodies to finish.
+  const finishAccountReads = async (transition: () => Promise<unknown>) => {
+    const reads = ['profile', 'status'].map(operation => page.waitForEvent('requestfinished', request =>
+      request.method() === 'GET' && request.url() === origin + accountPath + operation));
+    await Promise.all([...reads, transition()]);
+  };
   await page.goto(origin + '/app/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const accountTab = () => page.getByRole('navigation', { name: 'Singer workspace' }).getByRole('tab', { name: 'Account', exact: true }).click();
@@ -115,8 +122,15 @@ try {
   assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
-  await page.getByLabel('Password', { exact: true }).fill(password);
-  await button('Sign In').click();
+  const passwordField = page.getByLabel('Password', { exact: true });
+  await passwordField.fill(password);
+  assert.equal(await passwordField.getAttribute('type'), 'password');
+  await button('Show password').click();
+  assert.equal(await passwordField.getAttribute('type'), 'text');
+  await button('Hide password').press('Space');
+  assert.equal(await passwordField.getAttribute('type'), 'password');
+  assert.equal(await passwordField.inputValue(), password, 'The reveal control keeps the entered password.');
+  await finishAccountReads(() => button('Sign In').click());
   await accountTab();
   await page.getByText(existing.email, { exact: true }).waitFor();
 
@@ -184,7 +198,7 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), sessionToken,
     'A temporary account-service failure keeps the stored session.');
   sessionReadStatus = 200;
-  await button('Try Again').click();
+  await finishAccountReads(() => button('Try Again').click());
   await page.getByText(existing.email, { exact: true }).waitFor();
   await profileToggle.click();
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
@@ -197,12 +211,12 @@ try {
   await button('Continue').click();
   await page.getByLabel('Singer name', { exact: true }).fill('New Singer');
   await page.getByLabel('Create a password').fill(password);
-  await button('Create Account').click();
+  await finishAccountReads(() => button('Create Account').click());
   await page.getByText(newEmail, { exact: true }).waitFor();
   assert.equal(await profileCard.count(), 1, 'Immediate signup shows a single profile.');
 
   // An already-issued password reset can still finish without leaving its token in the address.
-  await page.goto(origin + '/app/?account=1#accountLink=' + resetToken);
+  await finishAccountReads(() => page.goto(origin + '/app/?account=1#accountLink=' + resetToken));
   await page.getByRole('heading', { name: 'Set Your Password' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
   await page.getByLabel('New password').fill(password);
@@ -215,16 +229,14 @@ try {
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
   await page.getByLabel('Password', { exact: true }).fill(password);
-  await button('Sign In').click();
+  await finishAccountReads(() => button('Sign In').click());
   await page.getByText(existing.email, { exact: true }).waitFor();
   assert(calls.includes('session') && calls.includes('logout') && calls.includes('password/register') && calls.includes('link/redeem'));
-  const legacyStatus = page.waitForResponse(response => response.url() === origin + accountPath + 'status');
-  await page.reload();
+  await finishAccountReads(() => page.reload());
   await accountTab();
-  await legacyStatus;
   assert.equal(await button('Delete Booth Account').count(), 0, 'A legacy relay must not expose the Delete action.');
   deletionSupported = true;
-  await page.reload();
+  await finishAccountReads(() => page.reload());
   await accountTab();
   await page.getByText('Manage Account', { exact: true }).click();
   await button('Delete Booth Account').click();
@@ -246,7 +258,7 @@ try {
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
   await page.getByLabel('Password', { exact: true }).fill(password);
-  await button('Sign In').click();
+  await finishAccountReads(() => button('Sign In').click());
   await accountTab();
   await page.getByText('Manage Account', { exact: true }).click();
   await button('Delete Booth Account').click();

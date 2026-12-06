@@ -77,6 +77,17 @@ test('guest commands reject hidden host fields, invalid counters and unsafe boun
   assert.equal(parseGuestRequest('snapshot', deep, secret), null);
 });
 
+test('guest pitch and tempo are validated on request and negotiated only for newer snapshot consumers', () => {
+  const adjusted = { command: { ...command, versionId: song.id, adjustments: { key: -6, tempo: 125 } } };
+  assert.deepEqual(parseGuestRequest('request', adjusted, secret), { operation: 'request', payload: adjusted, session: secret });
+  for (const adjustments of [null, [], {}, { key: -7 }, { tempo: 74 }, { tempo: 101.25 }, { key: '2' }, { key: 2, path: '/private' }])
+    assert.equal(parseGuestRequest('request', { command: { ...adjusted.command, adjustments } }, secret), null);
+  const capable = { ...snapshot, requestAdjustments: true };
+  assert.equal(parseGuestSnapshot(projectGuestResponse('snapshot', 200, capable)?.body).requestAdjustments, true);
+  assert.equal(parseGuestSnapshot(projectGuestResponse('snapshot', 200, capable, true, true, true, true, false)?.body).requestAdjustments, undefined);
+  assert.throws(() => parseGuestSnapshot({ ...snapshot, requestAdjustments: 'true' }));
+});
+
 test('response projection strips private fields at every approved nesting level', () => {
   const privateFields = { token: 'private-owner-key', path: '/private/music.mp4', notes: 'private host notes' };
   assert.deepEqual(projectGuestResponse('admission', 200, { showId: command.showId, hostEpoch: command.hostEpoch, revision: 3, ...privateFields }),
@@ -121,6 +132,16 @@ test('the existing relay snapshot accepts and preserves the reserved host hold d
   assert.ok(response);
   assert.equal(parseGuestSnapshot(response.body).unavailableUntilMs, SINGER_ON_HOLD);
   assert.equal(parseGuestRequest('availability', { command: { ...command, minutes: SINGER_ON_HOLD } }, secret), null);
+});
+
+test('guest recording details survive the relay and stay absent for clients without metadata support', () => {
+  const metadata = { djCode: 'PVOL', bpm: 94, musicalKey: 'A minor', dateAdded: '2026-11-30', isDuet: false };
+  const catalog = { revision: 3, items: [{ ...song, metadata: { ...metadata,
+    brand: 'C:\\private\\file', catalogNumber: 'https://private.test/path', filePath: '/private/song', durationSeconds: 200000 } }], nextOffset: null };
+  const response = projectGuestResponse('catalog', 200, catalog);
+  assert.deepEqual(response?.body, { ...catalog, items: [{ ...song, metadata }] });
+  assert.deepEqual(parseGuestCatalog(response?.body, 0, 50).items, [{ ...song, metadata }]);
+  assert.deepEqual(projectGuestResponse('catalog', 200, catalog, true, true, true, false)?.body, { ...catalog, items: [song] });
 });
 
 test('source metadata is projected for capable clients and stripped from legacy replies', () => {

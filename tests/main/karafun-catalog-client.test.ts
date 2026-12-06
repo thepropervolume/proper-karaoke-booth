@@ -10,6 +10,9 @@ test('KaraFun preserves exact provider identity, quoted metadata and advisory fl
   assert.equal(songs.length, 2); assert.equal(songs[0].id, '1'); assert.equal(songs[0].title, 'A; Title');
   assert.equal(songs[1].title, 'A "Quoted" Title'); assert.equal(songs[1].explicit, true);
   assert.deepEqual(songs.map(s => s.isDuet), [false, true]);
+  assert.deepEqual(songs.map(({ releaseYear, dateAdded, genre }) => ({ releaseYear, dateAdded, genre })), [
+    { releaseYear: 2020, dateAdded: '2020-01-01', genre: 'Rock' }, { releaseYear: 2021, dateAdded: '2021-01-01', genre: 'Pop' },
+  ]);
   assert.ok(songs.every(s => s.provider === 'karafun' && s.playbackAvailable === false && s.webUrl === null));
   for (const bad of [csv.replace('Id;Title', 'Title;Id'), csv + '1;Duplicate;Artist;2020;0;0;x;x;English\n', csv + '3;"Unfinished', csv.replace(';0;0;', ';0;maybe;')]) await assert.rejects(parseKaraFunCatalog(bad));
 });
