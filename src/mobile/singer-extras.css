@@ -4,35 +4,6 @@
 .singer-history { margin-top: 1.5rem; }
 .singer-history h2 { display: flex; align-items: center; gap: .45rem; }
 .singer-history .singer-result-row { padding: .75rem 0; }
-.singer-profile-details {
-  margin: .7rem 0;
-  border: 1px solid var(--line);
-  border-radius: .7rem;
-  background: var(--panel);
-}
-.singer-profile-toggle {
-  display: flex;
-  align-items: center;
-  gap: .35rem;
-  width: 100%;
-  padding: .67rem .75rem;
-  border: 0;
-  background: transparent;
-  text-align: start;
-}
-.singer-profile-fields { padding: .3rem .75rem .75rem; }
-.singer-profile-details form { display: grid; gap: .75rem; }
-.singer-profile-details form button { border-radius: 999px; }
-.singer-profile-details .singer-profile-photo-remove {
-  justify-self: start;
-  min-height: 44px;
-  padding-inline: .75rem;
-}
-.singer-profile-details label { display: grid; gap: .35rem; min-width: 0; }
-.singer-profile-details input { width: 100%; min-width: 0; }
-.singer-profile-photo { display: flex; align-items: center; gap: .75rem; }
-.singer-profile-photo img { object-fit: cover; border-radius: 50%; flex: none; }
-.singer-profile-photo ion-icon { font-size: 3rem; flex: none; color: var(--muted); }
 .singer-live-setting { margin: .75rem 0; }
 .singer-applause { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .singer-applause span {

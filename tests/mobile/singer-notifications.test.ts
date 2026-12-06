@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GuestRotationEntry, GuestSongFulfillment } from '../../src/domain/guest-stage';
 import type { DiscoveredRoom } from '../../src/mobile/discovery';
-import { parseSingerNoticePreferences, SingerNoticeTracker, type SingerNoticePreferences } from '../../src/mobile/singer-notifications';
+import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker,
+  type SingerNoticePreferences } from '../../src/mobile/singer-notifications';
 import type { GuestSnapshot } from '../../src/remote/client';
 
 const preferences: SingerNoticePreferences = { enabled: true, turn: 2, ready: true, nearby: true };
@@ -65,4 +66,29 @@ test('invalid notification preferences cannot enable device alerts', () => {
     { enabled: false, turn: 2, nearby: true, ready: false });
   assert.deepEqual(parseSingerNoticePreferences('{"enabled":true,"turn":0,"nearby":true,"ready":false}'),
     { enabled: true, turn: 0, nearby: true, ready: false });
+});
+
+test('the native invitation waits for the first valid nearby room or live singer join', () => {
+  const waiting = { joined: false, nearby: [], active: true };
+  assert.equal(advanceSingerNoticeInvitation('waiting', waiting, true), 'waiting');
+  assert.equal(advanceSingerNoticeInvitation('waiting', { ...waiting, joined: true }, true), 'waiting');
+  assert.equal(advanceSingerNoticeInvitation('waiting', { ...waiting, snapshot: snapshot(0) }, true), 'waiting');
+  assert.equal(advanceSingerNoticeInvitation('waiting', { ...waiting, joined: true, snapshot: snapshot(0) }, true), 'offered');
+  for (const method of ['bonjour', 'same-egress'] as const) {
+    const nearby = [{ slug: 'some-room', name: 'Some Room', instance: 'room-001', method }];
+    assert.equal(advanceSingerNoticeInvitation('waiting', { ...waiting, nearby }, true), 'offered');
+    assert.equal(advanceSingerNoticeInvitation('waiting', { ...waiting, nearby, active: false }, false), 'waiting');
+  }
+});
+
+test('the invitation defers unseen offers and never reopens after it was seen or dismissed', () => {
+  const joined = { joined: true, active: true, nearby: [], snapshot: snapshot(0) };
+  const blocked = advanceSingerNoticeInvitation('waiting', joined, false);
+  assert.equal(blocked, 'pending');
+  assert.equal(advanceSingerNoticeInvitation(blocked, { ...joined, snapshot: null }, true), 'offered');
+  assert.equal(advanceSingerNoticeInvitation('offered', joined, true), 'offered');
+  assert.equal(advanceSingerNoticeInvitation('offered', joined, false), 'pending');
+  assert.equal(advanceSingerNoticeInvitation('seen', joined, true), 'seen');
+  assert.equal(advanceSingerNoticeInvitation('seen', joined, false), 'dismissed');
+  assert.equal(advanceSingerNoticeInvitation('dismissed', joined, true), 'dismissed');
 });

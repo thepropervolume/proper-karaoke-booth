@@ -1,9 +1,13 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { IonIcon } from '@ionic/react';
-import { personCircleOutline } from 'ionicons/icons';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { IonButton, IonIcon } from '@ionic/react';
+import { cameraOutline, createOutline, imagesOutline } from 'ionicons/icons';
 import { EMPTY_SINGER_PROFILE, MAX_PROFILE_AVATAR_BYTES, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import { prepareGuestPhoto } from '../remote/photo';
+import type { SignedInAccount } from './account';
 import { MobileHttpError, mobileJson } from './api';
+import { SingerSheet } from './SingerSheet';
+import './singer-profile.css';
 
 const profilePath = '/v1/mobile/account/profile';
 
@@ -13,12 +17,17 @@ function fromServer(result: unknown) {
   return profile;
 }
 
-export function SingerProfileDetailsEditor({ token, onAvatarChange }: {
-  token: string;
-  onAvatarChange?: (avatar: string | null) => void;
+export function SingerAccountProfile({ accountSession, displayName, editorOpen, openEditor, closeEditor }: {
+  accountSession?: SignedInAccount | null;
+  displayName: string;
+  editorOpen: boolean;
+  openEditor: () => void;
+  closeEditor: () => void;
 }) {
-  const formId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const token = accountSession?.token;
+  const displayNameId = useId();
+  const choosePhoto = useRef<HTMLInputElement>(null);
+  const takePhoto = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<SingerProfileDetails>(EMPTY_SINGER_PROFILE);
   const [saved, setSaved] = useState<SingerProfileDetails>(EMPTY_SINGER_PROFILE);
   const [ready, setReady] = useState(false);
@@ -27,25 +36,28 @@ export function SingerProfileDetailsEditor({ token, onAvatarChange }: {
   const [attempt, setAttempt] = useState(0);
   const working = useRef(false);
   const edited = draft.bio.trim() !== saved.bio || draft.avatar !== saved.avatar;
+  const supportsCapture = Capacitor.isNativePlatform() && 'capture' in HTMLInputElement.prototype;
 
   useEffect(() => {
+    if (!token) return;
     const controller = new AbortController();
     void mobileJson(profilePath, undefined, { token, signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
       const profile = fromServer(result);
       setDraft(profile);
       setSaved(profile);
-      onAvatarChange?.(profile.avatar);
       setReady(true);
       setMessage('');
     }).catch(() => {
       if (!controller.signal.aborted) setMessage('Your profile service is unavailable. Try again.');
     });
     return () => controller.abort();
-  }, [token, attempt, onAvatarChange]);
+  }, [token, attempt]);
 
-  async function selectPhoto(file: File) {
-    if (working.current) return;
+  async function selectPhoto(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.item(0);
+    event.currentTarget.value = '';
+    if (!file || working.current) return;
     working.current = true;
     setBusy(true);
     setMessage('');
@@ -62,7 +74,7 @@ export function SingerProfileDetailsEditor({ token, onAvatarChange }: {
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (working.current || !ready || !edited) return;
+    if (!token || working.current || !ready || !edited) return;
     working.current = true;
     setBusy(true);
     setMessage('');
@@ -85,7 +97,6 @@ export function SingerProfileDetailsEditor({ token, onAvatarChange }: {
       }
       setDraft(profile);
       setSaved(profile);
-      onAvatarChange?.(profile.avatar);
       setMessage('Profile saved.');
     } catch { setMessage('Couldn’t save your profile. Try again.'); }
     finally {
@@ -94,41 +105,71 @@ export function SingerProfileDetailsEditor({ token, onAvatarChange }: {
     }
   }
 
-  return <section className="singer-profile-details">
-    <button type="button" className="singer-profile-toggle" aria-expanded={expanded} aria-controls={formId}
-      onClick={() => setExpanded(open => !open)}>
-      <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> Singing Profile
-    </button>
-    <div id={formId} hidden={!expanded} className="singer-profile-fields">
-      <form onSubmit={event => void save(event)}>
-        <div className="singer-profile-photo">
-          {draft.avatar ? <img src={draft.avatar} alt="Your profile photo" width="64" height="64" /> : <IonIcon icon={personCircleOutline} aria-hidden="true" />}
-          <label>Profile photo<input type="file" accept="image/jpeg,image/png" disabled={!ready || busy} onChange={event => {
-            const file = event.target.files?.item(0);
-            event.target.value = '';
-            if (file) void selectPhoto(file);
-          }} /></label>
+  return <>
+    <section className="singer-profile-card" aria-labelledby={displayNameId}>
+      <ProfilePortrait name={displayName} photo={saved.avatar} />
+      <div className="singer-profile-identity">
+        <h2 id={displayNameId}>{displayName}</h2>
+        <p>{accountSession?.account.email ?? 'Guest profile'}</p>
+        {saved.bio && <p className="singer-profile-bio">{saved.bio}</p>}
+      </div>
+      {token && <button type="button" className="singer-profile-edit" aria-haspopup="dialog" onClick={openEditor}>
+        <IonIcon icon={createOutline} aria-hidden="true" /> Edit Profile
+      </button>}
+    </section>
+
+    {token && editorOpen && <SingerSheet title="Edit Singing Profile" dismiss={closeEditor} busy={busy}>
+      <form className="singer-profile-editor" onSubmit={event => void save(event)}>
+        <ProfilePortrait name={displayName} photo={draft.avatar} preview />
+        <div className="singer-profile-photo-actions" role="group" aria-label="Profile photo">
+          <input ref={choosePhoto} type="file" accept="image/jpeg,image/png" hidden aria-label="Choose profile photo"
+            disabled={!ready || busy} onChange={event => void selectPhoto(event)} />
+          <button type="button" disabled={!ready || busy} onClick={() => choosePhoto.current?.click()}>
+            <IonIcon icon={imagesOutline} aria-hidden="true" /> Choose Photo
+          </button>
+          {supportsCapture && <>
+            <input ref={takePhoto} type="file" accept="image/*" capture="user" hidden aria-label="Take profile photo"
+              disabled={!ready || busy} onChange={event => void selectPhoto(event)} />
+            <button type="button" disabled={!ready || busy} onClick={() => takePhoto.current?.click()}>
+              <IonIcon icon={cameraOutline} aria-hidden="true" /> Take Photo
+            </button>
+          </>}
         </div>
-        {draft.avatar && <button type="button" className="singer-profile-photo-remove" disabled={busy || !ready} onClick={() => {
-          setDraft(previous => ({ ...previous, avatar: null }));
-          setMessage(saved.avatar ? 'Save to remove your photo.' : '');
-        }}>Remove Photo</button>}
-        <label>Bio<input value={draft.bio} maxLength={160} disabled={busy || !ready}
-          onChange={event => {
-            setDraft({ ...draft, bio: event.target.value });
-            setMessage(!draft.avatar && saved.avatar ? 'Save to remove your photo.' : '');
-          }} /></label>
-        {ready && <button type="submit" className="mobile-primary" disabled={busy || !edited}>Save Singing Profile</button>}
-        {ready && edited && <button type="button" className="singer-profile-photo-remove" disabled={busy} onClick={() => {
-          setDraft(saved);
-          setMessage('Changes discarded.');
-        }}>Discard Changes</button>}
-        {!ready && message && <button type="button" onClick={() => {
-          setMessage('');
-          setAttempt(value => value + 1);
-        }}>Try Again</button>}
+        {draft.avatar && <button type="button" className="singer-profile-text-action singer-profile-remove"
+          disabled={!ready || busy} onClick={() => {
+            setDraft(previous => ({ ...previous, avatar: null }));
+            setMessage(saved.avatar ? 'Save to remove your photo.' : '');
+          }}>Remove Photo</button>}
+        <label className="singer-profile-field">Bio
+          <input value={draft.bio} maxLength={160} disabled={!ready || busy} placeholder="A line about you"
+            onChange={event => {
+              setDraft({ ...draft, bio: event.target.value });
+              setMessage(!draft.avatar && saved.avatar ? 'Save to remove your photo.' : '');
+            }} />
+        </label>
+        <div className="singer-profile-editor-actions">
+          <IonButton type="submit" className="singer-ion-action" expand="block" shape="round" disabled={!ready || busy || !edited}>
+            {busy ? 'Working…' : 'Save Changes'}
+          </IonButton>
+          {ready && edited && <button type="button" className="singer-profile-text-action" disabled={busy} onClick={() => {
+            setDraft(saved);
+            setMessage('Changes discarded.');
+          }}>Discard Changes</button>}
+          {!ready && message && <button type="button" onClick={() => {
+            setMessage('');
+            setAttempt(value => value + 1);
+          }}>Try Again</button>}
+        </div>
+        {!ready && !message && <p role="status">Loading your profile…</p>}
         {message && <p role="status">{message}</p>}
       </form>
-    </div>
-  </section>;
+    </SingerSheet>}
+  </>;
+}
+
+function ProfilePortrait({ name, photo, preview = false }: { name: string; photo: string | null; preview?: boolean }) {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
+  return <span className="singer-profile-portrait">
+    {photo ? <img src={photo} alt={preview ? 'Your profile photo' : ''} /> : <span aria-hidden="true">{initials}</span>}
+  </span>;
 }
