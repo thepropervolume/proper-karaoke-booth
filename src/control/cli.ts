@@ -5,7 +5,8 @@ import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS } from '../domain/shortcuts';
 import { LocalControlClient, type ControlReply } from './client';
 import { defaultControlProfile, loadCliConfig } from './cli-config';
 import { grammar, helpFor, parseCli, type CliFormat } from './cli-grammar';
-import { formatControlCompletions, isControlCompletionShell, renderControlCompletion } from './cli-completion';
+import { formatControlCompletions, renderControlCompletion } from './cli-completion';
+import { installControlCompletion, resolveCompletionShell } from './cli-completion-install';
 import { formatCliOutput } from './cli-output';
 import type { DiscoveryAccess } from './discovery';
 import { CONTROL_LIMITS, ControlError } from './protocol';
@@ -27,7 +28,7 @@ export const CONTROL_CLI_HELP = helpFor([], grammar);
 type CliIO = {
   out?: (text: string) => void; err?: (text: string) => void; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform;
   home?: string; cwd?: string; isTTY?: boolean; access?: DiscoveryAccess; fetch?: typeof fetch;
-  isRunning?: (pid: number) => boolean; input?: AsyncIterable<Buffer | string>;
+  isRunning?: (pid: number) => boolean; input?: AsyncIterable<Buffer | string>; parentShell?: () => Promise<string>;
 };
 
 const invalid = (message: string) => new ControlError('invalid-request', message);
@@ -204,9 +205,16 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
       return 0;
     }
     if (path[0] === 'completion') {
-      const shell = operands[0];
-      if (!isControlCompletionShell(shell)) throw invalid('Choose bash, zsh, fish or powershell.');
-      out(renderControlCompletion(shell));
+      const platform = io.platform ?? process.platform;
+      const shell = await resolveCompletionShell(operands[0], { env, platform, parentShell: io.parentShell });
+      if (path[1] === 'install') {
+        const installed = await installControlCompletion(shell, { env, platform, home: io.home ?? homedir() });
+        if (format === 'json') out(JSON.stringify(installed) + '\n');
+        else {
+          out(installed.path + '\n');
+          if (!values['-q'] && installed.activation) err('To load it now, run ' + installed.activation + '\n');
+        }
+      } else out(renderControlCompletion(shell));
       return 0;
     }
     const config = await loadCliConfig(values, { env, platform: io.platform ?? process.platform, home: io.home ?? homedir(), cwd: io.cwd ?? process.cwd() });

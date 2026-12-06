@@ -1,10 +1,16 @@
 import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   CONTROL_COMPLETION_FILENAMES, CONTROL_COMPLETION_SHELLS, formatControlCompletions, isControlCompletionShell,
   renderControlCompletion, suggestControlCompletions, type ControlCompletionNode,
 } from '../../src/control/cli-completion';
+
+import { runControlCli } from '../../src/control/cli';
+import { installControlCompletion, resolveCompletionShell } from '../../src/control/cli-completion-install';
 
 const grammar: ControlCompletionNode = {
   options: [
@@ -112,4 +118,63 @@ test('PowerShell parses its generated script', { skip: spawnSync('pwsh', ['-NoPr
     '$script=[Console]::In.ReadToEnd(); $tokens=$null; $errors=$null; $null=[System.Management.Automation.Language.Parser]::ParseInput($script,[ref]$tokens,[ref]$errors); if ($errors) { $errors | Out-String | Write-Error; exit 1 }'],
   { input: renderControlCompletion('powershell'), encoding: 'utf8' });
   assert.equal(parsed.status, 0, parsed.stderr);
+});
+
+test('the real CLI generates with both spellings and offers the new actions in completion', async () => {
+  const invoke = async (args: string[]) => {
+    const output: string[] = [], errors: string[] = [];
+    const code = await runControlCli(args, { out: value => output.push(value), err: value => errors.push(value),
+      env: { SHELL: '/bin/bash' }, parentShell: async () => 'fish' });
+    return { code, stdout: output.join(''), stderr: errors.join('') };
+  };
+  for (const args of [['completion', 'fish'], ['completion', 'generate', 'fish'], ['completion'], ['completion', 'generate']]) {
+    const result = await invoke(args);
+    assert.deepEqual(result, { code: 0, stdout: renderControlCompletion('fish'), stderr: '' });
+  }
+  assert.match((await invoke(['completion', '--help'])).stdout, /install/);
+  assert.match((await invoke(['completion', 'install', '--help'])).stdout, /Install a shell completion script/);
+  const suggestions = (await invoke(['__complete', 'completion', '@cursor='])).stdout.split('\n');
+  for (const token of ['generate', 'install', 'bash', 'fish']) assert.ok(suggestions.includes(token));
+  assert.equal((await invoke(['__complete', 'completion', 'install', '@cursor=po'])).stdout, 'powershell\n');
+  assert.equal((await invoke(['completion', 'cmd'])).code, 2);
+});
+
+test('shell selection prefers an identified parent and prompts for an explicit shell when ambiguous', async () => {
+  const env = { SHELL: '/bin/zsh' };
+  assert.equal(await resolveCompletionShell(undefined, { env, platform: 'win32', parentShell: async () => 'pwsh.exe' }), 'powershell');
+  assert.equal(await resolveCompletionShell(undefined, { env, platform: 'darwin', parentShell: async () => '' }), 'zsh');
+  assert.equal(await resolveCompletionShell('pwsh', { env: {}, platform: 'win32' }), 'powershell');
+  await assert.rejects(resolveCompletionShell(undefined, { env, platform: 'win32', parentShell: async () => 'cmd.exe' }), /Choose bash/);
+  await assert.rejects(resolveCompletionShell(undefined, { env: {}, platform: 'linux', parentShell: async () => '' }), /completion --help/);
+});
+
+test('install puts each adapter in its user directory and preserves concurrent and existing files', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'karabooth-completion-'));
+  try {
+    const env = { APPDATA: join(home, 'App Data'), XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') };
+    const options = { home, env, platform: 'win32' as const };
+    const bash = await installControlCompletion('bash', options);
+    assert.equal(bash.path, join(env.XDG_DATA_HOME, 'bash-completion', 'completions', 'karabooth-cli'));
+    assert.match(bash.activation!, /^source /);
+    const fish = await installControlCompletion('fish', options);
+    assert.equal(fish.path, join(env.XDG_CONFIG_HOME, 'fish', 'completions', 'karabooth-cli.fish'));
+    assert.equal(fish.activation, null);
+    const zsh = await installControlCompletion('zsh', options);
+    assert.equal(zsh.path, join(env.APPDATA, 'karabooth', 'completions', '_karabooth-cli'));
+    const both = await Promise.all([installControlCompletion('powershell', options), installControlCompletion('powershell', options)]);
+    const installed = both[0];
+    assert.equal(both.filter(item => !item.unchanged).length, 1);
+    assert.equal(installed.path, join(env.APPDATA, 'karabooth', 'completions', 'karabooth-cli.ps1'));
+    assert.equal(await readFile(installed.path, 'utf8'), renderControlCompletion('powershell'));
+    assert.deepEqual((await readdir(join(env.APPDATA, 'karabooth', 'completions'))).sort(), ['_karabooth-cli', 'karabooth-cli.ps1']);
+    await writeFile(installed.path, '# my own completion');
+    const errors: string[] = [];
+    assert.equal(await runControlCli(['completion','install','powershell'], {
+      ...options, out: () => assert.fail('Could not install over an existing script.'), err: value => errors.push(value),
+    }), 77);
+    assert.match(errors.join(''), /already exists/);
+    assert.equal(await readFile(installed.path, 'utf8'), '# my own completion');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
