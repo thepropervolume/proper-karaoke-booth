@@ -1,9 +1,10 @@
 import type { MobileSong } from '../mobile/show';
 import type { BrowseSource } from '../mobile/browse-catalog';
 import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { karaokeNerdsSongMetadata, projectSongMetadata, type GuestSongMetadata } from '../domain/guest-song-metadata';
 
 export type MobileCatalogFilter = { source: BrowseSource; cursor: string | null };
-type MobileCatalogRow = Pick<MobileSong, 'id' | 'title' | 'artist'>;
+type MobileCatalogRow = Pick<MobileSong, 'id' | 'title' | 'artist'> & { metadata?: GuestSongMetadata };
 type MobileCatalogResult = { items: (MobileSong | MobileCatalogRow)[]; nextCursor?: string | null };
 
 /** Reads our existing database snapshot, never the once-a-day upstream provider feed. */
@@ -31,18 +32,21 @@ export async function searchMobileCatalog(query: string, signal?: AbortSignal, f
       if (!item || typeof item.id !== 'string' || !code.test(item.id) || typeof item.title !== 'string' ||
         !item.title.trim() || item.title.length > 512 || typeof item.artist !== 'string' || item.artist.length > 512 ||
         /[\x00-\x1f\x7f]/.test(item.title + item.artist)) throw new Error('Catalog unavailable.');
-      return { id: item.id, title: item.title, artist: item.artist };
+      const metadata = projectSongMetadata(item.metadata);
+      return { id: item.id, title: item.title, artist: item.artist, ...(metadata && { metadata }) };
     }), nextCursor: null };
   }
   const nextCursor = value.nextCursor ?? null;
   if (nextCursor !== null && (typeof nextCursor !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(nextCursor))) throw new Error('Catalog unavailable.');
-  const items: MobileSong[] = [], seen = new Set<string>();
+  const items: (MobileSong & { metadata?: GuestSongMetadata })[] = [], seen = new Set<string>();
   for (const item of value.items) {
     if (!item || typeof item.youtubeId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(item.youtubeId) || typeof item.artist !== 'string' || item.artist.length > 500 ||
       typeof item.title !== 'string' || !item.title.trim() || item.title.length > 500 || typeof item.brandSlug !== 'string' || item.brandSlug.length > 200 ||
       /[\x00-\x1f\x7f]/.test(item.artist + item.title + item.brandSlug)) throw new Error('Catalog unavailable.');
     if (seen.has(item.youtubeId)) continue; seen.add(item.youtubeId);
-    items.push({ id: `youtube_${item.youtubeId}`, provider: 'karaokenerds', videoId: item.youtubeId, title: item.title, artist: item.artist, ...(item.brandSlug ? { brand: item.brandSlug } : {}) });
+    const metadata = karaokeNerdsSongMetadata(item);
+    items.push({ id: `youtube_${item.youtubeId}`, provider: 'karaokenerds', videoId: item.youtubeId, title: item.title, artist: item.artist,
+      ...(metadata?.brand ? { brand: metadata.brand } : {}), ...(metadata && { metadata }) });
   }
   return { items, nextCursor };
 }

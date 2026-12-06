@@ -57,8 +57,10 @@ export function SingerRoomActions({ client, view, listen }: Props) {
     </details>
     <details><summary>Suggest a Song</summary>
       <form onSubmit={event => { event.preventDefault(); void client.requestMissing(title, artist, listen); }}>
-        <label>Song title<input required value={title} maxLength={200} onChange={event => setTitle(event.currentTarget.value)} /></label>
-        <label>Artist (optional)<input value={artist} maxLength={200} onChange={event => setArtist(event.currentTarget.value)} /></label>
+        <label><span className="singer-visually-hidden">Song title</span><input placeholder="Song title"
+          required value={title} maxLength={200} onChange={event => setTitle(event.currentTarget.value)} /></label>
+        <label><span className="singer-visually-hidden">Artist (optional)</span><input placeholder="Artist (optional)"
+          value={artist} maxLength={200} onChange={event => setArtist(event.currentTarget.value)} /></label>
         <button type="submit" disabled={locked}>Send Suggestion</button>
       </form>
     </details>
@@ -66,14 +68,13 @@ export function SingerRoomActions({ client, view, listen }: Props) {
   </div>;
 }
 
-export function SingerPhotoSubmission({ client, view, listen }: Props) {
+export function SingerPhotoSubmission({ client, view, listen, standalone = false }: Props & { standalone?: boolean }) {
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
   if (!view.snapshot?.photoEnabled) return null;
   const locked = view.busy || view.uncertain || view.connection !== 'live';
-  return <details><summary>Send a Photo to the Screen</summary>
-      <form onSubmit={event => {
+  const form = <form onSubmit={event => {
         event.preventDefault();
         if (!photo || photoBusy) return;
         setPhotoError('');
@@ -83,8 +84,9 @@ export function SingerPhotoSubmission({ client, view, listen }: Props) {
           .finally(() => setPhotoBusy(false));
       }}>
         <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" onChange={event => setPhoto(event.currentTarget.files?.[0] ?? null)} /></label>
-        <IonButton type="submit" shape="round" disabled={locked || photoBusy || !photo}>{photoBusy ? 'Preparing…' : 'Send Photo'}</IonButton>
+        <IonButton type="submit" className="singer-ion-action" expand={standalone ? 'block' : undefined} shape="round"
+          disabled={locked || photoBusy || !photo}>{photoBusy ? 'Preparing…' : 'Send Photo'}</IonButton>
         {photoError && <p role="alert">{photoError}</p>}
-      </form>
-    </details>;
+      </form>;
+  return standalone ? form : <details><summary>Send a Photo to the Screen</summary>{form}</details>;
 }

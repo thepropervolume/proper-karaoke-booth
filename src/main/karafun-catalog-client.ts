@@ -3,6 +3,7 @@ import { parse } from 'parse5';
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import { karaFunCatalogSongId } from '../domain/karafun';
 import { validProviderQuery, type ProviderCatalogSearchResult, type ProviderCatalogSong } from '../domain/provider-catalog';
+import { projectSongMetadata } from '../domain/guest-song-metadata';
 
 const CATALOG_PAGE = 'https://www.karafun.com/karaoke-song-list.html';
 const DAY = 86_400_000, MAX_BYTES = 24 * 1024 * 1024, MAX_ROWS = 120_000;
@@ -26,8 +27,10 @@ export async function parseKaraFunCatalog(csv: string, signal?: AbortSignal): Pr
     if (row.length !== HEADER.length || !/^\d{1,12}$/.test(row[0]) || !text(row[1]) || !text(row[2]) || !['0', '1'].includes(row[5]) || !text(row[8], 200) || seen.has(row[0]) || songs.length >= MAX_ROWS) throw new CatalogError('invalid-response');
     seen.add(row[0]);
     const isDuet = row[4] === '1' ? true : row[4] === '0' ? false : undefined;
+    const details = projectSongMetadata({ releaseYear: /^\d{4}$/.test(row[3]) ? Number(row[3]) : undefined,
+      dateAdded: row[6], genre: row[7] });
     songs.push({ provider: 'karafun', id: row[0], title: row[1], artist: row[2], explicit: row[5] === '1', language: row[8],
-      ...(isDuet === undefined ? {} : { isDuet }), durationSeconds: null, webUrl: null, playbackAvailable: false });
+      ...details, ...(isDuet === undefined ? {} : { isDuet }), durationSeconds: null, webUrl: null, playbackAvailable: false });
     row = [];
   }
   for (let i = 0; i < csv.length; i++) {

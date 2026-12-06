@@ -9,6 +9,8 @@ import { RelayBroker } from './broker';
 import { RelayError } from './store';
 import { isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGuestRequest, parseHostOpen, parseRoomIdentity, projectGuestResponse } from './protocol';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER } from '../domain/guest-sources';
+import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
+import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { MAX_PROFILE_DETAILS_BODY } from '../domain/singer-profile-details';
@@ -339,9 +341,11 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeSources = request.headers[GUEST_CATALOG_HEADER] === GUEST_CATALOG_WITH_SOURCES;
       const includeRotation = request.headers[GUEST_ROTATION_HEADER] === '1';
       const includeSongOffers = request.headers[SONG_OFFERS_HEADER] === '1';
+      const includeMetadata = request.headers[GUEST_SONG_METADATA_HEADER] === '1';
+      const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
       if (result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
-          (!includeSources || !includeRotation || !includeSongOffers)) {
-        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers);
+          (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || parsed.operation === 'snapshot' && !includeAdjustments)) {
+        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata, includeAdjustments);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

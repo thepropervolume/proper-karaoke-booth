@@ -30,7 +30,8 @@ test('public search worker exposes only bounded metadata and preserves the disti
     const response = await fetch(`${origin}/search?source=${source}&q=${encodeURIComponent(' Nada Surf ')}`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await response.json(), { items: [{ id, title: 'Popular', artist: 'Nada Surf' }] });
+    assert.deepEqual(await response.json(), { items: [{ id, title: 'Popular', artist: 'Nada Surf',
+      metadata: { language: 'English', durationSeconds: 200 } }] });
   }
   const response = await fetch(`${origin}/search?source=karafun&q=All+matches`);
   assert.equal((await response.json()).items.length, 50);

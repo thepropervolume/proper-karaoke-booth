@@ -140,8 +140,8 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
             setDraft(previous => ({ ...previous, avatar: null }));
             setMessage(saved.avatar ? 'Save to remove your photo.' : '');
           }}>Remove Photo</button>}
-        <label className="singer-profile-field">Bio
-          <input value={draft.bio} maxLength={160} disabled={!ready || busy} placeholder="A line about you"
+        <label className="singer-profile-field"><span className="singer-visually-hidden">Bio</span>
+          <input value={draft.bio} maxLength={160} disabled={!ready || busy} placeholder="Bio"
             onChange={event => {
               setDraft({ ...draft, bio: event.target.value });
               setMessage(!draft.avatar && saved.avatar ? 'Save to remove your photo.' : '');

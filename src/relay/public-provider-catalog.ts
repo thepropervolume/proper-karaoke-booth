@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { validProviderQuery, type ProviderCatalogSearchResult } from '../domain/provider-catalog';
 import { KaraFunCatalogClient } from '../main/karafun-catalog-client';
 import { PartyTymeCatalogClient } from '../main/partytyme-catalog-client';
+import { projectSongMetadata } from '../domain/guest-song-metadata';
 
 export const PUBLIC_PROVIDER_CATALOG_PORT = 8768;
 const MAX_RESULTS = 50;
@@ -50,11 +51,13 @@ export function createPublicProviderCatalogServer(catalogs: Catalogs = { karafun
       if (result.status !== 'ok' || result.provider !== input.source) return reply(response, 503, { error: 'CATALOG_UNAVAILABLE' });
       // Party Tyme Pro IDs identify that public edition. They cannot authorize consumer playback.
       const seen = new Set<string>();
-      const items = result.songs.slice(0, MAX_RESULTS).flatMap(({ provider, id, title, artist }) => {
+      const items = result.songs.slice(0, MAX_RESULTS).flatMap(song => {
+        const { provider, id, title, artist } = song;
         if (provider !== input.source || !CATALOG_IDS[input.source].test(id) || seen.has(id) ||
             !title.trim() || title.length > 500 || (artist?.length ?? 0) > 500 || /[\x00-\x1f\x7f\ufffd]/u.test(title + (artist ?? ''))) return [];
         seen.add(id);
-        return [{ id, title, artist: artist ?? '' }];
+        const metadata = projectSongMetadata(song);
+        return [{ id, title, artist: artist ?? '', ...(metadata && { metadata }) }];
       });
       reply(response, 200, { items });
     } catch {

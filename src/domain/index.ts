@@ -9,6 +9,8 @@ import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
 import { MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS, type SongOffer } from './song-offers';
 import { validTrackDate } from './latest-tracks';
+import { sourceForVersion } from './source-visibility';
+import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 
 /** Pure show rules. Callers authenticate actors and must persist the returned state,
  * including receipt-only updates, before acknowledging a command. */
@@ -25,7 +27,7 @@ export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'com
 // null means a song has no assigned person. Do not create a shared "anonymous"
 // singer: that would accidentally share request limits and fair-rotation turns.
 export type SongRequest = { id: string; singerId: string | null; coSingerId?: string | null; versionId: string; status: RequestStatus; round: number | null; order: number | null;
-  catalogRequestVideoId?: string };
+  catalogRequestVideoId?: string; adjustments?: SingerRequestAdjustments };
 export type Playback = { requestId: string; generationId: string; status: 'playing' | 'paused' };
 export type Command =
   | { type: 'addVersion'; version: Version }
@@ -36,7 +38,7 @@ export type Command =
   | { type: 'removeSinger'; singerId: string }
   | { type: 'setSingerAvailability'; singerId: string; minutes: number; releaseStaged?: boolean }
   | { type: 'holdSinger'; singerId: string }
-  | { type: 'request'; requestId: string; singerId: string | null; coSingerId?: string | null; versionId: string }
+  | { type: 'request'; requestId: string; singerId: string | null; coSingerId?: string | null; versionId: string; adjustments?: SingerRequestAdjustments }
   | { type: 'offerSong'; offerId: string; versionId: string; targetId: string; scope: string }
   | { type: 'respondToSongOffer'; offerId: string; response: 'accept' | 'decline' | 'claim'; requestId: string; scope: string }
   | { type: 'accept'; requestId: string }
@@ -314,8 +316,17 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else if (cmd.coSingerId != null && (cmd.singerId === null || cmd.singerId === cmd.coSingerId || !state.singers.some(s => s.id === cmd.coSingerId && !s.archived) || !state.versions.find(v => v.id === cmd.versionId)?.isDuet)) reject('INVALID', 'Choose another singer and mark this song as a duet');
       else if (limitMessage) reject('LIMIT', limitMessage);
       else {
+        const versionId = useLocalRecording(cmd.versionId, cmd.coSingerId);
+        if (cmd.adjustments !== undefined && !isSingerRequestAdjustments(cmd.adjustments)) {
+          reject('INVALID', 'Choose whole-number key and tempo values within the supported ranges.'); break;
+        }
+        const version = state.versions.find(v => v.id === versionId)!;
+        if (cmd.adjustments && !supportsSingerRequestAdjustments(sourceForVersion(version))) {
+          reject('NOT_AVAILABLE', 'Key and tempo changes are unavailable for this recording.'); break;
+        }
         const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId, ...(cmd.coSingerId ? { coSingerId: cmd.coSingerId } : {}),
-          versionId: useLocalRecording(cmd.versionId, cmd.coSingerId), status: 'pending', round: null, order: null };
+          ...(cmd.adjustments ? { adjustments: { ...cmd.adjustments } } : {}),
+          versionId, status: 'pending', round: null, order: null };
         state.requests.push(request);
         if (settings.autoApprove) acceptRequest(state, request);
       }
@@ -453,6 +464,8 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         if (limit) reject('LIMIT', limit);
         else {
           const versionId = useLocalRecording(cmd.versionId, cmd.coSingerId === undefined ? request.coSingerId : cmd.coSingerId);
+          if (changingSinger || request.versionId !== versionId ||
+              (cmd.coSingerId !== undefined && (request.coSingerId ?? null) !== cmd.coSingerId)) delete request.adjustments;
           if (request.versionId !== versionId) {
             delete request.catalogRequestVideoId;
             request.versionId = versionId;

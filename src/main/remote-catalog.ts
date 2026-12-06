@@ -5,17 +5,24 @@ import { recordingKeyFor, type RecordingKey } from '../domain/song-rating';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { sourceForVersion } from '../domain/source-visibility';
 import type { Song } from '../remote/client';
+import { karaFunCatalogNumber } from '../domain/karafun';
+import { karaokeBrand, karaokeTrackCode } from '../domain/karaoke-brand';
+import { libraryDuration, type LibraryResultMetadata } from '../domain/library-result-fields';
+import { capturedMetadataValue } from '../domain/metadata';
+import { projectSongMetadata, PROVIDER_RECORDING_METADATA, type GuestSongMetadata } from '../domain/guest-song-metadata';
 
 export type RemoteCatalogSource = 'karaokenerds' | 'youtube' | 'karafun' | 'partytyme';
 export type RemoteCatalogTrack = Pick<Version, 'artist' | 'title' | 'rating' | 'discoveryOrigin'> & {
   source: NonNullable<Version['source']>;
   reverseTitleGuess?: boolean;
+  metadata?: GuestSongMetadata;
 };
 export type RemoteCatalogProviders = {
   sources(): SourceId[];
   generation(source: RemoteCatalogSource): string;
   search(source: RemoteCatalogSource, query: string, signal: AbortSignal): Promise<RemoteCatalogTrack[]>;
   pageKaraokeNerds?(query: string, cursor: string | null, signal: AbortSignal): Promise<{ tracks: RemoteCatalogTrack[]; nextCursor: string | null }>;
+  localMetadata?(id: string): LibraryResultMetadata | undefined;
 };
 
 const SEARCH_SOURCES: RemoteCatalogSource[] = ['karaokenerds', 'karafun', 'partytyme', 'youtube'];
@@ -31,9 +38,32 @@ export type GuestCatalogCandidate = { track: RemoteCatalogTrack; source: RemoteC
 type Candidate = GuestCatalogCandidate;
 type Receipt = { guestId: string; candidate: Candidate; expiresAt: number };
 
-export function guestCatalogSong(version: Version): Song {
-  const recordingId = recordingKeyFor(version.source);
-  return { id: version.id, title: version.title, artist: version.artist, source: sourceForVersion(version), ...(recordingId ? { recordingId } : {}) };
+export function guestCatalogSong(version: Version, local?: LibraryResultMetadata): Song {
+  const { source, id, title, artist, rating } = version;
+  const recordingId = recordingKeyFor(source);
+  const capture = (name: string) => capturedMetadataValue(version.metadataFields, name);
+  const branded = source?.provider === 'karafun' || source?.provider === 'partytyme' ? PROVIDER_RECORDING_METADATA[source.provider] : undefined;
+  const brandSlug = source?.provider === 'youtube' ? source.brandSlug : undefined;
+  const explicitBrand = capture('brand');
+  const knownBrand = karaokeBrand(explicitBrand) ?? karaokeBrand(brandSlug);
+  const catalogNumber = source?.provider === 'karafun' ? karaFunCatalogNumber(source) :
+    local?.djCatalogNumber ?? capture('catalog number');
+  const code = karaokeTrackCode(catalogNumber) ?? karaokeTrackCode(local?.filenameDjCode) ?? karaokeTrackCode(version.djCode);
+  const djCode = code?.code ?? branded?.djCode ?? knownBrand?.code;
+  const trackNumber = source?.provider === 'karafun' && source.catalog === 'catalog' ? source.songId :
+    local?.filenameTrackNumber ?? version.trackNumber ?? code?.trackNumber;
+  const metadata = projectSongMetadata({
+    djCode, brand: explicitBrand ?? branded?.brand ?? karaokeBrand(djCode)?.name ?? knownBrand?.name ?? brandSlug,
+    trackNumber, catalogNumber: catalogNumber ?? (djCode && trackNumber ? djCode + '-' + trackNumber : undefined),
+    durationSeconds: local?.durationSeconds ?? libraryDuration(capture('duration')), bpm: local?.bpm ?? capture('bpm'),
+    musicalKey: local?.musicalKey ?? capture('key'), dateAdded: version.localAddedDate ?? local?.dateAdded ?? capture('date added'),
+    releaseDate: local?.releaseDate ?? capture('release date') ?? version.releaseDate,
+    uploadDate: capture('video publication date') ?? capture('video upload date'),
+    channelName: capture('channel name'), language: capture('language'), genre: capture('genre'),
+    releaseYear: Number(capture('release year')), isDuet: version.isDuet,
+    explicit: rating === 'explicit' ? true : rating === 'clean' ? false : undefined,
+  });
+  return { id, title, artist, source: sourceForVersion(version), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
 }
 
 const safeText = (value: string) => typeof value === 'string' && value.length <= 500 && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
@@ -57,6 +87,10 @@ export class RemoteCatalog {
   constructor(private readonly providers: RemoteCatalogProviders, private readonly now: () => number) {}
 
   sources(): SourceId[] { return this.providers.sources(); }
+
+  savedSong(version: Version): Song {
+    return guestCatalogSong(version, !version.source ? this.providers.localMetadata?.(version.id) : undefined);
+  }
 
   scope(): string {
     const sources = this.sources();
@@ -157,7 +191,8 @@ export class RemoteCatalog {
     const recordingId = recordingKeyFor(source)!;
     this.receipts.set(id, { guestId, candidate, expiresAt: this.now() + RESULT_LIFETIME_MS });
     while (this.receipts.size > MAX_RESULT_RECEIPTS) this.receipts.delete(this.receipts.keys().next().value!);
-    return { id, title, artist, source: candidate.source, recordingId };
+    const metadata = projectSongMetadata(candidate.track.metadata);
+    return { id, title, artist, source: candidate.source, recordingId, ...(metadata ? { metadata } : {}) };
   }
 
   /** Re-read source, subscription and show policy before a selection can queue. */
@@ -169,8 +204,17 @@ export class RemoteCatalog {
     const key = recordingKeyFor(track.source);
     const existing = state.versions.find(version => recordingKeyFor(version.source) === key);
     const { title, artist, rating, source, discoveryOrigin } = track;
+    const metadata = projectSongMetadata(track.metadata);
+    const metadataFields = Object.entries({
+      Brand: metadata?.brand, 'Catalog Number': metadata?.catalogNumber, Duration: metadata?.durationSeconds, BPM: metadata?.bpm,
+      Key: metadata?.musicalKey, 'Date Added': metadata?.dateAdded, 'Video Upload Date': metadata?.uploadDate,
+      'Channel Name': metadata?.channelName, Language: metadata?.language, Genre: metadata?.genre, 'Release Year': metadata?.releaseYear,
+    }).flatMap(([name, value]) => value !== undefined ? [{ name, value: String(value) }] : []);
     return existing ? { version: existing, existing: true } : {
-      version: { id: randomUUID(), title, artist, rating, source, ...(discoveryOrigin ? { discoveryOrigin } : {}) }, existing: false,
+      version: { id: randomUUID(), title, artist, rating, source, ...(discoveryOrigin ? { discoveryOrigin } : {}),
+        ...(metadataFields.length ? { metadataFields } : {}), ...(metadata?.djCode ? { djCode: metadata.djCode } : {}),
+        ...(metadata?.trackNumber ? { trackNumber: metadata.trackNumber } : {}), ...(metadata?.releaseDate ? { releaseDate: metadata.releaseDate } : {}),
+        ...(metadata?.isDuet === undefined ? {} : { isDuet: metadata.isDuet }) }, existing: false,
     };
   }
 }

@@ -1,9 +1,11 @@
 import { JoinRevisionConflict, type GuestTransport } from './client';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER } from '../domain/guest-sources';
+import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
 import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestOutcome, parseGuestOutcomeLookup, parseGuestSnapshot } from './guest-response';
+import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 
 export type InternetSingerRoom = { roomId: string; generation: string; slug: string; expiresAt: number; online: boolean };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,10 +64,14 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     return await bounded(async signal => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (session) headers.Authorization = `Bearer ${session}`;
-      if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
+      if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) {
+        headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
+        headers[GUEST_SONG_METADATA_HEADER] = '1';
+      }
       if (operation === 'snapshot') {
         if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';
         headers[SONG_OFFERS_HEADER] = '1';
+        headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
       }
       // WebKit sends Origin: null for no-referrer POSTs. Origin-only referrers preserve the relay's same-origin checks without sending the room page URL.
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',

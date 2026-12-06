@@ -12,7 +12,8 @@ const html = (body: string) => new Response(body, { status: 200, headers: { 'Con
 test('Party Tyme public catalog preserves exact HD identity and safe metadata without media or account fields', async () => {
   const songs = await parsePartyTymeCatalog(catalog(row('PH00382', 'Amateur &amp; Other', 'Bôa', '3.37')));
   assert.deepEqual(songs, [{ provider: 'partytyme', id: 'PH00382', title: 'Amateur & Other', artist: 'Bôa',
-    language: 'English', durationSeconds: 217, webUrl: PARTY_TYME_CATALOG_URL, playbackAvailable: false }]);
+    language: 'English', durationSeconds: 217, genre: 'Rock', musicalKey: 'G major', releaseDate: '2026-11-13',
+    webUrl: PARTY_TYME_CATALOG_URL, playbackAvailable: false }]);
   assert.equal((await parsePartyTymeCatalog(catalog(row('PH00383', 'Unknown time', 'Artist', 'unknown'))))[0].durationSeconds, null);
 });
 

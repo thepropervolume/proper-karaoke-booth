@@ -8,12 +8,13 @@ const colors = [
 ] as const;
 export type SingerVibe = typeof colors[number]['key'];
 const key = 'tpv-mobile-vibe';
+const defaultVibe: SingerVibe = 'pink';
 
 export function readSingerVibe(): SingerVibe {
   try {
     const saved = localStorage.getItem(key);
-    return colors.find(color => color.key === saved)?.key ?? 'blue';
-  } catch { return 'blue'; }
+    return colors.find(color => color.key === saved)?.key ?? defaultVibe;
+  } catch { return defaultVibe; }
 }
 
 export function saveSingerVibe(vibe: SingerVibe): void {

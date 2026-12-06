@@ -27,7 +27,9 @@ const relay = await startQueueRelayService({ publicOrigin: origin, owners: [{ id
     if (filter?.source === 'karafun') return { items: [{ id: '9217', title: 'KaraFun Recording', artist: 'Oasis' }] };
     if (filter?.source === 'partytyme') return { items: [{ id: 'PH1215', title: 'Party Tyme Pro Recording', artist: 'Oasis' }] };
     return filter?.cursor ? { items: [{ id: 'youtube_Catalog1234', title: 'Second Catalog Page', artist: 'Oasis' }], nextCursor: null } :
-      { items: [{ id: 'youtube_Video123456', title: 'Wonderwall', artist: 'Oasis' }], nextCursor: 'page_two' };
+      { items: [{ id: 'youtube_Video123456', title: 'Wonderwall', artist: 'Oasis', metadata: {
+        djCode: 'TPV', brand: 'The Proper Volume', durationSeconds: 252, catalogNumber: 'TPV-08',
+      } }], nextCursor: 'page_two' };
   },
 });
 const staticRoot = resolve('dist/mobile');
@@ -69,7 +71,12 @@ show.add([
     return { id: 'youtube_' + videoId, provider: 'karaokenerds' as const, videoId, title: 'Room Match ' + index, artist: 'Oasis' };
   }),
 ]);
-const authority = new MobileRoomAuthority(show);
+let recordedApplause = 0;
+let recordedPhotos = 0;
+let recordedAdjustments: unknown;
+const authority = new MobileRoomAuthority(show, undefined, async () => { recordedApplause++; }, {
+  submit: () => { recordedPhotos++; }, clear: () => {},
+});
 const opened = await hostPost('open', { slug, openId: crypto.randomUUID() });
 const room = { roomId: opened.roomId, generation: opened.generation };
 const stopPolling = new AbortController();
@@ -80,12 +87,21 @@ const polling = (async () => {
   try {
     while (!stopPolling.signal.aborted) {
       const batch = await hostPost('poll', room, stopPolling.signal);
-      const responses = (batch.requests as InternetGuestCall[]).map(call => {
+      const responses = await Promise.all((batch.requests as InternetGuestCall[]).map(async call => {
+        if (call.operation === 'applause') return authority.dispatchApplause(call);
+        if (call.operation === 'photo') return authority.dispatchPhoto(call);
+        if (call.operation === 'request') {
+          const { adjustments, ...command } = (call.payload as { command: Record<string, unknown> }).command;
+          recordedAdjustments = adjustments;
+          // The fixture's mobile host queues the song. Desktop authority tests cover how it applies these settings.
+          return authority.dispatch({ ...call, payload: { command } });
+        }
         const reply = authority.dispatch(call);
         if (reply.status === 200 && reply.body && (call.operation === 'catalog' || call.operation === 'snapshot')) {
           if (call.operation === 'snapshot') {
             reply.body.sources = ['karaokenerds', 'karafun'];
             if (announceStage) {
+              reply.body.requestAdjustments = true;
               const snapshot = reply.body;
               const current = show.state();
               reply.body.stage = {
@@ -106,7 +122,7 @@ const polling = (async () => {
           }));
         }
         return reply;
-      });
+      }));
       if (responses.length) await hostPost('reply', { ...room, responses }, stopPolling.signal);
     }
   } catch (error) { if (!stopPolling.signal.aborted) errors.push(String(error)); }
@@ -249,7 +265,12 @@ try {
     await nav.getByRole('tab', { name, exact: true, selected: true }).waitFor();
   };
   await nav.getByRole('tab', { name: 'Rooms', exact: true, selected: true }).waitFor();
-  assert.equal(await nav.getByRole('tab').count(), 5);
+  assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Rooms', 'Playlists', 'Account', 'Search']);
+  const openRoomDetails = async () => {
+    await exactButton('Room and account actions').click();
+    await exactButton('Room Details').click();
+    await singer.getByRole('heading', { name: 'Rooms', exact: true }).waitFor();
+  };
   assert.equal(await singer.getByRole('button', { name: /Full Host/ }).count(), 0);
   await tab('Search');
   for (const [width, height] of [[320, 640], [390, 844], [1024, 768]]) {
@@ -259,7 +280,7 @@ try {
     assert.ok(await singer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await singer.setViewportSize({ width: 390, height: 844 });
-  checks.push('Five workspace destinations, fits small phones and tablet, no mobile host controls.');
+  checks.push('Four workspace destinations fit small phones and tablets, with Search last.');
 
   const iphone = await browser.newContext({ isMobile: true, hasTouch: true, colorScheme: 'light', serviceWorkers: 'block' });
   await iphone.route(origin + '/**', useLocalRelay);
@@ -281,8 +302,10 @@ try {
     }));
     assert.deepEqual(appearance, { systemLight: true, obsoleteTheme: 'day', colorScheme: 'dark', pageBackground: 'rgb(9, 14, 24)' },
       'A saved Day selection on a light system must still render the dark app.');
-    assert.equal(await phoneNav.getByRole('tab').count(), 5);
-    for (const name of ['Search', 'Queue', 'Playlists', 'Account', 'Rooms']) {
+    const content = await phone.locator('.singer-workspace-main').boundingBox();
+    assert.ok(content && content.y >= size.top, 'Scrollable content begins below the status bar.');
+    assert.deepEqual(await phoneNav.getByRole('tab').allInnerTexts(), ['Rooms', 'Playlists', 'Account', 'Search']);
+    for (const name of ['Search', 'Playlists', 'Account', 'Rooms']) {
       const button = phoneNav.getByRole('tab', { name, exact: true });
       const hitArea = await button.evaluate((tab, inset) => {
         const label = tab.querySelector('span');
@@ -311,11 +334,11 @@ try {
       await phoneNav.getByRole('tab', { name, exact: true, selected: true }).waitFor();
     }
   }
-  await phoneNav.getByRole('tab', { name: 'Account', exact: true }).tap();
+  await phone.getByRole('button', { name: 'View profile', exact: true }).tap();
   await phone.locator('.singer-vibe-setting summary').tap();
   const vibe = phone.getByRole('group', { name: 'Vibe color' });
-  assert.ok(await vibe.getByRole('radio', { name: 'Blue' }).isChecked());
-  for (const [color, accent] of [['Purple', 'rgb(172, 131, 255)'], ['Pink', 'rgb(255, 128, 186)']]) {
+  assert.ok(await vibe.getByRole('radio', { name: 'Pink' }).isChecked());
+  for (const [color, accent] of [['Purple', 'rgb(172, 131, 255)'], ['Blue', 'rgb(14, 183, 255)']]) {
     await vibe.getByRole('radio', { name: color }).check();
     assert.equal(await phoneNav.getByRole('tab', { name: 'Account' }).evaluate(tab => getComputedStyle(tab).color), accent);
   }
@@ -323,15 +346,15 @@ try {
   await phone.reload();
   const searchTab = phoneNav.getByRole('tab', { name: 'Search', selected: true });
   await searchTab.waitFor();
-  assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(255, 128, 186)');
+  assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(14, 183, 255)');
   assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 14, 24)');
   await phone.evaluate(() => localStorage.setItem('tpv-mobile-vibe', 'unknown'));
   await phone.reload();
   await searchTab.waitFor();
-  assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(14, 183, 255)');
+  assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(255, 128, 186)');
   await iphone.close();
-  checks.push('The iPhone singer app stays dark on a light system despite a saved Day theme. All five complete tab labels fit and respond to touch on small and home-indicator displays.');
-  checks.push('Vibe applies the selected accent throughout the app, persists on reload, and falls back to Blue for an unknown saved value.');
+  checks.push('The iPhone singer app stays dark on a light system despite a saved Day theme. All four complete tab labels fit and respond to touch on small and home-indicator displays.');
+  checks.push('Vibe applies the selected accent throughout the app, persists on reload, and falls back to Pink for an unknown saved value.');
 
   const songOptions = (title: string) => exactButton('Options for ' + title);
   await singer.getByRole('searchbox').fill('Oasis');
@@ -340,10 +363,14 @@ try {
   assert.ok(searchBounds && clearBounds && clearBounds.y >= searchBounds.y &&
     clearBounds.y + clearBounds.height <= searchBounds.y + searchBounds.height, 'Search clear control stays inside the field under deployment CSP.');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
+  await singer.getByText('Oasis · TPV', { exact: true }).waitFor();
   await exactButton('More Karaoke Nerds Results').click();
   await singer.getByText('Second Catalog Page', { exact: true }).waitFor();
   await songOptions('Wonderwall').click();
   await exactButton('Join a Room to Queue').waitFor();
+  await singer.locator('.singer-song-details .singer-artwork').waitFor();
+  await singer.locator('.singer-song-details').getByText('The Proper Volume', { exact: true }).waitFor();
+  await singer.locator('.singer-song-details').getByText('4:12', { exact: true }).waitFor();
   assert.equal(await exactButton('Add to Queue').count(), 0);
   await exactButton('Save to Playlist for Wonderwall').click();
   await singer.getByLabel('New playlist name').fill('At the Show');
@@ -359,11 +386,13 @@ try {
   await singer.getByText('Alex', { exact: true }).waitFor();
   await singer.getByText('Browse Sources', { exact: true }).click();
   await singer.getByLabel('KaraFun', { exact: true }).check();
-  await singer.getByLabel('Party Tyme Pro', { exact: true }).check();
+  await singer.getByLabel('Party Tyme Karaoke', { exact: true }).check();
   await tab('Search');
   await singer.getByText('KaraFun Recording').waitFor();
   await singer.getByText('Party Tyme Pro Recording').waitFor();
-  await exactButton('Party Tyme Pro').click();
+  assert.deepEqual((await singer.locator('.singer-result-row .singer-copy strong').allInnerTexts()).slice(0, 3),
+    ['Wonderwall', 'KaraFun Recording', 'Party Tyme Pro Recording']);
+  await exactButton('Party Tyme Karaoke').click();
   assert.equal(await singer.getByText('Wonderwall', { exact: true }).count(), 0);
   await exactButton('All').click();
   await singer.screenshot({ path: resolve(evidence, 'browse.png') });
@@ -375,6 +404,21 @@ try {
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
   await songOptions('Wonderwall').waitFor();
+  assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'Playlists', 'Account', 'Search']);
+  await exactButton('Room and account actions').click();
+  await singer.getByRole('button', { name: /^Applause/ }).click();
+  await singer.getByText('Applause sent.', { exact: true }).waitFor();
+  assert.equal(recordedApplause, 1);
+  await exactButton('Room and account actions').click();
+  await exactButton('Cast Photo').click();
+  await singer.getByLabel('JPEG or PNG', { exact: true }).setInputFiles({
+    name: 'fixture.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=', 'base64'),
+  });
+  await exactButton('Send Photo').click();
+  await singer.getByText('Photo sent to the host.', { exact: true }).waitFor();
+  assert.equal(recordedPhotos, 1);
+  await exactButton('Close').click();
   assert.equal(await singer.getByText('Party Tyme Pro Recording').count(), 0);
   const roomLaterResult = songOptions('Room Match 54');
   assert.equal(await roomLaterResult.count(), 0);
@@ -393,6 +437,11 @@ try {
   const laterSheet = singer.getByRole('dialog', { name: 'Room Match 54', exact: true });
   await laterSheet.waitFor();
   await exactButton('Add to Queue').waitFor();
+  await exactButton('Increase key').click();
+  await exactButton('Increase key').click();
+  await exactButton('Decrease speed').click();
+  await singer.getByText('+2 st', { exact: true }).waitFor();
+  await singer.getByText('95%', { exact: true }).waitFor();
   show.registerSinger(crypto.randomUUID(), 'Another Rehearsal Singer');
   const refreshed = singer.waitForResponse(response => response.url().endsWith('/guest/snapshot') && response.ok());
   await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -404,6 +453,7 @@ try {
   await singer.getByText('Request received.', { exact: true }).waitFor();
   assert.equal(show.state().queue.length, 1);
   assert.equal(show.state().queue[0].songId, 'youtube_RoomTest054');
+  assert.deepEqual(recordedAdjustments, { key: 2, tempo: 95 });
   await singer.getByText('Your turn · #1', { exact: true }).waitFor();
   await singer.screenshot({ path: resolve(evidence, 'queue.png') });
   const stagePhoto = singer.waitForResponse(response => /playing-photo-.*\.webp$/.test(response.url()) && response.ok());
@@ -433,7 +483,7 @@ try {
   await singer.getByText('Request withdrawn.', { exact: true }).waitFor();
   assert.equal(await singer.getByText('Your turn · #1', { exact: true }).count(), 0);
   // A failed snapshot must mark the cached view stale without dropping the singer or replaying a command.
-  await tab('Rooms');
+  await openRoomDetails();
   const snapshotRoute = '**/guest/snapshot';
   const offlineSnapshot = (route: Route) => route.fulfill({ status: 503, json: { error: 'Room offline' } });
   await singer.route(snapshotRoute, offlineSnapshot);
@@ -448,7 +498,6 @@ try {
   assert.equal(show.state().queue.filter(entry => ['accepted', 'playing'].includes(entry.status)).length, 0);
   checks.push('Foreground refresh preserves page-two scroll and the open song grant. Snapshot loss shows stale status and reconnect does not replay requests.');
   announceStage = false;
-  await tab('Rooms');
   await exactButton('Refresh').click();
   await tab('Queue');
   await singer.getByText(/Live room rotation requires a compatible/).waitFor();
@@ -468,12 +517,13 @@ try {
   assert.deepEqual(show.state().queue, requestsBeforeStar);
   await roomPage.close();
 
-  await tab('Rooms');
+  await openRoomDetails();
   await exactButton('Leave Room').click();
   await tab('Search');
   await singer.getByText('KaraFun Recording').waitFor();
   assert.equal(await singer.getByText('Party Tyme Pro Recording').count(), 0);
   checks.push('Nearby suggestion requires explicit join, match 56 is available after loading more, real relay requests reach the host, and leaving inherits room sources.');
+  checks.push('Room actions send applause and photos through the relay, and the song sheet forwards key and speed with the selected recording.');
   await singer.reload();
   await tab('Playlists');
   await singer.getByRole('button', { name: 'Starred Songs 1 song', exact: true }).waitFor();
@@ -487,7 +537,7 @@ try {
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
   await songOptions('Wonderwall').waitFor();
-  await tab('Rooms');
+  await openRoomDetails();
   stopPolling.abort();
   await polling;
   await hostPost('close', room);

@@ -100,6 +100,21 @@ test('a replacement decoder must re-confirm the same performance using a fresh r
   assert.equal(player.displayAdjustment(), undefined);
 });
 
+test('the requested settings override only the matching performance and never update defaults implicitly', t => {
+  const { player, defaults } = state(t);
+  defaults.save('key', song.trackId, song.singerId, 2);
+  defaults.save('tempo', song.trackId, song.singerId, 106);
+  player.sync({ ...song, keySupported: true, requested: { key: 0, tempo: 88 } });
+  assert.equal(player.displayAdjustment()?.key?.value, 0);
+  assert.equal(player.displayAdjustment()?.tempo, 88);
+  player.sync({ ...song, generation: 'next', keySupported: true, requested: { key: -3 } });
+  assert.equal(player.displayAdjustment()?.key?.value, -3);
+  assert.equal(player.displayAdjustment()?.tempo, 106);
+  player.sync({ ...song, generation: 'ordinary', keySupported: true });
+  assert.equal(player.displayAdjustment()?.key?.value, 2);
+  assert.equal(player.displayAdjustment()?.tempo, 106);
+});
+
 test('a rejected change sends the last confirmed tempo to a replacement decoder', t => {
   const { player } = state(t);
   player.outputReady();

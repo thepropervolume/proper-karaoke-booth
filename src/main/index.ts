@@ -68,6 +68,8 @@ import { HostRemoteLifecycle } from './remote-host-lifecycle';
 import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
+import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
+import { karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { loadOrCreateRoomDeviceKey } from './room-device-key';
 import { createRemoteHostStaticHandler, createSingerStaticHandler } from './remote-static';
@@ -351,10 +353,12 @@ const youtubeSearch = new YouTubeSearchService(() => ({ ...settings, youtubeSear
 let sourceVisibilityRevision = 0;
 function guestCommunityTracks(tracks: LocalCatalogTrack[]): RemoteCatalogTrack[] {
   return tracks.flatMap(track => track.youtubeId ? [{ title: track.title, artist: track.artist, rating: 'unrated', discoveryOrigin: 'karaokenerds',
+    metadata: karaokeNerdsSongMetadata(track),
     source: { provider: 'youtube', videoId: track.youtubeId,
       ...(track.brandSlug && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(track.brandSlug) ? { brandSlug: track.brandSlug } : {}) } }] : []);
 }
 const guestProviderCatalog: RemoteCatalogProviders = {
+  localMetadata: id => libraryMediaMetadata.cachedFor(id, () => store.media(id)),
   sources: () => {
     const { sourceVisibility } = settings;
     const party = partyTymeAccount.status();
@@ -375,12 +379,19 @@ const guestProviderCatalog: RemoteCatalogProviders = {
     signal.throwIfAborted();
     if (source === 'karafun') {
       const rows = await karaFunAccount.search(query, signal);
-      return rows.map(song => ({ title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
-        source: { provider: 'karafun', catalog: song.catalog, songId: song.songId } }));
+      return rows.map(song => {
+        const recording = { provider: 'karafun', catalog: song.catalog, songId: song.songId } as const;
+        return { title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
+          source: recording, metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.karafun, durationSeconds: song.durationSeconds,
+            bpm: song.bpm, musicalKey: song.musicalKey, dateAdded: song.dateAdded, releaseDate: song.releaseDate,
+            isDuet: song.isDuet, explicit: song.explicit, catalogNumber: karaFunCatalogNumber(recording),
+            trackNumber: song.catalog === 'catalog' ? song.songId : undefined }) };
+      });
     }
     if (source === 'partytyme') {
       const rows = await partyTymeAccount.search(query, signal);
       return rows.map(song => ({ title: song.title, artist: song.artist, rating: 'unrated',
+        metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.partytyme, durationSeconds: song.durationSeconds, explicit: song.explicit }),
         source: { provider: 'partytyme', catalog: 'consumer', videoId: song.videoId } }));
     }
     if (source === 'karaokenerds') return [];
@@ -389,6 +400,7 @@ const guestProviderCatalog: RemoteCatalogProviders = {
     const search = new YouTubeSearchService(() => ({ ...settings, youtubeSearchEnabled: settings.youtubeSearchEnabled && settings.sourceVisibility.youtube, policy: state.policy }), { resolveExecutable: resolveMediaDownloader });
     const result = await search.search(query, { signal });
     return result.songs.map(song => ({ title: song.title, artist: song.artist ?? '', rating: 'unrated', reverseTitleGuess: song.metadataSource === 'video-title',
+      metadata: projectSongMetadata({ channelName: song.channelName, durationSeconds: song.durationSeconds, uploadDate: song.dateAdded }),
       source: { provider: 'youtube', videoId: song.videoId } }));
   },
   async pageKaraokeNerds(query, cursor, signal) {
@@ -1137,6 +1149,7 @@ function publishDisplay(): void {
     singer: singer || '',
     tempoSupported: adjustableVideo,
     keySupported: adjustableVideo,
+    requested: request.adjustments,
   } : null);
   if (!display || display.isDestroyed() || !displayReady) {
     queueDisplay.publish();

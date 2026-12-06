@@ -162,7 +162,7 @@ final class TPVLaunchOverlay: UIView, WKScriptMessageHandler {
         }
         isUserInteractionEnabled = false
         accessibilityViewIsModal = false
-        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+        UIView.animate(withDuration: 0.55, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
             self.alpha = 0
         } completion: { _ in
             self.removeFromSuperview()

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import {
-  EMPTY_TRACK_ADJUSTMENTS, TRACK_ADJUSTMENT_LIMITS, type DisplayTrackAdjustment, type TrackAdjustmentKind,
-  type TrackAdjustmentSnapshot, type TrackAdjustmentValue,
+  EMPTY_TRACK_ADJUSTMENTS, TRACK_ADJUSTMENT_LIMITS, isTrackAdjustmentValue as isAdjustment, type DisplayTrackAdjustment,
+  type SingerRequestAdjustments, type TrackAdjustmentKind, type TrackAdjustmentSnapshot, type TrackAdjustmentValue,
 } from '../shared/track-adjustments';
 
 type Performance = {
@@ -14,17 +14,13 @@ type Performance = {
   singer: string;
   tempoSupported: boolean;
   keySupported?: boolean;
+  requested?: SingerRequestAdjustments;
 };
 const confirmationMs = 3000;
 const maxDefaults = 25000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isAdjustment(kind: TrackAdjustmentKind, value: unknown): value is number {
-  const { min, max, step } = TRACK_ADJUSTMENT_LIMITS[kind];
-  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max && (value - min) % step === 0;
 }
 
 function defaultId(kind: TrackAdjustmentKind, trackId: string, singerId: string | null): string {
@@ -105,7 +101,8 @@ export class TrackAdjustments {
       channel.command = undefined;
       channel.value = EMPTY_TRACK_ADJUSTMENTS[kind];
       if (performance && this.supports(kind)) {
-        this.send(kind, this.defaults.get(kind, performance.trackId, performance.singerId), 'checking');
+        const requested = performance.requested?.[kind];
+        this.send(kind, isAdjustment(kind, requested) ? requested : this.defaults.get(kind, performance.trackId, performance.singerId), 'checking');
       } else if (performance) {
         channel.value = { state: 'unavailable', value: TRACK_ADJUSTMENT_LIMITS[kind].original, target: null,
           reason: `${kind === 'key' ? 'Key' : 'Tempo'} adjustment is unavailable for this playback source.` };
