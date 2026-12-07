@@ -3,6 +3,7 @@
   color: var(--text);
 }
 
+.singer-playlist-tracks > ion-item-sliding { touch-action: pan-y; }
 .singer-playlist-tracks > ion-item-sliding:not(:last-child) { border-block-end: 1px solid var(--line); }
 .singer-playlist-item {
   --background: var(--bg);
