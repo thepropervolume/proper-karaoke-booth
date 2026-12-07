@@ -8,6 +8,8 @@ import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { JoinRevisionConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
 import type { GuestAuthority } from './remote-guest-api';
+import { parseGuestRequest } from '../relay/protocol';
+import type { CoHostAuthority, PermanentCoHosts } from './cohost-access';
 import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 
@@ -19,7 +21,7 @@ export type InternetGuestReply = { requestId: string; status: 200 | 400 | 409; b
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const OWNER = /^[A-Za-z0-9._~-]{32,256}$/;
-const OPERATIONS = new Set(['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers']);
+const OPERATIONS = new Set(['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost']);
 const MAX_PAYLOAD = 8192, MAX_REPLY = 2 * 1024 * 1024, MAX_POLL = 512 * 1024;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -87,6 +89,15 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
 
 /** Catalog lookup, applause and photos can wait for an external authority. */
 export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, call: InternetGuestCall, invitation: () => string): Promise<InternetGuestReply> {
+  if (call.operation === 'cohost') {
+    try {
+      const request = parseGuestRequest('cohost', call.payload, call.session);
+      if (!UUID.test(call.requestId) || !request?.session || !authority.coHost) throw new Error();
+      const body = await authority.coHost(request.session, request.payload);
+      if (bytes(body) > MAX_REPLY - 1024) throw new Error();
+      return { requestId: call.requestId, status: 200, body };
+    } catch { return { requestId: call.requestId, status: 400, body: { error: 'Co-host request could not be completed.' } }; }
+  }
   if (call.operation === 'catalog' && authority.searchCatalog && record(call.payload) && call.payload.query) {
     const denied: InternetGuestReply = { requestId: call.requestId, status: 400, body: { error: 'Request could not be completed.' } };
     const payload = call.payload;
@@ -167,7 +178,7 @@ class RelayFailure extends Error {
 
 /** Bounded JSON on a single trusted HTTPS origin. Redirects and arbitrary proxy targets are forbidden. */
 async function post(fetcher: Fetcher, config: Connection | null, operation: 'open' | 'poll' | 'reply' | 'close' | 'screen' | 'access', payload: unknown,
-  signal: AbortSignal, timeoutMs: number, maxResponse = MAX_POLL): Promise<unknown> {
+  signal: AbortSignal, timeoutMs: number, maxResponse = MAX_POLL, coHostMode?: 'open' | 'closed'): Promise<unknown> {
   const controller = new AbortController();
   let rejectAbort!: (reason: Error) => void;
   const cancelled = new Promise<never>((_, reject) => { rejectAbort = reject; });
@@ -182,7 +193,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
       const path = operation === 'access' ? '/v1/mobile/hosts' : `/v1/relay/host/${operation}`;
       const response = await fetcher(INTERNET_QUEUE_ORIGIN + path, {
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
-          'Content-Type': 'application/json', Accept: 'application/json' },
+          'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}) },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       });
       if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); throw new RelayFailure(true); }
@@ -246,6 +257,7 @@ export type InternetQueueClientOptions = {
   reconnectDelayMs?: number;
   /** A bounded JPEG from the singer display only, never the host desktop. */
   screenFrame?: () => Buffer | null;
+  coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority };
 };
 
 export class InternetQueueClient {
@@ -256,6 +268,7 @@ export class InternetQueueClient {
   private automatic: { connection: Connection; expiresAt: number } | undefined;
   private currentRoom: Room | undefined;
   private scope: RemoteRelayScope | undefined;
+  private admissionEnabled = true;
   private invitation = '';
   private invitationCreated = 0;
   private controller: AbortController | undefined;
@@ -277,11 +290,31 @@ export class InternetQueueClient {
     let guests: InternetSessionStatus['guests'] = [];
     if (this.scope && this.state === 'online') { try { guests = this.scope.guests().map(({ singerId, name }) => ({ singerId, name })); } catch {} }
     return { available: !this.disposed, state: this.state, suggestedSlug: this.options.suggestedSlug?.() ?? '', slug: this.slug,
-      joinUrl: this.state === 'online' ? this.currentRoom?.publicUrl ?? null : null, guests, message: this.message,
+      joinUrl: this.state === 'online' && this.admissionEnabled ? this.currentRoom?.publicUrl ?? null : null, guests,
+      message: this.state === 'online' && !this.admissionEnabled ? 'Live Queue is off. Connected co-hosts can still control playback.' : this.message,
+      ...(this.options.coHost ? { admissionsOpen: this.admissionEnabled,
+        coHosts: { singers: this.state === 'online' ? this.scope?.coHosts?.list() ?? [] : [], permanent: this.options.coHost.permanent.list() } } : {}),
       canImportConnection: !this.disposed && process.platform !== 'win32' && this.state === 'stopped',
       screenActive: !!this.screen, screenUrl: this.screen?.ready && this.state === 'online' && this.currentRoom ? `${this.screen.viewerOrigin}/${this.currentRoom.slug}/screen#${this.screen.secret}` : null };
   }
   get screenSharing(): boolean { return !!this.screen; }
+  setAdmissions(enabled: boolean): void {
+    if (!this.options.coHost || !this.scope || this.state !== 'online') throw new Error('The room is unavailable.');
+    this.admissionEnabled = enabled;
+    this.changed();
+  }
+  changeCoHost(input: import('../domain/cohost').CoHostChange): void {
+    if (input.action === 'remove-permanent') {
+      if (!this.options.coHost) throw new Error('Co-hosts are unavailable.');
+      this.options.coHost.permanent.remove(input.key);
+      this.changed();
+      return;
+    }
+    const hosts = this.scope?.coHosts;
+    if (!hosts || this.state !== 'online') throw new Error('Start Live Queue to manage this room’s co-hosts.');
+    if (input.action === 'revoke') hosts.revoke(input.singerId);
+    else hosts.promote(input.singerId, input.action === 'permanent' ? 'permanent' : 'session');
+  }
   async startScreen(): Promise<void> {
     if (this.screen || this.state !== 'online' || !this.currentRoom || !this.config || !this.options.screenFrame) throw new Error('Start an internet session before sharing the singer screen.');
     const room = this.currentRoom, config = this.config, controller = new AbortController();
@@ -387,7 +420,8 @@ export class InternetQueueClient {
     if (!this.config || !this.pendingOpen || !this.live(controller, epoch)) throw new RelayFailure(false);
     if (!this.closeScope()) throw new RelayFailure(false);
     try {
-      this.scope = new RemoteRelayScope(this.options.coordinator.getAuthority(), { guests: () => this.changed(), missing: this.options.onMissingRequest });
+      this.admissionEnabled = true;
+      this.scope = new RemoteRelayScope(this.options.coordinator.getAuthority(), { guests: () => this.changed(), missing: this.options.onMissingRequest }, this.options.coHost);
     } catch { throw new ShowRecoveryError(); }
     const value = await post(this.options.fetch ?? fetch, this.config, 'open', this.pendingOpen, controller.signal, 10000);
     const opened = room(value, this.pendingOpen.slug);
@@ -448,13 +482,16 @@ export class InternetQueueClient {
       try {
         if (!this.currentRoom || !this.scope || !this.config || this.currentRoom.expiresAt <= Date.now()) throw new RelayFailure(false);
         const current = this.currentRoom;
-        const value = await post(this.options.fetch ?? fetch, this.config, 'poll', { roomId: current.roomId, generation: current.generation }, controller.signal, 25000);
+        const value = await post(this.options.fetch ?? fetch, this.config, 'poll', { roomId: current.roomId, generation: current.generation }, controller.signal, 25000,
+          MAX_POLL, this.options.coHost ? (this.admissionEnabled ? 'open' : 'closed') : undefined);
         if (!this.live(controller, epoch)) return;
         const batch = calls(value, current), pending: Promise<InternetGuestReply>[] = [];
         if (this.state === 'reconnecting') { this.state = 'online'; this.message = 'Session online. Singers can reconnect and check their saved requests.'; this.changed(); }
         for (const call of batch) {
           if (!this.live(controller, epoch) || !this.scope || this.state !== 'online') return;
-          const response = dispatchInternetGuestCallAsync(this.scope.authority, call, () => this.privateInvitation());
+          const response = this.admissionEnabled || call.operation === 'cohost' || call.operation === 'resume'
+            ? dispatchInternetGuestCallAsync(this.scope.authority, call, () => this.privateInvitation())
+            : Promise.resolve({ requestId: call.requestId, status: 400 as const, body: { error: 'Live Queue is off.' } });
           // Independent catalog lookups should share the same relay deadline,
           // without making an applause or queue command wait for each provider.
           pending.push(call.operation === 'catalog' ? response : Promise.resolve(await response));

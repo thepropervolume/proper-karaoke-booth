@@ -28,6 +28,8 @@ export type CoHostAccess = {
   singers: { singerId: string; canMakePermanent: boolean; scope?: CoHostScope }[];
   permanent: { key: string; name: string }[];
 };
+export type CoHostChange = { singerId: string; action: 'promote' | 'permanent' | 'revoke' } |
+  { key: string; action: 'remove-permanent' };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const safe = (v: unknown, max: number, empty = false): v is string => typeof v === 'string' && v.length <= max &&
@@ -37,6 +39,14 @@ const revision = (v: unknown): v is number => typeof v === 'number' && Number.is
 const time = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 86400;
 const gain = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
 export const isCoHostAccountKey = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+export function parseCoHostChange(value: unknown): CoHostChange | null {
+  if (!record(value) || Object.keys(value).length !== 2) return null;
+  const { action } = value;
+  if (action === 'remove-permanent' && isCoHostAccountKey(value.key)) return { action, key: value.key };
+  if ((action === 'promote' || action === 'permanent' || action === 'revoke') && id(value.singerId))
+    return { action, singerId: value.singerId };
+  return null;
+}
 const singers = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 6 && v.every(id) && new Set(v).size === v.length;
 
 export function parseCoHostCommand(v: unknown): CoHostCommand | null {

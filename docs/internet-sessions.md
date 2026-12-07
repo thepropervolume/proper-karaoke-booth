@@ -20,6 +20,13 @@ Singers on venue Wi-Fi can open the [queue homepage](https://queue.thepropervolu
 
 Open the shared link, enter your name, join and request songs from the host's available library. Watch request status, withdraw an eligible request or mark yourself temporarily unavailable from the singer page. The host's approval and future-request limits still apply. A queued YouTube recording downloads on the host computer once approved; it never downloads onto the singer's phone and preparation can complete an armed start on the host computer.
 
+## Co-host playback
+
+In the desktop **Singers → In This Show** list, open the menu for a singer who joined the internet room. **Promote as Co-Host** gives that participant control until the room ends. If they open the room while signed in to a registered KaraBooth account, **Promote to Permanent Co-Host** also becomes available. A permanent co-host must join and be signed in on that account to control a future room hosted from this desktop profile. Use **Manage Co-Hosts** to review or revoke room and permanent access.
+
+The **Playback** tab appears first in the native singer app and in the mobile web app for an authorized co-host. It can control the current performance, output volume and supported audio stems, approve or remove requests, reorder upcoming turns, update singers, and replace a queued recording with a match from the host's library. The host's playback and queue rules still apply. A co-host can pause Live Queue guest access and reopen it from the connected Playback tab. New joins and regular guest actions are blocked while it is off. Keep Playback open if you need to reopen it remotely. The desktop toolbar can also reopen access, and **End Session** closes the room and revokes its room-only grants.
+
+
 ## Outages and limits
 
 Session names reserve a temporary room, not a permanent account address. A configured host owner can hold up to four names during the lease window; reuse a prior name rather than making a new one for every restart. End revokes guest access but does not immediately release ownership of the name. The current relay lease is at most 12 hours. A temporary connection loss keeps the same room and singer credentials so guests can reconnect and recover their original request receipts. Ending, replacing or restarting the host session fences its old generation; guests then need to join again. An interrupted request can have an uncertain outcome, so the singer client checks its original receipt rather than silently sending a second performance request. An ended or replaced generation cannot route to another show that later chooses the same name.

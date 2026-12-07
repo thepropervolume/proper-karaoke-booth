@@ -13,7 +13,8 @@ type Options = { now?: () => number; pollTimeoutMs?: number; rpcTimeoutMs?: numb
   setTimer?: (callback: () => void, delay: number) => Timer; clearTimer?: (timer: Timer) => void };
 type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Rpc = { envelope: RpcEnvelope; delivered: boolean; resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
-type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
+type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean;
+  coHostMode?: 'open' | 'closed'; queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
   sessions: { id: string; lastHostPollAt: string; expiresAt: string }[]; truncated: boolean };
 export type ReportingShowSnapshot = { ok: true; version: 2; observedAt: string; scope: 'reporting-shows';
@@ -142,9 +143,15 @@ export class RelayBroker {
     this.running(); const lease = await this.store.lookup(slug); this.running();
     if (!lease) return null;
     const room = this.rooms.get(lease.roomId);
+    if (room?.lease.generation === lease.generation && room.coHostMode === 'closed') return null;
     return { roomId: lease.roomId, generation: lease.generation, slug: lease.slug, expiresAt: lease.expiresAt,
       online: lease.active && lease.expiresAt > this.now() && !this.blocked.has(this.key(lease)) &&
         room?.lastPoll !== null && room?.lastPoll !== undefined && this.now() - room.lastPoll <= this.offlineAfter };
+  }
+  async hasMobileCoHosts(slug: string): Promise<boolean> {
+    const room = await this.lookup(slug);
+    if (!room?.online) return false;
+    return this.rooms.get(room.roomId)?.coHostMode === 'open';
   }
   private activityTime(): number {
     this.running();
@@ -225,7 +232,7 @@ export class RelayBroker {
       } catch (error) { fail(error); }
     });
   }
-  async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal): Promise<{ requests: RpcEnvelope[] }> {
+  async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed'): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -233,6 +240,7 @@ export class RelayBroker {
     const room = this.memory(this.lease(lease, identity, ownerId));
     if (signal?.aborted) throw new RelayError(503, 'poll-cancelled');
     if (room.poll) throw new RelayError(409, 'poll-already-pending');
+    room.coHostMode = coHostMode;
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
@@ -256,6 +264,9 @@ export class RelayBroker {
     const room = this.memory(this.lease(lease, identity));
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter) throw new RelayError(503, 'host-offline');
     if (signal?.aborted) throw new RelayError(503, 'request-cancelled');
+    if (request.operation === 'cohost' && !room.coHostMode) throw new RelayError(404, 'cohost-unavailable');
+    if (room.coHostMode === 'closed' && request.operation !== 'cohost' && request.operation !== 'resume')
+      throw new RelayError(403, 'live-queue-paused');
     if (request.operation === 'song-offers' && !room.songOffersEnabled) throw new RelayError(404, 'song-offers-unavailable');
     if (room.pending.size >= 16 || this.outstanding >= 1000) throw new RelayError(503, 'request-capacity');
     // One photo per room and a small global cap bound large payloads in memory.
