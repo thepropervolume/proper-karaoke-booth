@@ -1,6 +1,5 @@
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -10,24 +9,27 @@ import { BumperController } from '../../src/main/bumper-controller';
 import { createBumperPlayer } from '../../src/display/bumper-player';
 import { serveBumper } from '../../src/main/bumper-media';
 
-test('Zen is the only built-in and existing generated files are left alone', async () => {
+test('all three bundled recordings are served as Ogg and legacy files are left alone', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tpv-builtins-'));
   try {
     const old = join(dir, 'builtin-ambient-v1.wav');
     writeFileSync(old, 'keep existing file');
-    const zenPath = join(import.meta.dirname, '../../assets/audio/bumpers/Zen.ogg');
-    const tracks = builtInBumperTracks(zenPath);
-    assert.deepEqual(tracks, [{ id: 'builtin-zen', name: 'Zen', path: zenPath }]);
-    assert.deepEqual(builtInBumperTracks(join(dir, 'missing.ogg')), []);
-    const zen = readFileSync(tracks[0].path);
-    assert.equal(createHash('sha256').update(zen).digest('hex'), 'e64206946fceefe2f4a640ae7afe7911041f45fcd01b11b60275180cf1006250');
-    const response = await serveBumper(new Request('tpv-media://bumper/demo', { headers: { Range: 'bytes=0-3' } }),
-      { generation: 'demo', trackId: 'builtin-zen', status: 'playing' }, tracks);
-    assert.equal(response.status, 206);
-    assert.equal(response.headers.get('Content-Type'), 'audio/ogg');
-    assert.equal(await response.text(), 'OggS');
+    const assets = join(import.meta.dirname, '../../assets/audio/bumpers');
+    const tracks = builtInBumperTracks(assets);
+    assert.deepEqual(tracks.map(({ id, name }) => ({ id, name })), [
+      { id: 'builtin-de-sofa', name: 'Bumper De Sofá' },
+      { id: 'builtin-de-television', name: 'Bumper De Televisión' },
+      { id: 'builtin-de-luna', name: 'Bumper De Luna' },
+    ]);
+    assert.deepEqual(builtInBumperTracks(dir), []);
+    for (const track of tracks) {
+      const response = await serveBumper(new Request('tpv-media://bumper/demo', { headers: { Range: 'bytes=0-3' } }),
+        { generation: 'demo', trackId: track.id, status: 'playing' }, tracks);
+      assert.equal(response.status, 206);
+      assert.equal(response.headers.get('Content-Type'), 'audio/ogg');
+      assert.equal(await response.text(), 'OggS');
+    }
     assert.equal(readFileSync(old, 'utf8'), 'keep existing file');
-    assert.deepEqual(builtInBumperTracks(zenPath), tracks);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -26,7 +26,7 @@ In **Edit → Preferences → Updates & Support**, set **Available Updates Mecha
 
 KaraBooth can hand off a Windows **Upgrade Now** update to Setup and restart. A writable AppImage updates in place and relaunches. macOS PKG and Linux Debian updates open in the system installer and can require approval. The portable Windows ZIP can be downloaded from Preferences for manual extraction. [Installation and updates](installation.md#check-for-updates)
 
-**Audio & Display → Bumper Music** includes Zen as the sole built-in track. Turn off **Include Zen (built in)** to use only your custom tracks. **Audio & Display → Singer Display** previews your selected logo, its size and its corner placement.
+**Audio & Display → Bumper Music** includes Bumper De Sofá, Bumper De Televisión and Bumper De Luna. Turn off **Include built-in tracks** to use only your custom tracks. **Audio & Display → Singer Display** previews your selected logo, its size and its corner placement.
 
 ## Applause and Singer Points
 
@@ -174,7 +174,9 @@ To move a playlist, choose **Export Playlist** in **Singer Playlists** or **KJ P
 
 Under **Audio & Display → Singer Display**, set a booth name, choose a PNG/JPEG logo and adjust its size from 10–85% of viewport width. The chosen image immediately appears beside the picker. The interlude shows the booth name. A scrolling banner can run at the top or bottom indefinitely or until an expiry; it resets next launch unless **Show After Restart** is selected. Saved text is retained for reuse.
 
-**Audio & Display → Bumper Music** controls launch and between-song music. Both start enabled with **Zen** selected. Fade-in defaults to 1000 ms and can be set from 500–1700 ms. Preview a track with **Start with** and **Play bumper**. Choose Zen or one of up to five custom files. Clear **Include Zen (built in)** to use only your files. The default audio output works; no visible singer window is required. Music after completion/Skip waits for karaoke-silence acknowledgement, and the next karaoke waits for bumper-stop acknowledgement. Output changes stop automation and need deliberate recovery. See [bumper behavior](bumper-playback-design.md).
+**Audio & Display → Bumper Music** controls launch and between-song music. Both start enabled with **Bumper De Sofá** selected. Fade-in defaults to 1000 ms and can be set from 500–1700 ms. Preview a track with **Start with** and **Play bumper**. Choose any bundled track or one of up to five custom files. Clear **Include built-in tracks** to use only your files. The default audio output works with the singer window hidden. Music after completion or Skip waits for karaoke-silence acknowledgement, and the next karaoke waits for bumper-stop acknowledgement. Output changes stop automation and need deliberate recovery. [Bumper behavior](bumper-playback-design.md)
+
+When bumper music keeps playing after a track ends, it continues through the available tracks in order.
 
 ## Preferences and Keyboard Shortcuts
 

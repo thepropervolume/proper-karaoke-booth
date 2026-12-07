@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
-import { DEFAULT_BUMPER_TRACK } from '../domain/bumper-settings';
+import { join } from 'node:path';
+import builtInTracks from '../../assets/audio/bumpers/tracks.json';
 import type { BumperTrack } from './bumper-controller';
 
-/** Zen is the only built-in track. Existing custom tracks live in the bumper catalog. */
-export function builtInBumperTracks(zenPath: string): BumperTrack[] {
-  return existsSync(zenPath) ? [{ id: DEFAULT_BUMPER_TRACK, name: 'Zen', path: zenPath }] : [];
+export function builtInBumperTracks(directory: string): BumperTrack[] {
+  return builtInTracks.map(({ id, name, file }) => ({ id, name, path: join(directory, file) }))
+    .filter(track => existsSync(track.path));
 }

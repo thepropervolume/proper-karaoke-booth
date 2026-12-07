@@ -18,10 +18,10 @@ const tempRoot = await realpath(tmpdir()), temp = await mkdtemp(join(tempRoot, '
 const profile = join(temp, 'profile'), stage = join(temp, 'stage'); await mkdir(profile); await mkdir(stage);
 const canonicalProfile = await realpath(profile), fixture = join(temp, 'Synthetic Artist - Intermission.mp4');
 const customBumper = join(temp, 'Synthetic Bumper.wav');
-await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, sharedCatalogEnabled: false,
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 4, sharedCatalogEnabled: false,
   providerCatalogEnabled: false, youtubeSearchEnabled: false, localControlEnabled: false, singerScreenEnabled: false,
   hostPreviewPosition: 'above', autoAdvance: true, autoStartQueued: false, autoBumper: true, bumperOnLaunch: true, bumperFadeMs: 1000,
-  autoBumperTrackId: 'builtin-ambient', pauseIntervalSeconds: 2, masterVolume: 0, lyricBackdrop: 'none' }));
+  autoBumperTrackId: 'builtin-zen', pauseIntervalSeconds: 2, masterVolume: 0, lyricBackdrop: 'none' }));
 const bootstrap = join(temp, 'bootstrap.cjs');
 await writeFile(bootstrap, `const {app,dialog}=require('electron'); const fs=require('node:fs'); app.setPath('userData',process.env.TPV_QA_PROFILE); app.setAppPath(process.env.TPV_QA_REPO); if(fs.realpathSync(app.getPath('userData'))!==fs.realpathSync(process.env.TPV_QA_PROFILE))throw Error('Unsafe profile'); globalThis.fetch=async()=>{throw Error('External requests disabled in automation rehearsal');}; dialog.showMessageBox=async()=>({response:0,checkboxChecked:false}); require(process.env.TPV_QA_ENTRY);`);
 const env = { ...process.env, TPV_QA_PROFILE: canonicalProfile, TPV_QA_ENTRY: join(stage, 'dist/main/index.cjs'),
@@ -36,7 +36,7 @@ async function poll(read, predicate, description) {
   throw new Error(`Timed out waiting for ${description}.`);
 }
 const launch = async () => {
-  app = await electron.launch({ executablePath: require('electron'), args, env, cwd: repo, timeout: 30000 });
+  app = await electron.launch({ executablePath: process.env.TPV_TEST_ELECTRON_EXE ?? require('electron'), args, env, cwd: repo, timeout: 30000 });
   assert.equal(await realpath(await app.evaluate(({ app }) => app.getPath('userData'))), canonicalProfile, 'Refusing to use a non-disposable profile.');
   const host = await poll(async () => app.windows().find(page => page.url().includes('/renderer/')), value => !!value, 'host window');
   await host.waitForFunction(() => !!window.tpv); return host;
@@ -47,7 +47,15 @@ try {
     rollupOptions: { input: { host: join(repo, 'src/renderer/index.html'), display: join(repo, 'src/display/index.html'), singer: join(repo, 'src/remote/index.html') } } } });
   await Promise.all(['main', 'preload'].map(name => bundle({ entryPoints: [join(repo, `src/${name}/index.ts`)], outfile: join(stage, `dist/${name}/index.cjs`), bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'] })));
   let host = await launch();
-  await poll(() => host.evaluate(() => window.tpv.getBumpers()), info => info.status.status === 'playing', 'startup bumper on the default output');
+  const startup = await poll(() => host.evaluate(() => window.tpv.getBumpers()), info => info.status.status === 'playing', 'startup bumper on the default output');
+  assert.equal(startup.status.trackId, 'builtin-de-sofa');
+  const builtIns = startup.tracks.filter(track => track.builtIn);
+  assert.deepEqual(builtIns.map(track => track.id), ['builtin-de-sofa', 'builtin-de-television', 'builtin-de-luna']);
+  for (const track of builtIns.slice(1)) {
+    await host.evaluate(id => window.tpv.startBumper(id), track.id);
+    await poll(() => host.evaluate(() => window.tpv.getBumpers()),
+      info => info.status.status === 'playing' && info.status.trackId === track.id, track.name);
+  }
   await poll(() => host.evaluate(() => window.tpv.singerScreens.preview()), frame => !!frame?.image, 'preview with no visible singer window');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/display/'))?.isVisible()), false);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Launch must never start karaoke.');
@@ -78,7 +86,7 @@ try {
   await display.locator('#video').evaluate(v => { v.currentTime = v.duration - 0.15; });
   await poll(() => host.evaluate(() => window.tpv.getState()), s => s.requests.some(r => r.id === 'auto-one' && r.status === 'completed'), 'natural completion');
   const firstBumper = await poll(() => host.evaluate(() => window.tpv.getBumpers()), info => info.status.status === 'playing', 'automatic bumper after completion');
-  assert.equal(firstBumper.status.trackId, 'builtin-zen', 'The saved old default starts the bundled Zen track.');
+  assert.equal(firstBumper.status.trackId, 'builtin-de-sofa', 'The saved Zen selection starts Bumper De Sofá after upgrading.');
   assert.equal(await display.locator('#video').evaluate(v => v.paused && v.muted), true, 'Bumper must start only after karaoke is silent.');
   const firstGap = (await host.evaluate(() => window.tpv.getState())).nextStartAtMs;
   assert.ok(firstGap > Date.now(), 'The gap must remain active while the bumper plays.');
@@ -103,7 +111,7 @@ try {
   const afterRestart = await poll(() => host.evaluate(() => window.tpv.getBumpers()), info => info.status.status === 'playing', 'launch bumper with an interrupted paused performance');
   assert.equal(afterRestart.outputReady, true);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback.status, 'paused', 'Restart must not resume karaoke.');
-  assert.equal((await host.evaluate(() => window.tpv.getSettings())).settings.autoBumperTrackId, 'builtin-zen', 'The migrated bumper choice must survive restart.');
+  assert.equal((await host.evaluate(() => window.tpv.getSettings())).settings.autoBumperTrackId, 'builtin-de-sofa', 'The migrated bumper choice must survive restart.');
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', customBumper], { windowsHide: true });
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, customBumper);
   const added = await host.evaluate(() => window.tpv.addBumpers());
@@ -113,7 +121,7 @@ try {
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
   const audioGroup = preferences.locator('summary').filter({ hasText: /^Audio & Display$/ });
   if (!await audioGroup.evaluate(summary => summary.parentElement.open)) await audioGroup.click();
-  await preferences.getByRole('checkbox', { name: 'Include Zen (built in)' }).uncheck();
+  await preferences.getByRole('checkbox', { name: 'Include built-in tracks' }).uncheck();
   const trackPicker = preferences.getByLabel('Automatic bumper track');
   assert.deepEqual(await trackPicker.locator('option').evaluateAll(options => options.map(option => option.value)), [custom[0].id]);
   await preferences.getByRole('button', { name: 'Save preferences', exact: true }).click();
@@ -123,7 +131,7 @@ try {
   host = await launch();
   const customLaunch = await poll(() => host.evaluate(() => window.tpv.getBumpers()), info => info.status.status === 'playing', 'custom-only launch bumper');
   assert.equal(customLaunch.status.trackId, custom[0].id);
-  console.log('PASS: launch and interlude audio, automatic queue advance, Stop, and restart with one custom bumper. Audio was muted.');
+  console.log('PASS: all three built-ins, Zen settings migration, interlude audio, automatic queue advance, Stop, and custom-only restart. Audio was muted.');
 } finally {
   if (app) await app.close().catch(() => {});
   const actual = await realpath(temp);

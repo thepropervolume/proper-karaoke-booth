@@ -1,0 +1,5 @@
+[
+  { "id": "builtin-de-sofa", "name": "Bumper De Sofá", "file": "bumper-de-sofa.ogg" },
+  { "id": "builtin-de-television", "name": "Bumper De Televisión", "file": "bumper-de-television.ogg" },
+  { "id": "builtin-de-luna", "name": "Bumper De Luna", "file": "bumper-de-luna.ogg" }
+]
