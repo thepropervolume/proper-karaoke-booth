@@ -25,7 +25,8 @@ Usage:
   karabooth-cli [COMMAND [ARGS...]] [OPTIONS]
   karabooth-cli [COMMAND [SUBCOMMAND]] --help
   karabooth-cli --version [--json]
-  karabooth-cli completion (bash | zsh | fish | powershell)
+  karabooth-cli completion [bash | zsh | fish | powershell]
+  karabooth-cli completion install [bash | zsh | fish | powershell]
 ```
 
 Square brackets indicate optional arguments, parentheses group alternatives, and `|` separates choices. Run the CLI without a command for `status`. Use `COMMAND --help` for subcommands, or `COMMAND SUBCOMMAND --help` for the exact operands. Help, version information, and completion generation work without a running host or a discovery file.
@@ -122,7 +123,11 @@ Both config files accept the optional nonempty string keys `profileDir`, `discov
 
 An endpoint override still requires the owner-only discovery file, matching profile, and active PID. The port is assigned anew when the API starts, so remove a pinned endpoint after it changes.
 
-Tab completion works with the desktop closed. Load it for the current Bash or Zsh session with the appropriate command. Add the matching line to your shell startup file to keep it. In Zsh, load it after `compinit`.
+Tab completion works with the desktop closed. Use `completion [SHELL]` to print the script. `completion generate [SHELL]` is also accepted. If the shell is omitted, KaraBooth detects the calling shell or uses a supported login shell when the parent is unknown. Pass a shell name explicitly if detection is ambiguous.
+
+Use `karabooth-cli completion install SHELL` to install the script in a user folder. Fish loads it automatically. Bash can load it through the `bash-completion` package. For Zsh, PowerShell, or Bash without that package, the command prints the activation line on stderr. Add that line to your own profile to load it in future sessions. Installation leaves startup files alone, refuses a different existing script, and can be repeated safely. `--json` includes the path and activation command. Help and generation work without accessing the desktop.
+
+To load without installing, source the generated script for the current Bash or Zsh session with the appropriate command. Add the matching line to your shell startup file to keep it. In Zsh, load it after `compinit`.
 
 ```sh
 # Bash

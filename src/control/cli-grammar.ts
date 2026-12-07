@@ -1,7 +1,7 @@
 import { ControlError } from './protocol';
 import { SHORTCUT_ACTIONS } from '../domain/shortcuts';
 import { controlSettingsDefinitions } from './settings';
-import type { ControlCompletionNode, ControlCompletionOption } from './cli-completion';
+import { CONTROL_COMPLETION_SHELLS, type ControlCompletionNode, type ControlCompletionOption } from './cli-completion';
 
 export const formats = ['table', 'text', 'json', 'tsv'] as const;
 export type CliFormat = typeof formats[number];
@@ -17,6 +17,9 @@ type Command = Omit<ControlCompletionNode, 'commands'> & {
 const flag = (names: string[], value?: ControlCompletionOption['value']): ControlCompletionOption => ({ names, value });
 const leaf = (summary: string, usage = '', arity: readonly [number, number] = [0, 0], options?: readonly ControlCompletionOption[], example?: string): Command =>
   ({ summary, usage, arity, options, example });
+const completionUsage = '[bash | zsh | fish | powershell]';
+const completionAction = (summary: string, example: string): Command =>
+  ({ ...leaf(summary, completionUsage, [0, 1], undefined, example), arguments: [CONTROL_COMPLETION_SHELLS] });
 const choice = (name: string, values: readonly string[]) => flag([name], values);
 const readPage = flag(['--page'], []);
 const singerFlags = [flag(['--singer'], []), flag(['--co-singer'], [])];
@@ -110,7 +113,14 @@ export const grammar: Command = {
       settings: leaf('Open Preferences.'),
       keybindings: leaf('Open Keyboard Shortcuts.'),
     } },
-    completion: { ...leaf('Print an offline shell completion script.', 'bash | zsh | fish | powershell', [1, 1], undefined, 'completion bash'), arguments: [['bash', 'zsh', 'fish', 'powershell']] },
+    completion: {
+      summary: 'Print a shell completion script or install it for the current user. Omit the shell to detect it.',
+      usage: '[generate | install] ' + completionUsage, example: 'completion bash',
+      defaultAction: 'generate', implicitOperands: true, commands: {
+        generate: completionAction('Print a shell completion script.', 'completion generate bash'),
+        install: completionAction('Install a shell completion script for the current user.', 'completion install powershell'),
+      },
+    },
   },
 };
 if (grammar.commands) {
@@ -126,7 +136,7 @@ const invalid = (message: string) => new ControlError('invalid-request', message
 const argRequired = (option: string) => invalid(`Provide a value for ${option}.`);
 export function helpFor(path: string[], node: Command): string {
   const name = ['karabooth-cli', ...path].join(' ');
-  const suffix = node.commands ? ' COMMAND [OPTIONS]' : node.usage ? ` ${node.usage} [OPTIONS]` : ' [OPTIONS]';
+  const suffix = node.commands && !node.usage ? ' COMMAND [OPTIONS]' : node.usage ? ` ${node.usage} [OPTIONS]` : ' [OPTIONS]';
   const lines = [node.summary, '', `Usage: ${name}${suffix}`];
   if (node.commands) {
     lines.push('', 'Commands:');
