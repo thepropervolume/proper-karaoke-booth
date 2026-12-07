@@ -126,11 +126,20 @@ async function joinRoom(page: Page) {
 }
 
 async function expectCommand(page: Page, action: CohostAction, perform: () => Promise<void>) {
-  const before = await commands(page);
+  const before = await page.evaluate(() => ({ count: window.cohostFixture.commands.length, revision: window.cohostFixture.revision }));
   await perform();
-  await page.waitForFunction(previous => window.cohostFixture.commands.length > previous, before.length);
+  await page.waitForFunction(previous => window.cohostFixture.commands.length > previous, before.count);
   const after = await commands(page);
-  assert.deepEqual(after.slice(before.length), [{ action, revision: 10 + before.length }]);
+  assert.deepEqual(after.slice(before.count), [{ action, revision: before.revision }]);
+}
+
+async function openSkipConfirmation(page: Page) {
+  await button(page, 'Skip Song').click();
+  const sheet = page.locator('ion-modal.singer-sheet').filter({
+    has: page.getByRole('heading', { name: 'Skip this performance?' }),
+  });
+  await sheet.getByText('This uses the singer’s turn.', { exact: true }).waitFor();
+  return sheet;
 }
 
 // Use the same DOM events as a committed range change, without synthesizing a device pointer.
@@ -199,6 +208,7 @@ async function switchLiveQueue(page: Page) {
   await expectCommand(page, { type: 'live-queue', enabled: true }, () => button(editor, 'Turn On Live Queue').click());
   await editor.waitFor({ state: 'hidden' });
   await button(liveQueue, 'Turn Off').click();
+  await editor.getByText('Singers won’t be able to join or use Live Queue. Connected co-hosts can still control playback.', { exact: true }).waitFor();
   await expectCommand(page, { type: 'live-queue', enabled: false }, () => button(editor, 'Turn Off Live Queue').click());
   await editor.waitFor({ state: 'hidden' });
 }
@@ -235,11 +245,29 @@ try {
       await page.getByText('Vocal Mix', { exact: true }).click();
       await expectCommand(page, { type: 'stem-volume', requestId: 'playing-request', stemId: 'guide-vocal', volume: .3 },
         () => setSlider(page.getByRole('slider', { name: 'Guide vocal Volume' }), 30));
-      await expectCommand(page, { type: 'skip', requestId: 'playing-request' }, () => button(page, 'Skip Song').click());
+      const beforeSkip = await commands(page);
+      const skipSheet = await openSkipConfirmation(page);
+      assert.deepEqual(await commands(page), beforeSkip);
+      await button(skipSheet, 'Cancel').click();
+      await skipSheet.waitFor({ state: 'hidden' });
+      assert.deepEqual(await commands(page), beforeSkip);
+      await openSkipConfirmation(page);
+      await expectCommand(page, { type: 'skip', requestId: 'playing-request' }, () => button(skipSheet, 'Skip Performance').click());
+      await skipSheet.waitFor({ state: 'hidden' });
       await expectCommand(page, { type: 'play' }, () => button(page, 'Play Next').click());
       await page.getByText('Next on Stage', { exact: true }).waitFor();
       assert.equal(await page.getByRole('slider', { name: 'Guide vocal Volume' }).count(), 0);
       checks.push(`${platform}: transport sends ready revisions, absolute seek, normalized output and supported stem levels.`);
+
+      const beforeRestart = await commands(page);
+      await openSkipConfirmation(page);
+      await page.evaluate(() => window.cohostFixture.restartPerformance('restarted-request'));
+      await skipSheet.getByText('The current performance changed.', { exact: true }).waitFor();
+      await button(skipSheet, 'Skip Performance').and(page.locator('button:disabled')).waitFor();
+      await button(skipSheet, 'Cancel').click();
+      await skipSheet.waitFor({ state: 'hidden' });
+      assert.deepEqual(await commands(page), beforeRestart);
+      checks.push(`${platform}: cancel sends nothing, confirmed skip applies once, and an open confirmation cannot skip a new attempt.`);
 
       await editQueue(page);
       checks.push(`${platform}: co-hosts reorder, swap songs, add five partners, rename singers and confirm removals.`);
@@ -256,7 +284,7 @@ try {
       assert.deepEqual(await commands(page), beforeDisconnect);
       await publish(page, 'ready');
       await reconnecting.waitFor({ state: 'detached' });
-      await expectCommand(page, { type: 'pause', requestId: 'next-request' }, () => button(page, 'Pause').click());
+      await expectCommand(page, { type: 'pause', requestId: 'restarted-request' }, () => button(page, 'Pause').click());
 
       await button(page, 'Edit Replacement Song').click();
       const editor = page.locator('ion-modal.singer-sheet');

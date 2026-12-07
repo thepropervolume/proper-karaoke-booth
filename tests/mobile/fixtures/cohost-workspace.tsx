@@ -39,6 +39,15 @@ function publish(kind: CohostState['kind']) {
   for (const listener of listeners) listener();
 }
 
+function restartPerformance(requestId: string) {
+  if (!snapshot.playback) throw new Error('There is no active performance to restart.');
+  snapshot = {
+    ...snapshot, revision: snapshot.revision + 1,
+    playback: { ...snapshot.playback, requestId, positionSeconds: 0 },
+  };
+  publish('ready');
+}
+
 const connection: CohostConnection = {
   getState: () => state,
   subscribe(listener) {
@@ -123,6 +132,8 @@ const connection: CohostConnection = {
 // The fixture bundle is built separately and never included in mobile releases.
 export type CohostFixture = {
   publish: typeof publish;
+  restartPerformance: typeof restartPerformance;
+  readonly revision: number;
   commands: readonly Command[];
   rooms: readonly CohostRoomIdentity[];
   platform: string;
@@ -130,7 +141,9 @@ export type CohostFixture = {
 declare global {
   interface Window { cohostFixture: CohostFixture }
 }
-window.cohostFixture = { publish, commands, rooms, platform: Capacitor.getPlatform() };
+window.cohostFixture = {
+  publish, restartPerformance, get revision() { return snapshot.revision; }, commands, rooms, platform: Capacitor.getPlatform(),
+};
 setupIonicReact({ animated: false });
 createRoot(document.getElementById('root')!).render(<IonApp>
   <MobileApp connectCohost={room => { rooms.push(room); return connection; }} />

@@ -3,8 +3,10 @@ import { IonButton } from '@ionic/react';
 import { CohostQueue } from './CohostQueue';
 import { CohostTransport } from './CohostTransport';
 import { SingerSheet } from './SingerSheet';
-import type { CohostAction, CohostConnection, CohostState } from './cohost-connection';
+import type { CohostAction, CohostConnection, CohostState, CohostTrack } from './cohost-connection';
 import './cohost-playback.css';
+
+type Confirmation = { kind: 'skip'; track: CohostTrack } | { kind: 'live-queue'; enabled: boolean };
 
 export function CohostPlayback({ connection, state }: {
   connection: CohostConnection;
@@ -13,10 +15,20 @@ export function CohostPlayback({ connection, state }: {
   const { snapshot } = state;
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const [liveQueueChange, setLiveQueueChange] = useState<boolean | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const sending = useRef(false);
   const stale = state.kind === 'stale';
   const disabled = pending || stale;
+  const skip = confirmation?.kind === 'skip' ? confirmation.track : undefined;
+  const liveQueueChange = confirmation?.kind === 'live-queue' ? confirmation.enabled : undefined;
+  const performanceChanged = !!skip && snapshot.playback?.requestId !== skip.requestId;
+
+  function openConfirmation(next: Confirmation) {
+    setFeedback('');
+    setConfirmation(next);
+  }
+
+  function closeConfirmation() { setConfirmation(null); }
 
   async function dispatch(action: CohostAction): Promise<boolean> {
     if (sending.current || disabled) return false;
@@ -47,8 +59,9 @@ export function CohostPlayback({ connection, state }: {
 
   return <div className="cohost-playback">
     {stale && <p className="singer-workspace-status" role="status">Reconnecting to the host. Controls are paused.</p>}
-    {feedback && liveQueueChange === null && <p className="singer-workspace-status" role="alert">{feedback}</p>}
-    <CohostTransport snapshot={snapshot} disabled={disabled} dispatch={dispatch} />
+    {feedback && !confirmation && <p className="singer-workspace-status" role="alert">{feedback}</p>}
+    <CohostTransport snapshot={snapshot} disabled={disabled} dispatch={dispatch}
+      requestSkip={track => openConfirmation({ kind: 'skip', track })} />
     <CohostQueue snapshot={snapshot} disabled={disabled} dispatch={dispatch} searchSongs={searchSongs} />
     <section className="cohost-live-queue" aria-labelledby="cohost-live-queue-title">
       <div>
@@ -56,20 +69,34 @@ export function CohostPlayback({ connection, state }: {
         <p className="mobile-quiet" role="status">{snapshot.liveQueueEnabled ? 'On' : 'Off'}</p>
       </div>
       <IonButton type="button" className="singer-ion-action" fill="outline" shape="round" disabled={disabled}
-        onClick={() => { setFeedback(''); setLiveQueueChange(!snapshot.liveQueueEnabled); }}>
+        aria-haspopup="dialog"
+        onClick={() => openConfirmation({ kind: 'live-queue', enabled: !snapshot.liveQueueEnabled })}>
         {snapshot.liveQueueEnabled ? 'Turn Off' : 'Turn On'}
       </IonButton>
     </section>
-    {liveQueueChange !== null && <SingerSheet title={liveQueueChange ? 'Turn On Live Queue?' : 'Turn Off Live Queue?'}
-      dismiss={() => setLiveQueueChange(null)} busy={pending}>
-      <p>{liveQueueChange ? 'Everyone in the room can use Live Queue again.'
-        : 'Live Queue will pause for everyone in this room.'}</p>
+    {skip && <SingerSheet title="Skip this performance?" dismiss={closeConfirmation} busy={pending}>
+      <p>{skip.title}{skip.singers.length > 0 && ' · ' + skip.singers.join(' & ')}</p>
+      <p>This uses the singer’s turn.</p>
+      {performanceChanged && <p role="status">The current performance changed.</p>}
+      {stale && <p role="status">Reconnect before skipping a performance.</p>}
+      {feedback && <p role="alert">{feedback}</p>}
+      <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
+        disabled={disabled || performanceChanged} onClick={async () => {
+          if (await dispatch({ type: 'skip', requestId: skip.requestId })) closeConfirmation();
+        }}>Skip Performance</IonButton>
+      <IonButton type="button" className="singer-ion-action" expand="block" shape="round" fill="clear"
+        disabled={pending} onClick={closeConfirmation}>Cancel</IonButton>
+    </SingerSheet>}
+    {liveQueueChange !== undefined && <SingerSheet title={liveQueueChange ? 'Turn On Live Queue?' : 'Turn Off Live Queue?'}
+      dismiss={closeConfirmation} busy={pending}>
+      <p>{liveQueueChange ? 'Singers can join the room and use Live Queue again.'
+        : 'Singers won’t be able to join or use Live Queue. Connected co-hosts can still control playback.'}</p>
       {stale && <p role="status">Reconnect before changing Live Queue.</p>}
       {feedback && <p role="alert">{feedback}</p>}
       <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
         disabled={disabled || liveQueueChange === snapshot.liveQueueEnabled}
         onClick={async () => {
-          if (await dispatch({ type: 'live-queue', enabled: liveQueueChange })) setLiveQueueChange(null);
+          if (await dispatch({ type: 'live-queue', enabled: liveQueueChange })) closeConfirmation();
         }}>{liveQueueChange ? 'Turn On Live Queue' : 'Turn Off Live Queue'}</IonButton>
     </SingerSheet>}
   </div>;
