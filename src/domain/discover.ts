@@ -1,10 +1,16 @@
 import { isCatalogRequestTrack, type CatalogRequestTrack } from './catalog-request';
 
+export type DiscoverRecording = CatalogRequestTrack & {
+  catalogNumber?: string;
+  durationSeconds?: number;
+  arrangementBpm?: number;
+  arrangementKeys?: string[];
+};
 export type DiscoverSong = {
   id: string;
   title: string;
   artist: string;
-  recordings: CatalogRequestTrack[];
+  recordings: DiscoverRecording[];
   genres: string[];
   styles: string[];
   moods: string[];
@@ -26,16 +32,39 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 function int(value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 }
+const bpm = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 500;
+
+export function discoverRequestTrack(recording: DiscoverRecording): CatalogRequestTrack {
+  const { catalogNumber, durationSeconds, arrangementBpm, arrangementKeys, ...track } = recording;
+  return track;
+}
+
+function parseRecording(value: unknown): DiscoverRecording | null {
+  if (!object(value)) return null;
+  const { catalogNumber, durationSeconds, arrangementBpm, arrangementKeys, ...track } = value;
+  if (!isCatalogRequestTrack(track) || catalogNumber !== undefined && !text(catalogNumber, 96) ||
+      durationSeconds !== undefined && !int(durationSeconds, 1, 21600) ||
+      arrangementBpm !== undefined && !bpm(arrangementBpm) ||
+      arrangementKeys !== undefined && !list(arrangementKeys, 12, 20)) return null;
+  return { ...track, catalogNumber, durationSeconds, arrangementBpm, arrangementKeys };
+}
 
 function parseSong(value: unknown): DiscoverSong | null {
   if (!object(value) || !text(value.id, 120) || !text(value.title) || !text(value.artist) ||
       !list(value.genres, 40, 160) || !list(value.styles, 40, 160) || !list(value.moods, 40, 160) ||
       !Array.isArray(value.recordings) || !value.recordings.length || value.recordings.length > 100 ||
-      !value.recordings.every(isCatalogRequestTrack) || new Set(value.recordings.map(track => track.youtubeId)).size !== value.recordings.length ||
       value.releaseYear !== undefined && !int(value.releaseYear, 1000, 2100) ||
-      value.originalBpm !== undefined && (typeof value.originalBpm !== 'number' || !Number.isFinite(value.originalBpm) || value.originalBpm < 1 || value.originalBpm > 500) ||
+      value.originalBpm !== undefined && !bpm(value.originalBpm) ||
       value.originalKeys !== undefined && !list(value.originalKeys, 12, 20)) return null;
-  const { id, title, artist, recordings, genres, styles, moods, releaseYear, originalBpm, originalKeys } = value;
+  const recordings: DiscoverRecording[] = [];
+  const videoIds = new Set<string>();
+  for (const row of value.recordings) {
+    const recording = parseRecording(row);
+    if (!recording || videoIds.has(recording.youtubeId)) return null;
+    videoIds.add(recording.youtubeId);
+    recordings.push(recording);
+  }
+  const { id, title, artist, genres, styles, moods, releaseYear, originalBpm, originalKeys } = value;
   const song: DiscoverSong = { id, title, artist, recordings, genres, styles, moods, releaseYear, originalBpm, originalKeys };
   if (value.popularity !== undefined) {
     const data = value.popularity;

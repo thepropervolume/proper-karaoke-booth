@@ -210,15 +210,35 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .song-menu button:hover:not(:disabled) { background: var(--panel-raised); }
 .section-gap { margin-top: 25px; }
 
-.collections-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.discover-panel { display: grid; gap: 8px; }
-.discover-panel > details { padding: 6px 0; }
-.discover-controls, .discover-facets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.discover-facets { padding-top: 8px; }
-.discover-panel button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel-raised); }
+.collections-nav { display: flex; gap: 6px; margin-bottom: 8px; padding: 3px 2px 5px; overflow-x: auto; scrollbar-width: thin; }
+.collections-nav > button { flex: none; min-height: 30px; white-space: nowrap; }
+.discover-panel { display: grid; gap: 8px; container-type: inline-size; }
+.discover-refinements, .discover-controls, .discover-facets, .discover-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.discover-refinements { gap: 5px 16px; }
+.discover-refinements details[open] { flex-basis: 100%; }
+.discover-refinements summary { cursor: pointer; }
+.discover-refinements h3 { margin: 7px 0 3px; font-size: .9rem; }
+.discover-facets { max-height: 120px; overflow-y: auto; padding: 5px 2px 3px; }
+.discover-facets--genres > button { display: grid; gap: 2px; text-align: start; min-width: 104px; }
+.discover-facets--genres small { color: var(--muted); }
+.discover-chips button, .discover-controls button, .discover-controls select, .discover-song button { min-height: 30px; }
+.discover-chips button, .discover-panel button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel-selected); }
 .discover-controls label { display: inline-flex; align-items: center; gap: 6px; }
 .discover-controls [role="status"] { margin-inline-start: auto; color: var(--muted); }
-.discover-song { align-items: start; }
+.discover-song.track-row {
+  grid-template: 'song action' auto 'metrics action' auto / minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 10px;
+  padding-block: 6px;
+}
+.discover-song__identity { grid-area: song; }
+.discover-song > .discover-song__metrics { display: block; grid-area: metrics; }
+.discover-song__action { grid-area: action; }
+.discover-song small { line-height: 1.25; }
+.discover-song__metrics:empty { display: none; }
+@container (min-width: 580px) {
+  .discover-song.track-row { grid-template: 'song metrics action' auto / minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; }
+}
 .discover-recordings { max-width: min(220px, 45vw); }
 .discover-recordings button { display: block; margin-block: 5px; width: 100%; text-align: left; }
 .playlist-browser { display: grid; gap: 8px; margin-top: 12px; }

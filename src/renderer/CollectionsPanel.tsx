@@ -9,7 +9,11 @@ import { ImportedPlaylists } from './ImportedPlaylists';
 import { ShowReportsPanel } from './ShowReportsPanel';
 import { DiscoverPanel } from './DiscoverPanel';
 
+export type CollectionView = 'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
+
 type Props = {
+  view: CollectionView;
+  setView(view: CollectionView): void;
   data: CollectionsSnapshot;
   latest: readonly { song: SongResult; date: string }[];
   latestLoading: boolean;
@@ -28,8 +32,7 @@ type Props = {
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
-  const [view, setView] = useState<'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports'>('playlists');
+export function CollectionsPanel({ view, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
   useEffect(() => {
     onLatestVisibility(view === 'latest');
     return () => onLatestVisibility(false);

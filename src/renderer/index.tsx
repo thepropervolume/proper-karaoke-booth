@@ -31,7 +31,9 @@ import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { MissingSongRequest, MissingSongReview, MissingSongStatus } from '../domain/missing-request';
 import { KJ_PICKS_ID, type CollectionsAction, type CollectionsSnapshot, type KjDiscoverySelection } from '../domain/collections';
 import { Icon } from './Icon';
-import { CollectionsPanel } from './CollectionsPanel';
+import { CollectionsPanel, type CollectionView } from './CollectionsPanel';
+import { initialDiscoverView } from './DiscoverPanel';
+import { sourceForVersion } from '../domain/source-visibility';
 import { PlaybackTimeline } from './PlaybackTimeline';
 import { HostNotice, type NoticeTone } from './HostNotice';
 import type { MediaRecovery } from '../main/host-transport';
@@ -117,7 +119,8 @@ type BrandSearchResults = {
   partyTyme: PartyTymeSearchReply | null;
   catalogs: ProviderCatalogSearchResult[] | null;
 };
-type LibraryBrowseSession = { facet: LibraryBrowse | null; sources: SongResultProvider[]; brandResults: BrandSearchResults | null };
+type LibraryBrowseSession = { facet: LibraryBrowse | null; sources: SongResultProvider[]; brandResults: BrandSearchResults | null;
+  discoverTrack?: CatalogRequestTrack };
 type Screen = 'library' | 'sources' | 'requests' | 'singers' | 'playlists' | 'remote';
 type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true; mediaRecovery?: MediaRecovery };
 type QueueSelection = LibrarySearchVersion & { youtubeSearchReceipt?: { searchId: string; videoId: string }; partyTymeReceipt?: { searchId: string; videoId: string }; karaFunReceipt?: { searchId: string; songId: string; catalog: 'catalog' | 'community' } };
@@ -269,6 +272,11 @@ function App() {
   useEffect(() => { let alive = true; void window.tpv.getAppVersion().then(value => {if(alive)setAppVersion(value);}).catch(() => {});return()=>{alive=false;}; }, []);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
+  const [collectionView, setCollectionView] = useState<CollectionView>('playlists');
+  const [discoverView, setDiscoverView] = useState(initialDiscoverView);
+  const discoverScrollTop = useRef(0);
+  const discoverBackFocus = useRef<string | null>(null);
+  const mainWorkspace = useRef<HTMLElement>(null);
   const [search, setSearch] = useState('');
   const [browseSession, setBrowseSession] = useState<LibraryBrowseSession | null>(null);
   const libraryBrowse = browseSession?.facet ?? null;
@@ -527,8 +535,9 @@ function App() {
   const sourceFilterKey = sourceFilters.join(',');
   const offersSource = (provider: SongResultProvider) => (!activeLibraryTag || provider === 'local') &&
     settings.sourceVisibility[provider] && (!sourceFilters.length || sourceFilters.includes(provider));
+  const discoverTrack = browseSession?.discoverTrack;
   const duetsOnly = libraryFilter === 'duets';
-  const libraryBrowsing = Boolean(libraryBrowse || activeLibraryTag || search.trim() || sourceFilters.length || duetsOnly);
+  const libraryBrowsing = Boolean(discoverTrack || libraryBrowse || activeLibraryTag || search.trim() || sourceFilters.length || duetsOnly);
   // The visible search stays empty while the selected facet drives catalog discovery.
   const artistQuery = libraryBrowse?.kind === 'artist' ? libraryBrowse.label : '';
   const providerQuery = libraryBrowse ? artistQuery : search;
@@ -562,7 +571,8 @@ function App() {
     return counts;
   }, [state?.versions, collections.history, latestClock]);
   const loadDiscover = useCallback((): Promise<DiscoverResult> => settings.sourceVisibility.karaokenerds
-    ? window.tpv.getCatalogDiscover() : Promise.resolve({ status: 'disabled' }), [settings.sourceVisibility.karaokenerds]);
+    ? window.tpv.getCatalogDiscover() : Promise.resolve({ status: 'disabled' }),
+  [settings.sourceVisibility.karaokenerds, settings.songBlacklist, settings.artistBlacklist]);
   const discoverSaved = useMemo(() => {
     const visible = new Set(versions.map(version => version.id));
     const saved = new Map<string, Version | null>();
@@ -576,30 +586,36 @@ function App() {
   const discoverPolicy = state?.policy;
   const discoverAllowed = useCallback((track: CatalogRequestTrack) => {
     if (!settings.sourceVisibility.karaokenerds || !discoverPolicy || blacklist.isBlocked(track)) return false;
-    if (discoverSaved.has(track.youtubeId)) return !!discoverSaved.get(track.youtubeId);
+    if (discoverSaved.has(track.youtubeId)) {
+      const saved = discoverSaved.get(track.youtubeId);
+      return !!saved && settings.sourceVisibility[sourceForVersion(saved)];
+    }
     return !discoverPolicy.ageRestricted && discoverPolicy.includeVersionIds === null &&
       !discoverPolicy.excludeVersionIds.includes('catalog:youtube:' + track.youtubeId);
-  }, [settings.sourceVisibility.karaokenerds, discoverPolicy, blacklist, discoverSaved]);
-  const queueDiscover = (track: CatalogRequestTrack) => {
-    if (!busy && discoverAllowed(track)) setQueueVersion(discoverSaved.get(track.youtubeId) ??
-      { ...catalogRecording(track, 'catalog:youtube:' + track.youtubeId, 'karaokenerds'), catalogTrack: track });
-  };
+  }, [settings.sourceVisibility, discoverPolicy, blacklist, discoverSaved]);
   useEffect(() => {
     const timer = window.setInterval(() => setLatestClock(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey, libraryBrowse, activeLibraryTag]);
-  const catalogSearch = useLibraryCatalogSearch(catalogQuery, screen === 'library' && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
+  const catalogSearch = useLibraryCatalogSearch(catalogQuery, screen === 'library' && !discoverTrack && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
     communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, !!libraryBrowse);
   const providerCatalogScope = JSON.stringify([providerCatalogRevision, settings.providerCatalogEnabled, settings.showUnavailableSources, settings.providerCatalogProfiles, state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymeAccount.state, partyTymeAccount.revision]);
   const providerSearch = useProviderCatalogSearch(providerQuery, settings.providerCatalogEnabled && settings.showUnavailableSources && screen === 'library' && libraryFilter === 'all'
     && (offersSource('partytyme') || offersSource('sunfly') || offersSource('stingray')), providerCatalogScope, window.tpv.searchProviderCatalog);
   const libraryRows = useMemo(() => {
     if (!state) return [];
+    if (discoverTrack) {
+      if (!discoverAllowed(discoverTrack)) return [];
+      const saved = discoverSaved.get(discoverTrack.youtubeId);
+      return saved ? [saved] : [
+        { ...catalogRecording(discoverTrack, 'catalog:youtube:' + discoverTrack.youtubeId, 'karaokenerds'), catalogTrack: discoverTrack },
+      ];
+    }
     if (!libraryBrowsing) return versions.filter(version => version.id === revealedLibraryId);
     return unifiedLibrary(state, libraryBrowse ? '' : search, libraryFilenames, importSort, duetsOnly ? 'all' : libraryFilter,
       !activeLibraryTag && catalogSearch.result?.status === 'ready' ? catalogSearch.result.tracks : [], versions).filter(version => !blacklist.isBlocked(version));
-  }, [state, versions, search, libraryFilenames, importSort, libraryFilter, duetsOnly, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse, activeLibraryTag]);
+  }, [state, versions, search, libraryFilenames, importSort, libraryFilter, duetsOnly, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse, activeLibraryTag, discoverTrack, discoverAllowed, discoverSaved]);
   const karaFunSearch = useKaraFunSearch(window.tpv.karaFun, karaFunAccount, providerQuery, settings.sourceVisibility.karafun && offersSource('karafun') && screen === 'library' && (libraryFilter === 'all' || duetsOnly), providerCatalogScope);
   const partyTymeSearch = usePartyTymeSearch(window.tpv.partyTyme, partyTymeAccount, providerQuery, settings.sourceVisibility.partytyme && offersSource('partytyme') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
   const youtubeSearch = useYouTubeSearch(window.tpv.youtubeSearch, providerQuery, settings.sourceVisibility.youtube && offersSource('youtube') && settings.youtubeSearchEnabled && screen === 'library' && libraryFilter === 'all' && !state?.policy.ageRestricted && state?.policy.includeVersionIds === null,
@@ -725,6 +741,18 @@ function App() {
     setSelectedVersionId('');
     setRevealedLibraryId('');
     setSearch(song.title);
+    navigateWorkspace('library');
+  };
+  const findDiscoverTrack = (track: CatalogRequestTrack) => {
+    if (busy || !discoverAllowed(track)) return;
+    discoverScrollTop.current = mainWorkspace.current?.scrollTop ?? 0;
+    ++browseIntent.current;
+    setBrowseSession({ facet: null, sources: [], brandResults: null, discoverTrack: track });
+    setLibraryTagFilter('');
+    setLibraryFilter('all');
+    setSearch('');
+    setRevealedLibraryId('');
+    setSelectedVersionId(discoverSaved.get(track.youtubeId)?.id ?? 'catalog:youtube:' + track.youtubeId);
     navigateWorkspace('library');
   };
   const saveLibrarySources = async (selected: SongResultProvider[]) => {
@@ -1141,6 +1169,7 @@ function App() {
   const previewSeparator = preview && hostVisiblePanels.queue ? <PanelSeparator className="preview-separator" label="Resize Singer Preview" orientation="horizontal" value={previewSize} minimum={90} maximum={previewMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.preview} reverse={settings.hostPreviewPosition === 'below'} onChange={value => changePanelSize('preview', value)} onCommit={value => commitPanelSize('preview', value)} /> : null;
 
   return <div className="app" data-layout={settings.layout} style={panelStyle}
+    data-discover={screen === 'playlists' && collectionView === 'discover' || undefined}
     data-sidebar-hidden={!hostVisiblePanels.navigation || undefined} data-library-hidden={!hostVisiblePanels.library || undefined}
     data-right-hidden={!hasRightPanels || undefined} data-queue-hidden={!hostVisiblePanels.queue || undefined}>
     <header className="topbar">
@@ -1177,7 +1206,11 @@ function App() {
       <div className="sidebar__host"><div className="eyebrow">Host Workspace</div>{([['requests', 'Requests', 'inbox'], ['singers', 'Singers', 'singers'], ['remote', 'Live Queue', 'remote']] as const).map(([id, label, icon]) => <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span>{id === 'requests' && pending.length > 0 && <span className="nav-item__count" aria-hidden="true">{pending.length}</span>}</button>)}</div>
     </nav>}
     {hostVisiblePanels.navigation && (hostVisiblePanels.library || hasRightPanels) && <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />}
-    <main hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}>
+    <main ref={mainWorkspace} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
+      onScroll={event => {
+        if (screen === 'playlists' && collectionView === 'discover' && event.currentTarget.querySelector('.discover-panel'))
+          discoverScrollTop.current = event.currentTarget.scrollTop;
+      }}>
       {screen==='remote' && <><InternetSessionPanel bridge={window.tpv.internetSessions} />
         <details><summary>LAN Singer Screens</summary><SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
           onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} /></details></>}
@@ -1188,6 +1221,12 @@ function App() {
           <div className="page-heading library-heading">
             <h2>Song Library <Tooltip text="Double-click or press Enter to choose a singer and queue. Right-click for more actions."><button type="button" className="help-button" aria-label="Song library help">?</button></Tooltip></h2>
             <div className="library-meta">
+              {discoverTrack && <button type="button" onClick={() => {
+                discoverBackFocus.current = discoverTrack.youtubeId;
+                clearLibraryBrowse();
+                setCollectionView('discover');
+                navigateWorkspace('playlists');
+              }}>Back to Discover</button>}
               <span role="status" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'result' : 'results'}</span>
               {libraryBrowse && <span className="library-browse-filter">{libraryBrowse.kind === 'artist' ? 'Artist' : 'Brand'} · {libraryBrowse.label}</span>}
             </div>
@@ -1288,11 +1327,12 @@ function App() {
             onRemove={() => { if (window.confirm(`Remove ${s.name} from this show? Their history, playlists and points will be kept, and their remote access will end.`)) void command({ type: 'removeSinger', singerId: s.id }, 'Singer removed from this show.'); }} />)}
           {!state.singers.some(s => !s.archived) && <p className="empty">No singers yet.</p>}
         </>}
-        {screen === 'playlists' && <CollectionsPanel data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
+        {screen === 'playlists' && <CollectionsPanel view={collectionView} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
           onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
           loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} versions={versions} singers={state.singers}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
-          selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, request: queueDiscover, recent: discoverPerformances }} />}
+          selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack,
+            recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}

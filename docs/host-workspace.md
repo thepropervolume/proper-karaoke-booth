@@ -104,9 +104,11 @@ A completed performance or adding a track to a regular playlist or KJ Picks remo
 
 ## Discover
 
-Open **Collections → Discover** to browse the published, reviewed Karaoke Nerds catalog. Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Open a song’s recording list to choose exactly which karaoke video to queue.
+Open **Collections → Discover** to browse the published, reviewed Karaoke Nerds catalog. Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Choose **Find in Library**, or select one of several available recordings, to open the exact video in Song Library. **Back to Discover** restores the filters, sort and scroll position.
 
 **Most listened to** uses ListenBrainz listener counts for the linked original recording and shows total listens with their source. **Most sung here** uses completed performances from the last 90 days on this installation. Original BPM and keys describe the original recording. The karaoke video's tempo and key may differ. **Unclassified** shows reviewed songs whose genre, style and mood remain unknown.
+
+When available, recording options show the full producer code, duration and verified karaoke arrangement tempo and key separately from the original recording.
 
 ## Song and Artist Blacklists
 

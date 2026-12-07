@@ -1,12 +1,14 @@
 import { createPool, type Pool, type RowDataPacket } from 'mysql2/promise';
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { parseProducerCatalogNumber } from '../../src/catalog/producer-track-code';
 import { isCatalogRequestTrack, type CatalogRequestTrack } from '../../src/domain/catalog-request';
-import { DISCOVER_MAX_BYTES, parseDiscoverSnapshot, type DiscoverSnapshot, type DiscoverSong } from '../../src/domain/discover';
+import { DISCOVER_MAX_BYTES, parseDiscoverSnapshot, type DiscoverRecording, type DiscoverSnapshot, type DiscoverSong } from '../../src/domain/discover';
 import { readMetadataTargetConfiguration } from './metadata-config';
 
 type Binding = {
   youtubeId: string; title: string; artist: string; brandCode: string;
+  videoEntityId: string;
   kind: 'work' | 'original_recording'; objectId: string; namespace: string; externalId: string;
 };
 type Fact = { objectId: string; field: string; value: string };
@@ -26,6 +28,16 @@ function nameValues(values: unknown[]) {
     value && typeof value === 'object' && 'label' in value && typeof value.label === 'string' ? [value.label] : []))]
     .filter(value => !!value.trim() && value.length <= 160).sort((a, b) => a.localeCompare(b));
 }
+function keysOf(values: unknown[]): string[] | undefined {
+  const lists = values.flatMap(value => Array.isArray(value) ?
+    [value.flatMap(key => typeof key?.tonic === 'string' && /^[A-G][#b]?$/.test(key.tonic) && ['major', 'minor'].includes(key.mode) ?
+      [key.tonic + ' ' + key.mode] : [])] : []);
+  const keys = single(lists.filter(list => list.length > 0 && list.length <= 12).map(list => JSON.stringify([...new Set(list)])));
+  return keys ? JSON.parse(keys) : undefined;
+}
+function bpmOf(values: unknown[]): number | undefined {
+  return single(values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 500));
+}
 export function discoverProjection(revision: string, bindings: readonly Binding[], facts: readonly Fact[], popularity: readonly Popularity[]): DiscoverSnapshot {
   const byVideo = new Map<string, Binding[]>();
   for (const binding of bindings) {
@@ -34,6 +46,7 @@ export function discoverProjection(revision: string, bindings: readonly Binding[
     byVideo.set(binding.youtubeId, rows);
   }
   const bySong = new Map<string, { primary: Identity; recordings: CatalogRequestTrack[]; originals: Set<string> }>();
+  const videoEntities = new Map<string, string>();
   for (const rows of byVideo.values()) {
     const [first] = rows;
     const work = single(rows.filter(row => row.kind === 'work').map(row => row.objectId));
@@ -43,6 +56,7 @@ export function discoverProjection(revision: string, bindings: readonly Binding[
     const track = { youtubeId: first.youtubeId, title: first.title, artist: first.artist,
       ...(/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(first.brandCode) ? { brandCode: first.brandCode } : {}) };
     if (!isCatalogRequestTrack(track)) continue;
+    videoEntities.set(track.youtubeId, first.videoEntityId);
     const group = bySong.get(primary.objectId) ?? { primary, recordings: [], originals: new Set<string>() };
     group.recordings.push(track);
     // Conflicting original recordings are distinct from missing measurements.
@@ -66,17 +80,22 @@ export function discoverProjection(revision: string, bindings: readonly Binding[
     const metadata = original ? factIndex.get(original) : undefined;
     const releases = data('release_date').flatMap(value => value && typeof value === 'object' && 'year' in value &&
       typeof value.year === 'number' && Number.isInteger(value.year) ? [value.year] : []);
-    const originalBpm = single((metadata?.get('bpm') ?? []).filter((value): value is number => typeof value === 'number'));
-    const keyLists = (metadata?.get('keys') ?? []).flatMap(value => Array.isArray(value) ?
-      [value.flatMap(key => typeof key?.tonic === 'string' && /^[A-G][#b]?$/.test(key.tonic) && ['major', 'minor'].includes(key.mode) ?
-        [key.tonic + ' ' + key.mode] : [])] : []);
-    const keys = single(keyLists.map(value => JSON.stringify(value)));
+    const originalBpm = bpmOf(metadata?.get('bpm') ?? []);
+    const originalKeys = keysOf(metadata?.get('keys') ?? []);
     const metric = original ? metrics.get(original) : undefined;
     const first = recordings[0];
+    const withArrangements: DiscoverRecording[] = recordings.map(track => {
+      const facts = factIndex.get(videoEntities.get(track.youtubeId)!);
+      const catalogNumber = parseProducerCatalogNumber(single(facts?.get('producer_track_code') ?? []), track.brandCode);
+      const duration = single((facts?.get('duration_seconds') ?? []).filter((value): value is number =>
+        typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 21600));
+      return { ...track, catalogNumber, durationSeconds: duration === undefined ? undefined : Math.round(duration),
+        arrangementBpm: bpmOf(facts?.get('bpm') ?? []), arrangementKeys: keysOf(facts?.get('keys') ?? []) };
+    });
     songs.push({ id: primary.namespace + ':' + primary.externalId,
       title: single(nameValues(data('title'))) ?? first.title, artist: single(nameValues(data('artist_credit'))) ?? first.artist,
       genres: nameValues(data('genre')), styles: nameValues(data('style')), moods: nameValues(data('mood')),
-      recordings, releaseYear: single(releases), originalBpm, originalKeys: keys ? JSON.parse(keys) : undefined,
+      recordings: withArrangements, releaseYear: single(releases), originalBpm, originalKeys,
       ...(metric ? { popularity: { listens: Number(metric.listens), listeners: Number(metric.listeners), observedAt: metric.observedAt } } : {}) });
   }
   const snapshot = parseDiscoverSnapshot({ version: 1, catalogRevision: revision, songs });
@@ -92,7 +111,7 @@ export async function readDiscoverProjection(pool: Pool) {
       "SELECT CAST(source_revision AS CHAR) AS revision, run_id FROM tpv_sm_seed_run WHERE source_key = 'karaoke-nerds' ORDER BY source_revision DESC LIMIT 1");
     if (!runs[0]) throw new Error('The current Karaoke Nerds seed is unavailable.');
     const [bindings] = await connection.execute<(Binding & RowDataPacket)[]>(
-      'SELECT e.identity_value AS youtubeId, k.title, k.artist_credit AS artist, k.brand_code AS brandCode, ' +
+      'SELECT e.identity_value AS youtubeId, CAST(e.entity_id AS CHAR) AS videoEntityId, k.title, k.artist_credit AS artist, k.brand_code AS brandCode, ' +
       'r.object_kind AS kind, CAST(r.object_id AS CHAR) AS objectId, o.identity_namespace AS namespace, o.identity_value AS externalId ' +
       'FROM tpv_sm_karaoke_nerds k JOIN tpv_sm_entity e USING (entity_id) JOIN tpv_sm_relationship r ON r.subject_id = k.entity_id ' +
       "JOIN tpv_sm_entity o ON o.entity_id = r.object_id WHERE k.last_seen_run = ? AND e.identity_namespace = 'youtube' AND " +
@@ -100,10 +119,12 @@ export async function readDiscoverProjection(pool: Pool) {
     const [facts] = await connection.execute<(Fact & RowDataPacket)[]>(
       'SELECT CAST(a.entity_id AS CHAR) AS objectId, a.field_name AS field, CAST(a.value_json AS CHAR CHARACTER SET utf8mb4) AS value ' +
       "FROM tpv_sm_assertion a WHERE a.decision = 'accepted' AND a.reuse_scope = 'publishable' " +
-      "AND a.field_name IN ('title','artist_credit','genre','style','mood','release_date','bpm','keys') " +
-      'AND (a.rights_until IS NULL OR a.rights_until > UTC_TIMESTAMP(3)) AND EXISTS (' +
+      'AND (a.rights_until IS NULL OR a.rights_until > UTC_TIMESTAMP(3)) AND (' +
+      "(a.field_name IN ('title','artist_credit','genre','style','mood','release_date','bpm','keys') AND EXISTS (" +
       'SELECT 1 FROM tpv_sm_relationship r JOIN tpv_sm_karaoke_nerds k ON k.entity_id = r.subject_id WHERE r.object_id = a.entity_id AND k.last_seen_run = ? AND ' +
-      clauses + ')', [runs[0].run_id]);
+      clauses + ")) OR (a.field_name IN ('producer_track_code','duration_seconds','bpm','keys') AND EXISTS (" +
+      'SELECT 1 FROM tpv_sm_relationship r JOIN tpv_sm_karaoke_nerds k ON k.entity_id = r.subject_id WHERE r.subject_id = a.entity_id AND k.last_seen_run = ? AND ' +
+      clauses + ')))', [runs[0].run_id, runs[0].run_id]);
     const [metrics] = await connection.execute<(Popularity & RowDataPacket)[]>(
       "SELECT CAST(p.entity_id AS CHAR) AS objectId, CAST(p.listens AS CHAR) AS listens, CAST(p.listeners AS CHAR) AS listeners, " +
       "CONCAT(LEFT(DATE_FORMAT(p.observed_at, '%Y-%m-%dT%H:%i:%s.%f'), 23), 'Z') AS observedAt " +

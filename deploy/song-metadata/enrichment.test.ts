@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { pairEnrichment, parseManifest } from './enrichment-model';
 import { matchMusicBrainz } from './match-musicbrainz-dump';
 import { discoverProjection } from './export-discover';
-import { filterDiscover } from '../../src/domain/discover';
+import { discoverRequestTrack, filterDiscover } from '../../src/domain/discover';
 import { recordingFeatures, recordingPopularity } from './prepare-recording-features';
 
 const first = 'e1c1e70d-ba66-4f08-a26b-05fb748758b1';
@@ -90,11 +90,11 @@ test('offline MusicBrainz adapter gives the first official recording year and re
 
 test('Discover uses one song with distinct exact recordings and keeps the scope of facts', () => {
   const rows = [
-    { youtubeId: 'A1234567890', title: 'One Song', artist: 'Example', brandCode: 'Demo', kind: 'work',
+    { youtubeId: 'A1234567890', title: 'One Song', artist: 'Example', brandCode: 'Demo', kind: 'work', videoEntityId: '103',
       namespace: 'wikidata', objectId: '101', externalId: 'Q1' },
-    { youtubeId: 'a1234567890', title: 'One Song (Duet)', artist: 'Example', brandCode: 'Alt', kind: 'work',
+    { youtubeId: 'a1234567890', title: 'One Song (Duet)', artist: 'Example', brandCode: 'Alt', kind: 'work', videoEntityId: '104',
       namespace: 'wikidata', objectId: '101', externalId: 'Q1' },
-    { youtubeId: 'A1234567890', title: 'One Song', artist: 'Example', brandCode: 'Demo', kind: 'original_recording',
+    { youtubeId: 'A1234567890', title: 'One Song', artist: 'Example', brandCode: 'Demo', kind: 'original_recording', videoEntityId: '103',
       namespace: 'musicbrainz', objectId: '102', externalId: first },
   ] as const;
   const snapshot = discoverProjection('16', rows, [
@@ -104,6 +104,10 @@ test('Discover uses one song with distinct exact recordings and keeps the scope 
     { objectId: '102', field: 'release_date', value: '{"year":1999}' },
     { objectId: '102', field: 'bpm', value: '95' },
     { objectId: '102', field: 'keys', value: '[{"tonic":"D","mode":"major"},{"tonic":"F","mode":"minor"}]' },
+    { objectId: '104', field: 'producer_track_code', value: '"ALT-021"' },
+    { objectId: '104', field: 'duration_seconds', value: '185.4' },
+    { objectId: '104', field: 'bpm', value: '91' },
+    { objectId: '104', field: 'keys', value: '[{"tonic":"E","mode":"minor"}]' },
   ], [{ objectId: '102', listens: '321', listeners: '65', observedAt: '2026-12-06T01:02:03.000Z' }]);
   assert.equal(snapshot.songs.length, 1);
   const [song] = snapshot.songs;
@@ -111,6 +115,14 @@ test('Discover uses one song with distinct exact recordings and keeps the scope 
   assert.deepEqual(song.originalKeys, ['D major', 'F minor']);
   assert.equal(song.releaseYear, 1999);
   assert.equal(song.originalBpm, 95);
+  assert.equal(song.recordings[0].arrangementBpm, undefined);
+  assert.equal(song.recordings[1].arrangementBpm, 91);
+  assert.equal(song.recordings[1].durationSeconds, 185);
+  assert.equal(song.recordings[1].catalogNumber, 'ALT-021');
+  assert.deepEqual(song.recordings[1].arrangementKeys, ['E minor']);
+  assert.deepEqual(discoverRequestTrack(song.recordings[1]), {
+    youtubeId: 'a1234567890', title: 'One Song (Duet)', artist: 'Example', brandCode: 'Alt',
+  });
   assert.equal(song.popularity?.listeners, 65);
   assert.equal(filterDiscover(snapshot.songs, { genres: ['Jazz', 'Rock'], styles: ['Indie'], moods: ['Relaxed'], unclassified: false }).length, 1);
   assert.equal(filterDiscover(snapshot.songs, { genres: ['Pop'], styles: ['Metal'], moods: [], unclassified: false }).length, 0);
