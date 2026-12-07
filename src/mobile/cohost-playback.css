@@ -1,0 +1,18 @@
+.cohost-playback {
+  display: grid;
+  gap: 1.4rem;
+  min-inline-size: 0;
+}
+
+.cohost-live-queue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .65rem;
+  padding-block: .85rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.cohost-live-queue :is(h2, p) { margin: 0; }
+.cohost-live-queue p { margin-block-start: .15rem; }
