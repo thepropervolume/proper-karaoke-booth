@@ -19,13 +19,6 @@
                             <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFill" image="TPVLaunchBackdrop" translatesAutoresizingMaskIntoConstraints="NO" id="TPV-bk-drp">
                                 <rect key="frame" x="0.0" y="0.0" width="375" height="667"/>
                             </imageView>
-                            <imageView alpha="0.32" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="TPVLaunchWordmark" translatesAutoresizingMaskIntoConstraints="NO" id="TPV-lg-mrk">
-                                <rect key="frame" x="41.25" y="296.75" width="292.5" height="97.5"/>
-                                <constraints>
-                                    <constraint firstAttribute="width" relation="lessThanOrEqual" constant="440" id="TPV-mx-wid"/>
-                                    <constraint firstAttribute="width" secondItem="TPV-lg-mrk" secondAttribute="height" multiplier="3:1" id="TPV-lw-asp"/>
-                                </constraints>
-                            </imageView>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="TPV-lg-saf"/>
                         <color key="backgroundColor" red="0.035294" green="0.054902" blue="0.094118" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
@@ -34,10 +27,6 @@
                             <constraint firstItem="TPV-bk-drp" firstAttribute="bottom" secondItem="snD-IY-ifK" secondAttribute="bottom" id="TPV-bk-btm"/>
                             <constraint firstItem="TPV-bk-drp" firstAttribute="leading" secondItem="snD-IY-ifK" secondAttribute="leading" id="TPV-bk-ldg"/>
                             <constraint firstItem="TPV-bk-drp" firstAttribute="trailing" secondItem="snD-IY-ifK" secondAttribute="trailing" id="TPV-bk-tlg"/>
-                            <constraint firstItem="TPV-lg-mrk" firstAttribute="centerX" secondItem="TPV-lg-saf" secondAttribute="centerX" id="TPV-lg-ctr"/>
-                            <constraint firstItem="TPV-lg-mrk" firstAttribute="centerY" secondItem="TPV-lg-saf" secondAttribute="centerY" constant="12" id="TPV-lg-mid"/>
-                            <constraint firstItem="TPV-lg-mrk" firstAttribute="width" secondItem="TPV-lg-saf" secondAttribute="width" multiplier="0.78" priority="900" id="TPV-lg-wid"/>
-                            <constraint firstItem="TPV-lg-mrk" firstAttribute="height" relation="lessThanOrEqual" secondItem="TPV-lg-saf" secondAttribute="height" multiplier="0.40" id="TPV-lg-hgt"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -48,6 +37,5 @@
     </scenes>
     <resources>
         <image name="TPVLaunchBackdrop" width="390" height="845"/>
-        <image name="TPVLaunchWordmark" width="440" height="147"/>
     </resources>
 </document>

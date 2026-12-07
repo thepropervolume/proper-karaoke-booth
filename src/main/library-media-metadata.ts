@@ -68,12 +68,20 @@ function readCatalogTag(value: unknown): string | null | undefined {
 
 /** Probe only visible host-library files. Keep paths private and cap parallel probes, including during fast scrolling. */
 export class LibraryMediaMetadata {
-  private readonly cache = new Map<string, { identity: string; details: LibraryResultMetadata }>();
+  private readonly cache = new Map<string, { identity: string; path: string; fingerprint: string; details: LibraryResultMetadata }>();
   private batches = 0;
   private readonly catalogEvidence = new Map<string, { identity: string; evidence: CatalogEvidence }>();
   private checkingCatalog = false;
 
   constructor(private readonly probeFile = probeContainerFile) {}
+
+  /** Publish only already-probed display fields. Guest polling does not start media probes. */
+  cachedFor(id: string, lookup: () => StoredMedia | undefined): LibraryResultMetadata | undefined {
+    const cached = this.cache.get(id);
+    if (!cached) return;
+    const current = lookup();
+    if (current?.path === cached.path && current.fingerprint === cached.fingerprint) return cached.details;
+  }
 
   catalogTagFor(item: StoredMedia, file: Stats): CatalogEvidence | undefined {
     const cached = this.catalogEvidence.get(item.id);
@@ -152,7 +160,7 @@ export class LibraryMediaMetadata {
     }
     this.cache.delete(item.id);
     if (this.cache.size >= CACHE_SIZE) this.cache.delete(this.cache.keys().next().value!);
-    this.cache.set(item.id, { identity, details });
+    this.cache.set(item.id, { identity, path: item.path, fingerprint: item.fingerprint, details });
     return details;
   }
 }

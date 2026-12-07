@@ -67,6 +67,19 @@ test('holding a partner releases a staged turn; a completed group counts once fo
   }
 });
 
+test('a group keeps request adjustments until its singer assignment changes', () => {
+  const f = fixture();
+  const adjustments = { key: -2, tempo: 97 };
+  assert.ok(f.send({ ...request, adjustments }).ok);
+  const edit = { type: 'editRequest', requestId: request.requestId, versionId: request.versionId,
+    singerId: request.singerId } as const;
+  assert.ok(f.send(edit).ok);
+  assert.deepEqual(f.state.requests[0].adjustments, adjustments);
+  assert.ok(f.send({ ...edit, additionalSingerIds: ['robin', 'casey'] }).ok);
+  assert.deepEqual(performerIds(f.state.requests[0]), ['alex', 'robin', 'casey']);
+  assert.equal(f.state.requests[0].adjustments, undefined);
+});
+
 test('a compatible show upgrades, backs up a group, and can filter its history by a partner', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tpv-group-queue-'));
   const path = join(root, 'show.sqlite');

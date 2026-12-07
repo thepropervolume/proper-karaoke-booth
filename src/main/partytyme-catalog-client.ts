@@ -2,6 +2,7 @@
 import { parseFragment } from 'parse5';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import type { ProviderCatalogSearchResult, ProviderCatalogSong } from '../domain/provider-catalog';
+import { projectSongMetadata } from '../domain/guest-song-metadata';
 
 export const PARTY_TYME_CATALOG_URL = 'https://www.partytyme.com/Party_Tyme_Pro_update.htm';
 const MAX_BYTES = 24 * 1024 * 1024;
@@ -99,8 +100,11 @@ export async function parsePartyTymeCatalog(html: string, signal?: AbortSignal):
     if (!/^PH\d{3,9}$/.test(id) || seen.has(id) || !field(title, 512) || !field(artist, 512) || !field(language, 80))
       throw new Error('Invalid catalog metadata');
     seen.add(id);
+    const release = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(cells[1]);
+    const releaseDate = release ? release[3] + '-' + release[1].padStart(2, '0') + '-' + release[2].padStart(2, '0') : cells[1];
+    const details = projectSongMetadata({ releaseDate, genre: cells[5], musicalKey: cells[7] });
     rows.push({ provider: 'partytyme', id, title, artist, language, durationSeconds: duration(cells[8]),
-      webUrl: PARTY_TYME_CATALOG_URL, playbackAvailable: false });
+      ...details, webUrl: PARTY_TYME_CATALOG_URL, playbackAvailable: false });
   }
   if (!headerSeen || rows.length === 0 || (table.match(/<tr\b/gi) ?? []).length !== count) throw new Error('Incomplete catalog');
   return rows;

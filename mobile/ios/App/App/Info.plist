@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSCameraUsageDescription</key>
+    <string>Take a photo for your KaraBooth singer profile. You choose whether to save it.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Find karaoke hosts on your Wi-Fi and offer to join their room. You choose whether to join.</string>
     <key>NSBonjourServices</key>

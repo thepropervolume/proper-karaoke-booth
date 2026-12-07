@@ -12,6 +12,7 @@ import {
 
 const oasis = { title: 'Wonderwall', artist: 'Oasis', source: 'karaokenerds', recordingKey: 'youtube:Video123456' } as const;
 const local = { title: 'Wonderwall', artist: 'Oasis', source: 'local', roomId: 'my-room', id: 'local_song' } as const;
+const alternate = { title: 'Wonderwall', artist: 'Oasis', source: 'karafun', recordingKey: 'karafun:catalog:123' } as const;
 
 test('singer identity and playlists are independent of room admission', () => {
   const original = parseSingerProfile(undefined);
@@ -43,6 +44,25 @@ test('playlist entries match exact recording versions and keep room-only IDs sco
   assert.throws(() => add({ title: 'Wonderwall', artist: 'Oasis', id: 'unscoped' }), /no playlist identity/);
 });
 
+test('playlist moves use exact recording anchors in custom and starred lists', () => {
+  for (const kind of [undefined, 'starred'] as const) {
+    const profile = parseSingerProfile({ format: 1, displayName: '', email: '', playlists: [{
+      id: 'first', name: 'Songs', kind, recordings: [oasis, local, alternate],
+    }] });
+    const moveOasis = { type: 'move-recording', playlistId: 'first', key: singerRecordingIdentity(oasis)!,
+      anchorKey: singerRecordingIdentity(alternate)!, position: 'after' } as const;
+    const moved = updateSingerProfile(profile, moveOasis);
+    assert.deepEqual(moved.playlists[0].recordings, [local, alternate, oasis]);
+    assert.deepEqual(updateSingerProfile(moved, moveOasis), moved);
+    assert.deepEqual(updateSingerProfile(moved, { ...moveOasis, position: 'before',
+      anchorKey: singerRecordingIdentity(local)! }).playlists[0].recordings, [oasis, local, alternate]);
+    assert.deepEqual(updateSingerProfile(moved, { ...moveOasis, anchorKey: moveOasis.key }), moved);
+    assert.throws(() => updateSingerProfile(moved, { ...moveOasis, anchorKey: 'room:other-room:local_song' }), /no longer in this playlist/);
+    assert.equal(moved.playlists[0].kind, kind);
+    assert.deepEqual(profile.playlists[0].recordings, [oasis, local, alternate]);
+  }
+});
+
 test('singer stars create, deduplicate, rename and remove recordings in one per-profile playlist', () => {
   const initial = parseSingerProfile(undefined);
   const star = (recording: SingerPlaylistRecording, selected = true, newPlaylistId = 'stars'): Extract<SingerProfileAction, { type: 'set-starred' }> =>
@@ -56,6 +76,12 @@ test('singer stars create, deduplicate, rename and remove recordings in one per-
   assert.equal(starredPlaylist(renamed)?.name, "Gregory's Starred Songs");
   assert.deepEqual(starredPlaylist(renamed)?.recordings, [oasis]);
   assert.deepEqual(starredPlaylist(updateSingerProfile(renamed, star(oasis, false)))?.recordings, []);
+  const custom = updateSingerProfile(renamed, { type: 'rename-playlist', playlistId: 'stars', name: 'Show Favorites' });
+  const afterProfileEdit = updateSingerProfile(parseSingerProfile(custom), { type: 'identity', displayName: 'Greg', email: '' });
+  const afterStar = updateSingerProfile(afterProfileEdit, star(local, true, 'another-id'));
+  assert.equal(afterStar.playlists.length, 1);
+  assert.equal(starredPlaylist(afterStar)?.name, 'Show Favorites');
+  assert.deepEqual(starredPlaylist(afterStar)?.recordings, [oasis, local]);
   assert.deepEqual(initial.playlists, []);
   const manual = updateSingerProfile(initial, { type: 'create-playlist', playlistId: 'current', name: 'Starred Songs', recording: local });
   const adopted = updateSingerProfile(manual, { ...star(oasis), displayName: undefined });
@@ -104,8 +130,26 @@ test('singer writes serialize across browser tabs and survive reload', { skip: e
       second.evaluate<SingerProfile, SingerProfileAction>(commit, { type: 'identity', displayName: 'Singer', email: 'person@example.com' }),
     ]);
     await first.reload();
-    const stored = await first.evaluate(() => (window as unknown as SingerWindow).singerStorage.loadSingerProfile());
-    assert.deepEqual(stored, { format: 1, displayName: 'Singer', email: 'person@example.com', playlists: [{ id: 'first', name: 'Songs', recordings: [oasis] }] });
+    const load = () => (window as unknown as SingerWindow).singerStorage.loadSingerProfile();
+    assert.deepEqual(await first.evaluate(load), { format: 1, displayName: 'Singer', email: 'person@example.com',
+      playlists: [{ id: 'first', name: 'Songs', recordings: [oasis] }] });
+    for (const recording of [local, alternate]) {
+      await first.evaluate<SingerProfile, SingerProfileAction>(commit, { type: 'add-recording', playlistId: 'first', recording });
+    }
+    const moveAlternate = { type: 'move-recording', playlistId: 'first', key: singerRecordingIdentity(alternate)!,
+      anchorKey: singerRecordingIdentity(local)!, position: 'before' } as const;
+    const newest = { ...local, roomId: 'other-room' };
+    await Promise.all([
+      first.evaluate<SingerProfile, SingerProfileAction>(commit, moveAlternate),
+      second.evaluate<SingerProfile, SingerProfileAction>(commit, { type: 'add-recording', playlistId: 'first', recording: newest }),
+      second.evaluate<SingerProfile, SingerProfileAction>(commit, { type: 'remove-recording', playlistId: 'first', key: singerRecordingIdentity(oasis)! }),
+    ]);
+    assert.deepEqual((await first.evaluate(load)).playlists[0].recordings, [alternate, local, newest]);
+    await second.evaluate<SingerProfile, SingerProfileAction>(commit, { type: 'remove-recording', playlistId: 'first', key: moveAlternate.anchorKey });
+    await assert.rejects(first.evaluate<SingerProfile, SingerProfileAction>(commit, moveAlternate), /no longer in this playlist/);
+    await first.reload();
+    const stored = await first.evaluate(load);
+    assert.deepEqual(stored.playlists[0].recordings, [alternate, newest]);
     const guestStar = { type: 'set-starred', selected: true, newPlaylistId: 'starred', recording: oasis, displayName: 'Greg The Egg' } as const;
     await first.evaluate(action => (window as unknown as SingerWindow).singerStorage.saveSingerProfile(action, 'Greg The Egg'), guestStar);
     await second.reload();

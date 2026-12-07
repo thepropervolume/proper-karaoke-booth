@@ -108,6 +108,13 @@ try {
 
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
+  // WebKit can cancel intercepted GETs when the next fixture transition replaces
+  // the document or account. Wait for each sign-in's response bodies to finish.
+  const finishAccountReads = async (transition: () => Promise<unknown>) => {
+    const reads = ['profile', 'status'].map(operation => page.waitForEvent('requestfinished', request =>
+      request.method() === 'GET' && request.url() === origin + accountPath + operation));
+    await Promise.all([...reads, transition()]);
+  };
   await page.goto(origin + '/app/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const accountTab = () => page.getByRole('navigation', { name: 'Singer workspace' }).getByRole('tab', { name: 'Account', exact: true }).click();
@@ -115,53 +122,70 @@ try {
   assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
-  await page.getByLabel('Password', { exact: true }).fill(password);
-  await button('Sign In').click();
+  const passwordField = page.getByLabel('Password', { exact: true });
+  await passwordField.fill(password);
+  assert.equal(await passwordField.getAttribute('type'), 'password');
+  await button('Show password').click();
+  assert.equal(await passwordField.getAttribute('type'), 'text');
+  await button('Hide password').press('Space');
+  assert.equal(await passwordField.getAttribute('type'), 'password');
+  assert.equal(await passwordField.inputValue(), password, 'The reveal control keeps the entered password.');
+  await finishAccountReads(() => button('Sign In').click());
   await accountTab();
   await page.getByText(existing.email, { exact: true }).waitFor();
 
   // Simulate another browser tab replacing the persistent token before this editor opens.
   await page.evaluate(() => localStorage.setItem('tpv-mobile-account-session', 'b'.repeat(43)));
-  const profileToggle = button('Singing Profile');
-  const bio = page.getByLabel('Bio', { exact: true });
-  const editor = page.locator('.singer-profile-details');
+  const profileToggle = button('Edit Profile');
+  const editor = page.getByRole('dialog', { name: 'Edit Singing Profile' });
+  const profileForm = page.locator('.singer-profile-editor');
+  const bio = profileForm.getByLabel('Bio', { exact: true });
+  const profileCard = page.locator('.singer-profile-card');
   await profileToggle.click();
+  await editor.waitFor();
   assert.equal(await editor.count(), 1);
   assert.equal(await page.getByLabel('Pronouns').count(), 0);
   await bio.fill('I like a duet.');
-  await page.getByLabel('Profile photo', { exact: true }).setInputFiles({
+  const fileChooser = page.waitForEvent('filechooser');
+  await button('Choose Photo').click();
+  await (await fileChooser).setFiles({
     name: 'profile.png',
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=', 'base64'),
   });
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
   profileSaveStatus = 503;
-  await button('Save Singing Profile').click();
+  await button('Save Changes').click();
   await page.getByText('Couldn’t save your profile. Try again.', { exact: true }).waitFor();
   assert.equal(await bio.inputValue(), 'I like a duet.');
   assert.equal(await editor.count(), 1);
   assert.equal(profileSaves, 1);
 
   profileSaveStatus = 200;
-  await editor.locator('form').evaluate(form => {
+  await profileForm.evaluate(form => {
     const profileForm = form as HTMLFormElement;
     profileForm.requestSubmit();
     profileForm.requestSubmit();
   });
   await page.getByText('Profile saved.', { exact: true }).waitFor();
   assert.equal(profileSaves, 2, 'Submitting twice while saving sends one update.');
-  assert.equal(await editor.count(), 1, 'Saving leaves one Singing Profile section.');
-  assert.equal(await profileToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await editor.count(), 1, 'Saving leaves a single open editor.');
   assert.equal(profiles.get(existing.email)?.pronouns, 'legacy value');
-  await profileToggle.click();
-  assert(await bio.isHidden());
+  await button('Close').click();
+  await editor.waitFor({ state: 'hidden' });
+  await profileCard.getByText('I like a duet.', { exact: true }).waitFor();
+  assert.equal(await profileCard.locator('img').count(), 1, 'The saved photo replaces the account initials.');
   await profileToggle.click();
   assert.equal(await bio.inputValue(), 'I like a duet.');
   assert.equal(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('I like a duet.'))), false);
   await bio.fill('Retained across tabs');
+  await page.goBack();
+  await editor.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: 'Account', exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Search', exact: true }).click();
   await page.getByRole('heading', { name: 'Search', exact: true }).waitFor();
   await accountTab();
+  await profileToggle.click();
   assert.equal(await bio.inputValue(), 'Retained across tabs', 'The unsaved editor survives a tab switch.');
   await button('Discard Changes').click();
   assert.equal(await bio.inputValue(), 'I like a duet.');
@@ -174,23 +198,25 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), sessionToken,
     'A temporary account-service failure keeps the stored session.');
   sessionReadStatus = 200;
-  await button('Try Again').click();
+  await finishAccountReads(() => button('Try Again').click());
   await page.getByText(existing.email, { exact: true }).waitFor();
   await profileToggle.click();
   await page.getByRole('img', { name: 'Your profile photo' }).waitFor();
   assert.equal(await bio.inputValue(), 'I like a duet.');
+  await button('Close').click();
+  await editor.waitFor({ state: 'hidden' });
   await button('Sign Out').click();
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(newEmail);
   await button('Continue').click();
   await page.getByLabel('Singer name', { exact: true }).fill('New Singer');
   await page.getByLabel('Create a password').fill(password);
-  await button('Create Account').click();
+  await finishAccountReads(() => button('Create Account').click());
   await page.getByText(newEmail, { exact: true }).waitFor();
-  assert.equal(await editor.count(), 1, 'Immediate signup shows a single profile.');
+  assert.equal(await profileCard.count(), 1, 'Immediate signup shows a single profile.');
 
   // An already-issued password reset can still finish without leaving its token in the address.
-  await page.goto(origin + '/app/?account=1#accountLink=' + resetToken);
+  await finishAccountReads(() => page.goto(origin + '/app/?account=1#accountLink=' + resetToken));
   await page.getByRole('heading', { name: 'Set Your Password' }).waitFor();
   assert.equal(new URL(page.url()).hash, '');
   await page.getByLabel('New password').fill(password);
@@ -203,16 +229,14 @@ try {
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
   await page.getByLabel('Password', { exact: true }).fill(password);
-  await button('Sign In').click();
+  await finishAccountReads(() => button('Sign In').click());
   await page.getByText(existing.email, { exact: true }).waitFor();
   assert(calls.includes('session') && calls.includes('logout') && calls.includes('password/register') && calls.includes('link/redeem'));
-  const legacyStatus = page.waitForResponse(response => response.url() === origin + accountPath + 'status');
-  await page.reload();
+  await finishAccountReads(() => page.reload());
   await accountTab();
-  await legacyStatus;
   assert.equal(await button('Delete Booth Account').count(), 0, 'A legacy relay must not expose the Delete action.');
   deletionSupported = true;
-  await page.reload();
+  await finishAccountReads(() => page.reload());
   await accountTab();
   await page.getByText('Manage Account', { exact: true }).click();
   await button('Delete Booth Account').click();
@@ -234,7 +258,7 @@ try {
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
   await page.getByLabel('Password', { exact: true }).fill(password);
-  await button('Sign In').click();
+  await finishAccountReads(() => button('Sign In').click());
   await accountTab();
   await page.getByText('Manage Account', { exact: true }).click();
   await button('Delete Booth Account').click();

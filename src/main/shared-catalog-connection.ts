@@ -123,7 +123,8 @@ export class SharedCatalogConnection {
     return {status:'ready',tracks:result.items.map(item => ({id:item.youtubeId,artist:item.artist,title:item.title,
       brand:item.brandSlug || item.brandCode || null,...(item.brandSlug ? {brandSlug:item.brandSlug} : {}),youtubeId:item.youtubeId,
       ...(item.brandCode ? {brandCode:item.brandCode} : {}), ...(item.brandName ? {brandName:item.brandName} : {}),
-      ...(item.dateAdded ? {dateAdded:item.dateAdded} : {}), ...(item.catalogNumber ? {catalogNumber:item.catalogNumber} : {})})),
+      ...(item.dateAdded ? {dateAdded:item.dateAdded} : {}), ...(item.catalogNumber ? {catalogNumber:item.catalogNumber} : {}),
+      ...(item.publicationDate ? {uploadDate:item.publicationDate} : item.uploadDate ? {uploadDate:item.uploadDate} : {})})),
       limited:result.nextCursor !== null,nextCursor:result.nextCursor === null ? null : prefix + result.nextCursor,lastSuccess:result.lastSuccess,source:result.source === 'cache' ? 'offline-cache' : 'shared',
       fetchedAt:result.fetchedAt,stale:result.stale,revision:result.revision,cachePersisted:result.cachePersisted};
   }

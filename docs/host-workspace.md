@@ -96,11 +96,19 @@ Open **Window → Panels** to show or hide the Navigation Sidebar, Library Explo
 
 ## Latest Tracks
 
-Open **Playlists → Latest Tracks** to browse new recordings by provider, newest first in each group. **Preferences → Library & Sources → Latest Tracks** controls how many calendar days count as new. The default is 30 days. Set the window to 0 to hide new-track badges and clear the view.
+Open **Collections → Latest Tracks** to browse new recordings by provider, newest first in each group. **Preferences → Library & Sources → Latest Tracks** controls how many calendar days count as new. The default is 30 days. Set the window to 0 to hide new-track badges and clear the view.
 
 KaraBooth prefers a full release date captured by a filename template or embedded in a newly imported MP4. For local media, it falls back to the original file’s creation date or its first successful import date. Older imports without a stored date use the available filesystem date. Provider tracks use dates supplied by the provider or catalog. Latest Tracks includes dated library records, recent tracks from the local Karaoke Nerds catalog snapshot when available, and dated provider results encountered during browsing. Sources without known dates have no new-track badge.
 
 A completed performance or adding a track to a regular playlist or KJ Picks removes its **New** badge and its Latest Tracks entry. Removing it from that playlist does not restore the badge. The automatic **Imported** grouping leaves the badge intact.
+
+## Discover
+
+Open **Collections → Discover** to browse the published, reviewed Karaoke Nerds catalog. Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Choose **Find in Library**, or select one of several available recordings, to open the exact video in Song Library. **Back to Discover** restores the filters, sort and scroll position.
+
+**Most listened to** uses ListenBrainz listener counts for the linked original recording and shows total listens with their source. **Most sung here** uses completed performances from the last 90 days on this installation. Original BPM and keys describe the original recording. The karaoke video's tempo and key may differ. **Unclassified** shows reviewed songs whose genre, style and mood remain unknown.
+
+When available, recording options show the full producer code, duration and verified karaoke arrangement tempo and key separately from the original recording.
 
 ## Song and Artist Blacklists
 
@@ -144,7 +152,7 @@ Changes apply immediately without restarting the track, including with the singe
 
 ## Navigation and Menus
 
-The larger sidebar links put **Library**, **Playlists** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
+The larger sidebar links put **Library**, **Collections** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
 
 Choose **Import Songs** in the Song Library toolbar, then choose files or a folder. Booth detects MP4 videos, CD+G and LRC pairs, and ZIPs containing one MP3/CDG pair. Folder imports scan subfolders. An explicitly selected audio file needs matching lyrics. CD+G and LRC conversion requires FFmpeg, and LRC also uses FFprobe. The **File** menu and keyboard shortcuts still offer direct entry points. **File → Save Session As…** saves the show database. Back up song media and preferences separately.
 
@@ -217,7 +225,7 @@ In **Preferences → Library & Sources → Search Sources**, choose which provid
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The shared service schedules upstream refreshes centrally. The catalog status reports the latest successful refresh when known. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 
-Select a song’s star in **Song Library** to add that exact recording to **Playlists → KJ Picks**. Select the filled star to remove it. Starring a playable provider discovery saves its library entry and playlist membership together.
+Select a song’s star in **Song Library** to add that exact recording to **Collections → KJ Picks**. Select the filled star to remove it. Starring a playable provider discovery saves its library entry and playlist membership together.
 
 ## Launcher Flags
 
@@ -254,9 +262,9 @@ Search and right-click Party Tyme results to add them to the ordinary queue with
 
 In **Singers**, right-click a singer or choose their actions button for **Rename Singer**, availability and **Remove from show**. Rename updates the display name on their existing singer record. Queued songs, playlists and points stay assigned to that record, and past performances retain the names recorded at the time. Removal requires confirmation and is blocked until their pending, waiting, staged or playing songs, including duets, are removed or reassigned. It archives their show identity: existing history, playlist ownership and points remain, but the singer no longer appears in new song selections and their remote session and resume access end. A returning person can join again as a new singer.
 
-In **Playlists → Singer Playlists**, search the visible list by playlist or singer name and select a result. Expand **Create a playlist** to add one for an active singer. Existing playlists belonging to removed singers retain their names and contents.
+In **Collections → Singer Playlists**, search the visible list by playlist or singer name and select a result. Expand **Create a playlist** to add one for an active singer. Existing playlists belonging to removed singers retain their names and contents.
 
-In **Playlists → Imported**, folder imports appear under the folder you selected, including tracks in its subfolders. Files picked individually appear under **Other**. For an older library, Booth groups tracks with the same saved parent folder and places single tracks or conversions with no saved original location in **Other**.
+In **Collections → Imported**, folder imports appear under the folder you selected, including tracks in its subfolders. Files picked individually appear under **Other**. For an older library, Booth groups tracks with the same saved parent folder and places single tracks or conversions with no saved original location in **Other**.
 
 Choose **Rename playlist** to change a group name, or **Create an imported playlist** to organize the library your way. Use **Move** beside a song and choose its destination. Each recording belongs to one Imported playlist. Moving it keeps the original file, its library metadata and any KJ Picks or singer playlist entries.
 
@@ -277,7 +285,7 @@ During active playback with automatic advance enabled, eligible queue rows show 
 
 ## Show Reports
 
-Open **Playlists → Show Reports** for total shows, minutes and tracks across all time or the last 30 or 90 days. Open any report to see the recording IDs, titles and artists. Each show row lists distinct performers, displayed photos and the applause count.
+Open **Collections → Show Reports** for total shows, minutes and tracks across all time or the last 30 or 90 days. Open any report to see the recording IDs, titles and artists. Each show row lists distinct performers, displayed photos and the applause count.
 
 A report starts when karaoke playback actually advances. Its duration runs from first playback to the last confirmed playback, including the breaks between tracks. A 90-minute gap starts a new report when the next track plays. Use **End Current Report** after stopping the last track to separate shows on the same computer. **Refresh** updates the report view during a show.
 

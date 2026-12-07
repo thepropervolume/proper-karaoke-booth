@@ -37,8 +37,10 @@ No design-service account or installed font is required to regenerate the assets
 The opening screen uses The Proper Volume's [homepage composition](https://thepropervolume.com/).
 The [purple block](https://thepropervolume.com/assets/images/logo-block-proper-purple.svg)
 and [cyan block](https://thepropervolume.com/assets/images/logo-block-volume-blue.svg)
-appear only during startup. iOS uses the centered wordmark with a static navy
-backdrop rendered using the site's [stage fog texture](https://thepropervolume.com/assets/images/fog-wisps.png).
+appear only during startup. iOS starts with a navy backdrop rendered using the
+site's [stage fog texture](https://thepropervolume.com/assets/images/fog-wisps.png).
+The native cold-launch animation introduces the two blocks in sequence, then
+holds the centered wordmark before fading into KaraBooth.
 Android uses the same artwork as a padded vector on solid navy to fit the
 system launch mask. These launch assets are bundled and maintained separately
 from the generated launcher icons.

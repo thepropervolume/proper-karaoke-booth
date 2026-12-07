@@ -7,13 +7,14 @@ import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { projectGuestResponse } from '../../src/relay/protocol';
 import { parseGuestCatalog, parseGuestSnapshot } from '../../src/remote/guest-response';
 import { dispatchInternetGuestCallAsync } from '../../src/main/internet-queue-client';
-import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from '../../src/main/remote-catalog';
+import { guestCatalogSong, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from '../../src/main/remote-catalog';
 import { createGuestApiHandler } from '../../src/main/remote-guest-api';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
 
 const resumeSecret = () => randomBytes(32).toString('base64url');
 const karaokeNerds: RemoteCatalogTrack = { title: 'Wonderwall', artist: 'Oasis', rating: 'unrated', discoveryOrigin: 'karaokenerds',
+  metadata: { djCode: 'PVOL', brand: 'The Proper Volume', trackNumber: '0428', catalogNumber: 'PVOL-0428', uploadDate: '2025-05-18' },
   source: { provider: 'youtube', videoId: 'abcdefghijk', brandSlug: 'TPV' } };
 const karaFun: RemoteCatalogTrack = { title: 'Wonderwall', artist: 'Oasis', rating: 'clean',
   source: { provider: 'karafun', catalog: 'catalog', songId: '178' } };
@@ -49,7 +50,7 @@ test('authenticated room search returns private-library and exact public identit
     const singer = f.join('Singer'), other = f.join('Other singer');
     const snapshot = parseGuestSnapshot(f.queue.snapshot(singer.session));
     assert.deepEqual(snapshot.sources, ['local', 'karaokenerds', 'karafun', 'partytyme']);
-    assert.deepEqual(snapshot.catalog, [{ id: 'local-song', title: 'Wonderwall', artist: 'Oasis', source: 'local' }]);
+    assert.deepEqual(snapshot.catalog, [{ id: 'local-song', title: 'Wonderwall', artist: 'Oasis', source: 'local', metadata: { explicit: false } }]);
     await assert.rejects(f.queue.searchCatalog('invalid', 0, 50, 'Wonderwall'));
     const search = parseGuestCatalog(await f.queue.searchCatalog(singer.session, 0, 3, 'Wonderwall'), 0, 3);
     const next = parseGuestCatalog(await f.queue.searchCatalog(singer.session, search.nextOffset!, 3, 'Wonderwall'), 3, 3);
@@ -58,6 +59,7 @@ test('authenticated room search returns private-library and exact public identit
       { source: 'karafun', recordingId: 'karafun:catalog:178' }, { source: 'partytyme', recordingId: 'partytyme:consumer:123' },
     ]);
     const result = search.items[1];
+    assert.deepEqual(result.metadata, karaokeNerds.metadata);
     assert.equal(f.queue.submit(other.session, f.request(other.session, result.id)).ok, false);
     assert.equal(f.store.load()!.versions.length, 1);
     const request = f.request(singer.session, result.id);
@@ -73,7 +75,19 @@ test('authenticated room search returns private-library and exact public identit
     assert.equal(parseGuestSnapshot(f.queue.snapshot(singer.session)).requests[0].title, 'Wonderwall');
     const deduplicated = await f.queue.searchCatalog(singer.session, 0, 50, 'Wonderwall');
     assert.equal(deduplicated.items.filter(item => item.recordingId === 'youtube:abcdefghijk').length, 1);
+    assert.deepEqual(deduplicated.items.find(item => item.recordingId === 'youtube:abcdefghijk')?.metadata, karaokeNerds.metadata);
   } finally { f.store.close(); }
+});
+
+test('host imports project catalog codes and supported detail fields without exposing their private captured fields', () => {
+  const version = { id: 'local-song', title: 'Popular', artist: 'Nada Surf', rating: 'clean' as const, djCode: 'PVOL-0428',
+    releaseDate: '2026-07-01', localAddedDate: '2026-07-03', metadataFields: [{ name: 'Filename', value: '/private/library/track.mp4' }] };
+  const song = guestCatalogSong(version, { durationSeconds: 220, bpm: 157, musicalKey: 'G major' });
+  assert.deepEqual(song.metadata, {
+    djCode: 'PVOL', brand: 'The Proper Volume', trackNumber: '0428', catalogNumber: 'PVOL-0428',
+    durationSeconds: 220, bpm: 157, musicalKey: 'G major', dateAdded: '2026-07-03', releaseDate: '2026-07-01', explicit: false,
+  });
+  assert.ok(!JSON.stringify(song).includes('/private/'));
 });
 
 test('account generation, host flags, show policy and singer limits are enforced at request time', async () => {

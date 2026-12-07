@@ -10,7 +10,13 @@ export type SingerPlaylistRecording = {
   id?: string;
 };
 
-export type SingerPlaylist = { id: string; name: string; recordings: SingerPlaylistRecording[]; kind?: 'starred' };
+export type SingerPlaylist = {
+  id: string;
+  name: string;
+  recordings: SingerPlaylistRecording[];
+  kind?: 'starred';
+  customName?: true;
+};
 export type SingerProfile = { format: 1; displayName: string; email: string; playlists: SingerPlaylist[] };
 
 const MAX_PLAYLISTS = 50;
@@ -94,7 +100,10 @@ export function parseSingerProfile(value: unknown): SingerProfile {
     }
     playlistIds.add(playlist.id);
     if (playlist.kind === 'starred') foundStarred = true;
-    playlists.push({ id: playlist.id, name: playlist.name.trim(), recordings, ...(playlist.kind === 'starred' ? { kind: 'starred' } : {}) });
+    playlists.push({
+      id: playlist.id, name: playlist.name.trim(), recordings,
+      ...(playlist.kind === 'starred' && { kind: 'starred', ...(playlist.customName === true && { customName: true }) }),
+    });
   }
   return { format: 1, displayName: row.displayName.trim(), email: row.email, playlists };
 }
@@ -106,7 +115,8 @@ export type SingerProfileAction =
   | { type: 'rename-playlist'; playlistId: string; name: string }
   | { type: 'remove-playlist'; playlistId: string }
   | { type: 'add-recording'; playlistId: string; recording: SingerPlaylistRecording }
-  | { type: 'remove-recording'; playlistId: string; key: string };
+  | { type: 'remove-recording'; playlistId: string; key: string }
+  | { type: 'move-recording'; playlistId: string; key: string; anchorKey: string; position: 'before' | 'after' };
 
 function playlistName(name: string): string {
   if (!boundedText(name, 100, false)) throw new Error('Enter a playlist name of up to 100 characters.');
@@ -134,7 +144,7 @@ export function updateSingerProfile(current: SingerProfile, action: SingerProfil
     profile.displayName = action.displayName.trim();
     profile.email = email;
     const starred = profile.playlists.find(playlist => playlist.kind === 'starred');
-    if (starred) starred.name = starredPlaylistName(profile.displayName);
+    if (starred && !starred.customName) starred.name = starredPlaylistName(profile.displayName);
     return profile;
   }
 
@@ -143,7 +153,7 @@ export function updateSingerProfile(current: SingerProfile, action: SingerProfil
     let playlist = starredPlaylist(profile);
     if (!profile.displayName && boundedText(action.displayName, 100, false)) {
       profile.displayName = action.displayName.trim();
-      if (playlist?.kind === 'starred') playlist.name = starredPlaylistName(profile.displayName);
+      if (playlist?.kind === 'starred' && !playlist.customName) playlist.name = starredPlaylistName(profile.displayName);
     }
     playlist ??= starredPlaylist(profile);
     if (!playlist) {
@@ -174,7 +184,11 @@ export function updateSingerProfile(current: SingerProfile, action: SingerProfil
   const playlist = profile.playlists[index];
   switch (action.type) {
     case 'rename-playlist':
-      if (playlist.kind === 'starred') throw new Error('Your starred playlist follows your singer profile name.');
+      // Preserve the favorite collection identity, including legacy profiles that only named it.
+      if (starredPlaylist(profile) === playlist) {
+        playlist.kind = 'starred';
+        playlist.customName = true;
+      }
       playlist.name = playlistName(action.name);
       break;
     case 'remove-playlist':
@@ -186,6 +200,19 @@ export function updateSingerProfile(current: SingerProfile, action: SingerProfil
     case 'remove-recording':
       playlist.recordings = playlist.recordings.filter(recording => singerRecordingIdentity(recording) !== action.key);
       break;
+    case 'move-recording': {
+      const from = playlist.recordings.findIndex(recording => singerRecordingIdentity(recording) === action.key);
+      const anchor = playlist.recordings.findIndex(recording => singerRecordingIdentity(recording) === action.anchorKey);
+      if (from < 0 || anchor < 0) throw new Error('The song or its destination is no longer in this playlist.');
+      if (action.position !== 'before' && action.position !== 'after') throw new Error('That playlist move could not be saved.');
+      if (from === anchor) break;
+      // Resolve both identities against the current transaction, then account for removing the moving song.
+      const destination = anchor + (action.position === 'after' ? 1 : 0) - (from < anchor ? 1 : 0);
+      if (from === destination) break;
+      const [recording] = playlist.recordings.splice(from, 1);
+      playlist.recordings.splice(destination, 0, recording);
+      break;
+    }
   }
   return profile;
 }

@@ -1,0 +1,48 @@
+/* Keep bright brand accents on dark surfaces and use contrast-tested fills for cream labels. */
+:root {
+  --action-fill: #d21460;
+  --action-ink: #fffff3;
+}
+:root[data-mobile-vibe='blue'] { --action-fill: #08759d; }
+:root[data-mobile-vibe='purple'] { --action-fill: #601ce9; }
+
+ion-app :is(button, ion-button, label, input, textarea, select, summary, strong, b, small) { font-weight: 400; }
+ion-app :is(.singer-profile-portrait, .singer-profile-card .singer-profile-edit, .singer-profile-photo-actions button, .song-offers-button) {
+  font-weight: 400;
+}
+
+ion-app :is(.mobile-primary, .song-offers-primary) {
+  border-color: var(--action-fill);
+  background: var(--action-fill);
+  color: var(--action-ink);
+}
+
+ion-app ion-button:not([color], [fill='outline'], [fill='clear'], .intro-secondary, .intro-back) {
+  --background: var(--action-fill);
+  --background-hover: #000;
+  --background-activated: #000;
+  --background-focused: #000;
+  --border-color: var(--action-fill);
+  --color: var(--action-ink);
+  --color-hover: var(--action-ink);
+  --color-activated: var(--action-ink);
+  --color-focused: var(--action-ink);
+  --ripple-color: #000;
+}
+
+ion-app ion-button[fill='outline']:not([color]) {
+  --background: transparent;
+  --background-hover: var(--panel-selected);
+  --background-activated: var(--panel-selected);
+  --background-focused: var(--panel-selected);
+  --border-color: var(--accent);
+  --color: var(--accent);
+  --color-hover: var(--accent);
+  --color-activated: var(--accent);
+  --color-focused: var(--accent);
+}
+
+ion-app ion-button::part(native):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}

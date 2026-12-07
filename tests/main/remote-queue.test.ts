@@ -89,6 +89,40 @@ test('guest projections enforce policy and do not expose another singer or priva
   } finally { s.db.close(); }
 });
 
+test('singer key and tempo settings follow only the selected, supported queue request', () => {
+  const s = setup();
+  try {
+    const state = s.read();
+    state.versions.push({ id: 'version-provider', title: 'Provider Song', artist: 'Artist', rating: 'clean',
+      source: { provider: 'karafun', catalog: 'catalog', songId: '3456' } });
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(state));
+    const service = s.service(), invite = service.createInvitation(5000);
+    const guest = service.join(invite, 'join-id-0001', secret(), 'Alice', 0);
+    const snapshot = service.snapshot(guest.session);
+    assert.equal(snapshot.requestAdjustments, true);
+    const command = { commandId: 'command-0001', showId: snapshot.showId, hostEpoch: snapshot.hostEpoch,
+      expectedRevision: snapshot.revision, versionId: 'version-clean', adjustments: { key: -2, tempo: 92 } };
+    for (const adjustments of [{ key: -7 }, { tempo: 100.5 }, { tempo: 126 }, { rate: 90 }, {}])
+      assert.throws(() => service.submit(guest.session, { ...command, adjustments }));
+    const accepted = service.submit(guest.session, command);
+    assert.equal(accepted.ok, true);
+    assert.deepEqual(s.read().requests[0].adjustments, { key: -2, tempo: 92 });
+    assert.deepEqual(service.submit(guest.session, { ...command, adjustments: { tempo: 92, key: -2 } }), accepted);
+    const different = service.submit(guest.session, { ...command, adjustments: { key: -1, tempo: 92 } });
+    assert.equal(!different.ok && different.code, 'COMMAND_ID_REUSED');
+    const unsupported = service.submit(guest.session, { ...command, expectedRevision: accepted.revision,
+      commandId: 'command-0002', versionId: 'version-provider' });
+    assert.equal(!unsupported.ok && unsupported.code, 'NOT_AVAILABLE');
+    assert.equal(s.read().requests.length, 1);
+    const current = s.read();
+    const edited = applyCommand(current, { commandId: 'host-edit-001', showId: current.showId, hostEpoch: current.hostEpoch,
+      expectedRevision: current.revision, actor: { role: 'host', id: 'host' },
+      command: { type: 'editRequest', requestId: current.requests[0].id, singerId: guest.singerId, versionId: 'version-provider' } });
+    assert.equal(edited.outcome.ok, true);
+    assert.equal(edited.state.requests[0].adjustments, undefined);
+  } finally { s.db.close(); }
+});
+
 test('guest snapshot bounds history while retaining an older active request', () => {
   const s = setup();
   try {

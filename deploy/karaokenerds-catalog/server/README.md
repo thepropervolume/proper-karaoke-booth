@@ -15,6 +15,16 @@ the service report unavailability. Paging remains tied to the snapshot revision.
 Restart the reader after restoring an older database backup so it starts with a
 fresh projection even if the restored database later reuses a revision number.
 
+The optional Discover snapshot is served as one static JSON file. Generate it
+through the [reviewed metadata exporter](../../../docs/song-metadata.md), review
+the reported catalog revision and counts, and install it atomically at
+`/var/lib/tpv-catalog-discover/discover-v1.json`. This file is intentionally
+public. Keep the directory and file root-owned and readable by Apache.
+Enable `Define TPV_CATALOG_DISCOVER` before the catalog vhost is parsed.
+Check Apache configuration and verify exact-host HTTPS for the JSON file after
+the reload. Also verify that neighboring paths remain denied and the existing
+status and tracks endpoints still respond.
+
 Ratings run in the separate service and schema documented in
 [`../../song-ratings/README.md`](../../song-ratings/README.md). The catalog
 reader remains SELECT-only and cannot provision voters or write ratings.

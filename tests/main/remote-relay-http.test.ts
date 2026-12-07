@@ -12,6 +12,7 @@ import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { createRelayGuestHandler } from '../../src/main/remote-relay-http';
 import { createSingerStaticHandler } from '../../src/main/remote-static';
 import { Store } from '../../src/main/store';
+import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../../src/shared/track-adjustments';
 
 const cert = readFileSync('tests/fixtures/tls/test-only.crt'), key = readFileSync('tests/fixtures/tls/test-only.key');
 const origin = 'https://test-room.trycloudflare.com', host = new URL(origin).host;
@@ -67,10 +68,15 @@ test('real relay guest router enforces scope, origin, authorization and durable 
     assert.equal(joined.status, 200); assert.equal(guestUpdates, 1);
     const session = (JSON.parse(joined.text) as { session: string }).session, auth = { authorization: `Bearer ${session}` };
     assert.throws(() => queue.snapshot(session));
-    const snap = JSON.parse((await call('/api/v1/snapshot', {}, auth)).text) as { showId: string; hostEpoch: string; revision: number };
-    const song = { commandId: 'relay-command-1', showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision, versionId: 'version-clean' };
+    const legacy = JSON.parse((await call('/api/v1/snapshot', {}, auth)).text);
+    assert.equal(legacy.requestAdjustments, undefined);
+    const snap = JSON.parse((await call('/api/v1/snapshot', {}, { ...auth, [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1' })).text);
+    assert.equal(snap.requestAdjustments, true);
+    const song = { commandId: 'relay-command-1', showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision,
+      versionId: 'version-clean', adjustments: { key: 2, tempo: 95 } };
     assert.equal((await call('/api/v1/request', { command: song }, auth)).status, 200);
     assert.equal(state.requests.length, 1);
+    assert.deepEqual(state.requests[0].adjustments, { key: 2, tempo: 95 });
     const missing = { commandId: 'relay-missing-1', title: 'Another Song', artist: 'Artist' };
     assert.equal((await call('/api/v1/missing-request', { command: missing }, auth)).status, 200);
     assert.equal((await call('/api/v1/missing-request', { command: missing }, auth)).status, 200);

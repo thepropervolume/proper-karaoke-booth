@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { IonIcon } from '@ionic/react';
+import { notificationsOutline } from 'ionicons/icons';
 import type { GuestSnapshot } from '../remote/client';
 import type { DiscoveredRoom } from './discovery';
-import { parseSingerNoticePreferences, SingerNoticeTracker, type SingerNoticePreferences } from './singer-notifications';
+import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker,
+  type SingerNoticeInvitation, type SingerNoticePreferences } from './singer-notifications';
 import './singer-notifications.css';
 
 type DisplayPermission = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
@@ -15,7 +18,23 @@ interface LocalNotificationsPlugin {
 }
 const localNotifications = registerPlugin<LocalNotificationsPlugin>('LocalNotifications');
 const PREFERENCES_KEY = 'tpv-singer-notifications-v1';
+const INVITATION_KEY = 'tpv-singer-notifications-invitation-seen-v1';
 const usable = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('LocalNotifications');
+const canRequestPermission = (state: DevicePermission) => state === 'prompt' || state === 'prompt-with-rationale';
+let invitationSeenInThisLaunch = false;
+
+function readInvitation(): SingerNoticeInvitation {
+  try {
+    if (localStorage.getItem(INVITATION_KEY) === 'yes') return 'dismissed';
+  } catch { /* The current launch still remembers showing the invitation. */ }
+  return invitationSeenInThisLaunch ? 'dismissed' : 'waiting';
+}
+
+function rememberInvitation() {
+  invitationSeenInThisLaunch = true;
+  try { localStorage.setItem(INVITATION_KEY, 'yes'); }
+  catch { /* Storage can be unavailable; keep the current launch's decision. */ }
+}
 
 function readPreferences() {
   try { return parseSingerNoticePreferences(localStorage.getItem(PREFERENCES_KEY)); }
@@ -34,12 +53,14 @@ type SingerNotificationInput = {
   nearby: readonly DiscoveredRoom[];
   joined: boolean;
   enabled: boolean;
+  invitationBlocked?: boolean;
 };
 
-export function useSingerNotifications({ snapshot, nearby, joined, enabled }: SingerNotificationInput) {
+export function useSingerNotifications({ snapshot, nearby, joined, enabled, invitationBlocked = false }: SingerNotificationInput) {
   const [preferences, setPreferences] = useState(readPreferences);
   const [permissionState, setPermission] = useState<DevicePermission>(usable() ? 'checking' : 'unavailable');
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
+  const [invitation, setInvitation] = useState(readInvitation);
   const [prompting, setPrompting] = useState(false);
   const alive = useRef(true);
   const permissionRequest = useRef(0);
@@ -79,6 +100,17 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled }: Si
     catch { /* Preferences still work until the app closes. */ }
   }, [preferences]);
 
+  const invitationAllowed = enabled && usable() && !preferences.enabled && visible &&
+    !invitationBlocked && canRequestPermission(permissionState);
+  useEffect(() => {
+    setInvitation(current => advanceSingerNoticeInvitation(current,
+      { snapshot, nearby, joined, active: enabled && usable() }, invitationAllowed));
+  }, [enabled, invitationAllowed, joined, nearby, snapshot]);
+  const markInvitationSeen = useCallback(() => {
+    rememberInvitation();
+    setInvitation(current => current === 'offered' ? 'seen' : current);
+  }, []);
+
   useEffect(() => {
     const alerts = tracker.observe({ snapshot, nearby, joined, active: enabled && visible },
       { ...preferences, enabled: preferences.enabled && permissionState === 'granted' });
@@ -97,10 +129,11 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled }: Si
 
   async function enableDeviceAlerts(): Promise<void> {
     if (!usable() || prompting) return;
+    dismissInvitation();
     setPrompting(true);
     try {
       const state = await permission();
-      if (state === 'prompt' || state === 'prompt-with-rationale') await localNotifications.requestPermissions();
+      if (canRequestPermission(state)) await localNotifications.requestPermissions();
       if (await refreshPermission() === 'granted' && alive.current) setPreferences(current => ({ ...current, enabled: true }));
     } catch {
       if (alive.current) setPermission('unavailable');
@@ -113,10 +146,51 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled }: Si
     setPreferences(current => ({ ...current, [key]: value }));
   }
 
-  return { preferences, permission: permissionState, prompting, enable: enableDeviceAlerts, setOption };
+  function dismissInvitation(): void {
+    rememberInvitation();
+    setInvitation('dismissed');
+  }
+
+  return {
+    preferences, permission: permissionState, prompting, enable: enableDeviceAlerts, setOption,
+    invitationVisible: (invitation === 'offered' || invitation === 'seen') && invitationAllowed,
+    markInvitationSeen, dismissInvitation,
+  };
 }
 
 type Controller = ReturnType<typeof useSingerNotifications>;
+
+export function SingerNotificationInvitation({ controller }: { controller: Controller }) {
+  const heading = useId();
+  const card = useRef<HTMLElement>(null);
+  const { invitationVisible, markInvitationSeen } = controller;
+  useEffect(() => {
+    const node = card.current;
+    if (!invitationVisible || !node || typeof IntersectionObserver === 'undefined') return;
+    // Rendering below the room hero doesn't mean the singer has seen the invitation.
+    const observer = new IntersectionObserver(entries => {
+      if (!node.isConnected || document.visibilityState !== 'visible' ||
+          !entries.some(entry => entry.isIntersecting && entry.intersectionRatio >= .5)) return;
+      markInvitationSeen();
+      observer.disconnect();
+    }, { threshold: .5 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [invitationVisible, markInvitationSeen]);
+  if (!invitationVisible) return null;
+  return <aside className="singer-notification-invitation" ref={card} aria-labelledby={heading}>
+    <h2 id={heading}>Know when you’re up</h2>
+    <div className="singer-notification-invitation-illustration" aria-hidden="true">
+      <IonIcon icon={notificationsOutline} />
+    </div>
+    <p>While KaraBooth is open, get alerts for your turn, available song requests, and nearby rooms.</p>
+    <div className="singer-notification-invitation-actions">
+      <button type="button" className="mobile-primary" onClick={() => void controller.enable()}>Turn On Notifications</button>
+      <button type="button" onClick={controller.dismissInvitation}>Not Now</button>
+    </div>
+  </aside>;
+}
+
 export function SingerNotificationSettings({ controller }: { controller: Controller }) {
   const { preferences, permission, prompting, enable, setOption } = controller;
   if (permission === 'unavailable') return <p className="mobile-quiet">{Capacitor.isNativePlatform()

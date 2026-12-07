@@ -69,6 +69,8 @@ import { HostRemoteLifecycle } from './remote-host-lifecycle';
 import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
+import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
+import { karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { loadOrCreateRoomDeviceKey } from './room-device-key';
 import { createRemoteHostStaticHandler, createSingerStaticHandler } from './remote-static';
@@ -113,6 +115,7 @@ import { YouTubeAudioGate } from './youtube-audio-gate';
 import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
+import { loadDiscoverSnapshot } from './discover-client';
 import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
 import { songIdentity } from '../domain/song-identity';
 import { AutomaticBumper } from './automatic-bumper';
@@ -352,10 +355,12 @@ const youtubeSearch = new YouTubeSearchService(() => ({ ...settings, youtubeSear
 let sourceVisibilityRevision = 0;
 function guestCommunityTracks(tracks: LocalCatalogTrack[]): RemoteCatalogTrack[] {
   return tracks.flatMap(track => track.youtubeId ? [{ title: track.title, artist: track.artist, rating: 'unrated', discoveryOrigin: 'karaokenerds',
+    metadata: karaokeNerdsSongMetadata(track),
     source: { provider: 'youtube', videoId: track.youtubeId,
       ...(track.brandSlug && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(track.brandSlug) ? { brandSlug: track.brandSlug } : {}) } }] : []);
 }
 const guestProviderCatalog: RemoteCatalogProviders = {
+  localMetadata: id => libraryMediaMetadata.cachedFor(id, () => store.media(id)),
   sources: () => {
     const { sourceVisibility } = settings;
     const party = partyTymeAccount.status();
@@ -376,12 +381,19 @@ const guestProviderCatalog: RemoteCatalogProviders = {
     signal.throwIfAborted();
     if (source === 'karafun') {
       const rows = await karaFunAccount.search(query, signal);
-      return rows.map(song => ({ title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
-        source: { provider: 'karafun', catalog: song.catalog, songId: song.songId } }));
+      return rows.map(song => {
+        const recording = { provider: 'karafun', catalog: song.catalog, songId: song.songId } as const;
+        return { title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
+          source: recording, metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.karafun, durationSeconds: song.durationSeconds,
+            bpm: song.bpm, musicalKey: song.musicalKey, dateAdded: song.dateAdded, releaseDate: song.releaseDate,
+            isDuet: song.isDuet, explicit: song.explicit, catalogNumber: karaFunCatalogNumber(recording),
+            trackNumber: song.catalog === 'catalog' ? song.songId : undefined }) };
+      });
     }
     if (source === 'partytyme') {
       const rows = await partyTymeAccount.search(query, signal);
       return rows.map(song => ({ title: song.title, artist: song.artist, rating: 'unrated',
+        metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.partytyme, durationSeconds: song.durationSeconds, explicit: song.explicit }),
         source: { provider: 'partytyme', catalog: 'consumer', videoId: song.videoId } }));
     }
     if (source === 'karaokenerds') return [];
@@ -390,6 +402,7 @@ const guestProviderCatalog: RemoteCatalogProviders = {
     const search = new YouTubeSearchService(() => ({ ...settings, youtubeSearchEnabled: settings.youtubeSearchEnabled && settings.sourceVisibility.youtube, policy: state.policy }), { resolveExecutable: resolveMediaDownloader });
     const result = await search.search(query, { signal });
     return result.songs.map(song => ({ title: song.title, artist: song.artist ?? '', rating: 'unrated', reverseTitleGuess: song.metadataSource === 'video-title',
+      metadata: projectSongMetadata({ channelName: song.channelName, durationSeconds: song.durationSeconds, uploadDate: song.dateAdded }),
       source: { provider: 'youtube', videoId: song.videoId } }));
   },
   async pageKaraokeNerds(query, cursor, signal) {
@@ -1138,6 +1151,7 @@ function publishDisplay(): void {
     singer: singer || '',
     tempoSupported: adjustableVideo,
     keySupported: adjustableVideo,
+    requested: request.adjustments,
   } : null);
   if (!display || display.isDestroyed() || !displayReady) {
     queueDisplay.publish();
@@ -3383,6 +3397,19 @@ else {
     return { ok: true };
   });
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
+  ipcMain.handle('host:catalog-discover', async event => {
+    guardHost(event.sender.id);
+    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
+    const result = await loadDiscoverSnapshot();
+    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
+    if (result.status !== 'ready') return result;
+    const blacklist = compileSongBlacklist(settings);
+    const songs = result.snapshot.songs.flatMap(song => {
+      const recordings = song.recordings.filter(track => !blacklist.isBlocked(track));
+      return recordings.length ? [{ ...song, recordings }] : [];
+    });
+    return { status: 'ready', snapshot: { ...result.snapshot, songs } };
+  });
   ipcMain.handle('host:latest-community-tracks', (event, cursor: unknown) => {
     guardHost(event.sender.id);
     if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100)) throw new Error('Invalid latest-tracks cursor.');

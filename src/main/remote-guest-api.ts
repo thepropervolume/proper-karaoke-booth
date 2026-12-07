@@ -3,6 +3,7 @@ import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, type RemoteQueue } from './remote-queue';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
+import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> & Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer'>>;
 const MAX_BODY = 8192, MAX_RESPONSE = 2 * 1024 * 1024;
@@ -66,11 +67,14 @@ export function createGuestApiHandler(authority: GuestAuthority) {
         case '/api/v1/resume':
           if (!exact(payload, ['resumeSecret']) || bearer) throw new Error();
           result = authority.resume(payload.resumeSecret); break;
-        case '/api/v1/snapshot':
+        case '/api/v1/snapshot': {
           if (!exact(payload, []) || !bearer) throw new Error();
-          result = authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1'
-            ? { ...authority.snapshot(bearer), songOffersEnabled: true }
-            : authority.snapshot(bearer); break;
+          const { requestAdjustments, ...snapshot } = authority.snapshot(bearer);
+          result = { ...snapshot,
+            ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
+            ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
+          break;
+        }
         case '/api/v1/catalog':
           if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || !bearer || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') throw new Error();
           result = authority.searchCatalog && payload.query

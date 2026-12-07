@@ -8,7 +8,9 @@ Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse,
 
 Enter your email address and choose **Continue**. If KaraBooth recognizes the address, enter your Booth or Proper Volume password to sign in. Otherwise, enter the name you sing under and choose a password of at least 12 characters. KaraBooth signs you in as soon as it creates the account.
 
-Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Booth Support** in Account if you need help with an existing account. Playlists live on this device. Use **Account → Singing Profile** to update your photo or bio. Edits stay in the profile while you switch tabs. Save to publish a change or discard to go back to the saved profile.
+Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Booth Support** in Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. Use **Singer Name** to change the name this device offers when joining a room.
+
+The dark interface starts with Pink. Use **Account → Vibe** to choose Blue, Purple, or Pink. The choice is saved on this device.
 
 ## Discover a room
 
@@ -24,19 +26,21 @@ The same flow will be available from the browser account-deletion page after the
 
 ## Search and Playlists
 
-Open **Search** and enter at least two characters of a song title or artist. Karaoke Nerds is selected by default outside a room. Public KaraFun and Party Tyme Pro listings can be enabled in **Account**. Joined search uses the host's available sources and their room policies. Where offered, **Load More Songs** continues through the catalog. Loaded results and the selected song remain available while the room refreshes. Public Party Tyme Pro listings can differ from a host's Party Tyme Consumer results.
+Open **Search** and enter at least two characters of a song title or artist. The list mixes your enabled catalogs and shows each recording's DJ code or brand when available. Karaoke Nerds is selected by default outside a room. Enable public KaraFun and Party Tyme Karaoke listings in **Account**. Joined search uses the host's sources. Open a result for its artwork and available details, including duration, key, tempo, dates, and catalog numbers. Where offered, **Load More Songs** continues through the catalog. Public Party Tyme catalog listings can differ from a host's consumer recordings.
 
-Star a recording to save it to **Starred Songs**, or choose **Save to Playlist** to keep it in a named list. **Playlists** holds both. A playlist's **Find in Room** searches for a version your host can queue. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
+Star a recording to save it to your starred playlist, or choose **Save to Playlist** to keep it in a named list. Open a playlist, drag a track’s handle to change the order, or swipe a track right and tap **Delete** to remove it. The track’s actions menu also offers move and delete controls. Tap a playlist’s title to rename it in place. Use **Playlist options** to delete a custom playlist.
+
+In a room, tap a saved track to find a version your host can queue. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
 
 ## Queue and Now Playing
 
-Queue the exact version from your search results. **Queue** shows your request statuses and lets you withdraw eligible requests. Compatible desktop hosts also share the room's current singer, upcoming tracks, and playback timing when available. Tap **Now Playing** to follow the host’s performance. You can applaud, star the track or save it to a playlist. Older hosts can still admit singers and accept requests, and will show only your requests when room-wide details are unavailable.
+Queue the exact version from your search results. For supported local and YouTube-backed recordings, an updated desktop host lets you ask for a key or speed change for your performance. Internet rooms also need an updated relay. **Rooms** switches to **Queue** in the tab bar after joining. Queue shows your request statuses and lets you withdraw eligible requests. Compatible hosts also share the room's current singer, upcoming tracks, and playback timing. Tap **Now Playing** to follow the performance, star the recording, or save it to a playlist.
 
 Room actions such as applause, attendance, unavailable-song requests, and photo submission depend on what the host enables. If the connection drops, the app keeps the last room view and marks it stale. Reconnect while the room is open to send new requests. **Leave Room** returns to public catalog browsing.
 
-When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. If the host enables photo casting, choose **Send a Photo to the Screen** in Rooms or Now Playing. The singer display shows the image briefly.
+When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. Tap the top-right Booth mark to open your profile or, in a room, the room and account menu. The menu includes **Room Details** and **View Profile**, plus **Applause** and **Cast Photo** when the host enables them.
 
-In a native build, open **Account → Singer Notifications** to opt in. Choose how many songs away to get an alert, whether to hear about nearby Wi-Fi rooms, and whether to hear when a song becomes available. These alerts require Booth to receive live updates. Android can also show the host’s current song on the lock screen and hides old status when updates stop.
+The installed app offers alerts when it first finds a nearby show or you join a room. Choose **Turn On Notifications** to ask the device for permission, or **Not Now** to continue. You can opt in later from **Account → Notifications** and choose how many songs away to get an alert, whether to hear about nearby Wi-Fi rooms, and whether to hear when a song becomes available. These alerts require Booth to receive live updates. Android can also show the host’s current song on the lock screen and hides old status when updates stop.
 
 See [mobile requirements](mobile-requirements.md) for version and device test coverage.
 

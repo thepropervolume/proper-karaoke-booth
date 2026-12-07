@@ -113,3 +113,52 @@ ORDER BY state, divebar_entity_id, karaoke_nerds_entity_id;
 A confirmed link needs independent video-specific evidence, such as a creator's publication record with the exact YouTube ID and the matching full producer number. An unresolved alternate stays separate. This tool does not update source rows, assertions, public search results, verified producer codes, or tracks used for playback. The six unavailable diveBar shortcuts reported for the original snapshot leave coverage incomplete. Treat unmatched counts as snapshot coverage, and keep all unmatched source rows.
 
 For native fixture checks, set `TPV_DIVEBAR_CROSSWALK_TEST_CONFIG` to a private configuration with an empty disposable `tpv_sm_test_*` database. The test installs the three schemas and exercises concurrent replay with synthetic source rows.
+
+## Enrich Karaoke Nerds for Discover
+
+Start with the current Karaoke Nerds metadata seed. In a repeatable-read snapshot, export artist, title, and the exact video ID as JSON Lines. Pin the seed revision used for the export.
+
+```sql
+SELECT JSON_OBJECT('videoId', e.identity_value, 'title', k.title, 'artist', k.artist_credit)
+FROM tpv_sm_karaoke_nerds k
+JOIN tpv_sm_entity e USING (entity_id)
+WHERE k.last_seen_run = (
+  SELECT run_id FROM tpv_sm_seed_run WHERE source_key = 'karaoke-nerds'
+  ORDER BY source_revision DESC LIMIT 1
+)
+ORDER BY e.identity_value;
+```
+
+Apply [the enrichment schema](../deploy/song-metadata/enrichment-schema.sql) in the dedicated metadata database. The import serializes on the same schema marker as the seed. Preview a manifest, then apply the exact printed SHA-256. Replaying that file returns the saved receipt.
+
+```sh
+node --import tsx deploy/song-metadata/enrich-catalog.ts --dry-run evidence.json
+node --import tsx deploy/song-metadata/enrich-catalog.ts --apply evidence.json "$sha256"
+```
+
+For a complete MusicBrainz search, verify an official CC0 core archive against its SHA-256. Extract `artist_credit`, `recording`, `track`, `medium`, `release`, `release_status`, `release_country`, and `release_unknown_country` from that same archive. Keep the upstream dump off the production database host. Pass the dump timestamp in UTC and the revision used to export the catalog.
+
+```sh
+node --import tsx deploy/song-metadata/match-musicbrainz-dump.ts \
+  "$revision" catalog.jsonl /path/to/mbdump "$dataset" "$dump_timestamp_utc" evidence.json
+```
+
+The matcher checks the complete title and credited artist. It retains punctuation and arrangement qualifiers, folds letter case, and normalizes spacing and typographic quotes. It ignores MusicBrainz video records, marks a second distinct audio recording of the same credit ambiguous, and takes the earliest year on an official release of the exact recording. A title-and-credit match remains a private candidate. Multiple karaoke videos may lead to the same candidate. Missing credits and conflicting matches remain unresolved. Coverage counts represent karaoke videos. External entity counts represent distinct works or recordings.
+
+Use Wikidata inputs from the song work with direct claims and verified performer evidence. Store genre and style as separate lists. AcousticBrainz supplies BPM, keys and positive mood estimates against a known MusicBrainz recording ID. ListenBrainz uses that same identity and stores timestamped listen and listener counts. Missing data stays unknown. The import accepts version 1 JSON manifests with `revision`, `source`, `dataset`, `observedAt`, and `records`. The four source values are `musicbrainz`, `wikidata`, `acousticbrainz`, and `listenbrainz`. Each record has an external `id`, `artist`, `title`, and the optional fields allowed for that source. Consult [the validator](../deploy/song-metadata/enrichment-model.ts). Preserve source evidence and review decisions when resolving candidates.
+
+Prepare provider observations from a MusicBrainz manifest that contains only the intended exact recordings. Each call handles up to 120 recordings in smaller requests and reports the next offset. Use a new output file for each batch. Import the MusicBrainz entities first, then preview and apply the AcousticBrainz and ListenBrainz files.
+
+```sh
+node --import tsx deploy/song-metadata/prepare-recording-features.ts acousticbrainz selected-mbids.json audio-evidence.json
+node --import tsx deploy/song-metadata/prepare-recording-features.ts listenbrainz selected-mbids.json listens-evidence.json
+```
+
+Use a read-only metadata account to generate the Discover snapshot. The exporter selects current Karaoke Nerds videos with confirmed, publishable relationships and accepted, unexpired, publishable metadata. Conflicting original recordings suppress original BPM, key and popularity at song level. ListenBrainz counts describe one recording. Inspect the generated snapshot before serving it at `https://apps.thepropervolume.com/v1/catalog/discover-v1.json` as JSON. KaraBooth consumes that fixed path over HTTPS and passes the selected video to the existing queue service.
+
+```sh
+node --import tsx deploy/song-metadata/export-discover.ts discover-v1.json
+node --import tsx --test deploy/song-metadata/enrichment.test.ts
+```
+
+Repeat the seed and source passes as the catalog changes. Add catalog providers under their own namespaces with exact provider identifiers and reviewed reuse terms. Local **Most sung here** uses completed performances from the last 90 days against known video IDs. The host's history stays on the desktop.
