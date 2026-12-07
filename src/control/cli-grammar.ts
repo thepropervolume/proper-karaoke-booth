@@ -27,6 +27,8 @@ const generation = flag(['--generation'], []);
 const scope = choice('--scope', ['track', 'singer']);
 const settingKeys = controlSettingsDefinitions(new URLSearchParams(), true).definitions.map(item => item.key);
 const shortcutKeys = SHORTCUT_ACTIONS.map(item => item.id);
+const upgrade = leaf('Upgrade the desktop and its bundled CLI. KaraBooth will close to start the verified installer.', '', [0, 0],
+  undefined, 'update install');
 
 export const grammar: Command = {
   summary: 'Control the running KaraBooth desktop app.',
@@ -104,11 +106,13 @@ export const grammar: Command = {
       list: leaf('List local show metrics for a period.', '[--period all|30|90] [--page N]', [0, 0], [choice('--period', ['all', '30', '90']), readPage]),
       tracks: leaf('List played tracks in a show report.', 'SHOW_ID [--page N]', [1, 1], [readPage], 'reports tracks 96efad3d-b5e8-4d2e-9e71-a34abf89cb00'),
     } },
-    update: { summary: 'Inspect or fetch desktop updates.', defaultAction: 'status', commands: {
+    update: { summary: 'Check, download or install desktop updates.', defaultAction: 'status', commands: {
       status: leaf('Show the desktop update status.'),
       check: leaf('Check for a newer version.'),
       download: leaf('Download the verified update, if offered.'),
+      install: upgrade,
     } },
+    upgrade,
     open: { summary: 'Open an authorized desktop view.', commands: {
       settings: leaf('Open Preferences.'),
       keybindings: leaf('Open Keyboard Shortcuts.'),

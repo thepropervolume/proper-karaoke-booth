@@ -60,6 +60,8 @@ Select **Help → Check for Updates** for a manual check. Under **Preferences �
 
 For an installable release, **Upgrade Now** downloads and verifies the update, then starts the upgrade. Finish the show, imports and rooms before upgrading. Windows Setup can restart KaraBooth. A writable AppImage updates in place and relaunches. The DEB and macOS PKG open in the system installer and may require approval. For the Windows portable ZIP, use **Show Download** and extract the update manually.
 
+With KaraBooth 0.10.38 or later open and the Local API enabled, run `karabooth-cli upgrade` or `karabooth-cli update install` for the same verified upgrade of the desktop and its bundled CLI. Check `karabooth-cli --version` after the installer completes. Upgrade a separately installed CLI through its original package manager or archive. [CLI update commands](local-control-api.md#cli-usage)
+
 ## Upgrade and back up a show
 
 Use **File → Save Session As…** before replacing your installed version. Back up media, preferences and shortcuts separately. If the database schema changes, KaraBooth saves a checked pre-upgrade snapshot under `show-upgrade-backups` in the app profile. Keep that snapshot if you need to return to an older app version. [Backup and restore](show-database-safety.md)

@@ -1,9 +1,10 @@
 import { CONTROL_API_VERSION, CONTROL_LIMITS, ControlError, INSTANCE_HEADERS, type ControlAction, type ControlDiscovery, type ControlInstance } from './protocol';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ownerOnlyDiscoveryAccess, processIsRunning, readControlDiscovery, type DiscoveryAccess } from './discovery';
 import type { ControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { parseControlRoomAction, type ControlRoomAction } from './room';
-import { CONTROL_PLAYBACK_OPERATIONS, parseControlOperation } from './operations';
+import { CONTROL_INSTALL_OPERATION, CONTROL_PLAYBACK_OPERATIONS, parseControlOperation } from './operations';
 import { parseControlHomeAssistantStatus } from './home-assistant';
 
 export type ControlReply={ok:true;instance:ControlInstance;result:unknown};
@@ -133,6 +134,52 @@ export class LocalControlClient{
       throw new ControlError('unsupported', CONTROL_PLAYBACK_OPERATIONS.some(name => name === value.operation)
         ? 'Enable playback control in Local API and CLI preferences, or update KaraBooth.' : 'This desktop does not provide that operation. Update KaraBooth and try again.');
     return this.request(d, '/v1/operations', value);
+  }
+  async upgradeDesktop(progress?: (message: string) => void): Promise<ControlReply> {
+    const discovery = await this.discover();
+    const capabilities = (await this.capabilitiesFor(discovery)).result as { operations?: unknown; applicationVersion?: string };
+    if (!Array.isArray(capabilities.operations) || !capabilities.operations.includes(CONTROL_INSTALL_OPERATION))
+      throw new ControlError('unsupported', 'This desktop version needs its first upgrade from Preferences → Updates & Support.');
+
+    const request = (operation: 'update.check' | 'update.download' | 'update.status') =>
+      this.request(discovery, '/v1/operations', { operation });
+    const waitForUpdate = async (operation: 'update.check' | 'update.download', waitMs: number) => {
+      const deadline = performance.now() + waitMs;
+      let reply = await request(operation);
+      while (record(reply.result) && reply.result.phase === 'checking') {
+        if (performance.now() >= deadline)
+          throw new ControlError('timed-out', 'The desktop is still preparing the update. Check karabooth-cli update status before retrying.');
+        await delay(500);
+        reply = await request('update.status');
+      }
+      if (!record(reply.result) || typeof reply.result.phase !== 'string')
+        throw new ControlError('invalid-response', 'The desktop returned an invalid update status.');
+      const { phase, version, installable, message } = reply.result;
+      if (phase === 'unavailable' || phase === 'idle' || phase === 'error')
+        throw new ControlError('adapter-failed', typeof message === 'string' ? message : 'The update could not be prepared. Check the desktop update status.');
+      return { reply, phase, version, installable };
+    };
+
+    progress?.('Checking for a signed KaraBooth update…');
+    const checked = await waitForUpdate('update.check', 630_000);
+    if (checked.phase === 'current')
+      return { ...checked.reply, result: { phase: 'current', version: capabilities.applicationVersion, message: 'KaraBooth is already up to date.' } };
+    if ((checked.phase !== 'available' && checked.phase !== 'downloaded') || typeof checked.version !== 'string' || typeof checked.installable !== 'boolean')
+      throw new ControlError('invalid-response', 'The desktop did not identify an update package.');
+    if (!checked.installable)
+      throw new ControlError('unsupported', 'Use update download and extract the verified portable ZIP from Preferences → Updates & Support.');
+
+    if (checked.phase === 'available') {
+      progress?.(`Downloading and verifying KaraBooth ${checked.version}…`);
+      const downloaded = await waitForUpdate('update.download', 630_000);
+      if (downloaded.phase !== 'downloaded' || downloaded.version !== checked.version || downloaded.installable !== true)
+        throw new ControlError('busy', 'The selected update changed. Check the desktop update status before retrying.');
+    }
+    const install = parseControlOperation({ operation: CONTROL_INSTALL_OPERATION, version: checked.version });
+    const reply = await this.request(discovery, '/v1/operations', install);
+    if (!record(reply.result) || reply.result.phase !== 'install-requested' || reply.result.version !== checked.version)
+      throw new ControlError('invalid-response', 'The desktop did not confirm the installer request. Check the installed version before retrying.');
+    return reply;
   }
   async room(action?: ControlRoomAction): Promise<ControlReply> {
     const d = await this.discover(), capabilities = await this.capabilitiesFor(d);

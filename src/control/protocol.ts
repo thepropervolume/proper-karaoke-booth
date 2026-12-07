@@ -18,7 +18,8 @@ export type ControlDiscovery = ControlInstance & {format:1;host:'127.0.0.1';port
 export type ControlAction = 'settings' | 'keybindings';
 export type ControlAdapter = {
   getState(signal:AbortSignal):unknown | Promise<unknown>;
-  applyOperation?(operation: ControlOperation, signal: AbortSignal): unknown | Promise<unknown>;
+  applyOperation?(operation: Exclude<ControlOperation, { operation: 'update.install' }>, signal: AbortSignal): unknown | Promise<unknown>;
+  prepareDesktopUpgrade?(version: string, signal: AbortSignal): () => void;
   getSettings(signal:AbortSignal):unknown | Promise<unknown>;
   applySettingsChange?(action: ControlSettingsAction, signal: AbortSignal): ControlSettingsResult | Promise<ControlSettingsResult>;
   getShortcuts(signal:AbortSignal):unknown | Promise<unknown>;
