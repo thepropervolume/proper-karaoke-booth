@@ -10,17 +10,18 @@ const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png'
 type AuthStep = 'email' | 'sign-in' | 'create-account';
 type LinkPassword = 'verify' | 'reset';
 
-function PasswordField({ label, inputRef, autoComplete = 'current-password', minLength }: {
+function PasswordField({ label, inputRef, autoComplete = 'current-password', minLength, errorId }: {
   label: string;
   inputRef?: Ref<HTMLInputElement>;
   autoComplete?: 'new-password' | 'current-password';
   minLength?: number;
+  errorId?: string;
 }) {
   const id = useId();
   const [shown, setShown] = useState(false);
   return <div className="intro-field intro-password">
     <label className="intro-field-label" htmlFor={id}>{label}</label>
-    <input ref={inputRef} id={id} name="password" type={shown ? 'text' : 'password'} required
+    <input ref={inputRef} id={id} name="password" type={shown ? 'text' : 'password'} required aria-describedby={errorId}
       minLength={minLength} maxLength={128} placeholder={label}
       autoComplete={autoComplete} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
     <button type="button" aria-controls={id} aria-label={shown ? 'Hide password' : 'Show password'}
@@ -56,8 +57,10 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
   const [linkPassword, setLinkPassword] = useState<LinkPassword>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [signInRetry, setSignInRetry] = useState(0);
   const emailId = useId();
   const nameId = useId();
+  const messageId = useId();
   const nextField = useRef<HTMLInputElement>(null);
   const running = useRef(false);
   const mounted = useRef(true);
@@ -70,16 +73,19 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
 
   useEffect(() => {
     if (linkPassword || step !== 'email') nextField.current?.focus();
-  }, [step, linkPassword]);
+  }, [step, linkPassword, signInRetry]);
 
-  async function complete(action: () => Promise<void>, failure: string) {
+  async function complete(action: () => Promise<void>, failure: string, onFailure?: () => void) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setMessage('');
     try { await action(); }
     catch (error) {
-      if (mounted.current) setMessage(accountError(error, failure));
+      if (mounted.current) {
+        onFailure?.();
+        setMessage(accountError(error, failure));
+      }
     } finally {
       running.current = false;
       if (mounted.current) setBusy(false);
@@ -121,7 +127,8 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
       void complete(async () => {
         const session = await signIn(address, password);
         if (mounted.current) onSignedIn(session);
-      }, 'Couldn’t sign in. Try again.');
+      // Remount just the password field to discard its value and restore masking on failure.
+      }, 'Couldn’t sign in. Try again.', () => setSignInRetry(attempt => attempt + 1));
     } else if (step === 'create-account') {
       const name = String(form.get('name') ?? '').trim();
       if (!name) { setMessage('Enter the name you sing under.'); return; }
@@ -180,14 +187,14 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
           <input ref={nextField} id={nameId} name="name" maxLength={60} autoComplete="nickname"
             placeholder="Singer name" required />
         </div>}
-        {step !== 'email' && <PasswordField key={step} label={creating ? 'Create a password' : 'Password'}
+        {step !== 'email' && <PasswordField key={step + ':' + signInRetry} label={creating ? 'Create a password' : 'Password'}
           inputRef={creating ? undefined : nextField} autoComplete={creating ? 'new-password' : 'current-password'}
-          minLength={creating ? 12 : undefined} />}
+          minLength={creating ? 12 : undefined} errorId={!creating && message ? messageId : undefined} />}
         <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>
           {creating ? 'Create Account' : step === 'sign-in' ? 'Sign In' : 'Continue'}
         </IonButton>
       </>}
-      {message && <p className="intro-status" role="status">{message}</p>}
+      {message && <p id={messageId} className="intro-status" role="alert">{message}</p>}
     </form>
     <div className="intro-actions">
       <IonButton fill="clear" shape="round" className="intro-link" type="button" onClick={onGuest}>Continue as Guest</IonButton>
