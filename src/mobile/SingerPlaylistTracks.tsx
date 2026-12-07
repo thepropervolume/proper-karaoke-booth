@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { IonActionSheet, IonIcon, IonItem, IonItemOption, IonItemOptions, IonItemSliding, IonReorder, IonReorderGroup,
-  type ActionSheetButton, type ReorderEndEventDetail } from '@ionic/react';
+  type ActionSheetButton, type ReorderEndCustomEvent } from '@ionic/react';
 import { ellipsisHorizontal, reorderThreeOutline, trashOutline } from 'ionicons/icons';
 import { SINGER_SOURCE_LABELS } from './browse-catalog';
 import type { SingerProfileStore } from './SingerProfilePanel';
@@ -56,12 +56,13 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
     void apply(() => store.moveRecording(playlist.id, track.key, anchor.key, position), track.recording.title + ' moved.');
   }
 
-  function finishDrag({ from, to, complete }: ReorderEndEventDetail) {
+  function finishDrag(event: ReorderEndCustomEvent) {
+    const { from, to, complete } = event.detail;
     const order = dragOrder.current ?? rows;
     dragOrder.current = null;
     // Keep React's keyed row order authoritative after the profile transaction.
     complete(false);
-    if (group.current?.isConnected && from !== to && order[from] && order[to]) {
+    if (event.target.isConnected && from !== to && order[from] && order[to]) {
       move(order[from], order[to], from < to ? 'after' : 'before');
     }
   }
@@ -78,10 +79,10 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
   }
 
   return <>
-    {rows.length ? <IonReorderGroup className="singer-playlist-tracks" role="list" aria-label="Playlist tracks"
+    {rows.length ? <IonReorderGroup ref={group} className="singer-playlist-tracks" role="list" aria-label="Playlist tracks"
       disabled={locked || !!menu || rows.length < 2}
       onIonReorderStart={() => { dragOrder.current = rows; void closeSlider(); }}
-      onIonReorderEnd={event => finishDrag(event.detail)}>
+      onIonReorderEnd={finishDrag}>
       {rows.map(track => {
         const { key, recording } = track;
         const sourceLabel = recording.source ? SINGER_SOURCE_LABELS[recording.source] : '';
@@ -118,7 +119,7 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
     </IonReorderGroup> : <p>No songs saved here yet.</p>}
     {status && <p className={status.failed ? undefined : 'singer-visually-hidden'}
       role={status.failed ? 'alert' : 'status'}>{status.text}</p>}
-    <IonActionSheet isOpen={!!track} header={track?.recording.title} cssClass="singer-playlist-track-actions"
-      buttons={actions} onDidDismiss={() => setMenu(null)} />
+    {menu !== null && <IonActionSheet isOpen={!!track} header={track?.recording.title} cssClass="singer-playlist-track-actions"
+      buttons={actions} onDidDismiss={() => setMenu(null)} />}
   </>;
 }
