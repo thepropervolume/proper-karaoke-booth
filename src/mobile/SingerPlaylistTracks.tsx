@@ -120,10 +120,10 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
               </IonReorder>}
             </div>
           </IonItem>
-          <IonItemOptions side="start">
+          <IonItemOptions side="end" className="singer-playlist-swipe-actions">
             <IonItemOption className="singer-playlist-swipe-delete" disabled={locked} onClick={() => remove(track)}>
-              <IonIcon icon={trashOutline} slot="top" aria-hidden="true" />
-              <span>Delete<span className="singer-visually-hidden"> {recording.title}</span></span>
+              <IonIcon icon={trashOutline} aria-hidden="true" />
+              <span className="singer-visually-hidden">Delete {recording.title}</span>
             </IonItemOption>
           </IonItemOptions>
         </IonItemSliding>;

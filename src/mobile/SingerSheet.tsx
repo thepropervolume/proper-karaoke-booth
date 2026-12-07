@@ -3,17 +3,20 @@ import { IonButton, IonContent, IonIcon, IonModal } from '@ionic/react';
 import { closeOutline } from 'ionicons/icons';
 
 const detents = [0, 0.82, 1];
+const fitContentDetents = [0, 1];
 
-export function SingerSheet({ title, dismiss, busy, focusField, children }: {
+export function SingerSheet({ title, dismiss, busy, focusField, fitContent, children }: {
   title: string;
   dismiss: () => void;
   busy: boolean;
   focusField?: boolean;
+  fitContent?: boolean;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLIonModalElement>(null);
-  return <IonModal ref={ref} isOpen className="singer-sheet" aria-label={title}
-    breakpoints={detents} initialBreakpoint={0.82} handle canDismiss={!busy} onDidDismiss={dismiss}
+  return <IonModal ref={ref} isOpen className={'singer-sheet' + (fitContent ? ' singer-song-sheet' : '')} aria-label={title}
+    breakpoints={fitContent ? fitContentDetents : detents} initialBreakpoint={fitContent ? 1 : 0.82}
+    handle canDismiss={!busy} onDidDismiss={dismiss}
     onDidPresent={() => { if (focusField) ref.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus(); }}>
     <IonContent className="singer-sheet-scroll">
       <div className="singer-sheet-body">

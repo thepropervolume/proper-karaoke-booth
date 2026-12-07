@@ -90,6 +90,10 @@ const polling = (async () => {
       const responses = await Promise.all((batch.requests as InternetGuestCall[]).map(async call => {
         if (call.operation === 'applause') return authority.dispatchApplause(call);
         if (call.operation === 'photo') return authority.dispatchPhoto(call);
+        if (call.operation === 'song-offers') return {
+          requestId: call.requestId, status: 200, body: { revision: show.revision, pointsEnabled: false,
+            singers: [{ id: 'fixture-singer', name: 'House Singer' }], offers: [] },
+        };
         if (call.operation === 'request') {
           const { adjustments, ...command } = (call.payload as { command: Record<string, unknown> }).command;
           recordedAdjustments = adjustments;
@@ -102,6 +106,7 @@ const polling = (async () => {
             reply.body.sources = ['karaokenerds', 'karafun'];
             if (announceStage) {
               reply.body.requestAdjustments = true;
+              reply.body.songOffersEnabled = true;
               const snapshot = reply.body;
               const current = show.state();
               reply.body.stage = {
@@ -425,6 +430,52 @@ try {
   await exactButton('Load More Songs').click();
   await roomLaterResult.waitFor();
   await songOptions('Wonderwall').click();
+  const songSheet = singer.locator('ion-modal.singer-song-sheet');
+  const songIdentity = songSheet.locator('.singer-song-identity');
+  await songIdentity.getByText('Oasis', { exact: true }).waitFor();
+  await songIdentity.getByText('Karaoke Nerds', { exact: true }).waitFor();
+  await songIdentity.locator('.singer-artwork').waitFor();
+  const queueTrack = songSheet.getByRole('button', { name: 'Add to Queue', exact: true });
+  const requestForSinger = songSheet.getByRole('button', { name: 'Request for a singer', exact: true });
+  const starTrack = songSheet.getByRole('button', { name: 'Star Wonderwall', exact: true });
+  const saveTrack = songSheet.getByRole('button', { name: 'Save to Playlist for Wonderwall', exact: true });
+  await queueTrack.waitFor();
+  await requestForSinger.waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'song-actions.png') });
+  const [queueRect, offerRect, starRect, saveRect] = await Promise.all([
+    queueTrack.boundingBox(), requestForSinger.boundingBox(), starTrack.boundingBox(), saveTrack.boundingBox(),
+  ]);
+  assert.ok(queueRect && offerRect && starRect && saveRect);
+  assert.ok(offerRect.y - queueRect.y - queueRect.height >= 8, 'The queue and audience request buttons need a visible vertical gap.');
+  assert.ok(starRect.y - offerRect.y - offerRect.height >= 8, 'Save actions need room below the audience request.');
+  assert.ok(saveRect.x - starRect.x - starRect.width >= 8 && Math.abs(starRect.height - saveRect.height) <= 2,
+    'Star and Save to Playlist need matching heights and a visible horizontal gap.');
+  const compactSongSheet = await songSheet.evaluate(dialog => {
+    const content = dialog.shadowRoot?.querySelector('[part~="content"]');
+    return { height: content?.getBoundingClientRect().height ?? 0, viewport: innerHeight };
+  });
+  assert.ok(compactSongSheet.height > 0 && compactSongSheet.height < compactSongSheet.viewport * .82,
+    'A simple song sheet should use content height instead of opening to 82% of the viewport: ' + JSON.stringify(compactSongSheet));
+  const originalViewport = singer.viewportSize();
+  assert.ok(originalViewport);
+  await singer.setViewportSize({ width: 320, height: 400 });
+  const shortSongSheet = await songSheet.evaluate(async dialog => {
+    const content = dialog.shadowRoot?.querySelector('[part~="content"]');
+    const scroll = await dialog.querySelector('ion-content')?.getScrollElement();
+    return {
+      height: content?.getBoundingClientRect().height ?? 0, viewport: innerHeight,
+      clientHeight: scroll?.clientHeight ?? 0, scrollHeight: scroll?.scrollHeight ?? 0,
+    };
+  });
+  assert.ok(shortSongSheet.height > 0 && shortSongSheet.height < shortSongSheet.viewport &&
+    shortSongSheet.clientHeight > 0 && shortSongSheet.scrollHeight > shortSongSheet.clientHeight,
+  'The song sheet should fit a short viewport and let the actions scroll into view: ' + JSON.stringify(shortSongSheet));
+  await saveTrack.scrollIntoViewIfNeeded();
+  const lastAction = await saveTrack.boundingBox();
+  assert.ok(lastAction && lastAction.y >= 0 && lastAction.y + lastAction.height <= shortSongSheet.viewport);
+  await singer.screenshot({ path: resolve(evidence, 'song-actions-short.png') });
+  await singer.setViewportSize(originalViewport);
+  checks.push('The joined song sheet groups the source with the artist and artwork, separates the actions, and fits the content.');
   await exactButton('Star Wonderwall').click();
   await singer.getByRole('button', { name: 'Remove Wonderwall from starred songs', pressed: true }).waitFor();
   assert.equal(show.state().queue.length, 0);
@@ -531,7 +582,8 @@ try {
   const tracks = singer.locator('ion-reorder-group.singer-playlist-tracks > ion-item-sliding');
   const wonderwall = tracks.filter({ hasText: 'Wonderwall' });
   const rehearsalSong = tracks.filter({ hasText: 'Rehearsal Song' });
-  const deleteWonderwall = wonderwall.locator('ion-item-option');
+  const swipeActions = wonderwall.locator('ion-item-options.singer-playlist-swipe-actions');
+  const deleteWonderwall = swipeActions.locator('ion-item-option');
   const orderIs = async (first: string, second: string) => {
     await tracks.nth(0).locator('.singer-copy').getByText(first, { exact: true }).waitFor();
     await tracks.nth(1).locator('.singer-copy').getByText(second, { exact: true }).waitFor();
@@ -550,16 +602,47 @@ try {
   assert.equal(await exactButton('Delete Playlist').count(), 0, 'Opening a playlist must not expose a destructive playlist action.');
   assert.equal(await exactButton('Delete Wonderwall').count(), 0, 'Closed rows must not expose a destructive song action.');
   assert.equal(await deleteWonderwall.count(), 1);
+  assert.equal(await swipeActions.evaluate(element => (element as HTMLIonItemOptionsElement).side), 'end',
+    'A left swipe reveals Delete on the trailing side.');
   assert.equal(await deleteWonderwall.isVisible(), false, 'The swipe action should be visually hidden on entry.');
   await chooseTrackAction('Wonderwall', 'Move Down');
   await orderIs('Rehearsal Song', 'Wonderwall');
 
   const rename = singer.getByRole('textbox', { name: 'Playlist name', exact: true });
   assert.equal(await rename.count(), 0, 'The name remains a title until edit mode is requested.');
-  await exactButton('Rename At the Show').press('Enter');
-  await rename.and(singer.locator(':focus')).waitFor();
-  assert.ok(await rename.evaluate(input => input.closest('header.singer-playlist-heading') !== null), 'Rename stays in the playlist header.');
-  await rename.fill('After the Show');
+  const title = exactButton('Rename At the Show');
+  const headingStyle = () => {
+    const style = getComputedStyle(document.querySelector('header.singer-playlist-heading h1')!);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing, style.color];
+  };
+  const normalTitleStyle = await singer.evaluate(headingStyle);
+  const assertSelectedTitle = async () => {
+    await rename.and(singer.locator(':focus')).waitFor();
+    const editor = await rename.evaluate(element => {
+      const style = getComputedStyle(element);
+      const selection = element.ownerDocument.getSelection();
+      return {
+        heading: element.closest('header.singer-playlist-heading h1') !== null,
+        editable: (element as HTMLElement).isContentEditable,
+        selected: selection?.toString(),
+        insideEditor: element.contains(selection?.anchorNode ?? null) && element.contains(selection?.focusNode ?? null),
+        typography: [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing, style.color],
+      };
+    });
+    assert.deepEqual(editor, {
+      heading: true, editable: true, selected: 'At the Show', insideEditor: true, typography: normalTitleStyle,
+    }, 'The title stays styled as a heading and selects its own text on entry.');
+  };
+  await title.press('Enter');
+  await assertSelectedTitle();
+  await singer.keyboard.insertText('Discard this edit');
+  assert.equal(await rename.textContent(), 'Discard this edit');
+  await rename.press('Escape');
+  await title.and(singer.locator(':focus')).waitFor();
+  await title.click();
+  await assertSelectedTitle();
+  await singer.keyboard.insertText('After the Show');
+  assert.equal(await rename.textContent(), 'After the Show');
   await rename.press('Enter');
   await exactButton('Rename After the Show').and(singer.locator(':focus')).waitFor();
   await singer.reload();
@@ -591,7 +674,7 @@ try {
   await singer.reload();
   await exactButton('Favorites for the Show 1 song').waitFor();
   assert.equal(await exactButton('After the Show 1 song').count(), 0);
-  checks.push('Playlists hide destructive controls on entry. Keyboard reordering, song deletion, and inline custom and Starred renames survive reload. Deleting a playlist requires an explicit confirmation.');
+  checks.push('Playlist actions start hidden and reveal Delete on the trailing side. Keyboard reorder and deletion survive reload. Title editing selects the heading text, retains heading styling, and supports Escape and persistent custom and Starred renames.');
   await tab('Rooms');
   await singer.getByLabel('Room code or invitation link').fill(origin + '/app/?room=' + slug);
   await exactButton('Go').click();
