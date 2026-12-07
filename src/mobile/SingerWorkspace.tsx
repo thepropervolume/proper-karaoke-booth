@@ -1,9 +1,9 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { IonButton, IonIcon } from '@ionic/react';
 import { addOutline, albumsOutline, checkmarkOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, closeOutline, createOutline,
   ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, personOutline, pulseOutline,
-  searchOutline, serverOutline, starOutline, wifiOutline } from 'ionicons/icons';
+  optionsOutline, searchOutline, serverOutline, starOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
 import type { GuestNowPlaying } from '../domain/guest-stage';
@@ -11,6 +11,9 @@ import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongO
 import { SingerClient, type GuestView, type Song } from '../remote/client';
 import { internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch } from './api';
+import { cohostUnavailable, type ConnectCohost } from './cohost-connection';
+import { createRoomCohostConnection } from './room-cohost-connection';
+import { CohostPlayback } from './CohostPlayback';
 import { BROWSE_LABELS, BROWSE_SOURCES, SINGER_SOURCE_LABELS, browseCatalog, chooseBrowseSources, type BrowseSong,
   type BrowseSource } from './browse-catalog';
 import { discoverRooms, roomSlug, type DiscoveredRoom } from './discovery';
@@ -44,11 +47,13 @@ const tabs = [
   { id: 'profile', label: 'Account', icon: personOutline },
   { id: 'library', label: 'Search', icon: searchOutline },
 ] as const;
-type Tab = typeof tabs[number]['id'] | 'queue';
+type Tab = typeof tabs[number]['id'] | 'queue' | 'playback';
 type Screen = SingerScreen;
-const titles: Record<Screen, string> = { library: 'Search', room: 'Rooms', queue: 'Queue', playlists: 'Playlists', profile: 'Account', playing: 'Now Playing' };
+const titles: Record<Screen, string> = { library: 'Search', room: 'Rooms', queue: 'Queue', playlists: 'Playlists',
+  profile: 'Account', playing: 'Now Playing', playback: 'Playback' };
 type WorkspaceProps = {
   accountSession?: SignedInAccount | null;
+  connectCohost?: ConnectCohost;
   accountDashboardRequest?: number;
   accountStatus?: 'checking' | 'unavailable';
   onRetryAccount?: () => void;
@@ -167,7 +172,7 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
 
 export function SingerWorkspace({
   accountSession, accountDashboardRequest, accountStatus, onRetryAccount, onSignIn, onSignOut, onAccountSessionEnded, kioskRoom, onKioskDone,
-  vibe = 'blue', onVibeChange, notificationInvitationBlocked,
+  vibe = 'blue', onVibeChange, notificationInvitationBlocked, connectCohost,
 }: WorkspaceProps = {}) {
   const account = accountSession?.account;
   const store = useSingerProfile();
@@ -214,6 +219,30 @@ export function SingerWorkspace({
   const connection = useRef(0), workspace = useRef<HTMLElement>(null);
   const requestNames = useRef(new Map<string, Song>());
   const joined = !!room && !!guest?.joined;
+  const cohostRoom = joined && !kiosk ? room : null;
+  const cohost = useMemo(() => {
+    if (!cohostRoom) return undefined;
+    if (connectCohost) return connectCohost({
+      id: cohostRoom.id, slug: cohostRoom.slug, generation: cohostRoom.generation,
+    });
+    return createRoomCohostConnection(cohostRoom.client, accountSession?.token);
+  }, [cohostRoom, connectCohost, accountSession?.token]);
+  const subscribeCohost = useCallback((listener: () => void) => cohost ? cohost.subscribe(listener) : () => {}, [cohost]);
+  const cohostState = useSyncExternalStore(subscribeCohost, () => cohost?.getState() ?? cohostUnavailable);
+  const cohostEnabled = cohostState.kind !== 'unavailable';
+  const cohostPreviouslyEnabled = useRef(false);
+
+  useLayoutEffect(() => {
+    if (tab === 'playback' && !cohostEnabled) {
+      navigate({ tab: joined ? 'queue' : 'room', playlist: null, sheet: null }, true);
+      if (joined && cohostPreviouslyEnabled.current) {
+        setNotice('Co-host access ended.');
+        document.getElementById('singer-tab-queue')?.focus();
+      }
+    }
+    cohostPreviouslyEnabled.current = cohostEnabled;
+  }, [tab, joined, cohostEnabled, navigate]);
+
   useEffect(() => {
     if (!joined && tab === 'queue') navigate({ tab: 'room', playlist: null, sheet: null }, true);
   }, [joined, tab, navigate]);
@@ -320,6 +349,7 @@ export function SingerWorkspace({
   }
 
   function changeTab(value: Screen, focus = false) {
+    if (value === 'playback' && !cohostEnabled) return;
     if (value === tab && !sheet) {
       if (focus && value === 'library') {
         workspace.current?.scrollTo(0, 0);
@@ -543,7 +573,7 @@ export function SingerWorkspace({
   const currentTabId = showTabs ? 'singer-tab-' + selectedTab : undefined;
 
   return <div className={'mobile-app singer-workspace' + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs}>
-    <main className={'singer-workspace-main' + (playlistDetail ? ' ion-content-scroll-host' : '')} ref={workspace}
+    <main className={'singer-workspace-main' + (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
       onScroll={event => scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop)}>
       <header className={'singer-screen-heading' + (playlistDetail ? ' singer-playlist-heading' : '')}>
         {tab === 'playing'
@@ -587,6 +617,8 @@ export function SingerWorkspace({
       </div>}
 
       <div id="singer-workspace-panel" role={showTabs ? 'tabpanel' : undefined} aria-labelledby={currentTabId}>
+      {tab === 'playback' && cohost && cohostRoom && cohostState.kind !== 'unavailable' &&
+        <CohostPlayback key={cohostRoom.number} connection={cohost} state={cohostState} />}
       {tab === 'room' && <section>
         <div className={'singer-room-hero' + (joined ? ' singer-room-connected' : '')}>
           {(joined || firstNearby || returnRoom) && <span className={'singer-badge' + (!joined || roomLive ? ' singer-badge-live' : '')}>
@@ -811,8 +843,8 @@ export function SingerWorkspace({
     </main>
 
     {showTabs && <footer className="singer-workspace-dock">
-      {playing && tab !== 'queue' && <NowButton playing={playing} live={roomLive} mini onClick={() => changeTab('playing')} />}
-      <SingerTabs tab={selectedTab} joined={joined} navigate={next =>
+      {playing && tab !== 'queue' && tab !== 'playback' && <NowButton playing={playing} live={roomLive} mini onClick={() => changeTab('playing')} />}
+      <SingerTabs tab={selectedTab} joined={joined} cohost={cohostEnabled} navigate={next =>
         changeTab(next, next === 'library' && (tab === 'library' || !scrollOffsets.current.get('library')))} />
     </footer>}
 
@@ -906,10 +938,11 @@ export function SingerWorkspace({
   </div>;
 }
 
-function SingerTabs({ tab, joined, navigate }: { tab: Screen; joined: boolean; navigate: (tab: Tab) => void }) {
+function SingerTabs({ tab, joined, cohost, navigate }: { tab: Screen; joined: boolean; cohost: boolean; navigate: (tab: Tab) => void }) {
   const destinations = joined ? [{ id: 'queue', label: 'Queue', icon: listOutline } as const, ...tabs.slice(1)] : tabs;
+  const visibleTabs = cohost ? [{ id: 'playback', label: 'Playback', icon: optionsOutline } as const, ...destinations] : destinations;
   return <nav aria-label="Singer workspace">
-    <div className="singer-tab-bar" role="tablist" aria-label="Singer workspace pages" onKeyDown={event => {
+    <div className="singer-tab-bar" data-cohost={cohost} role="tablist" aria-label="Singer workspace pages" onKeyDown={event => {
       const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
       if (!keys.includes(event.key)) return;
       const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
@@ -920,7 +953,7 @@ function SingerTabs({ tab, joined, navigate }: { tab: Screen; joined: boolean; n
         (from + (event.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
       buttons[target]?.focus();
     }}>
-      {destinations.map(item => <button type="button" key={item.id} id={'singer-tab-' + item.id} role="tab" aria-selected={item.id === tab}
+      {visibleTabs.map(item => <button type="button" key={item.id} id={'singer-tab-' + item.id} role="tab" aria-selected={item.id === tab}
         aria-controls="singer-workspace-panel" onClick={() => navigate(item.id)}>
         <IonIcon icon={item.icon} aria-hidden="true" /><span>{item.label}</span>
       </button>)}
