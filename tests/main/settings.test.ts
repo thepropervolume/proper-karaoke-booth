@@ -103,7 +103,7 @@ test('automatic bumper migrates old defaults and a subsequent deliberate opt-out
     const path = join(directory, 'settings.json');
     writeFileSync(path, JSON.stringify({ appearance: 'day' }));
     const old = readSettings(path);
-    assert.equal(old.autoBumper, true); assert.equal(old.autoBumperTrackId, 'builtin-zen');
+    assert.equal(old.autoBumper, true); assert.equal(old.autoBumperTrackId, 'builtin-de-sofa');
     writeSettings(path, { ...old, autoBumper: true, autoBumperTrackId: 'custom-track-id' });
     assert.equal(readSettings(path).autoBumper, true); assert.equal(readSettings(path).autoBumperTrackId, 'custom-track-id');
     writeSettings(path, { ...readSettings(path), autoBumper: false, bumperOnLaunch: false });
@@ -111,16 +111,19 @@ test('automatic bumper migrates old defaults and a subsequent deliberate opt-out
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('retired built-in tracks migrate to Zen and custom choices are preserved', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'tpv-zen-settings-'));
+test('retired built-in tracks migrate to Bumper De Sofá and other choices are preserved', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-builtin-bumper-settings-'));
   const path = join(directory, 'settings.json');
   try {
     for (const [input, expected] of [
-      [{ settingsVersion: 2, autoBumperTrackId: 'builtin-ambient' }, 'builtin-zen'],
-      [{ settingsVersion: 2, includeBuiltInBumpers: false, autoBumperTrackId: 'builtin-ambient' }, 'builtin-zen'],
+      [{ settingsVersion: 2, autoBumperTrackId: 'builtin-ambient' }, 'builtin-de-sofa'],
+      [{ settingsVersion: 2, includeBuiltInBumpers: false, autoBumperTrackId: 'builtin-ambient' }, 'builtin-de-sofa'],
       [{ settingsVersion: 2, autoBumperTrackId: 'custom-track-id' }, 'custom-track-id'],
-      [{ settingsVersion: 2, autoBumperTrackId: 'builtin-sunset' }, 'builtin-zen'],
-      [{ settingsVersion: 3, autoBumperTrackId: 'builtin-ambient' }, 'builtin-zen'],
+      [{ settingsVersion: 2, autoBumperTrackId: 'builtin-sunset' }, 'builtin-de-sofa'],
+      [{ settingsVersion: 3, autoBumperTrackId: 'builtin-ambient' }, 'builtin-de-sofa'],
+      [{ settingsVersion: SETTINGS_VERSION, includeBuiltInBumpers: false, autoBumperTrackId: 'builtin-zen' }, 'builtin-de-sofa'],
+      [{ settingsVersion: SETTINGS_VERSION, autoBumperTrackId: 'builtin-de-television' }, 'builtin-de-television'],
+      [{ settingsVersion: SETTINGS_VERSION, autoBumperTrackId: 'builtin-de-luna' }, 'builtin-de-luna'],
     ] as const) {
       writeFileSync(path, JSON.stringify(input));
       const read = readSettings(path);

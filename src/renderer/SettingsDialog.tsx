@@ -272,7 +272,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               <input id="pause-interval" type="number" min="0" max="300" step="1" value={draft.pauseIntervalSeconds} onChange={event => setDraft({ ...draft, pauseIntervalSeconds: Number(event.target.value) })} />
             </div>
           </> },
-        { title: 'Bumper Music', keywords: 'play music Zen bumper interlude filler auto automatic between songs when app opens launch fade in include built in background soundtrack next track preview add custom audio', controls: <>
+        { title: 'Bumper Music', keywords: 'play music bumper interlude filler auto automatic between songs when app opens launch fade in include built in background soundtrack next track preview add custom audio', controls: <>
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.bumperOnLaunch} onChange={event => setDraft({ ...draft, bumperOnLaunch: event.target.checked })} /> Play bumper music when the app opens</label><SettingsHelp label="Startup music help" text="Starts the selected bumper after your audio output and workspace are ready." /></div>
             <label>Bumper Fade-In<span className="settings-range"><input aria-label="Bumper Fade-In" type="range" min="500" max="1700" step="50" value={draft.bumperFadeMs} onChange={event => setDraft({ ...draft, bumperFadeMs: Number(event.target.value) })} /><output>{draft.bumperFadeMs} ms</output></span></label>
             <BumperControls autoBumper={draft.autoBumper} autoBumperTrackId={draft.autoBumperTrackId}

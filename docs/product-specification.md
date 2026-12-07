@@ -220,7 +220,7 @@ Authenticated singers may withdraw their own pending or queued request, includin
 
 The singer video is bounded to the full window viewport (maximum 100vh/100vw) with aspect ratio preserved and no vertical scrolling. Landscape, 4:3 and portrait sources use letterboxing/pillarboxing as needed. Branding, caption and next-singer information overlay the viewport instead of adding height. The separate embedded preview uses its own bounded layout and retains visible native controls.
 
-**Bumper music:** launch and between-song bumper default on under **Audio & Display**. The automatic track defaults to the supplied **Zen** recording. Three original themes use distinct pad, keys and lounge arrangements. Up to five custom audio files are available. Selecting another track in the preview waits for the old track to stop before switching. The system default output is accepted and the hidden singer renderer needs no visible window. Fade-in defaults to 1000 ms, configurable 500–1700 ms, follows global volume and cancels before stop/output loss. Between-song music requires the old generation silence acknowledgement; karaoke start/resume waits for bumper-stop acknowledgement. A positive gap plays music until the next turn is ready; zero avoids filler flash. Stop/Pause/error/output-loss cancel delayed karaoke; settings/recovery alone never starts it. Retired player callbacks cannot affect a new generation. Physical audible routing remains an acceptance gate.
+**Bumper music:** launch and between-song bumper default on under **Audio & Display**. As of 0.10.37, the bundled recordings are **Bumper De Sofá** (default), **Bumper De Televisión**, and **Bumper De Luna**. Upgrading maps the retired Zen selection to Bumper De Sofá. Up to five custom audio files are available. Selecting another track in the preview waits for the old track to stop before switching. The system default output works with the singer window hidden. Fade-in defaults to 1000 ms, configurable 500–1700 ms, follows global volume and cancels before stop or output loss. Between-song music requires the old generation silence acknowledgement, and karaoke start or resume waits for bumper-stop acknowledgement. A positive gap plays music until the next turn is ready. Zero avoids filler flash. Stop, Pause, errors and output loss cancel delayed karaoke. Resume requires an explicit play action after recovery. Retired player callbacks cannot affect a new generation. Physical audible routing remains an acceptance gate.
 
 **Available:** the bottom timeline shows elapsed/remaining time, supports dragging or keyboard scrubbing and ten-second rewind/forward. Seeking preserves play/pause state and saves acknowledged positions; stale-generation events are rejected. It supports local MP4s, converted CDG, downloaded YouTube videos and the native KaraFun audio clock. Previous restarts the current generation from zero and resumes a paused performance without consuming a turn. Per-range verified file handles reject observed source replacement and pause the same performance with a recovery path. Real-hardware synchronization and recovery remain unverified.
 
@@ -732,7 +732,7 @@ Maintain the accepted desktop structure: a host workspace and persistent player,
     "Bumper on launch | Enabled",
     "Bumper between songs | Enabled",
     "Fade-in | 1000 ms · Range 500–1700",
-    "Automatic track | Zen",
+    "Automatic track | Bumper De Sofá",
     "Built-in tracks | Optional · Up to 5 custom files"
   ],
   "side_heading": "Other groups",

@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promi
 import { dirname, join } from 'node:path';
 import { sha256, stagePlatform, verifyPlatform } from './release-artifacts.mjs';
 import { CLI_COMPLETION_FILES, controlCliBuildMetadata, controlCliDefines } from './control-cli-build.mjs';
+import bumperTracks from '../assets/audio/bumpers/tracks.json' with { type: 'json' };
 
 const run = (file, args, options = {}) => execFileSync(file, args, { stdio: 'inherit', windowsHide: true, timeout: 180_000, ...options });
 
@@ -65,7 +66,7 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
       assert.ok(extract(notice).length > 0, `Missing packaged notice: ${notice}.`);
     }
     const names = ['resources/app.asar', 'resources/control/cli.cjs', 'resources/backdrops/tpv-karaoke-v3.mp4',
-      'resources/bumpers/Zen.ogg',
+      ...bumperTracks.map(track => `resources/bumpers/${track.file}`),
       ...Object.values(CLI_COMPLETION_FILES).map(name => `resources/control/completions/${name}`),
       ...(await readdir(join(unpacked, 'resources/branding'))).map(name => `resources/branding/${name}`),
       ...(platform === 'win' ? ['proper-karaoke-booth.exe', 'tpv-karaoke.cmd', 'karabooth-cli.exe', 'tpv-karaoke-booth.exe']
@@ -77,7 +78,10 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
       assert.equal(await readFile(join(unpacked, 'resources/control/completions', file), 'utf8'), cliOutput('completion', shell));
     }
     const hashes = await Promise.all(names.map(async name => [name, await sha256(join(unpacked, name))]));
-    assert.equal(new Map(hashes).get('resources/bumpers/Zen.ogg'), await sha256(join(repo, 'assets/audio/bumpers/Zen.ogg')));
+    const payloadHashes = new Map(hashes);
+    for (const { file } of bumperTracks) {
+      assert.equal(payloadHashes.get(`resources/bumpers/${file}`), await sha256(join(repo, 'assets/audio/bumpers', file)));
+    }
     let executable = join(unpacked, platform === 'win' ? 'proper-karaoke-booth.exe' : 'proper-karaoke-booth');
     if (platform === 'win') {
       await zipPayload(join(release, `Proper-Karaoke-Booth-${version}-win-x64.zip`), hashes, require);

@@ -2972,8 +2972,8 @@ else {
   }
   try {
     bumperCatalog = new BumperCatalog(join(app.getPath('userData'), 'bumper-tracks.json'));
-    const bundledZen = app.isPackaged ? join(process.resourcesPath, 'bumpers', 'Zen.ogg') : join(app.getAppPath(), 'assets', 'audio', 'bumpers', 'Zen.ogg');
-    builtInBumpers = builtInBumperTracks(bundledZen);
+    const bundledBumperDirectory = app.isPackaged ? join(process.resourcesPath, 'bumpers') : join(app.getAppPath(), 'assets', 'audio', 'bumpers');
+    builtInBumpers = builtInBumperTracks(bundledBumperDirectory);
     bumperOutput = new BumperDisplayOutput(request => {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);

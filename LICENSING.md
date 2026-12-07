@@ -10,7 +10,7 @@ Existing third-party and contributor notices retain their terms. Preserve the no
 
 TPV names, logos, icons, and branded artwork, including the [original microphone logo reference](design/branding/2026-11-13-microphone-play/owner-reference.jpg), are covered by the separate [branding terms](TRADEMARKS.md).
 
-The Proper Volume owns the bundled [studio applause recordings](assets/audio/applause/) and [karaoke backdrop video](assets/backdrops/tpv-karaoke-v3.mp4). These assets appear in official TPV distributions. Their copyright is reserved separately from the MPL-licensed code. Obtain permission from The Proper Volume to redistribute them in other builds.
+The Proper Volume owns the bundled [studio applause recordings](assets/audio/applause/) and [karaoke backdrop video](assets/backdrops/tpv-karaoke-v3.mp4) and supplies the bundled [bumper recordings](assets/audio/bumpers/). These assets appear in official TPV distributions. Their copyright is reserved separately from the MPL-licensed code. Obtain permission from The Proper Volume to redistribute them in other builds.
 
 User-supplied media, provider material, and licensed catalogs retain their respective rights and terms.
 
