@@ -1351,20 +1351,35 @@ async function checkForStartupUpdate(window: BrowserWindow): Promise<void> {
   if (buttons[answer.response] === 'View Release') await shell.openExternal(boothReleasePage);
 }
 let upgradeInProgress = false;
+const desktopUpgradeBusy = () => restoreBusy() || configurationBusy || !!restorePending || !!internetQueue?.needsShutdownWait() ||
+  remoteHost.needsShutdownWait() || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait();
 async function upgradeDesktopNow(): Promise<void> {
   if (!desktopUpdates || upgradeInProgress || shuttingDown) return;
-  const showBusy = () => restoreBusy() || !!restorePending || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait();
-  if (showBusy()) throw new Error('End active shows, rooms and imports before upgrading KaraBooth.');
+  if (desktopUpgradeBusy()) throw new Error('End active shows, rooms and imports before upgrading KaraBooth.');
   upgradeInProgress = true;
   try {
     if (!await desktopUpdates.requestUpgrade()) throw new Error('The upgrade is unavailable. Try checking for updates again.');
-    if (shuttingDown || showBusy()) {
+    if (shuttingDown || desktopUpgradeBusy()) {
       desktopUpdates.cancelUpgrade();
       if (!shuttingDown) throw new Error('The upgrade is downloaded. End the current show before restarting.');
       return;
     }
     app.quit();
   } finally { upgradeInProgress = false; }
+}
+
+function prepareControlDesktopUpgrade(version: string, signal: AbortSignal): () => void {
+  signal.throwIfAborted();
+  if (!settings.localControlEnabled || shuttingDown) throw new ControlError('disabled', 'Local control is disabled.');
+  const update = desktopUpdates?.status();
+  if (update?.phase !== 'downloaded' || !update.installable || update.version !== version)
+    throw new ControlError('busy', 'The requested update is no longer ready. Run karabooth-cli upgrade again.');
+  if (upgradeInProgress || desktopUpgradeBusy()) throw new ControlError('busy', 'End active shows, rooms and imports before upgrading KaraBooth.');
+
+  return () => {
+    if (!settings.localControlEnabled || shuttingDown || upgradeInProgress || desktopUpgradeBusy()) return;
+    if (desktopUpdates?.armVerifiedUpgrade(version)) app.quit();
+  };
 }
 
 async function launchUpdateInstaller(path: string, silentRestart: boolean): Promise<string> {
@@ -1737,7 +1752,7 @@ function saveHostShortcuts(value: unknown): Shortcuts {
   return shortcuts;
 }
 
-async function localControlOperation(command: ControlOperation, signal: AbortSignal): Promise<unknown> {
+async function localControlOperation(command: Exclude<ControlOperation, { operation: 'update.install' }>, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   if (shuttingDown || !settings.localControlEnabled) throw new ControlError('disabled', 'Local control is disabled.');
   switch (command.operation) {
@@ -1837,6 +1852,7 @@ async function reconcileLocalControl(): Promise<void> {
   const service = new LocalControlServer({ enabled: true, profileDirectory: app.getPath('userData'), applicationVersion: app.getVersion(), adapter: {
     getState: signal => { available(signal); return state; },
     applyOperation: localControlOperation,
+    prepareDesktopUpgrade: prepareControlDesktopUpgrade,
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
     getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
     getHomeAssistant: (profileDirectory, includeToken, signal) => {

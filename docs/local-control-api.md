@@ -50,10 +50,12 @@ Square brackets indicate optional arguments, parentheses group alternatives, and
 | `tempo [status]`, `tempo set PERCENT [--generation ID]`, `tempo (reset \| check) [--generation ID]`, `tempo save [--scope track\|singer] [--generation ID]` | Inspect playback adjustments, change or check the current performance’s tempo, or save the confirmed tempo as a default for the track or its singer. |
 | `cache [status]`, `providers [status]` | Read cache counts and bytes or provider connection state. These results omit filesystem paths and credentials. |
 | `reports [list] [--period all\|30\|90] [--page N]`, `reports tracks SHOW_ID [--page N]` | Read reports and tracks stored on the desktop. Pages start at zero. |
-| `update [status]`, `update (check \| download)` | Inspect desktop update status or submit a check or download. Poll status for the outcome. The desktop handles installation. |
+| `update [status]`, `update (check \| download)`, `update install`, `upgrade` | Inspect, check, download, or install a signed desktop update. `upgrade` is an alias for `update install` and updates the CLI bundled with the desktop. |
 | `open (settings \| keybindings)` | Open the requested desktop view. The legacy `--settings` and `--keybindings` shortcuts remain available. |
 
 For a group, pass the primary singer with `--singer` and up to five more with `--with`. The older `--co-singer` flag remains available for one partner. The queue API accepts `additionalSingerIds` on request and edit commands. Use an empty array to remove all additional singers, or omit both partner fields to preserve them in an API edit. Group rows include an ordered `singerIds` array.
+
+Run `karabooth-cli upgrade` with KaraBooth open and the Local API enabled. The command checks the signed feed and waits for the desktop to verify the download. After it accepts the request, the desktop closes normally and hands off to the platform installer. Complete any system prompts and run `karabooth-cli --version` to verify the upgrade. Finish active or paused performances, rooms, and imports first. For an older desktop without this command, use **Preferences → Updates & Support** for the first upgrade. Windows portable ZIPs require manual extraction. Update independently installed CLI packages through their original package manager or archive.
 
 ```sh
 karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
@@ -190,6 +192,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `reports.list` | `period` of `all`, `30` or `90`, and zero-based `page`. Returns totals and up to 25 summaries per page with duration, track count, singers, photos, applause, and active state. |
 | `reports.tracks` | `reportId` and zero-based `page`. Returns up to 50 tracks per page. Both report operations accept page numbers through 1,000,000. |
 | `update.status`, `update.check`, `update.download` | No arguments. Check/download schedule the operation and immediately return current status with `phase` and optional `version`, `message`, and `installable`. Poll `update.status` to confirm the outcome. |
+| `update.install` | Requires the exact `version` from an installable `downloaded` status. Returns `install-requested` before the desktop closes for installer handoff. Confirm the installed version separately. |
 
 For example, `{"operation":"playback.seek","position":30}` is a valid body for `POST /v1/operations`. These routes accept only their listed fields. Playback and tempo changes require the playback opt-in. Settings fields can include dotted keys such as `hostVisiblePanels.queue`. Read the setting definition before writing. The desktop manages private config paths, arbitrary downloader executables, and API authorization preferences. The app maintains its first-run and migration flags.
 
@@ -219,7 +222,7 @@ Discovery publication and cleanup are fenced to the owned file and directory. St
 
 The defaults are 8 KiB of request headers, 2 KiB of action JSON, 2 MiB of response, five seconds per request/adapter, and four concurrent requests. Settings writes allow up to 8 MiB of JSON, and settings responses allow up to 8 MiB. Send no body with GET. The server bounds escaped UTF-8 response size and signals cancellation on timeout. A timed-out adapter retains its lease until it settles, including across stop and restart.
 
-Provider sign-in, credential selection, media import and relink, cache cleanup, configuration and session file pickers, and update installation remain desktop workflows. This contract does not expose provider catalog search, provider credentials, databases, general file or process access, event subscriptions, or remote-owner accounts. Host-level reports and settings can contain private show data even when credentials are excluded.
+Provider sign-in, credential selection, media import and relink, cache cleanup, and configuration and session file pickers remain desktop workflows. This contract does not expose provider catalog search, provider credentials, databases, general file or process access, event subscriptions, or remote-owner accounts. Host-level reports and settings can contain private show data even when credentials are excluded.
 
 ## Historical verification
 

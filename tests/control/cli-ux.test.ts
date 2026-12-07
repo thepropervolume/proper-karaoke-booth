@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runControlCli } from '../../src/control/cli';
+import { ControlError } from '../../src/control/protocol';
 import { loadCliConfig } from '../../src/control/cli-config';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { DEFAULT_SHORTCUTS } from '../../src/domain/shortcuts';
@@ -147,5 +148,72 @@ test('desktop operations keep playback opt-in separate and reject arbitrary or m
     getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
     isQueueControlEnabled: () => true, isPlaybackControlEnabled: () => playback,
     applyOperation: operation => { operations.push(operation); return { ok: true }; },
+  } });
+});
+
+test('CLI upgrade checks, waits for the download, and hands off one exact version', { timeout: 10_000 }, async () => {
+  let phase = 'idle';
+  let busy = true;
+  const operations: string[] = [];
+  let accepted = 0;
+  let completeHandoff!: () => void;
+  const handedOff = new Promise<void>(resolve => { completeHandoff = resolve; });
+  await serverFixture(async (_server, d, profile) => {
+    const run = (...args: string[]) => invoke(['--profile-dir', profile, ...args, '--json'], { access: fixtureAccess });
+    const post = (body: unknown, anonymous = false) => httpControl(d, '/v1/operations', {
+      method: 'POST', anonymous, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await post({ operation: 'update.install', version: '0.10.39' }, true)).status, 401);
+    assert.equal((await post({ operation: 'update.install', version: '0.10.39', path: 'unknown.exe' })).status, 400);
+    assert.equal((await post({ operation: 'update.install', version: '0.10.40' })).status, 429);
+    assert.equal(accepted, 0);
+    assert.equal((await run('upgrade')).code, 75);
+    assert.equal(accepted, 0);
+    busy = false;
+    operations.length = 0;
+    const install = await run('update', 'install');
+    assert.equal(install.code, 0);
+    assert.equal(install.err, '');
+    assert.equal(JSON.parse(install.out).result.phase, 'install-requested');
+    assert.equal(JSON.parse(install.out).result.version, '0.10.39');
+    await handedOff;
+    assert.equal(accepted, 1);
+    assert.deepEqual(operations, ['update.check', 'update.status', 'update.download', 'update.status']);
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    applyOperation: ({ operation }) => {
+      operations.push(operation);
+      if (operation === 'update.check') phase = 'checking-release';
+      if (operation === 'update.download') phase = 'checking-package';
+      if (operation === 'update.status') phase = phase === 'checking-release' ? 'available' : 'downloaded';
+      return { phase: phase.startsWith('checking') ? 'checking' : phase, version: '0.10.39', installable: true };
+    },
+    prepareDesktopUpgrade: version => {
+      if (busy || phase !== 'downloaded' || version !== '0.10.39') throw new ControlError('busy', 'Finish the show or prepare the requested version.');
+      return () => { accepted++; completeHandoff(); };
+    },
+  } });
+});
+
+test('CLI upgrade reports a current version and leaves portable ZIP installation to the user', async () => {
+  let portable = false;
+  const operations: string[] = [];
+  await serverFixture(async (_server, _d, profile) => {
+    const run = () => invoke(['--profile-dir', profile, 'upgrade', '--json'], { access: fixtureAccess });
+    const current = await run();
+    assert.equal(current.code, 0);
+    assert.equal(JSON.parse(current.out).result.phase, 'current');
+    portable = true;
+    const zip = await run();
+    assert.equal(zip.code, 69);
+    assert.match(zip.err, /verified portable ZIP/);
+    assert.deepEqual(operations, ['update.check', 'update.check']);
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    applyOperation: ({ operation }) => {
+      operations.push(operation);
+      return portable ? { phase: 'available', version: '0.10.39', installable: false } : { phase: 'current' };
+    },
+    prepareDesktopUpgrade: () => { throw new Error('Install should never be requested'); },
   } });
 });

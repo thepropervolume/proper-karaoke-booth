@@ -138,7 +138,8 @@ async function settingsRequest(client: LocalControlClient, action: string, key: 
   return { ...reply, result: { key, value: valueAt(reply.result.settings, key), ...(redacted ? { redacted: true } : {}) } };
 }
 
-async function invoke(client: LocalControlClient, parsed: ReturnType<typeof parseCli>, io: CliIO): Promise<unknown> {
+async function invoke(client: LocalControlClient, parsed: ReturnType<typeof parseCli>, io: CliIO,
+  updateProgress?: (message: string) => void): Promise<unknown> {
   const [group, action] = parsed.path;
   const [arg, second] = parsed.operands;
   const flags = parsed.values;
@@ -175,6 +176,9 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
     case 'reports':
       return client.operation({ operation: 'reports.' + action, page: pageNumber(flags['--page']),
         ...(action === 'list' ? { period: flags['--period'] ?? 'all' } : { reportId: arg }) });
+    case 'upgrade': return client.upgradeDesktop(updateProgress);
+    case 'update':
+      return action === 'install' ? client.upgradeDesktop(updateProgress) : client.operation({ operation: 'update.' + action });
     default: return client.operation({ operation: group + '.' + action });
   }
 }
@@ -226,7 +230,8 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
     format = config.format;
     const trace = values['--verbose'] && !values['-q'] ? (message: string) => err(`karabooth-cli: ${message}\n`) : undefined;
     const client = new LocalControlClient(config.profile, { access: io.access, fetch: io.fetch, isRunning: io.isRunning, endpoint: config.endpoint, trace });
-    const reply = await invoke(client, parsed, io);
+    const updateProgress = isTTY && format !== 'json' && !values['-q'] ? (message: string) => err(message + '\n') : undefined;
+    const reply = await invoke(client, parsed, io, updateProgress);
     const result = record(reply) && record(reply.result) ? reply.result : undefined;
     if (result?.ok === false) {
       if (format === 'json') err(formatCliOutput(reply, format, false));

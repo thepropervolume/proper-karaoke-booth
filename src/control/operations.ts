@@ -10,9 +10,11 @@ export const CONTROL_PLAYBACK_OPERATIONS = ['playback.play', 'playback.pause', '
   'tempo.set', 'tempo.reset', 'tempo.save', 'tempo.check'] as const;
 export const CONTROL_OPERATIONS = [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS, ...CONTROL_PLAYBACK_OPERATIONS];
 
+export const CONTROL_INSTALL_OPERATION = 'update.install';
 type EmptyOperation = Exclude<typeof CONTROL_OPERATIONS[number], 'playback.play' | 'playback.seek' | 'shortcuts.set' | 'shortcuts.reset' | 'reports.list' | 'reports.tracks' | 'singers.list' | 'tempo.set' | 'tempo.reset' | 'tempo.save' | 'tempo.check'>;
 export type ControlOperation =
   | { operation: EmptyOperation }
+  | { operation: typeof CONTROL_INSTALL_OPERATION; version: string }
   | { operation: 'playback.play'; versionId?: string }
   | { operation: 'playback.seek'; position: number }
   | { operation: 'shortcuts.set'; action: ShortcutAction; bindings: string[] }
@@ -34,6 +36,8 @@ export function parseControlOperation(value: unknown): ControlOperation {
   if (!record(value)) throw reject();
   const { operation } = value;
   const only = (...fields: string[]) => Object.keys(value).every(key => key === 'operation' || fields.includes(key));
+  if (operation === CONTROL_INSTALL_OPERATION && only('version') && typeof value.version === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value.version))
+    return { operation, version: value.version };
   if (operation === 'playback.play' && only('versionId') && (value.versionId === undefined || id(value.versionId)))
     return { operation, ...(value.versionId === undefined ? {} : { versionId: value.versionId }) };
   if (operation === 'playback.seek' && only('position') && typeof value.position === 'number' && Number.isFinite(value.position) && value.position >= 0)

@@ -116,7 +116,11 @@ export class BoothDesktopUpdates {
 
   async requestUpgrade(): Promise<boolean> {
     if (this.snapshot.phase === 'available') await this.download();
-    if (this.snapshot.phase !== 'downloaded' || !this.snapshot.installable) return false;
+    return this.armVerifiedUpgrade(this.snapshot.version);
+  }
+
+  armVerifiedUpgrade(version: string | undefined): boolean {
+    if (!version || this.snapshot.phase !== 'downloaded' || !this.snapshot.installable || this.update?.version !== version) return false;
     this.upgradeRequested = true;
     return true;
   }
