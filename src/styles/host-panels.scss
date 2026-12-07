@@ -106,3 +106,23 @@
   .host-queue-panel > .rotation { padding-block: 10px; gap: 8px; }
   .singer-preview > small { display: none; }
 }
+
+@media (max-width: 850px) {
+  .app[data-discover]:not([data-library-hidden]) { --stacked-library-row: minmax(min(350px, 70vh), 1fr); }
+  .app[data-discover] > .main-panel { padding: 10px 12px; }
+  .app[data-discover] .main-panel h2 { font-size: 1.35rem; margin-bottom: 5px; }
+  .app[data-discover] .discover-panel { row-gap: 6px; }
+  .app[data-discover] .collections-nav button { font-size: .84rem; padding-inline: 8px; }
+  .app[data-discover] .discover-song.track-row { min-height: 50px; padding-block: 4px; }
+}
+
+@media (min-width: 680px) and (max-width: 850px) {
+  .app[data-discover] > .topbar { flex-wrap: nowrap; min-height: 52px; gap: 8px; padding-block: 5px; }
+  .app[data-discover] .topbar__actions { order: initial; width: auto; }
+  .app[data-discover] .topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .app[data-discover] > .sidebar:not(:has(.room-share-card)) { flex-wrap: nowrap; }
+  .app[data-discover] > .sidebar:not(:has(.room-share-card)) .global-search { flex: 0 0 150px; min-width: 0; }
+  .app[data-discover] > .sidebar:not(:has(.room-share-card)) :is(.sidebar__workspace, .sidebar__host) { flex-wrap: nowrap; }
+  .app[data-discover] > .sidebar:not(:has(.room-share-card)) .nav-item { font-size: .92rem; gap: 6px; padding-inline: 7px; }
+  .app[data-discover] > .sidebar:not(:has(.room-share-card)) .nav-item svg { width: 16px; height: 16px; }
+}

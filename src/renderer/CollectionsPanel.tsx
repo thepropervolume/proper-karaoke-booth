@@ -7,8 +7,13 @@ import type { HistoryExportResult } from '../main/history-export';
 import { PlaylistTransferPanel } from './PlaylistTransferPanel';
 import { ImportedPlaylists } from './ImportedPlaylists';
 import { ShowReportsPanel } from './ShowReportsPanel';
+import { DiscoverPanel } from './DiscoverPanel';
+
+export type CollectionView = 'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
 
 type Props = {
+  view: CollectionView;
+  setView(view: CollectionView): void;
   data: CollectionsSnapshot;
   latest: readonly { song: SongResult; date: string }[];
   latestLoading: boolean;
@@ -23,11 +28,11 @@ type Props = {
   mutate: (action: CollectionsAction) => Promise<boolean>;
   refreshCollections: () => Promise<void>;
   selectVersion: (versionId: string) => void;
+  discover: Omit<React.ComponentProps<typeof DiscoverPanel>, 'busy'>;
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion }: Props) {
-  const [view, setView] = useState<'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'genres' | 'history' | 'reports'>('playlists');
+export function CollectionsPanel({ view, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
   useEffect(() => {
     onLatestVisibility(view === 'latest');
     return () => onLatestVisibility(false);
@@ -104,7 +109,7 @@ export function CollectionsPanel({ data, latest, latestLoading, latestError, onL
   return <section aria-label="Library collections">
     <h2>Collections</h2>
     <nav className="collections-nav" aria-label="Collection views">
-      {([['playlists', 'Singer Playlists'], ['latest', 'Latest Tracks'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['genres', 'Genres'], ['artists', 'Artists'], ['history', 'History'], ['reports', 'Show Reports']] as const).map(([id, label]) =>
+      {([['playlists', 'Singer Playlists'], ['latest', 'Latest Tracks'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['discover', 'Discover'], ['artists', 'Artists'], ['history', 'History'], ['reports', 'Show Reports']] as const).map(([id, label]) =>
         <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
     </nav>
     {view === 'latest' && <section aria-label="Latest Tracks">
@@ -151,7 +156,7 @@ export function CollectionsPanel({ data, latest, latestLoading, latestError, onL
       {versions.filter(v => artist && v.artist.trim() === artist).map(song => <div className="track-row" key={song.id}><strong>{song.title}</strong><button onClick={() => selectVersion(song.id)}>Select</button></div>)}
       {!artists.length && <p className="empty">No artist metadata is available.</p>}
     </>}
-    {view === 'genres' && <p className="empty">Genre metadata is not available in this library yet.</p>}
+    {view === 'discover' && <DiscoverPanel {...discover} busy={busy} />}
     {view === 'reports' && <ShowReportsPanel bridge={window.tpv.showReports} />}
     {view === 'history' && <><p className="muted">Shows completed and skipped performances recorded since history became available; earlier performances are not included.</p>
       <label>Search history<input type="search" value={historySearch} maxLength={200} placeholder="Singer, artist or title" onChange={e => setHistorySearch(e.target.value)} /></label>

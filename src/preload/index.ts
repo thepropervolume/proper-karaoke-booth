@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('tpv', {
   cancelMediaReview: (id: string) => ipcRenderer.invoke('host:cancel-media-review', id),
   getSettings: () => ipcRenderer.invoke('host:get-settings'),
   getLatestCommunityTracks: (cursor?: string) => ipcRenderer.invoke('host:latest-community-tracks', cursor),
+  getCatalogDiscover: () => ipcRenderer.invoke('host:catalog-discover') as Promise<import('../domain/discover').DiscoverResult>,
   searchCommunityCatalog: (query: string, cursor?: string, filter?: import('../domain/catalog-browse').CatalogBrowseFilter) =>
     ipcRenderer.invoke('host:karaokenerds-search', query, cursor, filter),
   getProviderCatalogStatus: () => ipcRenderer.invoke('host:provider-catalog-status'),
