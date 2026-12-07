@@ -1,7 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { mbid, parseManifest, songCreditKey, validRevision, type CatalogSong, type EnrichmentRecord, type Manifest } from './enrichment-model';
 
@@ -15,9 +14,14 @@ const ownedText = (value: string): string => Buffer.from(value).toString('utf8')
 
 async function* lines(file: string) {
   const stream = createReadStream(file, { encoding: 'utf8' });
-  const reader = createInterface({ input: stream, crlfDelay: Infinity });
-  try { yield* reader; }
-  finally { reader.close(); stream.destroy(); }
+  let pending = '';
+  for await (const chunk of stream) {
+    // COPY rows end at LF. A bare CR inside a source label is not a row break.
+    const rows = (pending + chunk).split('\n');
+    pending = rows.pop()!;
+    for (const row of rows) yield row.endsWith('\r') ? row.slice(0, -1) : row;
+  }
+  if (pending) yield pending;
 }
 
 async function officialReleaseYears(dumpDir: string, records: ReadonlyMap<string, EnrichmentRecord>) {

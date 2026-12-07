@@ -71,7 +71,7 @@ test('offline MusicBrainz adapter gives the first official recording year and re
     [recording, first, recording, medium, 1, 1, 'The Song', 1, 120000, 0, '2026-12-03', 'f'].join('\t');
   await writeFile(join(dir, 'track'), [track(2, 1), track(3, 2), track(2, 3)].join('\n'));
   await writeFile(join(dir, 'medium'), '1\t1\n2\t2\n3\t3\n');
-  await writeFile(join(dir, 'release'), '1\tx\tx\tx\tx\t1\n2\tx\tx\tx\tx\t1\n3\tx\tx\tx\tx\t2\n');
+  await writeFile(join(dir, 'release'), '1\tx\tAlbum\rTitle\tx\tx\t1\n2\tx\tx\tx\tx\t1\n3\tx\tx\tx\tx\t2\n');
   await writeFile(join(dir, 'release_status'), '1\tOfficial\n2\tBootleg\n');
   await writeFile(join(dir, 'release_country'), '1\t1\t2013\t4\t5\n2\t1\t2002\t4\t5\n3\t1\t1950\t4\t5\n');
   await writeFile(join(dir, 'release_unknown_country'), '1\t2012\t1\t2\n');
