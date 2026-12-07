@@ -114,6 +114,7 @@ import { YouTubeAudioGate } from './youtube-audio-gate';
 import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
+import { loadDiscoverSnapshot } from './discover-client';
 import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
 import { songIdentity } from '../domain/song-identity';
 import { AutomaticBumper } from './automatic-bumper';
@@ -3393,6 +3394,19 @@ else {
     return { ok: true };
   });
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
+  ipcMain.handle('host:catalog-discover', async event => {
+    guardHost(event.sender.id);
+    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
+    const result = await loadDiscoverSnapshot();
+    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
+    if (result.status !== 'ready') return result;
+    const blacklist = compileSongBlacklist(settings);
+    const songs = result.snapshot.songs.flatMap(song => {
+      const recordings = song.recordings.filter(track => !blacklist.isBlocked(track));
+      return recordings.length ? [{ ...song, recordings }] : [];
+    });
+    return { status: 'ready', snapshot: { ...result.snapshot, songs } };
+  });
   ipcMain.handle('host:latest-community-tracks', (event, cursor: unknown) => {
     guardHost(event.sender.id);
     if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100)) throw new Error('Invalid latest-tracks cursor.');

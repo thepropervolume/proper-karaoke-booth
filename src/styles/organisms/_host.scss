@@ -211,6 +211,16 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .section-gap { margin-top: 25px; }
 
 .collections-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.discover-panel { display: grid; gap: 8px; }
+.discover-panel > details { padding: 6px 0; }
+.discover-controls, .discover-facets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.discover-facets { padding-top: 8px; }
+.discover-panel button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel-raised); }
+.discover-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.discover-controls [role="status"] { margin-inline-start: auto; color: var(--muted); }
+.discover-song { align-items: start; }
+.discover-recordings { max-width: min(220px, 45vw); }
+.discover-recordings button { display: block; margin-block: 5px; width: 100%; text-align: left; }
 .playlist-browser { display: grid; gap: 8px; margin-top: 12px; }
 .playlist-browser > label { max-width: 30rem; }
 .playlist-browser__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 8px; }

@@ -19,7 +19,8 @@ import { LibraryMediaManager } from './LibraryMediaManager';
 import { LibrarySortOptions } from './LibrarySortOptions';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { unifiedLibrary, type LibrarySearchVersion } from '../domain/unified-library';
-import type { CatalogRequestTrack } from '../domain/catalog-request';
+import { catalogRecording, type CatalogRequestTrack } from '../domain/catalog-request';
+import type { DiscoverResult } from '../domain/discover';
 import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, fittedHostPanels, HOST_PANEL_LIMITS, saveHostWorkspaceView, type HostPanelSizes, type Layout } from '../domain/host-layout';
@@ -179,6 +180,7 @@ declare global {
       mutateCollections: (action: CollectionsAction) => Promise<CollectionsSnapshot>;
       getSettings: () => Promise<{ settings: Settings; path: string; created: boolean; systemPrefersDark: boolean }>;
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
+      getCatalogDiscover: () => Promise<DiscoverResult>;
       getProviderCatalogStatus: () => Promise<ProviderCatalogStatus[]>;
       searchProviderCatalog: (query: string) => Promise<ProviderCatalogSearchResult[]>;
       chooseProviderCatalogProfile: (provider: ProviderCatalogId) => Promise<ProviderCatalogStatus[]>;
@@ -544,6 +546,44 @@ function App() {
     [settings.latestTrackDays, screen, versions, libraryFilenames]);
   const latestDates = useLibraryResultMetadata(legacyLatestIds, metadataRevision, window.tpv.getLibraryDates);
   const [latestClock, setLatestClock] = useState(() => Date.now());
+  const discoverPerformances = useMemo(() => {
+    const videos = new Map((state?.versions ?? []).flatMap(version =>
+      version.source?.provider === 'youtube' ? [[version.id, version.source.videoId] as const] : []));
+    const counts = new Map<string, number>();
+    const cutoff = latestClock - 90 * 86_400_000;
+    const seen = new Set<string>();
+    for (const entry of collections.history) {
+      const time = Date.parse(entry.at);
+      const video = videos.get(entry.versionId);
+      if (!video || entry.outcome !== 'completed' || seen.has(entry.generationId) || !(time >= cutoff && time <= latestClock)) continue;
+      seen.add(entry.generationId);
+      counts.set(video, (counts.get(video) ?? 0) + 1);
+    }
+    return counts;
+  }, [state?.versions, collections.history, latestClock]);
+  const loadDiscover = useCallback((): Promise<DiscoverResult> => settings.sourceVisibility.karaokenerds
+    ? window.tpv.getCatalogDiscover() : Promise.resolve({ status: 'disabled' }), [settings.sourceVisibility.karaokenerds]);
+  const discoverSaved = useMemo(() => {
+    const visible = new Set(versions.map(version => version.id));
+    const saved = new Map<string, Version | null>();
+    for (const version of state?.versions ?? []) {
+      if (version.source?.provider !== 'youtube') continue;
+      const video = version.source.videoId;
+      saved.set(video, saved.has(video) || !visible.has(version.id) || missingLocalMedia.has(version.id) ? null : version);
+    }
+    return saved;
+  }, [state?.versions, versions, missingLocalMedia]);
+  const discoverPolicy = state?.policy;
+  const discoverAllowed = useCallback((track: CatalogRequestTrack) => {
+    if (!settings.sourceVisibility.karaokenerds || !discoverPolicy || blacklist.isBlocked(track)) return false;
+    if (discoverSaved.has(track.youtubeId)) return !!discoverSaved.get(track.youtubeId);
+    return !discoverPolicy.ageRestricted && discoverPolicy.includeVersionIds === null &&
+      !discoverPolicy.excludeVersionIds.includes('catalog:youtube:' + track.youtubeId);
+  }, [settings.sourceVisibility.karaokenerds, discoverPolicy, blacklist, discoverSaved]);
+  const queueDiscover = (track: CatalogRequestTrack) => {
+    if (!busy && discoverAllowed(track)) setQueueVersion(discoverSaved.get(track.youtubeId) ??
+      { ...catalogRecording(track, 'catalog:youtube:' + track.youtubeId, 'karaokenerds'), catalogTrack: track });
+  };
   useEffect(() => {
     const timer = window.setInterval(() => setLatestClock(Date.now()), 60_000);
     return () => window.clearInterval(timer);
@@ -1130,7 +1170,7 @@ function App() {
       <div className="global-search"><div className="search-field"><Icon name="search" /><input ref={searchInput} type="search" aria-label="Search library" placeholder="Search songs" value={search} onChange={event => { setSearch(event.target.value); clearLibraryBrowse(); setRevealedLibraryId(''); navigateWorkspace('library'); }} /></div></div>
       <div className="sidebar__workspace">
         <div className="eyebrow">Workspace</div>
-        {([['library', 'Library', 'library'], ['playlists', 'Playlists', 'playlist'], ['sources', 'Sources', 'globe']] as const).map(([id, label, icon]) =>
+        {([['library', 'Library', 'library'], ['playlists', 'Collections', 'playlist'], ['sources', 'Sources', 'globe']] as const).map(([id, label, icon]) =>
           <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
       </div>
       <RoomShareCard bridge={window.tpv.internetSessions} override={settings.roomQrUrl} enabled={settings.showRoomQr} theme={theme} onError={setNotice} />
@@ -1250,7 +1290,9 @@ function App() {
         </>}
         {screen === 'playlists' && <CollectionsPanel data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
           onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
-          loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} versions={versions} singers={state.singers} selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())} selectVersion={selectLibraryVersion} />}
+          loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} versions={versions} singers={state.singers}
+          selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
+          selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, request: queueDiscover, recent: discoverPerformances }} />}
       </>}
     </main>
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}
