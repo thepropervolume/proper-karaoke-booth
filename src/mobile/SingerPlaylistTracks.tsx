@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { IonActionSheet, IonIcon, IonItem, IonItemOption, IonItemOptions, IonItemSliding, IonReorder, IonReorderGroup,
   type ActionSheetButton, type ReorderEndCustomEvent } from '@ionic/react';
 import { ellipsisHorizontal, reorderThreeOutline, trashOutline } from 'ionicons/icons';
@@ -22,11 +22,21 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
   });
   const group = useRef<HTMLIonReorderGroupElement>(null);
   const dragOrder = useRef<Track[] | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   const [status, setStatus] = useState<{ text: string; failed?: boolean }>();
   const locked = busy || !store.ready;
+
+  useLayoutEffect(() => {
+    const trigger = menuTrigger.current;
+    if (menu !== null || busy || !trigger) return;
+    menuTrigger.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const target = trigger.isConnected ? trigger : group.current?.querySelector<HTMLButtonElement>('.singer-playlist-track-menu');
+    target?.focus();
+  }, [busy, menu]);
 
   function closeSlider() {
     return group.current?.querySelector<HTMLIonItemSlidingElement>('ion-item-sliding')?.closeOpened();
@@ -100,8 +110,9 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
                 {song}
               </button> : <div className="singer-song-link">{song}</div>}
               <button type="button" className="singer-icon-button singer-icon-quiet singer-playlist-track-menu"
-                aria-label={'Options for ' + recording.title} aria-haspopup="dialog" disabled={locked} onClick={() => {
+                aria-label={'Options for ' + recording.title} aria-haspopup="dialog" disabled={locked} onClick={event => {
                   void closeSlider();
+                  menuTrigger.current = event.detail === 0 ? event.currentTarget : null;
                   setMenu(key);
                 }}><IonIcon icon={ellipsisHorizontal} aria-hidden="true" /></button>
               {rows.length > 1 && <IonReorder className="singer-playlist-reorder" aria-hidden="true">
