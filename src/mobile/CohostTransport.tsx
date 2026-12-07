@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
 import { chevronDownOutline, optionsOutline, pauseOutline, playOutline, playSkipForwardOutline } from 'ionicons/icons';
 import { formatPlaybackTime } from '../domain/playback-timeline';
-import type { CohostAction, CohostSnapshot } from './cohost-connection';
+import type { CohostAction, CohostSnapshot, CohostTrack } from './cohost-connection';
 import { SongArtwork } from './SingerSongArtwork';
 import './cohost-transport.css';
 
 const percent = (value: number) => Math.round(value) + '%';
 
-export function CohostTransport({ snapshot, disabled, dispatch }: {
+export function CohostTransport({ snapshot, disabled, dispatch, requestSkip }: {
   snapshot: CohostSnapshot;
   disabled: boolean;
   dispatch: (action: CohostAction) => Promise<boolean>;
+  requestSkip: (track: CohostTrack) => void;
 }) {
   const { playback } = snapshot;
   const playing = playback?.status === 'playing';
@@ -51,7 +52,8 @@ export function CohostTransport({ snapshot, disabled, dispatch }: {
           {primaryLabel}
         </IonButton>
         <IonButton type="button" className="singer-ion-action" shape="round" fill="outline" disabled={disabled || !playback}
-          onClick={() => { if (playback) void dispatch({ type: 'skip', requestId: playback.requestId }); }}>
+          aria-haspopup="dialog"
+          onClick={() => { if (playback) requestSkip(playback); }}>
           <IonIcon slot="start" icon={playSkipForwardOutline} aria-hidden="true" />
           Skip Song
         </IonButton>
