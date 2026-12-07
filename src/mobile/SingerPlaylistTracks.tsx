@@ -9,6 +9,7 @@ import { SongArtwork } from './SingerSongArtwork';
 import './singer-playlist-tracks.css';
 
 type Track = { key: string; recording: SingerPlaylistRecording };
+type TrackMenuAction = { kind: 'move'; anchor: string; position: 'before' | 'after' } | { kind: 'delete' };
 
 export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
   playlist: SingerPlaylist;
@@ -52,8 +53,8 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
     void apply(() => store.removeRecording(playlist.id, track.key), track.recording.title + ' removed.');
   }
 
-  function move(track: Track, anchor: Track, position: 'before' | 'after') {
-    void apply(() => store.moveRecording(playlist.id, track.key, anchor.key, position), track.recording.title + ' moved.');
+  function move(track: Track, anchor: string, position: 'before' | 'after') {
+    void apply(() => store.moveRecording(playlist.id, track.key, anchor, position), track.recording.title + ' moved.');
   }
 
   function finishDrag(event: ReorderEndCustomEvent) {
@@ -63,18 +64,18 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
     // Keep React's keyed row order authoritative after the profile transaction.
     complete(false);
     if (event.target.isConnected && from !== to && order[from] && order[to]) {
-      move(order[from], order[to], from < to ? 'after' : 'before');
+      move(order[from], order[to].key, from < to ? 'after' : 'before');
     }
   }
 
   const selected = rows.findIndex(track => track.key === menu);
   const track = rows[selected];
-  const actions: ActionSheetButton[] = [];
+  const actions: ActionSheetButton<TrackMenuAction>[] = [];
   if (track) {
     const previous = rows[selected - 1], next = rows[selected + 1];
-    if (previous) actions.push({ text: 'Move Up', disabled: locked, handler: () => move(track, previous, 'before') });
-    if (next) actions.push({ text: 'Move Down', disabled: locked, handler: () => move(track, next, 'after') });
-    actions.push({ text: 'Delete', role: 'destructive', disabled: locked, handler: () => remove(track) },
+    if (previous) actions.push({ text: 'Move Up', disabled: locked, data: { kind: 'move', anchor: previous.key, position: 'before' } });
+    if (next) actions.push({ text: 'Move Down', disabled: locked, data: { kind: 'move', anchor: next.key, position: 'after' } });
+    actions.push({ text: 'Delete', role: 'destructive', disabled: locked, data: { kind: 'delete' } },
       { text: 'Cancel', role: 'cancel' });
   }
 
@@ -120,6 +121,12 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
     {status && <p className={status.failed ? undefined : 'singer-visually-hidden'}
       role={status.failed ? 'alert' : 'status'}>{status.text}</p>}
     {menu !== null && <IonActionSheet isOpen={!!track} header={track?.recording.title} cssClass="singer-playlist-track-actions"
-      buttons={actions} onDidDismiss={() => setMenu(null)} />}
+      buttons={actions} onDidDismiss={event => {
+        const action: TrackMenuAction | undefined = event.detail.data;
+        setMenu(null);
+        // Let the overlay finish before moving or removing its focus target.
+        if (track && action?.kind === 'move') move(track, action.anchor, action.position);
+        if (track && action?.kind === 'delete') remove(track);
+      }} />}
   </>;
 }
