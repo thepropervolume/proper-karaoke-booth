@@ -49,9 +49,11 @@ try {
   const shots = process.argv[3] ? resolve(process.argv[3]) : null;
   if (shots) { await mkdir(shots, { recursive: true }); await sunfly.getByRole('listitem').first().scrollIntoViewIfNeeded(); await page.screenshot({ path: join(shots, 'library-service-search.png') }); }
   await page.getByRole('button', { name: 'Sources', exact: true }).click();
-  await page.getByRole('region', { name: 'Third-party service catalogs', exact: true }).getByText('Stingray', { exact: true }).waitFor();
+  const services = page.getByRole('region', { name: 'Third-party service catalogs', exact: true });
+  await services.getByRole('heading', { name: 'Party Tyme', exact: true }).waitFor();
+  assert.doesNotMatch(await services.innerText(), /Sunfly|Stingray|Karaoke On Demand/);
   const statuses = await page.evaluate(() => window.tpv.getProviderCatalogStatus());
-  assert.equal(statuses.filter(s => s.configured && s.searchAvailable).length, 3);
+  assert.deepEqual(statuses.map(s => s.provider), ['karafun', 'partytyme']);
   assert.ok(statuses.every(s => !s.playbackAvailable));
   if (shots) { await page.getByRole('region', { name: 'Third-party service catalogs', exact: true }).getByRole('heading', { name: 'Third-Party Services', exact: true }).scrollIntoViewIfNeeded(); await page.screenshot({ path: join(shots, 'sources-service-catalogs.png') }); }
   await page.evaluate(() => window.tpv.saveSettings({ providerCatalogEnabled: false }));

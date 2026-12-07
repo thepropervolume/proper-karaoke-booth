@@ -26,23 +26,23 @@ export class ProviderCatalogService {
   private linksScope = '';
   private sequence = 0;
   constructor(private readonly current: () => Scope, private readonly deps: Dependencies = {}) {}
-  async status(): Promise<ProviderCatalogStatus[]> {
+  async status(providers: readonly ProviderCatalogId[] = PROVIDER_CATALOG_IDS): Promise<ProviderCatalogStatus[]> {
     const scope = this.current();
-    const values = await Promise.all(PROVIDER_CATALOG_IDS.map(async provider => provider === 'karafun' || provider === 'partytyme' || provider === 'sunfly' && !scope.providerCatalogProfiles.sunfly ? publicStatus(provider) : { ...await (this.deps.status ?? getPartnerCatalogStatus)(provider, scope.providerCatalogProfiles[provider] || undefined), catalogMode: 'developer' as const }));
+    const values = await Promise.all(providers.map(async provider => provider === 'karafun' || provider === 'partytyme' || provider === 'sunfly' && !scope.providerCatalogProfiles.sunfly ? publicStatus(provider) : { ...await (this.deps.status ?? getPartnerCatalogStatus)(provider, scope.providerCatalogProfiles[provider] || undefined), catalogMode: 'developer' as const }));
     return values.map(value => scope.sourceVisibility?.[value.provider] === false ? { ...value, searchAvailable: false, message: 'This source is disabled in Sources.' } : value.provider === 'karafun' && !scope.karaFunConnected ? { ...value, searchAvailable: false, message: 'Sign in to KaraFun in Sources to search its songs.' } : scope.providerCatalogEnabled ? value : { ...value, searchAvailable: false, message: 'Service catalog search is disabled in Preferences.' });
   }
-  async search(query: unknown): Promise<ProviderCatalogSearchResult[]> {
+  async search(query: unknown, providers: readonly ProviderCatalogId[] = PROVIDER_CATALOG_IDS): Promise<ProviderCatalogSearchResult[]> {
     const scope = this.current(), key = scopeKey(scope), sequence = ++this.sequence;
     this.links.clear(); this.linksScope = '';
-    if (!validProviderQuery(query)) return PROVIDER_CATALOG_IDS.map(provider => ({ ...failure(provider, 'Enter 2–200 characters to search service catalogs.'), status: 'invalid-input' as const }));
-    if (blocked(scope)) return PROVIDER_CATALOG_IDS.map(provider => failure(provider, !scope.providerCatalogEnabled ? 'Service catalog search is disabled.' : 'Service catalog results are hidden by the show policy because these recordings have not been approved for this show.'));
-    const values = await Promise.all(PROVIDER_CATALOG_IDS.map(async provider => {
+    if (!validProviderQuery(query)) return providers.map(provider => ({ ...failure(provider, 'Enter 2–200 characters to search service catalogs.'), status: 'invalid-input' as const }));
+    if (blocked(scope)) return providers.map(provider => failure(provider, !scope.providerCatalogEnabled ? 'Service catalog search is disabled.' : 'Service catalog results are hidden by the show policy because these recordings have not been approved for this show.'));
+    const values = await Promise.all(providers.map(async provider => {
       if (scope.sourceVisibility?.[provider] === false) return { provider, label: PROVIDER_CATALOG_LABELS[provider], status: 'ok' as const, songs: [], message: 'This source is disabled in Sources.' };
       if (provider === 'karafun' && !scope.karaFunConnected) return { ...failure(provider, 'Sign in to KaraFun in Sources to search its songs.'), status: 'unauthorized' as const };
       try { return await (this.deps.search ?? catalogSearch)(provider, scope.providerCatalogProfiles[provider] || undefined, query.trim()); }
       catch { return failure(provider, `${PROVIDER_CATALOG_LABELS[provider]} search is unavailable. Other sources remain available.`); }
     }));
-    if (key !== scopeKey(this.current()) || sequence !== this.sequence) return PROVIDER_CATALOG_IDS.map(provider => failure(provider, 'The search or show configuration changed. Search again.'));
+    if (key !== scopeKey(this.current()) || sequence !== this.sequence) return providers.map(provider => failure(provider, 'The search or show configuration changed. Search again.'));
     const blacklist = compileSongBlacklist({ songBlacklist: scope.songBlacklist === undefined ? [] : scope.songBlacklist,
       artistBlacklist: scope.artistBlacklist === undefined ? [] : scope.artistBlacklist });
     const filtered = values.map(result => ({ ...result, songs: result.songs.filter(song => !blacklist.isBlocked(song)) }));

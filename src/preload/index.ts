@@ -156,7 +156,7 @@ contextBridge.exposeInMainWorld('tpv', {
   searchCommunityCatalog: (query: string, cursor?: string, filter?: import('../domain/catalog-browse').CatalogBrowseFilter) =>
     ipcRenderer.invoke('host:karaokenerds-search', query, cursor, filter),
   getProviderCatalogStatus: () => ipcRenderer.invoke('host:provider-catalog-status'),
-  searchProviderCatalog: (query: string) => ipcRenderer.invoke('host:provider-catalog-search', query),
+  searchProviderCatalog: (query: string, scope?: 'account-services') => ipcRenderer.invoke('host:provider-catalog-search', query, scope),
   chooseProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-choose-profile', provider),
   clearProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-clear-profile', provider),
   openProviderCatalogSong: (input: unknown) => ipcRenderer.invoke('host:provider-catalog-open', input),

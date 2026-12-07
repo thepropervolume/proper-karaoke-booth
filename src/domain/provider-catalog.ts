@@ -1,5 +1,6 @@
 /** Metadata discovery only. These records never grant playback or become show versions. */
-export const PROVIDER_CATALOG_IDS = ['karafun', 'partytyme', 'sunfly', 'stingray'] as const;
+export const ACCOUNT_CATALOG_IDS = ['karafun', 'partytyme'] as const;
+export const PROVIDER_CATALOG_IDS = [...ACCOUNT_CATALOG_IDS, 'sunfly', 'stingray'] as const;
 export type ProviderCatalogId = typeof PROVIDER_CATALOG_IDS[number];
 export const PROVIDER_CATALOG_LABELS: Record<ProviderCatalogId, string> = {
   karafun: 'KaraFun', partytyme: 'Party Tyme', sunfly: 'Sunfly', stingray: 'Stingray',

@@ -1,6 +1,10 @@
 import type { Version } from './index';
 import type { Settings, SourceId, SourceVisibility } from './settings';
 
+export function isCatalogOnlySource(source: SourceId): boolean {
+  return source === 'sunfly' || source === 'stingray';
+}
+
 /** Determine discovery origin without confusing cached provider media with imports. */
 export function sourceForVersion(version: Pick<Version, 'source' | 'discoveryOrigin'> & { catalogTrack?: unknown }): SourceId {
   if (version.source?.provider === 'karafun') return 'karafun';

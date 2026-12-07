@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { ProviderCatalogId, ProviderCatalogSong, ProviderCatalogStatus } from '../domain/provider-catalog';
 import type { ProviderCatalogSearchState } from './provider-catalog-search';
 import { useProviderCatalogSearch } from './use-provider-catalog-search';
@@ -7,11 +7,8 @@ import type { SourceVisibility } from '../domain/settings';
 
 export type ProviderCatalogBridge = {
   getProviderCatalogStatus(): Promise<ProviderCatalogStatus[]>;
-  searchProviderCatalog(query: string): Promise<ProviderCatalogSearchResult[]>;
-  chooseProviderCatalogProfile(provider: ProviderCatalogId): Promise<ProviderCatalogStatus[]>;
-  clearProviderCatalogProfile(provider: ProviderCatalogId): Promise<ProviderCatalogStatus[]>;
+  searchProviderCatalog(query: string, scope?: 'account-services'): Promise<ProviderCatalogSearchResult[]>;
   openProviderCatalogSong(input: { provider: ProviderCatalogId; id: string }): Promise<void>;
-  openKaraokeOnDemandCatalog(): Promise<void>;
 };
 
 export function ProviderCatalogResults({ state, openSong }: {
@@ -53,62 +50,38 @@ export function ProviderCatalogResults({ state, openSong }: {
 /** Public search and a syntactically valid developer profile do not establish an account session. */
 export function ProviderConnectionBadge({ provider, connected }: { provider: string; connected: boolean }) {
   if (!connected) return null;
-  return <span className="badge" role="status" aria-label={`${provider} account connected`}><span aria-hidden="true">✓ </span>Connected</span>;
+  return <span className="badge provider-connected" role="status" aria-label={`${provider} account connected`}><span aria-hidden="true">✓ </span>Connected</span>;
 }
 
-export function ProviderCatalogPanel({ bridge, enabled, scope, onConfigurationChanged, karaFunConnected = false, partyTymeConnected = false, partyTymePremium = false, sourceVisibility }: {
-  bridge: ProviderCatalogBridge; enabled: boolean; scope: string; onConfigurationChanged(): void; karaFunConnected?: boolean; partyTymeConnected?: boolean; partyTymePremium?: boolean; sourceVisibility?: SourceVisibility;
+export function ProviderCatalogPanel({ bridge, enabled, scope, karaFunConnected = false, partyTymeConnected = false, partyTymePremium = false, sourceVisibility }: {
+  bridge: ProviderCatalogBridge; enabled: boolean; scope: string; karaFunConnected?: boolean; partyTymeConnected?: boolean; partyTymePremium?: boolean; sourceVisibility?: SourceVisibility;
 }) {
   const [statuses, setStatuses] = useState<ProviderCatalogStatus[] | null>(null);
   const [failure, setFailure] = useState('');
-  const [choosing, setChoosing] = useState<ProviderCatalogId | null>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [revision, setRevision] = useState(0);
-  const state = useProviderCatalogSearch(search, enabled, JSON.stringify([revision, scope]), bridge.searchProviderCatalog);
+  const searchAccounts = useCallback((query: string) => bridge.searchProviderCatalog(query, 'account-services'), [bridge]);
+  const state = useProviderCatalogSearch(search, enabled, JSON.stringify([revision, scope]), searchAccounts);
   useEffect(() => {
     let alive = true;
     void bridge.getProviderCatalogStatus().then(value => { if (alive) setStatuses(value); })
       .catch(() => { if (alive) setFailure('Service connection status could not be read. Your local library remains available.'); });
     return () => { alive = false; };
   }, [bridge, scope]);
-  const choose = async (provider: ProviderCatalogId) => {
-    if (choosing) return;
-    setChoosing(provider); setFailure('');
-    try { setStatuses(await bridge.chooseProviderCatalogProfile(provider)); setRevision(value => value + 1); onConfigurationChanged(); }
-    catch { setFailure('The service profile could not be selected. Choose a valid private profile and try again.'); }
-    finally { setChoosing(null); }
-  };
-  const clear = async (provider: ProviderCatalogId) => {
-    if (choosing) return;
-    setChoosing(provider); setFailure('');
-    try { setStatuses(await bridge.clearProviderCatalogProfile(provider)); setRevision(value => value + 1); onConfigurationChanged(); }
-    catch { setFailure('The profile selection could not be cleared. Its credential file was not deleted.'); }
-    finally { setChoosing(null); }
-  };
-  const openKaraokeOnDemand = async () => {
-    setFailure('');
-    try { await bridge.openKaraokeOnDemandCatalog(); }
-    catch { setFailure('Could not open Karaoke On Demand. Try opening karaokeondemand.com in your browser.'); }
-  };
   return <section className="provider-catalog-panel" aria-label="Third-party service catalogs">
     <h2>Third-Party Services</h2>
-    <p>Additional catalog discovery. Connect playable accounts in the sections above.</p>
-    {!enabled && <p role="status">Service catalog search is turned off. Enable it under Preferences → Karaoke Services.</p>}
+    <p>Browse service catalogs or manage your playback accounts above.</p>
+    {!enabled && <p role="status">Service catalog search is turned off.</p>}
     {!statuses && !failure && <p role="status">Loading service connections…</p>}
-    <div className="provider-catalog-cards">{statuses?.slice(0, 4).map(status => {
+    <div className="provider-catalog-cards">{statuses?.map(status => {
       const connected = status.provider === 'karafun' ? karaFunConnected : status.provider === 'partytyme' ? partyTymeConnected : false;
       const name = status.provider === 'partytyme' ? 'Party Tyme' : status.label;
       return <article className="provider-catalog-card" key={status.provider}>
       <h3>{name} <ProviderConnectionBadge provider={name} connected={connected} /></h3><span className="badge">{sourceVisibility?.[status.provider] === false || !enabled ? 'Search Off' : status.searchAvailable ? 'Catalog Search' : status.configured ? 'Search Unavailable' : 'Not Configured'}</span>
-      <p>{connected ? (status.provider === 'partytyme' ? `${partyTymePremium ? 'Premium account connected.' : 'Account connected; Premium required for playback.'} The separate Pro catalog is search only.` : 'Account connected. Search and playback use your KaraFun account.') : status.message}</p><p className="muted">{connected ? 'Connected account' : 'Playback pending'}</p>
-      {(status.provider === 'stingray' || status.provider === 'sunfly') ? <><button type="button" disabled={choosing !== null} onClick={() => void choose(status.provider)}>{choosing === status.provider ? 'Choosing…' : 'Choose Developer Profile…'}</button>{status.catalogMode === 'developer' && <button type="button" disabled={choosing !== null} onClick={() => void clear(status.provider)}>{status.provider === 'sunfly' ? 'Use Public Store Search' : 'Remove Profile Selection'}</button>}</> : <p className="muted">Public catalog metadata · No account needed for search</p>}
+      <p>{connected ? (status.provider === 'partytyme' ? `${partyTymePremium ? 'Premium account connected.' : 'Account connected. Playback requires Premium.'} The separate Pro catalog is search only.` : 'Account connected. Search and playback use your KaraFun account.') : status.message}</p>
+      <p className="muted">Public catalog metadata</p>
     </article>; })}
-      <article className="provider-catalog-card" aria-labelledby="karaoke-on-demand-title">
-        <h3 id="karaoke-on-demand-title">Karaoke On Demand</h3>
-        <p>Browse DigiTrax’s catalog and sign in to play songs on its website.</p>
-        <button type="button" onClick={() => void openKaraokeOnDemand()}>Open Catalog in Browser</button>
-      </article>
     </div>
     {failure && <p role="alert">{failure}</p>}
     <form className="library-toolbar" onSubmit={event => { event.preventDefault(); if (query.trim().length >= 2) { setSearch(query); setRevision(value => value + 1); } }}>
