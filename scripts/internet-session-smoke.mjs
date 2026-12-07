@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -46,11 +46,17 @@ await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion
 const { RelayStore } = await import(pathToFileURL(join(repo, 'src/relay/store.ts')).href);
 const { RelayBroker } = await import(pathToFileURL(join(repo, 'src/relay/broker.ts')).href);
 const { startQueueRelayService } = await import(pathToFileURL(join(repo, 'src/relay/http.ts')).href);
+const { MobileAccounts } = await import(pathToFileURL(join(repo, 'src/relay/mobile-accounts.ts')).href);
+const qaAccountToken = randomBytes(32).toString('base64url');
+const qaAccountHash = createHash('sha256').update(qaAccountToken).digest('hex');
+const qaAccounts = new MobileAccounts({ session: async hash => hash === qaAccountHash
+  ? { id: 1, name: 'QA Account', email: 'cohost@example.test' } : null }, async () => { throw new Error('QA does not send mail.'); });
 const relayDb = new DatabaseSync(':memory:');
 const relayStore = new RelayStore(relayDb, { publicOrigin });
 const relayBroker = new RelayBroker(relayStore);
 const relay = await startQueueRelayService({ publicOrigin, owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update(ownerToken).digest('hex') }],
-  broker: relayBroker, staticHandler, mobileEnabled: true, port: 0, closeDependencies: () => relayDb.close() });
+  broker: relayBroker, staticHandler, mobileEnabled: true, mobileAccounts: testCoHosts ? qaAccounts : undefined,
+  port: 0, closeDependencies: () => relayDb.close() });
 const loopback = `http://127.0.0.1:${relay.port}`;
 const bootstrap = join(temporary, 'bootstrap.cjs');
 await writeFile(bootstrap, `const { app, clipboard, session } = require('electron');
@@ -117,14 +123,49 @@ async function rehearseCoHosts(context, link) {
   assert.equal((await nav.getByRole('tab').allTextContents())[0], 'Playback');
   const { singers, versions } = await host.evaluate(() => window.tpv.getState());
   const singerId = singers.find(item => item.name === 'Co-Host QA Singer').id;
+  const secondSinger = { id: randomUUID(), name: 'QA Partner' };
+  assert.equal((await host.evaluate(singer => window.tpv.command({ type: 'addSinger', singer }), secondSinger)).ok, true);
   const requestId = randomUUID();
+  const alternateId = randomUUID();
   assert.equal((await host.evaluate(data => window.tpv.command({ type: 'request', ...data }),
     { singerId, requestId, versionId: versions[0].id })).ok, true);
+  assert.equal((await host.evaluate(data => window.tpv.command({ type: 'request', ...data }),
+    { singerId: secondSinger.id, requestId: alternateId, versionId: versions[1].id })).ok, true);
   await playback.click();
+  await mobile.getByRole('button', { name: 'Edit ' + versions[1].title, exact: true }).click();
+  await join.getByRole('button', { name: 'Move up', exact: true }).click();
+  await waitForHostCondition(host, async id => (await window.tpv.getState()).manualQueueOrder?.[0] === id, alternateId);
+  await join.getByRole('button', { name: 'Remove from queue', exact: true }).click();
+  await join.getByRole('button', { name: 'Remove song', exact: true }).click();
+  await waitForHostCondition(host, async id => (await window.tpv.getState()).requests.some(item =>
+    item.id === id && item.status === 'removed'), alternateId);
+  await mobile.getByRole('button', { name: 'Edit ' + versions[0].title, exact: true }).click();
+  await join.getByRole('button', { name: 'Swap song', exact: true }).click();
+  await join.getByLabel('Search host library').fill(versions[1].title);
+  await join.getByRole('button', { name: 'Search', exact: true }).click();
+  await join.getByRole('radio', { name: new RegExp(versions[1].title, 'i') }).check();
+  await join.getByLabel('Add another singer').selectOption(secondSinger.id);
+  await join.getByRole('button', { name: 'Save queue item', exact: true }).click();
+  await waitForHostCondition(host, async data => (await window.tpv.getState()).requests.some(item =>
+    item.id === data.requestId && item.versionId === data.versionId && item.coSingerId === data.partner),
+  { requestId, versionId: versions[1].id, partner: secondSinger.id });
+  await mobile.getByRole('button', { name: 'Rename QA Partner', exact: true }).click();
+  await join.getByRole('textbox', { name: 'Singer name', exact: true }).fill('QA Duet Partner');
+  await join.getByRole('button', { name: 'Save name', exact: true }).click();
+  await waitForHostCondition(host, async id => (await window.tpv.getState()).singers.some(item =>
+    item.id === id && item.name === 'QA Duet Partner'), secondSinger.id);
   await mobile.getByRole('button', { name: 'Play Next', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'playing');
   await mobile.getByRole('button', { name: 'Pause', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'paused');
+  const seek = mobile.getByRole('slider', { name: 'Playback Position' });
+  await seek.locator('xpath=self::input[not(@disabled)]').waitFor();
+  await seek.evaluate(element => { element.value = '12'; element.dispatchEvent(new Event('change', { bubbles: true })); });
+  await waitForHostCondition(host, async () => Math.abs((await window.tpv.getTimeline()).position - 12) < 0.2);
+  const volume = mobile.getByRole('slider', { name: 'Output Volume' });
+  await volume.locator('xpath=self::input[not(@disabled)]').waitFor();
+  await volume.evaluate(element => { element.value = '37'; element.dispatchEvent(new Event('change', { bubbles: true })); });
+  await waitForHostCondition(host, async () => (await window.tpv.getSettings()).settings.masterVolume === 0.37);
   const roomToggle = mobile.getByRole('region', { name: 'Live Queue' });
   await roomToggle.getByRole('button', { name: 'Turn Off', exact: true }).click();
   await join.getByRole('button', { name: 'Turn Off Live Queue', exact: true }).click();
@@ -141,21 +182,41 @@ async function rehearseCoHosts(context, link) {
   await host.getByRole('button', { name: 'Actions for Co-Host QA Singer' }).click();
   await actions.getByRole('menuitem', { name: 'Revoke Co-Host Access' }).click();
   await playback.waitFor({ state: 'detached' });
+  await mobile.evaluate(value => {
+    localStorage.setItem('tpv-mobile-account-session', value);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'tpv-mobile-account-session' }));
+  }, qaAccountToken);
+  await waitForHostCondition(host, async id => (await window.tpv.internetSessions.status()).coHosts.singers
+    .some(item => item.singerId === id && item.canMakePermanent), singerId, { timeout: 25000 });
+  await host.getByRole('button', { name: 'Actions for Co-Host QA Singer' }).click();
+  await actions.getByRole('menuitem', { name: 'Promote to Permanent Co-Host' }).click();
+  await playback.waitFor();
+  await host.getByText('Manage Co-Hosts', { exact: true }).click();
+  await host.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await playback.waitFor({ state: 'detached' });
   await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
   await host.getByRole('button', { name: 'End Session', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).state === 'stopped');
   assert.equal(relayStore.lookup(slug)?.active, false);
-  console.log('PASS: a real desktop granted and revoked browser co-host access, and accepted mobile play, pause, resume, skip and Live Queue commands.');
+  console.log('PASS: real desktop and mobile web verified room and account grants, revocation, queue edits, transport, seek, volume and Live Queue.');
 }
 
 try {
   app = await electron.launch({ executablePath, args: [bootstrap, `--user-data-dir=${canonicalProfile}`, '--mute-audio'], cwd: repo, env, timeout: 30000 });
   assert.equal(await realpath(await app.evaluate(({ app }) => app.getPath('userData'))), canonicalProfile);
-  await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, video);
+  const imports = [video];
+  if (testCoHosts) {
+    const replacement = join(temporary, 'Artist - Replacement Sample.mp4');
+    await copyFile(fixture, replacement);
+    // Use a valid empty MP4 free box to give the second file a distinct fingerprint.
+    await appendFile(replacement, Buffer.from([0, 0, 0, 8, 0x66, 0x72, 0x65, 0x65]));
+    imports.push(replacement);
+  }
+  await app.evaluate(({ dialog }, paths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths }); }, imports);
   host = await waitForHostWindow(app); await host.waitForFunction(() => !!window.tpv?.internetSessions);
   assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).state, 'stopped'); assert.equal(relayDb.prepare('SELECT COUNT(*) AS count FROM relay_leases').get().count, 0);
   await host.evaluate(() => window.tpv.importFiles('files'));
-  await waitForHostCondition(host, async () => (await window.tpv.getState()).versions.length === 1);
+  await waitForHostCondition(host, async expected => (await window.tpv.getState()).versions.length === expected, imports.length);
   const roomToggle = host.getByRole('button', { name: 'Toggle Live Queue', exact: true });
   if (managed) {
     await roomToggle.click();
@@ -360,7 +421,11 @@ try {
   await mobile.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
   const nav = mobile.getByRole('navigation', { name: 'Singer workspace' });
   await mobile.getByRole('heading', { name: 'Search', exact: true }).waitFor();
-  await nav.getByRole('tab', { name: 'Rooms', exact: true }).click();
+  const openRoomDetails = async () => {
+    await mobile.getByRole('button', { name: 'Room and account actions' }).click();
+    await mobile.getByRole('button', { name: 'Room Details' }).click();
+  };
+  await openRoomDetails();
   await mobile.getByRole('button', { name: 'Leave Room', exact: true }).waitFor();
   const before = await host.evaluate(() => window.tpv.getState());
   const performer = before.singers.find(row => row.name === 'Internet QA Singer');
@@ -410,7 +475,7 @@ try {
   await claimant.getByRole('button', { name: 'Join the show', exact: true }).click();
   await claimant.getByText('Hello, Third QA Singer!', { exact: true }).waitFor();
   await mobile.getByRole('button', { name: 'Close Now Playing', exact: true }).click();
-  await nav.getByRole('tab', { name: 'Rooms', exact: true }).click();
+  await openRoomDetails();
   await mobile.getByRole('button', { name: 'Refresh', exact: true }).click();
   await nav.getByRole('tab', { name: 'Search', exact: true }).click();
   await mobile.getByRole('searchbox', { name: 'Song or artist', exact: true }).fill(version.title);

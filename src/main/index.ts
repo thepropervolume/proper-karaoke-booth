@@ -1698,12 +1698,21 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
     (version.source?.provider !== 'karafun' || karaFunAccount.status().state === 'connected') &&
     (version.source?.provider !== 'partytyme' || partyTymeAccount.status().state === 'connected'));
   switch (command.action) {
-    case 'play':
-      return result(state.playback?.status === 'playing' || (await hostPlayPause(sameShow)).ok);
+    case 'play': {
+      if (state.playback?.status === 'playing') return result(true);
+      if (hostTransport.busy()) return result(false);
+      let entered = false;
+      return result((await hostPlayPause(() => {
+        if (entered) return sameShow();
+        entered = exact();
+        return entered;
+      })).ok);
+    }
     case 'pause':
     case 'resume': {
       const playing = command.action === 'resume';
-      return result((state.playback?.status === 'playing') === playing || (await hostPlayPause(exact)).ok);
+      if ((state.playback?.status === 'playing') === playing) return result(true);
+      return result(!hostTransport.busy() && (await hostPlayPause(exact)).ok);
     }
     case 'skip':
       return result((await executeHostCommand({ type: 'skip', generationId: command.generation, confirmed: true })).ok);

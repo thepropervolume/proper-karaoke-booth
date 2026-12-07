@@ -194,7 +194,7 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, disp
     }
   }
 
-  return <SingerSheet title={!requestPresent && !saving ? 'Item unavailable' : confirming ? 'Remove Song' : 'Edit Queue Item'}
+  return <SingerSheet title={!requestPresent && !saving ? 'Item unavailable' : confirming ? 'Remove Song' : 'Edit Queue Item'} fullHeight
     busy={saving} dismiss={dismiss}>
     {!requestPresent && !saving ? <p>This song has left the queue.</p> : confirming ? <div className="cohost-editor">
       <p>Remove <strong>{request.song.title}</strong> from the queue?</p>
