@@ -320,6 +320,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const identity = parseRoomIdentity(input); if (!identity) throw new HttpError(400, 'INVALID_ROOM');
         if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
         const mode = request.headers['x-tpv-cohost-mode'];
+        if (mode !== undefined && (headerCount(request, 'x-tpv-cohost-mode') !== 1 || mode !== 'open' && mode !== 'closed'))
+          throw new HttpError(400, 'INVALID_COHOST_MODE');
         const coHostMode = mode === 'open' || mode === 'closed' ? mode : undefined;
         const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode);
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');

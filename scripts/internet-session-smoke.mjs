@@ -29,6 +29,7 @@ const staticHandler = createSingerStaticHandler(join(repo, 'dist/ui'));
 const requireFromRepo = createRequire(join(repo, 'package.json'));
 const { _electron: electron, chromium, webkit } = requireFromRepo('playwright-core'), executablePath = requireFromRepo('electron');
 const testWebKit = process.env.TPV_QA_BROWSER === 'webkit';
+const testCoHosts = process.env.TPV_QA_COHOST === 'yes';
 const publicOrigin = 'https://queue.thepropervolume.com', ownerToken = randomBytes(32).toString('base64url');
 const managed = process.env.TPV_QA_AUTOMATIC_ROOM === 'yes';
 const slug = `qa-${randomBytes(5).toString('hex')}`;
@@ -67,6 +68,7 @@ globalThis.fetch = (input, options) => {
   const url = new URL(String(input));
   if (url.origin !== process.env.TPV_QA_PUBLIC) return Promise.reject(new Error('External networking is disabled for the internet room rehearsal.'));
   const headers = Object.fromEntries(new Headers(options?.headers)); headers.host = url.host;
+  if (process.env.TPV_QA_COHOST !== 'yes') delete headers['x-tpv-cohost-mode'];
   return new Promise((resolve, reject) => {
     const request = http.request(process.env.TPV_QA_LOOPBACK + url.pathname + url.search,
       {method:options?.method ?? 'GET',headers,signal:options?.signal}, response => {
@@ -86,6 +88,66 @@ const env = { ...process.env, TPV_QA_PUBLIC: publicOrigin, TPV_QA_LOOPBACK: loop
   TPV_QA_REPO: repo, XDG_CONFIG_HOME: join(temporary, 'config'), XDG_DATA_HOME: join(temporary, 'data'),
   APPDATA: join(temporary, 'appdata'), LOCALAPPDATA: join(temporary, 'localappdata') };
 delete env.ELECTRON_RUN_AS_NODE;
+
+async function rehearseCoHosts(context, link) {
+  mobile = await context.newPage();
+  mobile.setDefaultTimeout(15000);
+  const landing = await new Promise((resolve, reject) => {
+    get(loopback + new URL(link).pathname, { headers: { host: new URL(publicOrigin).host } }, response => {
+      response.resume();
+      resolve({ status: response.statusCode, location: response.headers.location });
+    }).once('error', reject);
+  });
+  assert.deepEqual(landing, { status: 302, location: '/app/?room=' + slug });
+  await mobile.goto(publicOrigin + landing.location);
+  await mobile.waitForURL(url => url.pathname === '/app/' && url.searchParams.get('room') === slug);
+  const join = mobile.locator('ion-modal.singer-sheet');
+  await mobile.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Co-Host QA Singer');
+  await join.getByRole('button', { name: 'Join Room', exact: true }).click();
+  const nav = mobile.getByRole('navigation', { name: 'Singer workspace' });
+  await nav.getByRole('tab', { name: 'Queue', exact: true }).waitFor();
+  const playback = nav.getByRole('tab', { name: 'Playback', exact: true });
+  assert.equal(await playback.count(), 0);
+  await host.getByRole('button', { name: 'Singers', exact: true }).click();
+  await host.getByRole('button', { name: 'Actions for Co-Host QA Singer' }).click();
+  const actions = host.getByRole('menu', { name: 'Co-Host QA Singer actions' });
+  assert.equal(await actions.getByRole('menuitem', { name: 'Promote to Permanent Co-Host' }).count(), 0);
+  await actions.getByRole('menuitem', { name: 'Promote as Co-Host' }).click();
+  await playback.waitFor();
+  assert.equal((await nav.getByRole('tab').allTextContents())[0], 'Playback');
+  const { singers, versions } = await host.evaluate(() => window.tpv.getState());
+  const singerId = singers.find(item => item.name === 'Co-Host QA Singer').id;
+  const requestId = randomUUID();
+  assert.equal((await host.evaluate(data => window.tpv.command({ type: 'request', ...data }),
+    { singerId, requestId, versionId: versions[0].id })).ok, true);
+  await playback.click();
+  await mobile.getByRole('button', { name: 'Play Next', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'playing');
+  await mobile.getByRole('button', { name: 'Pause', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'paused');
+  const roomToggle = mobile.getByRole('region', { name: 'Live Queue' });
+  await roomToggle.getByRole('button', { name: 'Turn Off', exact: true }).click();
+  await join.getByRole('button', { name: 'Turn Off Live Queue', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).admissionsOpen === false);
+  await roomToggle.getByRole('button', { name: 'Turn On', exact: true }).click();
+  await join.getByRole('button', { name: 'Turn On Live Queue', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).admissionsOpen === true);
+  await mobile.getByRole('button', { name: 'Resume', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'playing');
+  await mobile.getByRole('button', { name: 'Skip Song', exact: true }).click();
+  await join.getByRole('button', { name: 'Skip Performance', exact: true }).click();
+  await waitForHostCondition(host, async id => (await window.tpv.getState()).requests.some(item =>
+    item.id === id && item.status === 'skipped'), requestId);
+  await host.getByRole('button', { name: 'Actions for Co-Host QA Singer' }).click();
+  await actions.getByRole('menuitem', { name: 'Revoke Co-Host Access' }).click();
+  await playback.waitFor({ state: 'detached' });
+  await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
+  await host.getByRole('button', { name: 'End Session', exact: true }).click();
+  await waitForHostCondition(host, async () => (await window.tpv.internetSessions.status()).state === 'stopped');
+  assert.equal(relayStore.lookup(slug)?.active, false);
+  console.log('PASS: a real desktop granted and revoked browser co-host access, and accepted mobile play, pause, resume, skip and Live Queue commands.');
+}
+
 try {
   app = await electron.launch({ executablePath, args: [bootstrap, `--user-data-dir=${canonicalProfile}`, '--mute-audio'], cwd: repo, env, timeout: 30000 });
   assert.equal(await realpath(await app.evaluate(({ app }) => app.getPath('userData'))), canonicalProfile);
@@ -250,6 +312,8 @@ try {
     const local = await route.fetch({ url: loopback + url.pathname + url.search, headers: { ...headers, host: new URL(publicOrigin).host }, maxRedirects: 0 });
     await route.fulfill({ response: local });
   });
+  if (testCoHosts) await rehearseCoHosts(context, link);
+  else {
   const singer = await context.newPage(); await singer.goto(link, { waitUntil: 'domcontentloaded' });
   if (testWebKit) {
     probingLegacyOrigin = true;
@@ -404,6 +468,7 @@ try {
     console.log('PASS: managed device provisioning and room code reuse across app restart.');
   }
   console.log('PASS: desktop room lifecycle, share QR and clipboard, singer requests, mobile applause, both visual cues, credits and points. Synthetic video was muted and the relay ran on loopback.');
+  }
 } catch (error) {
   if (host && !host.isClosed()) console.error('Host session diagnostic:', JSON.stringify(await host.evaluate(() => window.tpv?.internetSessions.status()).catch(() => null)));
   if (mobile && !mobile.isClosed()) console.error('Mobile view diagnostic:', (await mobile.locator('body').innerText({ timeout: 1000 }).catch(() => '')).slice(0, 2000));
