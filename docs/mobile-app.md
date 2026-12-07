@@ -28,7 +28,9 @@ The same flow will be available from the browser account-deletion page after the
 
 Open **Search** and enter at least two characters of a song title or artist. The list mixes your enabled catalogs and shows each recording's DJ code or brand when available. Karaoke Nerds is selected by default outside a room. Enable public KaraFun and Party Tyme Karaoke listings in **Account**. Joined search uses the host's sources. Open a result for its artwork and available details, including duration, key, tempo, dates, and catalog numbers. Where offered, **Load More Songs** continues through the catalog. Public Party Tyme catalog listings can differ from a host's consumer recordings.
 
-Star a recording to save it to **Starred Songs**, or choose **Save to Playlist** to keep it in a named list. **Playlists** holds both. A playlist's **Find in Room** searches for a version your host can queue. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
+Star a recording to save it to your starred playlist, or choose **Save to Playlist** to keep it in a named list. Open a playlist, drag a track’s handle to change the order, or swipe a track right and tap **Delete** to remove it. The track’s actions menu also offers move and delete controls. Tap a playlist’s title to rename it in place. Use **Playlist options** to delete a custom playlist.
+
+In a room, tap a saved track to find a version your host can queue. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
 
 ## Queue and Now Playing
 

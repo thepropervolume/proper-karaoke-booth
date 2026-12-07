@@ -1,0 +1,124 @@
+import { useRef, useState } from 'react';
+import { IonActionSheet, IonIcon, IonItem, IonItemOption, IonItemOptions, IonItemSliding, IonReorder, IonReorderGroup,
+  type ActionSheetButton, type ReorderEndEventDetail } from '@ionic/react';
+import { ellipsisHorizontal, reorderThreeOutline, trashOutline } from 'ionicons/icons';
+import { SINGER_SOURCE_LABELS } from './browse-catalog';
+import type { SingerProfileStore } from './SingerProfilePanel';
+import { singerRecordingIdentity, type SingerPlaylist, type SingerPlaylistRecording } from './singer-profile';
+import { SongArtwork } from './SingerSongArtwork';
+import './singer-playlist-tracks.css';
+
+type Track = { key: string; recording: SingerPlaylistRecording };
+
+export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
+  playlist: SingerPlaylist;
+  store: SingerProfileStore;
+  onOpenRecording?: (recording: SingerPlaylistRecording) => void;
+}) {
+  const rows = playlist.recordings.flatMap(recording => {
+    const key = singerRecordingIdentity(recording);
+    return key ? [{ key, recording }] : [];
+  });
+  const group = useRef<HTMLIonReorderGroupElement>(null);
+  const dragOrder = useRef<Track[] | null>(null);
+  const working = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ text: string; failed?: boolean }>();
+  const locked = busy || !store.ready;
+
+  function closeSlider() {
+    return group.current?.querySelector<HTMLIonItemSlidingElement>('ion-item-sliding')?.closeOpened();
+  }
+
+  async function apply(action: () => Promise<void>, success: string) {
+    if (working.current || !store.ready) return;
+    working.current = true;
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      await closeSlider();
+      await action();
+      setStatus({ text: success });
+    } catch (error) {
+      setStatus({ text: error instanceof Error ? error.message : 'Couldn’t save this playlist change.', failed: true });
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
+  function remove(track: Track) {
+    void apply(() => store.removeRecording(playlist.id, track.key), track.recording.title + ' removed.');
+  }
+
+  function move(track: Track, anchor: Track, position: 'before' | 'after') {
+    void apply(() => store.moveRecording(playlist.id, track.key, anchor.key, position), track.recording.title + ' moved.');
+  }
+
+  function finishDrag({ from, to, complete }: ReorderEndEventDetail) {
+    const order = dragOrder.current ?? rows;
+    dragOrder.current = null;
+    // Keep React's keyed row order authoritative after the profile transaction.
+    complete(false);
+    if (group.current?.isConnected && from !== to && order[from] && order[to]) {
+      move(order[from], order[to], from < to ? 'after' : 'before');
+    }
+  }
+
+  const selected = rows.findIndex(track => track.key === menu);
+  const track = rows[selected];
+  const actions: ActionSheetButton[] = [];
+  if (track) {
+    const previous = rows[selected - 1], next = rows[selected + 1];
+    if (previous) actions.push({ text: 'Move Up', disabled: locked, handler: () => move(track, previous, 'before') });
+    if (next) actions.push({ text: 'Move Down', disabled: locked, handler: () => move(track, next, 'after') });
+    actions.push({ text: 'Delete', role: 'destructive', disabled: locked, handler: () => remove(track) },
+      { text: 'Cancel', role: 'cancel' });
+  }
+
+  return <>
+    {rows.length ? <IonReorderGroup className="singer-playlist-tracks" role="list" aria-label="Playlist tracks"
+      disabled={locked || !!menu || rows.length < 2}
+      onIonReorderStart={() => { dragOrder.current = rows; void closeSlider(); }}
+      onIonReorderEnd={event => finishDrag(event.detail)}>
+      {rows.map(track => {
+        const { key, recording } = track;
+        const sourceLabel = recording.source ? SINGER_SOURCE_LABELS[recording.source] : '';
+        const song = <>
+          <SongArtwork source={recording.source} />
+          <span className="singer-copy"><strong>{recording.title}</strong>
+            <small>{recording.artist || 'Unknown artist'}{sourceLabel && ' · ' + sourceLabel}</small></span>
+        </>;
+        return <IonItemSliding key={key} role="listitem" disabled={locked || !!menu}>
+          <IonItem className="singer-playlist-item" lines="none">
+            <div className="singer-result-row singer-playlist-track">
+              {onOpenRecording ? <button type="button" className="singer-song-link"
+                aria-label={'Find ' + recording.title + ' in Room'} onClick={() => onOpenRecording(recording)}>
+                {song}
+              </button> : <div className="singer-song-link">{song}</div>}
+              <button type="button" className="singer-icon-button singer-icon-quiet singer-playlist-track-menu"
+                aria-label={'Options for ' + recording.title} aria-haspopup="dialog" disabled={locked} onClick={() => {
+                  void closeSlider();
+                  setMenu(key);
+                }}><IonIcon icon={ellipsisHorizontal} aria-hidden="true" /></button>
+              {rows.length > 1 && <IonReorder className="singer-playlist-reorder" aria-hidden="true">
+                <IonIcon icon={reorderThreeOutline} />
+              </IonReorder>}
+            </div>
+          </IonItem>
+          <IonItemOptions side="start">
+            <IonItemOption className="singer-playlist-swipe-delete" disabled={locked} onClick={() => remove(track)}>
+              <IonIcon icon={trashOutline} slot="top" aria-hidden="true" />
+              <span>Delete<span className="singer-visually-hidden"> {recording.title}</span></span>
+            </IonItemOption>
+          </IonItemOptions>
+        </IonItemSliding>;
+      })}
+    </IonReorderGroup> : <p>No songs saved here yet.</p>}
+    {status && <p className={status.failed ? undefined : 'singer-visually-hidden'}
+      role={status.failed ? 'alert' : 'status'}>{status.text}</p>}
+    <IonActionSheet isOpen={!!track} header={track?.recording.title} cssClass="singer-playlist-track-actions"
+      buttons={actions} onDidDismiss={() => setMenu(null)} />
+  </>;
+}

@@ -1,4 +1,5 @@
 import type { Song } from '../remote/client';
+import type { SourceId } from '../domain/settings';
 import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { isRecordingKey } from '../domain/song-rating';
 import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
@@ -9,6 +10,9 @@ export const BROWSE_SOURCES = ['karaokenerds', 'karafun', 'partytyme'] as const;
 export type BrowseSource = typeof BROWSE_SOURCES[number];
 export const BROWSE_LABELS: Record<BrowseSource, string> = {
   karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme Karaoke',
+};
+export const SINGER_SOURCE_LABELS: Record<SourceId, string> = {
+  ...BROWSE_LABELS, local: 'Host Library', youtube: 'YouTube', sunfly: 'Sunfly', stingray: 'Stingray',
 };
 export const CATALOG_CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
 export type BrowseSong = Song & { source: BrowseSource; brand?: string };
