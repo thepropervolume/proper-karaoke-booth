@@ -1,3 +1,4 @@
+import { validAdditionalSingers } from '../domain/performers';
 import { randomUUID } from 'node:crypto';
 import { isVersionAllowed, orderedFuture, type ShowState, type Version } from '../domain';
 import { compileSongBlacklist } from '../domain/song-blacklist';
@@ -137,14 +138,15 @@ export class PartyTymeHost {
         if (!value || typeof value !== 'object' || Array.isArray(value))
             return { ok: false, error: 'Choose a current Party Tyme result.' };
         const input = value as Record<string, unknown>;
-        if (Object.keys(input).some(k => !['searchId', 'videoId', 'singerId', 'requestId'].includes(k)) ||
-            input.singerId !== null && typeof input.singerId !== 'string' || typeof input.requestId !== 'string')
+        if (Object.keys(input).some(k => !['searchId', 'videoId', 'singerId', 'requestId', 'additionalSingerIds'].includes(k)) ||
+            input.singerId !== null && typeof input.singerId !== 'string' || typeof input.requestId !== 'string' || (input.additionalSingerIds !== undefined &&
+              !validAdditionalSingers(input.additionalSingerIds, (id): id is string => typeof id === 'string')))
             return { ok: false, error: 'Connect Party Tyme Premium and search again before queueing this recording.' };
         const song = this.lookup(input.searchId, input.videoId);
         if (!song)
             return { ok: false, error: 'Connect Party Tyme Premium and search again before queueing this recording.' };
         const planned = partyTymeRequest(this.ports.state(), song, input.singerId as string | null, input.requestId, this.ports.settings(), { versionId: randomUUID(), commandId: randomUUID() }, Date.now(),
-          this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined);
+          this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.additionalSingerIds);
         if (!planned.result.ok)
             return planned.result;
         this.ports.commit(planned.state);

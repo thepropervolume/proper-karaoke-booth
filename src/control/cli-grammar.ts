@@ -22,7 +22,7 @@ const completionAction = (summary: string, example: string): Command =>
   ({ ...leaf(summary, completionUsage, [0, 1], undefined, example), arguments: [CONTROL_COMPLETION_SHELLS] });
 const choice = (name: string, values: readonly string[]) => flag([name], values);
 const readPage = flag(['--page'], []);
-const singerFlags = [flag(['--singer'], []), flag(['--co-singer'], [])];
+const singerFlags = [flag(['--singer'], []), flag(['--co-singer'], []), flag(['--with'], [])];
 const generation = flag(['--generation'], []);
 const scope = choice('--scope', ['track', 'singer']);
 const settingKeys = controlSettingsDefinitions(new URLSearchParams(), true).definitions.map(item => item.key);
@@ -44,9 +44,9 @@ export const grammar: Command = {
     } },
     queue: { summary: 'Read or manage requests. Queue writes require the desktop queue-control opt-in.', defaultAction: 'list', commands: {
       list: leaf('List pending and upcoming requests with IDs.'),
-      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--co-singer ID]', [1, 1], singerFlags, 'queue add version-123'),
+      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID]', [1, 1], singerFlags, 'queue add version-123'),
       edit: leaf('Replace a request’s recording and performers. Omit singer flags to clear the assignment.',
-        'REQUEST_ID VERSION_ID [--singer ID] [--co-singer ID]', [2, 2], singerFlags, 'queue edit request-123 version-123'),
+        'REQUEST_ID VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID]', [2, 2], singerFlags, 'queue edit request-123 version-123'),
       'reset-order': leaf('Return the waiting queue to automatic ordering.'),
       accept: leaf('Accept a pending request.', 'REQUEST_ID', [1, 1], undefined, 'queue accept request-123'),
       reject: leaf('Reject a pending request.', 'REQUEST_ID', [1, 1], undefined, 'queue reject request-123'),

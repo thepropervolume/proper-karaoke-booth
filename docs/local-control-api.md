@@ -36,8 +36,8 @@ Square brackets indicate optional arguments, parentheses group alternatives, and
 | `status`, `capabilities`, `state` | Verify the running desktop profile, inspect advertised operations, or read its current show snapshot. |
 | `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
 | `singers [list] [--page N]` | Find current show singer IDs, 100 per page. The first page is zero. |
-| `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--co-singer SINGER_ID]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |
-| `queue edit REQUEST_ID VERSION_ID [--singer SINGER_ID] [--co-singer SINGER_ID]` | Set a request’s recording and singer assignments. Omitting the singer clears the assignment. |
+| `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |
+| `queue edit REQUEST_ID VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID]` | Set a request’s recording and singer assignments. Omitting the singer clears the assignment. |
 | `queue (accept \| reject \| remove \| promote) REQUEST_ID`, `queue move REQUEST_ID [--before REQUEST_ID]`, `queue reset-order` | Change an existing request or return the queue to automatic order. Omit `--before` to move a request to the end. |
 | `queue command (JSON \| -)` | Send an exact revisioned queue envelope and retain the original command ID for receipt recovery. `-` reads UTF-8 JSON from standard input. |
 | `room [status]`, `room start [CODE]`, `room (stop \| toggle)` | Manage Live Queue. `live-queue` is an alias. Poll `room status` for `online` or `stopped` after a transition is accepted. |
@@ -52,6 +52,8 @@ Square brackets indicate optional arguments, parentheses group alternatives, and
 | `reports [list] [--period all\|30\|90] [--page N]`, `reports tracks SHOW_ID [--page N]` | Read reports and tracks stored on the desktop. Pages start at zero. |
 | `update [status]`, `update (check \| download)` | Inspect desktop update status or submit a check or download. Poll status for the outcome. The desktop handles installation. |
 | `open (settings \| keybindings)` | Open the requested desktop view. The legacy `--settings` and `--keybindings` shortcuts remain available. |
+
+For a group, pass the primary singer with `--singer` and up to five more with `--with`. The older `--co-singer` flag remains available for one partner. The queue API accepts `additionalSingerIds` on request and edit commands. Use an empty array to remove all additional singers, or omit both partner fields to preserve them in an API edit. Group rows include an ordered `singerIds` array.
 
 ```sh
 karabooth-cli library search "Oasis Wonderwall" --limit 20 --json

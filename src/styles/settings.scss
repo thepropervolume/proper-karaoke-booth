@@ -144,3 +144,18 @@
 .settings-dialog .metadata-results thead th { background: var(--panel-raised); position: sticky; top: 0; }
 .settings-dialog .metadata-results tbody th { min-width: 9rem; }
 .settings-dialog .metadata-results input[type='checkbox'] { margin: 0 .4rem 0 0; }
+
+.queue-singer-partners {
+  min-inline-size: 0;
+  display: grid;
+  gap: .5rem;
+  padding: .65rem;
+}
+.queue-singer-partner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  overflow-wrap: anywhere;
+}
+.queue-singer-partner button { flex-shrink: 0; }

@@ -1,3 +1,4 @@
+import { performerIds } from '../domain/performers';
 import { knownTracks, recentTrackDay } from '../domain/latest-tracks';
 import { recordingKeyFor } from '../domain/song-rating';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import brandLogoDark from '../../assets/branding/logo-dark.svg';
 import brandLogoLight from '../../assets/branding/logo-light.svg';
 import type { Command, ShowState, SongRequest, Version } from '../domain/index';
-import { isVersionAllowed, singerAvailable, orderedFuture, remainingPauseSeconds, visibleVersions } from '../domain/index';
+import { isVersionAllowed, requestSingersAvailable, orderedFuture, remainingPauseSeconds, visibleVersions } from '../domain/index';
 import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availability';
 import { DEFAULT_SETTINGS, SOURCE_IDS, nextAccentColor, type Settings } from '../domain/settings';
 import { appearanceFontStack } from '../domain/appearance-font';
@@ -19,7 +20,7 @@ import { LibraryMediaManager } from './LibraryMediaManager';
 import { LibrarySortOptions } from './LibrarySortOptions';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { unifiedLibrary, type LibrarySearchVersion } from '../domain/unified-library';
-import { catalogRecording, type CatalogRequestTrack } from '../domain/catalog-request';
+import { catalogRecording, type CatalogRequestInput, type CatalogRequestTrack } from '../domain/catalog-request';
 import type { DiscoverResult } from '../domain/discover';
 import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { compileSongBlacklist } from '../domain/song-blacklist';
@@ -198,7 +199,7 @@ declare global {
       karaFunMix: KaraFunMixBridge;
       chooseRatingProfile: () => Promise<string | null>;
       ratingProfileStatus: (file?: string) => Promise<SongRatingsLookup>;
-      requestCatalogTrack: (input: { track: CatalogRequestTrack; singerId: string | null; requestId: string }) => Promise<Result & { versionId?: string; notice?: string }>;
+      requestCatalogTrack: (input: CatalogRequestInput) => Promise<Result & { versionId?: string; notice?: string }>;
       addYouTube: (input: {url:string;title:string;artist:string;brandSlug?:string;discoveryOrigin?:'karaokenerds'}) => Promise<Result & {versionId?:string;notice?:string}>;
       openCommunityVideo: (id: string) => Promise<Result>;
       getShortcuts: () => Promise<{ shortcuts: Shortcuts; path: string; error: string }>;
@@ -782,7 +783,7 @@ function App() {
     tempo: trackAdjustments.tempo.state === 'ready' || trackAdjustments.tempo.state === 'unavailable'
       ? trackAdjustments.tempo.value : null,
     intervalSeconds: settings.pauseIntervalSeconds, items: future.map(request => ({ id: request.id,
-      ready: !!state && singerAvailable(state, request.singerId, clockMs) && singerAvailable(state, request.coSingerId ?? null, clockMs) && hostVersionAllowed(request.versionId) &&
+      ready: !!state && requestSingersAvailable(state, request, clockMs) && hostVersionAllowed(request.versionId) &&
         !queuePreparation(state.versions.find(version => version.id === request.versionId), downloadStatus, providerPreparations)?.pending })) });
   const selectedFutureIndex = future.findIndex(request => request.id === selectedRequestId);
   const selectedFuture = future[selectedFutureIndex];
@@ -790,13 +791,13 @@ function App() {
   const canMoveQueueDown = selectedFutureIndex >= 0 && selectedFutureIndex < future.length - 1;
   const canPromoteQueue = canMoveQueueUp && selectedFuture?.status === 'accepted' && hostVersionAllowed(selectedFuture.versionId);
   const automaticQueueOrder = !state?.manualQueueOrder?.length && !state?.promotedRequestId;
-  const eligibleFuture = state && future.some(r => r.status === 'accepted' && singerAvailable(state, r.singerId, clockMs) && singerAvailable(state, r.coSingerId ?? null, clockMs) && hostVersionAllowed(r.versionId));
+  const eligibleFuture = state && future.some(r => r.status === 'accepted' && requestSingersAvailable(state, r, clockMs) && hostVersionAllowed(r.versionId));
   const staged = state?.requests.find(r => r.id === state.stagedRequestId);
   const stagedPreparation = queuePreparation(state?.versions.find(version => version.id === staged?.versionId), downloadStatus, providerPreparations);
   const featuredNext = staged?.id === future[0]?.id && staged && hostVersionAllowed(staged.versionId) && !stagedPreparation?.pending && !stagedPreparation?.failed ? staged : undefined;
   const stagedBlocked = !!(state && staged && !hostVersionAllowed(staged.versionId));
   const active = state?.requests.find(r => r.id === state.playback?.requestId);
-  const stageOccupied = !!(active?.singerId || active?.coSingerId);
+  const stageOccupied = !!active?.singerId;
   const performancePaused = state?.playback?.status === 'paused';
   const pauseRemaining = state ? remainingPauseSeconds(state, clockMs) : 0;
   const canPlay = !busy && !transportBusy && (!!active || (!stagedBlocked && !pauseRemaining && !!(staged || eligibleFuture)));
@@ -808,9 +809,8 @@ function App() {
       canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue, canRemoveQueue: !!selectedFuture }).catch(() => {});
   }, [busy, importPickerBusy, modalOpen, importActive, canPlay, canStop, performanceActive, canSeek, canMoveQueueUp, canMoveQueueDown, canPromoteQueue, selectedFuture]);
   const describe = (request?: SongRequest) => {
-    const lead = request?.singerId == null ? 'Unassigned' : state?.singers.find(s => s.id === request.singerId)?.name ?? 'Unknown singer';
-    const partner = request?.coSingerId ? state?.singers.find(s => s.id === request.coSingerId)?.name ?? 'Unknown singer' : '';
-    const singer = partner ? `${lead} & ${partner}` : lead;
+    const names = request ? performerIds(request).map(id => state?.singers.find(s => s.id === id)?.name ?? 'Unknown singer') : [];
+    const singer = names.join(' & ') || 'Unassigned';
     const song = state?.versions.find(v => v.id === request?.versionId);
     return { singer, title: song?.title ?? 'Unknown song', artist: song?.artist ?? '' };
   };
@@ -851,7 +851,7 @@ function App() {
     const item = describe(request);
     const version = state?.versions.find(version => version.id === request.versionId);
     const preparation = queuePreparation(version, downloadStatus, providerPreparations);
-    const performers = state?.singers.filter(singer => singer.id === request.singerId || singer.id === request.coSingerId) ?? [];
+    const performers = state?.singers.filter(singer => performerIds(request).includes(singer.id)) ?? [];
     const held = performers.some(singer => singer.unavailableUntilMs === SINGER_ON_HOLD);
     const returnAt = Math.max(0, ...performers.map(singer => timedSingerReturnAt(singer.unavailableUntilMs)));
     const unavailable = state && !hostVersionAllowed(request.versionId);
@@ -1318,7 +1318,7 @@ function App() {
         </>}
         {screen === 'singers' && <>
           <h2>Singers</h2><form className="inline-form" onSubmit={addSinger}><label>Singer name<input autoComplete="off" value={singerName} onChange={e => setSingerName(e.target.value)} placeholder="Enter a name" maxLength={100} /></label><button className="primary" disabled={busy || !singerName.trim()} type="submit">Add singer</button></form>
-          <h3>In This Show</h3><p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>{state.singers.filter(s => !s.archived).map(s => <SingerAvailabilityControl key={s.id} singer={s} nowMs={clockMs} busy={busy} points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.points ?? 0 : undefined} credits={settings.applauseEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.credits ?? 3 : undefined} onChange={minutes => setAvailability(s.id, minutes)} onHold={() => holdSinger(s.id)} removeBlocked={state.requests.some(r => ['pending', 'accepted', 'staged', 'playing'].includes(r.status) && (r.singerId === s.id || r.coSingerId === s.id))}
+          <h3>In This Show</h3><p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>{state.singers.filter(s => !s.archived).map(s => <SingerAvailabilityControl key={s.id} singer={s} nowMs={clockMs} busy={busy} points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.points ?? 0 : undefined} credits={settings.applauseEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.credits ?? 3 : undefined} onChange={minutes => setAvailability(s.id, minutes)} onHold={() => holdSinger(s.id)} removeBlocked={state.requests.some(r => ['pending', 'accepted', 'staged', 'playing'].includes(r.status) && performerIds(r).includes(s.id))}
             onRename={async name => {
               let saved = false;
               await run(async () => { const result = await window.tpv.command({ type: 'renameSinger', singerId: s.id, name }); saved = result.ok; return result; }, 'Singer renamed.');
@@ -1418,8 +1418,8 @@ function App() {
       <button role="menuitem" disabled={queueMenu.request.singerId === null} onClick={() => { navigateWorkspace('singers'); setQueueMenu(null); }}>Singer availability…</button>
       <button role="menuitem" disabled={busy} onClick={() => removeQueuedSong(queueMenu.request)}>Remove request</button>
     </div>}
-    {editingRequest && state && <QueueEditDialog request={editingRequest} singers={state.singers.filter(s => !s.archived)} versions={versions} onClose={() => setEditingRequest(null)} onSave={async (singerId, versionId, coSingerId) => {
-      const result = await window.tpv.command({ type: 'editRequest', requestId: editingRequest.id, singerId, versionId, coSingerId });
+    {editingRequest && state && <QueueEditDialog request={editingRequest} singers={state.singers.filter(s => !s.archived)} versions={versions} onClose={() => setEditingRequest(null)} onSave={async (singerId, versionId, additionalSingerIds) => {
+      const result = await window.tpv.command({ type: 'editRequest', requestId: editingRequest.id, singerId, versionId, additionalSingerIds });
       if (!result.ok) throw new Error(result.error || 'The request could not be updated.');
       setNotice('Queued request updated.', 'success');
     }} />}
@@ -1471,7 +1471,7 @@ function App() {
       <button role="menuitem" disabled={!contextMenu.version.persisted || !!contextMenu.version.source && !cachedVideoIds.includes(contextMenu.version.id)} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void run(() => window.tpv.revealMedia(id)); }}>Show in Files…</button>
     </div>}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}
-      singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, coSingerId) => {
+      singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds) => {
       if (missingLocalMedia.has(queueVersion.id)) throw new Error('The source file is unavailable. Relink it in Song Library before queueing.');
       let queueNotice = '';
       await requestWithSinger(choice, {
@@ -1479,14 +1479,13 @@ function App() {
         addSinger: singer => window.tpv.command({ type: 'addSinger', singer }),
         singerCreated,
         addRequest: async singerId => {
-          if (coSingerId && (queueVersion.partyTymeReceipt || queueVersion.youtubeSearchReceipt)) throw new Error('Save this song and mark it as a duet before selecting a partner.');
           const result = queueVersion.partyTymeReceipt
-            ? await window.tpv.partyTyme.request({...queueVersion.partyTymeReceipt,singerId,requestId:crypto.randomUUID()})
+            ? await window.tpv.partyTyme.request({...queueVersion.partyTymeReceipt,singerId,additionalSingerIds,requestId:crypto.randomUUID()})
             : queueVersion.karaFunReceipt
-            ? await window.tpv.karaFun.request({ ...queueVersion.karaFunReceipt, singerId, ...(coSingerId ? { coSingerId } : {}), requestId: crypto.randomUUID() })
+            ? await window.tpv.karaFun.request({ ...queueVersion.karaFunReceipt, singerId, additionalSingerIds, requestId: crypto.randomUUID() })
             : queueVersion.youtubeSearchReceipt
-            ? await window.tpv.youtubeSearch.request({ ...queueVersion.youtubeSearchReceipt, singerId, requestId: crypto.randomUUID() })
-            : await requestLibrarySong(queueVersion, singerId, crypto.randomUUID(), window.tpv, coSingerId);
+            ? await window.tpv.youtubeSearch.request({ ...queueVersion.youtubeSearchReceipt, singerId, additionalSingerIds, requestId: crypto.randomUUID() })
+            : await requestLibrarySong(queueVersion, singerId, crypto.randomUUID(), window.tpv, additionalSingerIds);
           if (result.ok && result.versionId) setSelectedVersionId(result.versionId);
           queueNotice = result.notice || ''; return result;
         },

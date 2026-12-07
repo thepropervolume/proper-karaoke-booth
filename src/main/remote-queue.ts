@@ -1,3 +1,4 @@
+import { performerIds, partnerIds } from '../domain/performers';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery, validCatalogQuery } from '../domain/guest-catalog-search';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -15,7 +16,7 @@ import { songSearchIdentity } from '../domain/song-identity';
 import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
 import { RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { Song } from '../remote/client';
-import { GUEST_APPLAUSE_WINDOW_MS, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
+import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
 import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 
@@ -308,17 +309,15 @@ export class RemoteQueue {
       const version = visible.get(request.versionId);
       if (!version || !sourceIsVisible(version, settings.sourceVisibility) ||
           !guestStageText(version.title, 500) || !guestStageText(version.artist, 500, true)) return null;
-      const singer = [request.singerId, request.coSingerId].flatMap(id => {
-        const name = id ? names.get(id) : undefined;
-        return guestStageText(name, 100) ? [name] : [];
-      }).join(' & ');
+      const singer = guestPerformerLabel(performerIds(request).flatMap(id => names.get(id) ?? []));
       return { version, title: version.title, artist: version.artist, singer };
     };
     const all = orderedFuture(state, settings.rotationMode, this.now()).flatMap(request => {
       const song = describe(request);
       return song ? [{ title: song.title, artist: song.artist, singer: song.singer,
         status: telemetry?.preparingVersionIds.has(request.versionId) ? 'preparing' : 'queued',
-        ...(request.singerId === guest.singerId && guestStageText(request.id, 500) ? { ownRequestId: request.id } : {}) }] : [];
+        ...(request.singerId === guest.singerId && guestStageText(request.id, 500) ? { ownRequestId: request.id } : {}),
+        ...(partnerIds(request).includes(guest.singerId) ? { participating: true } : {}) }] : [];
     });
     const request = state.requests.find(row => row.id === state.playback?.requestId);
     const current = request && describe(request);

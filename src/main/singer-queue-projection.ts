@@ -1,10 +1,10 @@
+import { performerIds } from '../domain/performers';
 import { orderedFuture, visibleVersions, type ShowState, type SongRequest, type Version } from '../domain';
 import type { Settings } from '../domain/settings';
 import type { SingerQueueDisplayState, SingerQueuePerson, SingerQueueTurn, SingerQueueUpcoming } from '../shared/singer-queue-display';
 
 type ProjectionOptions = Pick<SingerQueueDisplayState, 'content' | 'showPoints' | 'showSongsSung'>;
 type QueueData = Pick<SingerQueueDisplayState, 'now' | 'next' | 'upcoming' | 'upcomingCount' | 'roster'>;
-const performers = (request: SongRequest) => new Set([request.singerId, request.coSingerId]);
 const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 export function showFullQueueBetweenSongs(enabled: boolean, state: Pick<ShowState, 'playback' | 'nextStartAtMs'>, transitioning: boolean): boolean {
@@ -19,7 +19,7 @@ export function projectSingerQueue(state: ShowState, settings: Settings, now: nu
   const completions = options.showSongsSung ? new Map<string, number>() : undefined;
   if (completions) for (const request of state.requests) {
     if (request.status !== 'completed') continue;
-    for (const id of performers(request)) {
+    for (const id of performerIds(request)) {
       if (id && singers.has(id)) completions.set(id, (completions.get(id) ?? 0) + 1);
     }
   }
@@ -34,7 +34,7 @@ export function projectSingerQueue(state: ShowState, settings: Settings, now: nu
   };
   const turn = (request: SongRequest): SingerQueueTurn => {
     const version = versions.get(request.versionId)!;
-    return { singers: [...performers(request)].flatMap(id => id && singers.has(id) ? [person(id)] : []),
+    return { singers: performerIds(request).flatMap(id => id && singers.has(id) ? [person(id)] : []),
       title: version.title, artist: version.artist };
   };
   const playback = state.playback;
@@ -45,7 +45,7 @@ export function projectSingerQueue(state: ShowState, settings: Settings, now: nu
   const readiness = new Map<string, boolean>();
   const available = (id: string | null | undefined) => id == null || (singers.has(id) && (singers.get(id)!.unavailableUntilMs ?? 0) <= now);
   for (const [index, request] of future.entries()) {
-    const wait = !available(request.singerId) || !available(request.coSingerId);
+    const wait = !performerIds(request).every(available);
     if (!wait && !readiness.has(request.versionId)) readiness.set(request.versionId, mediaReady(request.versionId, versions.get(request.versionId)?.source?.provider));
     const ready = !wait && readiness.get(request.versionId);
     const row = turn(request);

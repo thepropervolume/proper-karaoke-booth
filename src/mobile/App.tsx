@@ -3,7 +3,7 @@ import { DeviceStorage } from './DeviceStorage';
 import { PhotoReviewPanel } from './PhotoReviewPanel';
 import { version as appVersion } from '../../package.json';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { MobileShow, type MobileSong, type MobileShowState } from './show';
+import { mobilePerformerLabel, MobileShow, type MobileSong, type MobileShowState } from './show';
 import { loadMobileShow, saveLocalMedia, saveMobileShow, acquireMobileHostLock, MobileHostLockUnsupported, preserveMobileRecovery, listMobileRecoveries, readMobileRecovery, deleteLocalMedia, relinkLocalMedia, listLocalVideoCopies, type LocalVideoCopy } from './storage';
 import { Capacitor } from '@capacitor/core';
 import { IonIcon, IonSegment, IonSegmentButton } from '@ionic/react';
@@ -337,11 +337,11 @@ export function MobileApp({ model, writable = true, pendingSaves }: { model: Mob
         </section>}
         {tab === 'queue' && <section aria-labelledby="mobile-queue-title">
           <p role="status" aria-atomic="true" style={visuallyHidden}>{queueAction?.text ?? ''}</p>
-          {current && <p><strong>Now: {currentSong?.title}</strong> · {[current.singer, state.singers.find(s => s.id === current.coSingerId)?.name].filter(Boolean).join(' & ') || 'Unassigned'}</p>}
+          {current && <p><strong>Now: {currentSong?.title}</strong> · {mobilePerformerLabel(current, state.singers) || 'Unassigned'}</p>}
           <ol ref={queueList} className="mobile-queue">{state.queue.filter(r => r.status === 'accepted').map((request, i, waiting) => {
             const song = state.songs.find(s => s.id === request.songId);
             const title = song?.title ?? 'Song';
-            const singer = [request.singer, state.singers.find(s => s.id === request.coSingerId)?.name].filter(Boolean).join(' & ');
+            const singer = mobilePerformerLabel(request, state.singers);
             const label = singer ? `${title} for ${singer}` : title;
             // Native keyboard activation and assistive-technology clicks have a zero click count.
             return <li key={request.id} tabIndex={-1} data-queue-request={request.id} aria-label={label}>
@@ -423,7 +423,7 @@ export function MobileApp({ model, writable = true, pendingSaves }: { model: Mob
         </nav>
       </div>
     </>}
-    {queueSong && <QueueDialog song={queueSong} onClose={() => setQueueSong(null)} onSubmit={(name, coSinger, isDuet) => { void run(() => { model.add([queueSong]); model.setDuet(queueSong.id, isDuet); model.request(queueSong.id, name, null, undefined, coSinger); setQueueSong(null); setNotice('Added to queue.'); }); }} />}
+    {queueSong && <QueueDialog song={queueSong} onClose={() => setQueueSong(null)} onSubmit={(name, partners) => { void run(() => { model.add([queueSong]); model.request(queueSong.id, name, null, undefined, partners); setQueueSong(null); setNotice('Added to queue.'); }); }} />}
     {mode === 'host' && photo && <div className="mobile-photo-overlay"><img src={photo.dataUrl} alt="A photo sent by a singer" onLoad={() => {
       const active = activePhoto.current; if (!active || active.id !== photo.id || !active.resolve) return;
       if (document.fullscreenElement || document.visibilityState !== 'visible') { clearTimeout(active.timer); activePhoto.current = null; setPhoto(null); active.reject?.(new Error('The host screen is not visible.')); return; }

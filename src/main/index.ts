@@ -1,3 +1,4 @@
+import { partnerIds, performerIds, validAdditionalSingers } from '../domain/performers';
 import { libraryDate } from '../domain/library-result-fields';
 import { MobileRoomBeacon } from './mobile-room-beacon';
 import { TrackAdjustments, TrackAdjustmentDefaults } from './track-adjustments';
@@ -12,7 +13,7 @@ import { unlink, readFile, lstat, mkdir, open, rm } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
-import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, singerAvailable, remainingPauseSeconds, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
+import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
@@ -311,7 +312,7 @@ function recordShowEvents(previous: ShowState, next: ShowState, origin: 'desktop
     const before = earlier.get(request.id);
     if (before?.status === request.status) continue;
     if (!before) {
-      const names = [request.singerId, request.coSingerId]
+      const names = performerIds(request)
         .flatMap(id => next.singers.find(singer => singer.id === id)?.name ?? []);
       const singer = names.length ? names.map(name => '"' + name + '"').join(' & ') : 'The host';
       const verb = request.status === 'pending' ? ' requested ' : ' queued ';
@@ -913,7 +914,7 @@ const showAdvance = new ShowAdvance(reason => {
   return { enabled: !!(reason === 'queued' ? settings?.autoStartQueued : settings?.autoAdvance) &&
       !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest,
     playing: !!state?.playback, requestId: request?.id ?? null, notBeforeMs: state?.nextStartAtMs ?? 0,
-    ready: !!request && mediaPresent && singerAvailable(state, request.singerId, Date.now()) && singerAvailable(state, request.coSingerId ?? null, Date.now()) && !error,
+    ready: !!request && mediaPresent && requestSingersAvailable(state, request, Date.now()) && !error,
     ...(error ? { error, mediaRecovery: recovery } : {}) };
 }, async (requestId, current) => {
   const intent = startIntentFence.capture(state, settings, Date.now());
@@ -1139,12 +1140,12 @@ function publishDisplay(): void {
   const singerNames = (ids: (string | null | undefined)[]) =>
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
   const media = version && store.media(version.id);
-  const singer = request && singerNames([request.singerId, request.coSingerId]);
+  const singer = request && singerNames(performerIds(request));
   const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube');
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
     trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint ?? version.id),
-    singerId: request.coSingerId ? null : request.singerId,
+    singerId: partnerIds(request).length ? null : request.singerId,
     trackTitle: version.title,
     artist: version.artist,
     singer: singer || '',
@@ -1158,8 +1159,8 @@ function publishDisplay(): void {
     return;
   }
   const next = settings.showNextSingers ? orderedFuture(state, settings.rotationMode, Date.now())
-    .filter(r => r.singerId !== null && singerAvailable(state, r.singerId, Date.now()) && singerAvailable(state, r.coSingerId ?? null, Date.now()) && isVersionAllowed(state, r.versionId, settings)).slice(0, 3)
-    .map(r => singerNames([r.singerId, r.coSingerId]) || 'Unknown singer') : [];
+    .filter(r => r.singerId !== null && requestSingersAvailable(state, r, Date.now()) && isVersionAllowed(state, r.versionId, settings)).slice(0, 3)
+    .map(r => singerNames(performerIds(r)) || 'Unknown singer') : [];
   const native = currentNativeKaraFun();
   const backdrop = native ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
   const partyReady = playback && activePartyTyme?.generation === playback.generationId && activePartyTyme.versionId === version?.id && activePartyTyme.revision === partyTymeAccount?.revision() && partyTymeAccount.status().state === 'connected';
@@ -1191,10 +1192,10 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip') && state.playback) {
     const request = state.requests.find(r => r.id === state.playback?.requestId);
     if (request) {
-      const singer = state.singers.find(s => s.id === request.singerId);
       const version = state.versions.find(v => v.id === request.versionId);
-      const coSinger = state.singers.find(s => s.id === request.coSingerId);
-      history = { generationId: state.playback.generationId, singerId: request.singerId, singer: [singer?.name, coSinger?.name].filter(Boolean).join(' & '),
+      const singerIds = performerIds(request);
+      history = { generationId: state.playback.generationId, singerId: request.singerId, singerIds,
+        singer: singerIds.map(id => state.singers.find(s => s.id === id)?.name).filter(Boolean).join(' & '),
         versionId: request.versionId, title: version?.title ?? 'Unknown song', artist: version?.artist ?? '',
         outcome: command.type === 'complete' ? 'completed' : 'skipped', at: new Date().toISOString() };
     }
@@ -2284,17 +2285,19 @@ function validateCommand(value: unknown): Command | null {
     case 'removeSinger':
       return shortString(value.singerId) ? { type: 'removeSinger', singerId: value.singerId } : null;
     case 'request':
-      return shortString(value.requestId) && (value.singerId === null || shortString(value.singerId)) && shortString(value.versionId) &&
-        (value.coSingerId === undefined || value.coSingerId === null || shortString(value.coSingerId))
-        ? { type: 'request', requestId: value.requestId, singerId: value.singerId, versionId: value.versionId, ...(value.coSingerId !== undefined ? { coSingerId: value.coSingerId as string | null } : {}) } : null;
+    case 'editRequest': {
+      const { requestId, singerId, versionId, coSingerId, additionalSingerIds } = value;
+      if (!shortString(requestId) || !(singerId === null || shortString(singerId)) || !shortString(versionId) ||
+          !(coSingerId === undefined || coSingerId === null || shortString(coSingerId)) ||
+          !(additionalSingerIds === undefined || coSingerId === undefined && validAdditionalSingers(additionalSingerIds, shortString))) return null;
+      return { type: value.type, requestId, singerId, versionId, ...(coSingerId === undefined ? {} : { coSingerId }),
+        ...(additionalSingerIds === undefined ? {} : { additionalSingerIds }) };
+    }
     case 'accept': return shortString(value.requestId) ? { type: 'accept', requestId: value.requestId } : null;
     case 'removeRequest': return shortString(value.requestId) ? { type: 'removeRequest', requestId: value.requestId } : null;
     case 'holdSinger': return shortString(value.singerId) ? { type: 'holdSinger', singerId: value.singerId } : null;
     case 'setSingerAvailability': return shortString(value.singerId) && Number.isInteger(value.minutes) && (value.minutes as number) >= 0 && (value.minutes as number) <= 60 && (value.releaseStaged === undefined || typeof value.releaseStaged === 'boolean') ? { type: 'setSingerAvailability', singerId: value.singerId, minutes: value.minutes as number, releaseStaged: value.releaseStaged as boolean | undefined } : null;
     case 'moveRequest': return shortString(value.requestId) && (value.beforeRequestId === null || shortString(value.beforeRequestId)) ? { type: 'moveRequest', requestId: value.requestId, beforeRequestId: value.beforeRequestId } : null;
-    case 'editRequest': return shortString(value.requestId) && (value.singerId === null || shortString(value.singerId)) && shortString(value.versionId) &&
-      (value.coSingerId === undefined || value.coSingerId === null || shortString(value.coSingerId))
-      ? { type: 'editRequest', requestId: value.requestId, singerId: value.singerId, versionId: value.versionId, ...(value.coSingerId !== undefined ? { coSingerId: value.coSingerId as string | null } : {}) } : null;
     case 'resetQueueOrder': return { type: 'resetQueueOrder' };
     case 'promoteRequest': return shortString(value.requestId) ? { type: 'promoteRequest', requestId: value.requestId } : null;
     case 'rejectRequest': return shortString(value.requestId) ? { type: 'rejectRequest', requestId: value.requestId } : null;
@@ -3185,7 +3188,7 @@ else {
     if (!settings.sourceVisibility.youtube) return { ok: false, error: 'YouTube search is disabled in Sources.' };
     const song = youtubeSearch.lookup(input.searchId, input.videoId);
     if (!song) return { ok: false, error: 'The YouTube result or channel rules changed. Search again before queueing.' };
-    return commitCatalogRequest({ singerId: input.singerId, requestId: input.requestId, track: { youtubeId: song.videoId, title: song.title, artist: song.artist || '' } }, 'youtube');
+    return commitCatalogRequest({ singerId: input.singerId, additionalSingerIds: input.additionalSingerIds, requestId: input.requestId, track: { youtubeId: song.videoId, title: song.title, artist: song.artist || '' } }, 'youtube');
   });
   ipcMain.handle('host:get-state', event => { guardHost(event.sender.id); refreshAvailabilityDeadline(); return state; });
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
@@ -3873,7 +3876,7 @@ else {
             const version = state.versions.find(item => item.id === request?.versionId);
             const generation = state.playback.generationId;
             if (request && version) writeShowReport(reports => reports.observe(state.showId, {
-              generation, version, singerIds: [request.singerId, request.coSingerId],
+              generation, version, singerIds: performerIds(request),
             }, timeline.position, Date.now()));
           }
         }

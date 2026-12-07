@@ -2,6 +2,7 @@ import type { SourceId } from './settings';
 import type { RecordingKey } from './song-rating';
 import { isGuestRecordingId, isGuestSource } from './guest-sources';
 
+const MAX_GUEST_SINGER_LABEL = 203;
 export const MAX_GUEST_ROTATION = 30;
 export const MAX_GUEST_FULFILLMENTS = 20;
 
@@ -12,6 +13,7 @@ export type GuestRotationEntry = {
   position: number;
   status: 'queued' | 'preparing';
   ownRequestId?: string;
+  participating?: true;
 };
 export type GuestNowPlaying = {
   title: string;
@@ -32,8 +34,18 @@ export type GuestStage = { applause?: GuestApplause; nowPlaying: GuestNowPlaying
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export const guestStageText = (value: unknown, max: number, empty = false): value is string =>
   typeof value === 'string' && value.length <= max && (empty || !!value.trim()) && !/[\u0000-\u001f\u007f\ufffd]/u.test(value);
+/** Fit older room clients' label limit without splitting an individual name. */
+export function guestPerformerLabel(names: readonly string[]): string {
+  const valid = names.filter(name => guestStageText(name, 100));
+  for (let shown = valid.length; shown > 0; shown--) {
+    const suffix = shown === valid.length ? '' : ' +' + (valid.length - shown) + ' more';
+    const label = valid.slice(0, shown).join(' & ') + suffix;
+    if (label.length <= MAX_GUEST_SINGER_LABEL) return label;
+  }
+  return '';
+}
 const core = (value: Record<string, unknown>) => guestStageText(value.title, 500) &&
-  guestStageText(value.artist, 500, true) && guestStageText(value.singer, 203, true)
+  guestStageText(value.artist, 500, true) && guestStageText(value.singer, MAX_GUEST_SINGER_LABEL, true)
   ? { title: value.title, artist: value.artist, singer: value.singer } : null;
 const timing = (value: unknown): value is NonNullable<GuestNowPlaying['timing']> => object(value) &&
   typeof value.duration === 'number' && Number.isFinite(value.duration) && value.duration > 0 && value.duration <= 86400 &&
@@ -62,9 +74,11 @@ export function projectGuestStage(value: unknown): GuestStage | null {
     if (!object(row)) return null;
     const details = core(row);
     if (!details || row.position !== queue.length + 1 || (row.status !== 'queued' && row.status !== 'preparing') ||
-        (row.ownRequestId !== undefined && !guestStageText(row.ownRequestId, 500))) return null;
+        (row.ownRequestId !== undefined && !guestStageText(row.ownRequestId, 500)) ||
+        (row.participating !== undefined && row.participating !== true)) return null;
     queue.push({ ...details, position: row.position, status: row.status,
-      ...(row.ownRequestId === undefined ? {} : { ownRequestId: row.ownRequestId }) });
+      ...(row.ownRequestId === undefined ? {} : { ownRequestId: row.ownRequestId }),
+      ...(row.participating === true ? { participating: true } : {}) });
   }
   let fulfilledSuggestions: GuestSongFulfillment[] | undefined;
   if (value.fulfilledSuggestions !== undefined) {
