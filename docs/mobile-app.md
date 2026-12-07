@@ -8,6 +8,8 @@ Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse,
 
 Enter your email address and choose **Continue**. If KaraBooth recognizes the address, enter your Booth or Proper Volume password to sign in. Otherwise, enter the name you sing under and choose a password of at least 12 characters. KaraBooth signs you in as soon as it creates the account.
 
+Use **Show password** to check what you typed. If sign-in fails, KaraBooth keeps your email, clears the password, restores masking, and shows the error in red.
+
 Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Booth Support** in Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. Use **Singer Name** to change the name this device offers when joining a room.
 
 The dark interface starts with Pink. Use **Account → Vibe** to choose Blue, Purple, or Pink. The choice is saved on this device.

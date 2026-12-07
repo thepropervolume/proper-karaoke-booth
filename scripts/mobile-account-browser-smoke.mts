@@ -19,6 +19,7 @@ const mediaType: Record<string, string> = {
 const existing = { email: 'member@example.test', name: 'Test Member' };
 const newEmail = 'new@example.test';
 const password = 'A strong test password 23';
+const incorrectPassword = 'An incorrect fixture password';
 const sessionToken = 's'.repeat(43);
 const resetToken = 'r'.repeat(43);
 const useWebKit = process.env.TPV_MOBILE_SMOKE_BROWSER === 'webkit';
@@ -55,6 +56,10 @@ try {
         ? { enabled: true, capabilities: { deleteAccount: true } } : { enabled: true });
       if (operation === 'password/lookup') return respond(200, { registered: input.email === existing.email });
       if (operation === 'password/login') {
+        if (input.password === incorrectPassword) {
+          assert.deepEqual(input, { email: existing.email, password: incorrectPassword });
+          return respond(401, { error: 'INVALID_CREDENTIALS' });
+        }
         assert.deepEqual(input, { email: existing.email, password });
         active = existing;
         return respond(200, { account: active, token: sessionToken });
@@ -123,6 +128,28 @@ try {
   await page.getByLabel('Email address').fill(existing.email);
   await button('Continue').click();
   const passwordField = page.getByLabel('Password', { exact: true });
+  await passwordField.fill(incorrectPassword);
+  await button('Show password').click();
+  assert.equal(await passwordField.getAttribute('type'), 'text');
+  await button('Sign In').click();
+  const signInError = page.getByRole('alert').filter({ hasText: 'Those sign-in details didn’t match.' });
+  await signInError.waitFor();
+  assert.equal(await passwordField.inputValue(), '', 'A rejected sign-in clears the password.');
+  assert.equal(await passwordField.getAttribute('type'), 'password', 'A rejected sign-in restores password masking.');
+  assert.equal(await page.getByLabel('Email address').inputValue(), existing.email);
+  await passwordField.and(page.locator(':focus')).waitFor();
+  const errorId = await signInError.getAttribute('id');
+  assert.ok(errorId);
+  assert.equal(await passwordField.getAttribute('aria-describedby'), errorId);
+  const errorColor = await signInError.evaluate(message => {
+    const swatch = document.createElement('span');
+    swatch.style.color = 'var(--danger)';
+    message.append(swatch);
+    const colors = { actual: getComputedStyle(message).color, danger: getComputedStyle(swatch).color };
+    swatch.remove();
+    return colors;
+  });
+  assert.equal(errorColor.actual, errorColor.danger, 'The sign-in error uses the red danger color.');
   await passwordField.fill(password);
   assert.equal(await passwordField.getAttribute('type'), 'password');
   await button('Show password').click();
@@ -276,5 +303,5 @@ try {
   await page.getByRole('link', { name: 'Sign in to Karaoke Booth' }).click();
   await page.getByLabel('Email address').waitFor();
   assert.deepEqual(errors, []);
-  console.log('Mobile account smoke passed sign-up, sign-in, recovery, profiles, and app and web account deletion.');
+  console.log('Mobile account smoke passed sign-in and password retry, sign-up, recovery, profiles, and app and web account deletion.');
 } finally { await browser.close(); }
