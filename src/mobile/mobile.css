@@ -601,14 +601,14 @@ a { color: var(--accent); }
 }
 .singer-catalog-group { margin-block: 1.15rem; }
 .singer-source-filter { display: block; max-inline-size: 17rem; font-size: .88rem; }
-.singer-catalog-group > h2, .mobile-singer-profile > h2, .mobile-singer-playlists > h2 { font-size: 1.1rem; }
+.singer-catalog-group > h2, .mobile-singer-profile > h2 { font-size: 1.1rem; }
 .singer-song { flex-direction: column; align-items: stretch; gap: .35rem; }
-.singer-song-heading, .singer-inline-actions, .mobile-playlist-details li {
+.singer-song-heading, .singer-inline-actions {
   display: flex;
   align-items: center;
   gap: .45rem;
 }
-.singer-song-heading > div, .mobile-playlist-details li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.singer-song-heading > div { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .singer-inline-actions { flex-wrap: wrap; }
 .singer-inline-actions .singer-song-star { min-inline-size: 44px; font-size: 1.25rem; }
 .singer-inline-actions .singer-song-star[aria-pressed='true'] { color: var(--accent); }
@@ -621,7 +621,7 @@ a { color: var(--accent); }
 .singer-sources label { display: flex; align-items: center; gap: .55rem; min-block-size: 44px; }
 .singer-sources input { inline-size: 1.2rem; block-size: 1.2rem; }
 .singer-room-actions { margin-block-start: 1rem; }
-.singer-room-actions details, .mobile-singer-playlists details { margin-block: .65rem; }
+.singer-room-actions details { margin-block: .65rem; }
 
 @media (hover: hover) {
   button:not(:disabled):hover { border-color: var(--accent); }
@@ -730,6 +730,59 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   line-height: 1.04;
   letter-spacing: -.045em;
   overflow-wrap: anywhere;
+}
+
+.singer-playlist-heading { flex-wrap: nowrap; }
+.singer-playlist-heading > h1 { min-inline-size: 0; font-size: 1.8rem; line-height: 1.14; }
+.singer-workspace .singer-playlist-title {
+  display: inline-flex;
+  gap: .4rem;
+  align-items: center;
+  max-inline-size: 100%;
+  min-block-size: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.singer-playlist-title ion-icon { flex: none; color: var(--muted); font-size: 1rem; }
+.singer-playlist-title-form { flex: 1; min-inline-size: 0; margin: 0; }
+.singer-playlist-title-form > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem;
+}
+.singer-workspace .singer-playlist-title-form input {
+  flex: 1 0 min(100%, 7rem);
+  inline-size: auto;
+  min-inline-size: 0;
+  min-block-size: 48px;
+  margin: 0;
+  font-size: 1rem;
+}
+.singer-workspace .singer-playlist-title-form button {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 48px;
+  min-block-size: 48px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.25rem;
+}
+.singer-playlist-title-form p { margin-block: .35rem 0; overflow-wrap: anywhere; }
+.singer-playlist-summary { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.singer-playlist-summary p { margin: 0; }
+.singer-playlist-summary + * { margin-block-start: .6rem; }
+.singer-ion-delete {
+  --background: #a52843;
+  --color: #fffff3;
+  min-block-size: 48px;
+  font: inherit;
 }
 
 .singer-player-heading { flex: 1; min-inline-size: 0; text-align: end; }
