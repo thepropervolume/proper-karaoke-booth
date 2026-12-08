@@ -221,6 +221,7 @@ test('a transient gateway denial keeps both protected records and avoids a passw
     const status = await second.restore();
     assert.equal(status.state, 'disconnected');
     assert.equal(status.retrySavedSignIn, true);
+    assert.equal(status.reauthenticationRequired, undefined);
     assert.deepEqual(tokens.get(), priorToken);
     assert.deepEqual(passwords.get(), priorCredentials);
     gatewayFailure = false;
@@ -240,7 +241,9 @@ test('the provider refusing the saved password clears it without repeated auth a
         if (expired && String(url).endsWith('/getconfiguration')) return Promise.resolve(new Response(null, { status: 401 }));
         return f.fetcher(url, init);
     };
-    const deps = { fetch, vault: tokens.store, credentials: passwords.store };
+    let marker = false;
+    const reauthentication = { required: async () => marker, require: async () => { marker = true; }, clear: async () => { marker = false; } };
+    const deps = { fetch, vault: tokens.store, credentials: passwords.store, reauthentication };
     const first = new PartyTymeAccount(deps);
     await first.connect({ username: 'fixture', password: 'pass:word' });
     first.close();
@@ -248,11 +251,15 @@ test('the provider refusing the saved password clears it without repeated auth a
     expired = true;
     const second = new PartyTymeAccount(deps);
     const disconnected = await second.restore();
-    assert.equal(disconnected.state, 'disconnected');
+    assert.equal(disconnected.state, 'expired');
+    assert.equal(disconnected.reauthenticationRequired, true);
     assert.match(disconnected.message!, /did not accept/);
     assert.equal(tokens.get(), null);
     assert.equal(passwords.get(), null);
     assert.equal(refused, 1);
-    assert.equal((await new PartyTymeAccount(deps).restore()).state, 'disconnected');
+    const laterLaunch = new PartyTymeAccount(deps);
+    assert.equal((await laterLaunch.restore()).reauthenticationRequired, true);
     assert.equal(refused, 1);
+    await laterLaunch.disconnect();
+    assert.equal((await new PartyTymeAccount(deps).restore()).reauthenticationRequired, false);
 });

@@ -47,6 +47,26 @@ test('unverified browser sessions are never remembered and expired remembered se
   assert.equal((await account.connect()).state, 'connected'); assert.equal(browsers, 1); assert.notEqual(account.accountScope(), remembered.accountScope);
 });
 
+test('KaraFun remembers provider-confirmed expiry on later launches until explicit sign-out', async () => {
+  const vault = store(remembered);
+  let marker = false, network = 0;
+  const reauthentication = {
+    required: async () => marker,
+    require: async () => { marker = true; },
+    clear: async () => { marker = false; }
+  };
+  const deps = { sessionStore: vault.port, reauthentication, fetch: async () => { network++; return new Response(null, { status: 401 }); } };
+  const launch = new KaraFunAccount(deps);
+  assert.equal((await launch.restore()).reauthenticationRequired, true);
+  assert.equal(vault.current(), null);
+  await launch.close();
+  const restarted = new KaraFunAccount(deps);
+  assert.equal((await restarted.restore()).reauthenticationRequired, true);
+  assert.equal(network, 1);
+  await restarted.disconnect();
+  assert.equal((await new KaraFunAccount(deps).restore()).reauthenticationRequired, undefined);
+});
+
 test('temporary provider failure preserves encrypted sign-in for a later retry and never retries passwords', async () => {
   const vault = store(remembered); let outage = true, calls = 0;
   const account = new KaraFunAccount({ sessionStore: vault.port, fetch: async () => { calls++; return outage ? new Response(null, { status: 503 }) : envelope(); }, authenticate: async () => { throw Error('No browser during recovery'); } });
@@ -135,10 +155,11 @@ test('KaraFun remembers opt-in credentials only after sign-in and offers them to
   const deps = {
     sessionStore: vault.port, credentialStore,
     fetch: async () => expired ? new Response(null, { status: 401 }) : envelope(),
-    authenticate: async (_parent: unknown, _signal: unknown, value?: { username: string; password: string }) => {
+    authenticate: async (_parent: unknown, _signal: unknown, value?: { username: string; password: string }, submit?: boolean) => {
       browserCalls++;
       assert.deepEqual({ username: value?.username, password: value?.password }, credentials);
       if (browserCalls === 1) assert.equal(saved, null);
+      assert.equal(submit, browserCalls === 2);
       return { sessionKey: 'new-fixture-session' };
     },
   };
@@ -151,6 +172,7 @@ test('KaraFun remembers opt-in credentials only after sign-in and offers them to
   const second = new KaraFunAccount(deps);
   assert.equal((await second.restore()).state, 'expired');
   assert.equal(browserCalls, 1, 'Startup still does not open a password login window');
+  assert.equal((await new KaraFunAccount(deps).restore()).reauthenticationRequired, true, 'Imports with verified credentials still prompt after an older build erased the session record');
   expired = false;
   assert.equal((await second.connect()).state, 'connected');
   assert.equal(browserCalls, 2);

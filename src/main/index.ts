@@ -148,7 +148,7 @@ import { KaraFunAccount } from './karafun-account';
 import { KaraFunSessionVault } from './karafun-session-vault';
 import { KaraFunHost } from './karafun-host';
 import { PartyTymeAccount } from './partytyme-account';
-import { ProviderCredentialVault, readProviderCredentials } from './provider-credentials';
+import { ProviderCredentialVault, ProviderReauthenticationMarker, readProviderCredentials } from './provider-credentials';
 import { PartyTymeHost } from './partytyme-host';
 import { PartyTymeMediaCache, type PartyTymePrepared } from './partytyme-media';
 import { KaraFunMediaCache, type KaraFunPreparedMedia } from './karafun-media';
@@ -2988,6 +2988,7 @@ else {
   karaFunAccount = new KaraFunAccount({
     sessionStore: new KaraFunSessionVault(join(app.getPath('userData'), 'karafun-session.bin')),
     credentialStore: new ProviderCredentialVault(join(app.getPath('userData'), 'karafun-credentials.bin')),
+    reauthentication: new ProviderReauthenticationMarker(join(app.getPath('userData'), 'karafun-reauthentication')),
   });
   karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(() => protectedMediaDirectory('karafun')), {
     lookupCatalogDuets: lookupKaraFunCatalogDuets,
@@ -3003,6 +3004,7 @@ else {
   partyTymeAccount = new PartyTymeAccount({
     vault: new KaraFunSessionVault(join(app.getPath('userData'), 'partytyme-session.bin')),
     credentials: new ProviderCredentialVault(join(app.getPath('userData'), 'partytyme-credentials.bin')),
+    reauthentication: new ProviderReauthenticationMarker(join(app.getPath('userData'), 'partytyme-reauthentication')),
   });
   partyTymeHost = new PartyTymeHost(partyTymeAccount,new PartyTymeMediaCache(() => protectedMediaDirectory('partytyme')),{
     state:()=>state,settings:()=>settings,media:id=>store.media(id),songSeenBefore:version=>store.songSeenBefore(version),

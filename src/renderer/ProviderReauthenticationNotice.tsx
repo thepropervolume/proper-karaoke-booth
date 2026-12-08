@@ -1,0 +1,58 @@
+import React, { useRef, useState } from 'react';
+import type { KaraFunAccountStatus, KaraFunBridge } from '../domain/karafun';
+import type { PartyTymeBridge, PartyTymeStatus } from '../domain/partytyme';
+import { HostNotice } from './HostNotice';
+
+type ProviderName = 'KaraFun' | 'Party Tyme';
+type Provider = {
+  name: ProviderName;
+  enabled: boolean;
+  status: KaraFunAccountStatus;
+  reconnect(): Promise<KaraFunAccountStatus>;
+};
+
+export function ProviderReauthenticationNotice({ karaFun, partyTyme, karaFunStatus, partyTymeStatus, enabled }: {
+  karaFun: KaraFunBridge;
+  partyTyme?: PartyTymeBridge;
+  karaFunStatus: KaraFunAccountStatus;
+  partyTymeStatus: PartyTymeStatus;
+  enabled: { karafun: boolean; partytyme: boolean };
+}) {
+  const [dismissed, setDismissed] = useState<ProviderName[]>([]);
+  const [active, setActive] = useState<ProviderName>();
+  const [failure, setFailure] = useState<ProviderName>();
+  const inFlight = useRef(false);
+  const providers: Provider[] = [{
+    name: 'KaraFun', enabled: enabled.karafun, status: karaFunStatus, reconnect: () => karaFun.signIn()
+  }];
+  if (partyTyme) providers.push({
+    name: 'Party Tyme', enabled: enabled.partytyme, status: partyTymeStatus,
+    reconnect: () => partyTymeStatus.retrySavedSignIn ? partyTyme.retrySavedSignIn() : partyTyme.signIn()
+  });
+  const visible = providers.filter(provider => provider.enabled && !dismissed.includes(provider.name));
+  if (!active && visible.some(({ status }) => status.revision === 0 || status.state === 'connecting')) return null;
+  const needsSignIn = visible.filter(({ name, status }) => status.reauthenticationRequired && (status.state !== 'connecting' || name === active));
+  if (!needsSignIn.length) return null;
+  const message = needsSignIn.length === 1 ? `${needsSignIn[0].name} needs you to sign in again.` : 'KaraFun and Party Tyme need you to sign in again.';
+
+  async function reconnect(provider: Provider) {
+    if (inFlight.current) return;
+    inFlight.current = true; setActive(provider.name); setFailure(undefined);
+    try { await provider.reconnect(); }
+    catch { setFailure(provider.name); }
+    finally { inFlight.current = false; setActive(undefined); }
+  }
+
+  return <div className="provider-reauthentication-notice">
+    <HostNotice label="Source sign-in" message={message}
+      onDismiss={() => setDismissed(current => [...current, ...needsSignIn.map(({ name }) => name)])}>
+      <div className="host-notice__actions">
+        {needsSignIn.map(provider => <button type="button" key={provider.name} disabled={!!active}
+          aria-label={`Re-authenticate ${provider.name}`} onClick={() => void reconnect(provider)}>
+          {active === provider.name ? 'Signing in…' : needsSignIn.length === 1 ? 'Re-authenticate' : `Re-authenticate ${provider.name}`}
+        </button>)}
+      </div>
+      {failure && needsSignIn.some(provider => provider.name === failure) && <p role="status">Could not start {failure} sign-in. Try again in Sources.</p>}
+    </HostNotice>
+  </div>;
+}

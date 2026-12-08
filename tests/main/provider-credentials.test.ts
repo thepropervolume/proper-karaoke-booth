@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { karaFunCredentialFill } from '../../src/main/karafun-account-auth';
-import { parseProviderCredentials, ProviderCredentialVault, readProviderCredentials } from '../../src/main/provider-credentials';
+import { parseProviderCredentials, ProviderCredentialVault, ProviderReauthenticationMarker, readProviderCredentials } from '../../src/main/provider-credentials';
 
 const login = { username: 'singer@example.test', password: ' x:p@:y \" \\ ' };
 const loginUrl = 'https://www.karafun.com/my/login.html?backurl=%2Fweb%2Fdiscover%2F';
@@ -80,4 +80,59 @@ test('KaraFun fills only the exact official form and leaves fields the user alre
   assert.deepEqual(run(loginUrl.replace('www.karafun.com', 'www.karafun.com.example.test'), action), { username: '', password: '', queries: 0 });
   assert.deepEqual(run(loginUrl, 'https://example.test/login'), { username: '', password: '', queries: 1 });
   assert.deepEqual(run(loginUrl, action, 'manual-name'), { username: 'manual-name', password: '', queries: 1 });
+});
+
+test('KaraFun requires an explicit submit request and uses only the known first-party submit control', () => {
+  class Input {
+    value = '';
+    disabled = false;
+    form?: Form;
+    hasAttribute(name: string) { return name === this.override; }
+    constructor(private override?: string) {}
+  }
+  class Form {
+    method = 'post';
+    target = '';
+    action = action;
+    username = new Input();
+    password = new Input();
+    submitted = 0;
+    button: Input;
+    constructor(override?: string) { this.button = new Input(override); this.button.form = this; }
+    querySelector(selector: string) {
+      if (selector.includes('frm_login')) return this.username;
+      if (selector.includes('frm_password')) return this.password;
+      return this.button;
+    }
+    requestSubmit(button: Input) {
+      assert.equal(button, this.button);
+      assert.equal(this.username.value, login.username); assert.equal(this.password.value, login.password);
+      this.submitted++;
+    }
+  }
+  const run = (form: Form, submit: boolean) => runInNewContext(karaFunCredentialFill(login, submit), {
+    location: { href: loginUrl }, HTMLFormElement: Form, HTMLInputElement: Input, document: { querySelector: () => form }
+  });
+  const ordinary = new Form();
+  run(ordinary, false); assert.equal(ordinary.submitted, 0);
+  const saved = new Form();
+  run(saved, true); run(saved, true); assert.equal(saved.submitted, 1);
+  for (const override of ['formaction', 'formmethod', 'formtarget']) {
+    const incompatible = new Form(override);
+    run(incompatible, true); assert.equal(incompatible.submitted, 0);
+  }
+});
+
+test('previous expiry survives a restart as an empty marker and explicit sign-out clears it', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tpv-reauthentication-marker-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'requires-sign-in');
+  const writer = new ProviderReauthenticationMarker(file);
+  assert.equal(await writer.required(), false);
+  await Promise.all([writer.require(), writer.require()]);
+  assert.equal((await readFile(file)).length, 0);
+  const restarted = new ProviderReauthenticationMarker(file);
+  assert.equal(await restarted.required(), true);
+  await Promise.all([restarted.clear(), restarted.clear()]);
+  assert.equal(await writer.required(), false);
 });

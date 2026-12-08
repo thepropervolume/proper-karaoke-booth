@@ -65,3 +65,15 @@
 
 .cache-notice-actions { gap: 6px 8px; }
 .cache-notice-actions button { min-height: 30px; }
+
+.provider-reauthentication-notice {
+  .host-notice__body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+  }
+  .host-notice__actions { margin-top: 0; }
+  .host-notice__actions button { min-height: 30px; padding-inline: 8px; }
+  .host-notice__dismiss { justify-self: end; }
+}
