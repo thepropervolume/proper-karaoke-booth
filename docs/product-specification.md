@@ -112,7 +112,7 @@ Use clear status words alongside color, strong headings, visible keyboard focus 
 
 Preferences uses compact selectors and action rows that wrap as needed. Help beside the related control is available on hover and keyboard focus. Live connection, preparation and update messages remain visible.
 
-**Service catalogs:** The desktop Sources workspace shows the KaraFun and Party Tyme accounts with green Connected badges for active sessions. Those two services also have a dedicated metadata search in Sources. Song Library can include Sunfly and Stingray metadata through the existing **Show results from unavailable sources** preference. Stored developer profiles remain available for that opt-in workflow. Profiles store paths, and credentials stay in the main process. An empty Sunfly profile path uses public store search. An explicitly configured profile must be valid to use the protected catalog.
+**Service catalogs:** Sources shows account setup for KaraFun and Party Tyme Premium. Song Library uses those services when their accounts are ready for playback. Settings and filters expose sources that support playback. Older metadata-only settings remain readable for compatibility, and diagnostics stay outside the search workspace. The search shortcut focuses Preferences when that dialog is open. The desktop splash stays visible for at least 3.5 seconds and holds the handoff while hovered after loading.
 
 **Planned:** complete settings coverage, migrations and helpful error recovery; layout variants including a genuinely compact single-screen show; complete shortcut coverage for remaining specialized actions; and a global action/command interface. Appearance changes must not interrupt a show. Confirm skip and other show-interrupting actions; routine pause, volume and valid queue edits should not require repeated confirmation. Undo of eligible queue edits is a proposed feature, with any expiry and conflict behavior to be specified.
 
@@ -334,7 +334,7 @@ Logical entities include Song, exact SongVersion and LocalAsset; Show/Party, Sin
 
 **Saved-library lookup:** `karabooth-cli library` and `GET /v1/library` search visible saved songs and return exact IDs for queue commands. The result includes artist, title, rating and source, with no file paths. Continuation cursors bind to the show, query and visible result sequence. Catalog-wide provider search remains separate.
 
-The host-only catalog IPC introduced in 0.4.2 provides `getProviderCatalogStatus`, `searchProviderCatalog`, `chooseProviderCatalogProfile`, `clearProviderCatalogProfile` and `openProviderCatalogSong`. It projects metadata, configuration state and approved official links. The CLI reads KaraFun and Party Tyme connection states and source visibility. Provider sign-in, catalog search and profile file selection remain in the desktop interface.
+The host-only catalog IPC introduced in 0.4.2 remains available for diagnostic and compatibility checks. It projects metadata, configuration state and approved official links. Account sign-in for playable services is in Sources. The CLI reads KaraFun and Party Tyme connection states and source visibility.
 
 For revisioned queue commands, validate role, show and epoch, expected revision, item state and active policy. Persist the original result with the command ID before replying and reject reused IDs with different content. Stale clients refresh an authorized snapshot. Clients read current state following an uncertain non-queue action. Generation identifiers protect playback from late events and can guard CLI tempo changes when the song advances.
 
@@ -1087,9 +1087,9 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
   "id": "D13",
   "title": "Song sources",
   "status": "Partial",
-  "description": "Karaoke Nerds, curated YouTube discovery, KaraFun and Party Tyme consumer connections, plus other service metadata.",
+  "description": "Imported folders, Karaoke Nerds, curated YouTube discovery, and KaraFun and Party Tyme consumer connections.",
   "layout": "panels",
-  "toolbar": "Show in Search | Local · Nerds · YouTube · KaraFun · Party Tyme · Sunfly · Stingray",
+  "toolbar": "Show in Search | My Sources · Karaoke Nerds · YouTube · KaraFun · Party Tyme",
   "heading": "KaraFun Account",
   "rows": [
     "Sign In | Official account window",
@@ -1110,37 +1110,33 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
     "Search and Queue | Consumer recordings",
     "Play | Fresh account check every time"
   ],
-  "detail": "Independent source switches hide discovery without disconnecting accounts or stopping queued songs. Party Tyme has yellow rows; its consumer Premium joins the unified queue. Other public service metadata remains search-only."
+  "detail": "Source switches hide eligible results without disconnecting accounts or stopping queued songs. Party Tyme Premium joins the unified queue and uses yellow rows."
 }
 ```
 ```mockup
 {
   "id": "D14",
-  "title": "Service catalog search",
+  "title": "Search sources in Preferences",
   "status": "Current",
-  "description": "Public catalog/store metadata beside local playback; optional developer access stays separate.",
+  "description": "Choose which playable sources participate in library search.",
   "layout": "panels",
-  "toolbar": "Title / artist search | Sunfly Store: title or SF SKU; artist search unverified",
-  "heading": "Service Catalogs - Search Only",
+  "toolbar": "Preferences | Search Sources",
+  "heading": "Library & Sources",
   "rows": [
-    "Catalog Example | Sample Artist | KaraFun | Search only",
-    "Another Example | Another Artist | Party Tyme | Search only",
-    "Store Example | Artist unknown | Sunfly Store | SF123456",
-    "Stingray | Developer API profile needed"
+    "My Sources | Filesystem",
+    "Community | Karaoke Nerds",
+    "Commercial | KaraFun and Party Tyme",
+    "Unmanaged | YouTube"
   ],
-  "side_heading": "Local Queue",
+  "side_heading": "Search Results",
   "side_rows": [
-    "ON STAGE | Alex - Local Song",
-    "NEXT | Casey - Saved Video",
-    "Transport | Local playback unchanged"
+    "Default song sort | Date Added ↓"
   ],
-  "footer_heading": "Catalog Access",
+  "footer_heading": "Preferences",
   "footer_rows": [
-    "Public metadata | No login needed",
-    "Profiles | Sources picker",
-    "Playback | Pending"
+    "Cancel | Save preferences"
   ],
-  "detail": "Provider metadata appears in the shared library with source color/label and the common context menu. Unsupported queue/edit actions are disabled. Sunfly Store remains five first-page songs; store IDs/SKUs never prove streaming access."
+  "detail": "The keyboard search shortcut focuses Search preferences while this dialog is open."
 }
 ```
 

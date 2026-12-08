@@ -7,6 +7,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { waitForHostWindow } from './wait-for-host-window.mjs';
 const repo = await realpath(resolve('.')), require = createRequire(join(repo, 'package.json'));
 const { _electron: electron } = require('playwright-core');
 if (process.argv.length < 3 || process.argv.length > 4) throw Error('Usage: node scripts/provider-catalog-smoke.mjs <executable> [screenshots-directory]');
@@ -23,39 +24,33 @@ try {
   const identity = await app.evaluate(({ app }) => ({ profile: app.getPath('userData'), packaged: app.isPackaged, version: app.getVersion() }));
   assert.equal(await realpath(identity.profile), canonicalProfile); assert.equal(identity.packaged, true);
   assert.equal(identity.version, JSON.parse(await readFile(join(repo, 'package.json'), 'utf8')).version);
-  let page = await app.firstWindow(); await page.waitForFunction(() => !!window.tpv);
+  let page = await waitForHostWindow(app); await page.waitForFunction(() => !!window.tpv);
   await page.getByRole('searchbox', { name: 'Search library', exact: true }).fill('Radiohead');
-  const group = page.getByRole('region', { name: 'KaraFun catalog results', exact: true });
-  await group.getByRole('listitem').first().waitFor({ timeout: 65_000 });
-  const party = page.getByRole('region', { name: 'Party Tyme catalog results', exact: true });
-  assert.ok(await group.getByRole('listitem').count() > 0); assert.ok(await party.getByRole('listitem').count() > 0);
-  const providerSection = page.getByRole('region', { name: 'Service catalog matches', exact: true });
-  assert.equal(await providerSection.getByRole('button', { name: /queue|play|request/i }).count(), 0);
+  const publicCatalogs = await page.evaluate(() => window.tpv.searchProviderCatalog('Radiohead'));
+  for (const provider of ['karafun', 'partytyme']) assert.ok(publicCatalogs.find(result => result.provider === provider)?.songs.length);
+  assert.equal(await page.getByRole('region', { name: 'Service catalog matches', exact: true }).count(), 0);
   const state = await page.evaluate(() => window.tpv.getState()); assert.equal(state.playback, null); assert.equal(state.versions.length, 0); assert.equal(state.requests.length, 0);
   await page.getByRole('searchbox', { name: 'Search library', exact: true }).fill('SF1124621');
-  const sunfly = page.getByRole('region', { name: 'Sunfly Store catalog results', exact: true });
-  await sunfly.getByRole('listitem').first().waitFor({ timeout: 45_000 });
-  assert.ok(await sunfly.getByText('Our Song', { exact: true }).count() > 0);
   const store = (await page.evaluate(() => window.tpv.searchProviderCatalog('SF1124621'))).find(result => result.provider === 'sunfly');
   assert.equal(store.status, 'ok'); assert.equal(store.songs.length, 1);
   const recording = store.songs[0];
   assert.equal(recording.id, 'store:553'); assert.equal(recording.providerSku, 'SF1124621'); assert.equal(recording.title, 'Our Song');
   assert.equal(recording.webUrl, 'https://www.sunflykaraoke.com/karaoke/anne-marie/our-song/');
-  const rowText = await sunfly.getByRole('listitem').first().innerText();
   if (recording.artist === null) {
-    assert.ok(rowText.includes('Unknown artist')); assert.match(store.message, /details could not be verified/);
-  } else { assert.ok(recording.artist.includes('Anne-Marie')); assert.ok(rowText.includes(recording.artist)); }
-  console.log(`Sunfly Store live artist enrichment: ${recording.artist === null ? 'unavailable; explicit unknown metadata verified' : 'verified against the exact SKU and visible row'}.`);
+    assert.match(store.message, /details could not be verified/);
+  } else { assert.ok(recording.artist.includes('Anne-Marie')); }
+  assert.equal(await page.locator('[data-provider="sunfly"], [data-provider="stingray"]').count(), 0);
+  console.log(`Sunfly Store live artist enrichment: ${recording.artist === null ? 'unavailable; explicit unknown metadata verified' : 'verified against the exact SKU'}.`);
   const shots = process.argv[3] ? resolve(process.argv[3]) : null;
-  if (shots) { await mkdir(shots, { recursive: true }); await sunfly.getByRole('listitem').first().scrollIntoViewIfNeeded(); await page.screenshot({ path: join(shots, 'library-service-search.png') }); }
+  if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: join(shots, 'library-service-search.png') }); }
   await page.getByRole('button', { name: 'Sources', exact: true }).click();
-  const services = page.getByRole('region', { name: 'Third-party service catalogs', exact: true });
+  const services = page.locator('.sources-panel');
   await services.getByRole('heading', { name: 'Party Tyme', exact: true }).waitFor();
   assert.doesNotMatch(await services.innerText(), /Sunfly|Stingray|Karaoke On Demand/);
   const statuses = await page.evaluate(() => window.tpv.getProviderCatalogStatus());
   assert.deepEqual(statuses.map(s => s.provider), ['karafun', 'partytyme']);
   assert.ok(statuses.every(s => !s.playbackAvailable));
-  if (shots) { await page.getByRole('region', { name: 'Third-party service catalogs', exact: true }).getByRole('heading', { name: 'Third-Party Services', exact: true }).scrollIntoViewIfNeeded(); await page.screenshot({ path: join(shots, 'sources-service-catalogs.png') }); }
+  if (shots) await page.screenshot({ path: join(shots, 'sources-playable-services.png') });
   await page.evaluate(() => window.tpv.saveSettings({ providerCatalogEnabled: false }));
   assert.ok((await page.evaluate(() => window.tpv.searchProviderCatalog('Radiohead'))).every(r => r.songs.length === 0));
   await page.evaluate(() => window.tpv.saveSettings({ providerCatalogEnabled: true }));
@@ -86,7 +81,7 @@ try {
   } finally { db.close(); }
   app = await electron.launch({ executablePath, args: [`--user-data-dir=${canonicalProfile}`, '--mute-audio'], env, cwd: temp });
   assert.equal(await realpath(await app.evaluate(({ app }) => app.getPath('userData'))), canonicalProfile);
-  page = await app.firstWindow(); await page.waitForFunction(() => !!window.tpv);
+  page = await waitForHostWindow(app); await page.waitForFunction(() => !!window.tpv);
   assert.ok((await page.evaluate(() => window.tpv.searchProviderCatalog('Radiohead'))).every(r => r.songs.length === 0));
   assert.equal((await page.evaluate(() => window.tpv.getState())).playback, null);
   console.log(`PASS: packaged ${identity.version} live KaraFun/Party Tyme and Sunfly Store SKU metadata search, inactive Stingray, no queue/play promotion, toggle/policy guards, CLI private-path redaction and clearing a profile without deleting its file; empty private show stays stopped.`);

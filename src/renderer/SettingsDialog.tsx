@@ -37,9 +37,10 @@ import '../styles/settings.scss';
 const groupForSection = { blacklist: 'library', ratings: 'library', youtube: 'library', 'karaoke-nerds-cache': 'library' } as const;
 
 
-export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, onSave, onClose }: {
+export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, searchInput, onSave, onClose }: {
   value: Settings; path: string; shortcutsPath: string; onSave: (value: Partial<Settings>) => Promise<void>; onClose: () => void;
   libraryColumns: readonly LibraryColumn[]; shortcuts: Shortcuts; onSaveShortcuts: (value: Shortcuts) => Promise<void>; initialSection?: SettingsSection; focusRequest?: number;
+  searchInput: React.Ref<HTMLInputElement>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(value);
@@ -192,19 +193,18 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             </select></label>
             <MetadataPreview draft={metadataDraft} canApply={metadataSaved} />
           </> },
-        { title: 'Search Sources', keywords: 'KaraFun Party Tyme Stingray Sunfly YouTube Karaoke Nerds services source filters search only include provider catalogs', controls: <>
-          <SearchSourceCheckboxes value={searchSourceChoices(draft)} showCatalogOnly={draft.showUnavailableSources} onChange={(id, checked) => setDraft(current => ({
+        { title: 'Search Sources', keywords: 'My Sources Filesystem KaraFun Party Tyme YouTube Karaoke Nerds services source filters', controls: <>
+          <SearchSourceCheckboxes value={searchSourceChoices(draft)} onChange={(id, checked) => setDraft(current => ({
               ...current, ...sourceSearchPatch(current, { ...searchSourceChoices(current), [id]: checked }),
             }))} />
           </> },
-        { title: 'Search Results', keywords: 'unavailable disconnected playback search catalog default library sorting date added', controls: <>
+        { title: 'Search Results', keywords: 'default library sorting date added', controls: <>
             <div className="settings-inline-help"><label>Default song sort<select value={draft.libraryDefaultSort} onChange={event => {
               const libraryDefaultSort = event.currentTarget.value;
               if (isLibraryResultSort(libraryDefaultSort)) setDraft(current => ({ ...current, libraryDefaultSort }));
             }}>
               <LibrarySortOptions columns={libraryColumns} value={draft.libraryDefaultSort} />
             </select></label><SettingsHelp label="Default song sort help" text="Used when you launch KaraBooth or reset the library. Date Added ↓ puts the newest dated results first." /></div>
-            <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showUnavailableSources} onChange={event => { const showUnavailableSources = event.currentTarget.checked; setDraft({ ...draft, showUnavailableSources, providerCatalogEnabled: draft.providerCatalogEnabled || showUnavailableSources }); }} /> Show results from unavailable sources</label><SettingsHelp label="Unavailable sources help" text="By default, KaraBooth shows free sources and services connected for playback. Turn this on to browse catalog entries you may need to obtain or play elsewhere." /></div>
           </> },
         { id: 'youtube', title: 'YouTube Search', keywords: 'channels approved blocked allowlist blacklist subscriptions import Google Takeout', controls: <>
           <YouTubeSearchSettings value={draft} onChange={setDraft} bridge={window.tpv.youtubeSearch} />
@@ -364,7 +364,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
       <div className="settings-search">
         <div className="search-field">
           <Icon name="search" />
-          <input type="search" aria-label="Search preferences" placeholder="Search preferences" value={query}
+          <input ref={searchInput} type="search" aria-label="Search preferences" placeholder="Search preferences" value={query}
             onChange={event => {
               const nextQuery = event.currentTarget.value;
               const nextTerms = preferenceSearchTerms(nextQuery);

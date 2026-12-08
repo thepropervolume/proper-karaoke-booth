@@ -1294,10 +1294,18 @@ function restrictWindow(window: BrowserWindow): void {
 }
 let hostActionsReady = false;
 function revealStartupHost(): void {
-  if (!startupSplash || !host || !hostWindowPainted || !hostActionsReady || host.isDestroyed() || shuttingDown) return;
-  const splash = startupSplash;
-  startupSplash = null;
-  splash.showHost(host);
+  if (!host || !hostWindowPainted || !hostActionsReady || host.isDestroyed() || shuttingDown) return;
+  const window = host;
+  const ready = () => {
+    if (host !== window || window.isDestroyed() || shuttingDown) return;
+    startupSplash = null;
+    openPendingSession();
+    const actions = pendingHostActions; pendingHostActions = [];
+    for (const action of actions) window.webContents.send('host:app-action', action);
+    void checkForStartupUpdate(window).catch(() => {});
+  };
+  if (startupSplash) startupSplash.showHost(window, ready);
+  else ready();
 }
 const launchIntent = parseLaunchIntent(process.argv);
 let pendingHostActions: AppAction[] = launchIntent ? [launchIntent === 'keybindings' ? 'keybindings' : 'preferences'] : [];
@@ -1308,7 +1316,7 @@ let pendingSession = app.commandLine.hasSwitch(restoreRestartSwitch) ? undefined
 if (pendingSession) startupBumperPending = false;
 
 function openPendingSession() {
-  if (!pendingSession || !hostWindowPainted || !hostActionsReady || shuttingDown) return;
+  if (!pendingSession || startupSplash || !hostWindowPainted || !hostActionsReady || shuttingDown) return;
   const window = showHostWindow();
   if (!window) return;
   const session = pendingSession;
@@ -1325,7 +1333,7 @@ function openPendingSession() {
 }
 
 function showHostWindow(): BrowserWindow | null {
-  if (startupSplash && !hostActionsReady) { startupSplash.focus(); return null; }
+  if (startupSplash) { startupSplash.focus(); return null; }
   if (!host || host.isDestroyed()) return null;
   if (host.isMinimized()) host.restore();
   host.show(); host.focus();
@@ -2005,7 +2013,9 @@ function createHost(): void {
   const window = host;
   restrictWindow(window);
   window.webContents.on('render-process-gone', () => diagnostics?.record('renderer-exited'));
-  window.once('ready-to-show', () => { hostWindowPainted = true; revealStartupHost(); openPendingSession(); });
+  window.once('ready-to-show', () => {
+    if (!hostWindowPainted) { hostWindowPainted = true; revealStartupHost(); }
+  });
   window.webContents.once('did-finish-load', () => {
     // A hidden Wayland window can finish loading without a paint notification.
     const fallback = setTimeout(() => {
@@ -3497,11 +3507,6 @@ else {
     if (hostActionsReady) return;
     hostActionsReady = true;
     revealStartupHost();
-    openPendingSession();
-    const actions = pendingHostActions; pendingHostActions = [];
-    for (const action of actions) host?.webContents.send('host:app-action', action);
-    // The renderer has subscribed and loaded its preferences before an update can be announced.
-    if (host) void checkForStartupUpdate(host).catch(() => {});
   });
   ipcMain.handle('host:save-shortcuts', (event, value: unknown) => {
     guardHost(event.sender.id);

@@ -15,13 +15,12 @@ test('Sources shows the five regular search controls without claiming an account
   assert.equal((html.match(/type="checkbox"/g) ?? []).length, 5);
   assert.equal((html.match(/checked=""/g) ?? []).length, 2);
   assert.match(html, /Show in Search/);
-  for (const group of ['Local', 'Community', 'Commercial', 'Unmanaged'])
+  for (const group of ['My Sources', 'Community', 'Commercial', 'Unmanaged'])
     assert.ok(html.includes(`<legend>${group}</legend>`));
   assert.doesNotMatch(html, /account connected|Sunfly|Stingray/i);
 });
 
-test('Preferences can expose the search-only catalogs through the existing opt-in', () => {
-  const html = renderToStaticMarkup(React.createElement(SearchSourceCheckboxes, { value, showCatalogOnly: true, onChange: () => {} }));
-  assert.match(html, /aria-label="Show Sunfly in search" checked/);
-  assert.match(html, /aria-label="Show Stingray in search"/);
+test('Preferences omits legacy metadata-only providers even when enabled in a saved profile', () => {
+  const html = renderToStaticMarkup(React.createElement(SearchSourceCheckboxes, { value: { ...value, sunfly: true, stingray: true }, onChange: () => {} }));
+  assert.doesNotMatch(html, /Sunfly|Stingray/);
 });

@@ -43,6 +43,7 @@
 .library-catalog-paging { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .library-catalog-paging [role="status"] { color: var(--muted); font-size: .85rem; }
 .search-workspace .library-results { flex: 1 1 150px; min-height: 100px; max-height: none; overflow: auto; margin: 0; }
+.library-results > .song-list { max-height: none; overflow: visible; }
 .search-workspace .song-list { display: block; min-width: var(--result-min-width); padding: 0; border-radius: 0; }
 .song-list__columns, .song-option[data-provider] { display: grid; grid-template-columns: var(--result-grid); align-items: center; gap: 8px; }
 .song-list__columns {

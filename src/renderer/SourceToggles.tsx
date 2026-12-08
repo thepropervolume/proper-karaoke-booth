@@ -1,23 +1,22 @@
 import React, { useState } from 'react';
 import type { SourceVisibility } from '../domain/settings';
-import { isCatalogOnlySource } from '../domain/source-visibility';
 
 const SOURCE_GROUPS: ReadonlyArray<{
   title: string; items: ReadonlyArray<readonly [keyof SourceVisibility, string]>;
 }> = [
-  { title: 'Local', items: [['local', 'Filesystem']] },
+  { title: 'My Sources', items: [['local', 'Filesystem']] },
   { title: 'Community', items: [['karaokenerds', 'Karaoke Nerds']] },
-  { title: 'Commercial', items: [['karafun', 'KaraFun'], ['partytyme', 'Party Tyme'], ['sunfly', 'Sunfly'], ['stingray', 'Stingray']] },
+  { title: 'Commercial', items: [['karafun', 'KaraFun'], ['partytyme', 'Party Tyme']] },
   { title: 'Unmanaged', items: [['youtube', 'YouTube']] },
 ];
 
-export function SearchSourceCheckboxes({ value, disabled, showCatalogOnly = false, onChange }: {
-  value: SourceVisibility; disabled?: boolean; showCatalogOnly?: boolean; onChange(id: keyof SourceVisibility, checked: boolean): void;
+export function SearchSourceCheckboxes({ value, disabled, onChange }: {
+  value: SourceVisibility; disabled?: boolean; onChange(id: keyof SourceVisibility, checked: boolean): void;
 }) {
   return <div className="source-toggles__list">
     {SOURCE_GROUPS.map(group => <fieldset key={group.title} className="source-toggles__group">
       <legend>{group.title}</legend>
-      {group.items.filter(([id]) => showCatalogOnly || !isCatalogOnlySource(id)).map(([id, label]) => <label className="settings-check" key={id}>
+      {group.items.map(([id, label]) => <label className="settings-check" key={id}>
         <input type="checkbox" aria-label={`Show ${label} in search`} checked={value[id]} disabled={disabled}
           onChange={event => onChange(id, event.target.checked)} /> {label}
       </label>)}
