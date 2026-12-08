@@ -2681,7 +2681,7 @@ async function importFiles(kind: ImportSelection | 'choose') {
     if (dropbox && !dropbox.length) throw new Error('Open the Dropbox desktop app and sign in before choosing a Dropbox folder.');
     if (shuttingDown || host.isDestroyed()) return null;
     const selection = await dialog.showOpenDialog(host, dropbox
-      ? { title: 'Add a Dropbox folder to your song library', defaultPath: dropbox[0], properties: ['openDirectory'] }
+      ? { title: 'Add a Dropbox desktop folder to your song library', defaultPath: dropbox[0], properties: ['openDirectory'] }
       : kind === 'folder'
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
       : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, paired lyrics and ZIP', extensions: ['mp4', ...LYRIC_FILE_EXTENSIONS] }] });

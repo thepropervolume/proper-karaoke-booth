@@ -211,9 +211,9 @@ Each local media range uses a verified open file handle. A changed or replaced s
 
 Library results mark a confirmed missing local file as **File missing** and disable queueing. Use **Relink File** from the row’s context menu to locate the original. If a cloud-synced file is still downloading or temporarily unreadable, let it finish syncing and press **Play** to retry.
 
-### Dropbox folders
+### Dropbox desktop folders
 
-Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Folder…** and select it. Booth lists the folder’s MP4s using filenames and filesystem metadata without reading video bytes. Opening or sorting the library uses the indexed details. Each recording appears under **Filesystem** and goes through the normal queue.
+Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Desktop Folder…** and select it. KaraBooth reads the folder through the local filesystem using the Dropbox desktop app. It indexes the MP4 filenames and filesystem metadata. Each recording appears under **Filesystem** and goes through the normal queue.
 
 Dropbox fetches an online-only video when Booth opens it to prepare playback. Allow time for Dropbox to download and verify that file. Dropbox controls how long the downloaded copy takes up disk space. Use its online-only command to reclaim the space after a show. Folders excluded from the desktop sync cannot be indexed. For a show with limited connectivity, use Dropbox to make the songs available offline in advance.
 
