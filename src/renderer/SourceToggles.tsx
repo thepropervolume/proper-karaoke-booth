@@ -4,29 +4,30 @@ import type { SourceVisibility } from '../domain/settings';
 const SOURCE_GROUPS: ReadonlyArray<{
   title: string; items: ReadonlyArray<readonly [keyof SourceVisibility, string]>;
 }> = [
-  { title: 'My Sources', items: [['local', 'Filesystem']] },
+  { title: 'My Sources', items: [['local', 'Filesystem'], ['dropbox', 'Dropbox']] },
   { title: 'Community', items: [['karaokenerds', 'Karaoke Nerds']] },
   { title: 'Commercial', items: [['karafun', 'KaraFun'], ['partytyme', 'Party Tyme']] },
   { title: 'Unmanaged', items: [['youtube', 'YouTube']] },
 ];
 
-export function SearchSourceCheckboxes({ value, disabled, onChange }: {
-  value: SourceVisibility; disabled?: boolean; onChange(id: keyof SourceVisibility, checked: boolean): void;
+export function SearchSourceCheckboxes({ value, disabled, dropboxConfigured, dropboxControls, onChange }: {
+  value: SourceVisibility; disabled?: boolean; dropboxConfigured?: boolean; dropboxControls?: React.ReactNode; onChange(id: keyof SourceVisibility, checked: boolean): void;
 }) {
   return <div className="source-toggles__list">
     {SOURCE_GROUPS.map(group => <fieldset key={group.title} className="source-toggles__group">
       <legend>{group.title}</legend>
-      {group.items.map(([id, label]) => <label className="settings-check" key={id}>
+      {group.items.filter(([id]) => id !== 'dropbox' || dropboxConfigured).map(([id, label]) => <label className="settings-check" key={id}>
         <input type="checkbox" aria-label={`Show ${label} in search`} checked={value[id]} disabled={disabled}
           onChange={event => onChange(id, event.target.checked)} /> {label}
       </label>)}
+      {group.title === 'My Sources' && dropboxConfigured && dropboxControls}
     </fieldset>)}
   </div>;
 }
 
 /** Search visibility is independent from whether a provider is connected. */
-export function SourceToggles({ value, onSave }: {
-  value: SourceVisibility;
+export function SourceToggles({ value, dropboxConfigured, dropboxControls, onSave }: {
+  value: SourceVisibility; dropboxConfigured?: boolean; dropboxControls?: React.ReactNode;
   onSave: (value: SourceVisibility) => Promise<void>;
 }) {
   const [saving, setSaving] = useState(false);
@@ -42,7 +43,7 @@ export function SourceToggles({ value, onSave }: {
 
   return <section className="source-toggles" aria-label="Search sources" aria-busy={saving}>
     <h3>Show in Search</h3>
-    <SearchSourceCheckboxes value={value} disabled={saving} onChange={(id, checked) => void change(id, checked)} />
+    <SearchSourceCheckboxes value={value} disabled={saving} dropboxConfigured={dropboxConfigured} dropboxControls={dropboxControls} onChange={(id, checked) => void change(id, checked)} />
     {error && <p role="alert">{error}</p>}
   </section>;
 }
