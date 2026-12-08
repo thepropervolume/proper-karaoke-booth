@@ -5,7 +5,8 @@ import { posix, win32 } from 'node:path';
 import type { ShowState, Version } from '../domain';
 import { parseSettings, type Settings } from '../domain/settings';
 import { parseShortcuts, type Shortcuts } from '../domain/shortcuts';
-import type { StoredMedia } from './store';
+import { mediaPathKey, type StoredMedia } from './store';
+import { isDropboxSnapshot } from './dropbox-media';
 import { validCapturedMetadata } from '../domain/metadata';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 
@@ -27,10 +28,13 @@ function path(value: unknown): value is string {
 function parseRecording(value: unknown): LocalRecording {
   if (!record(value) || !record(value.media) || !record(value.version)) throw new Error('Invalid local recording in configuration.');
   const { version, media } = value;
+  const dropbox = media.dropbox === undefined ? undefined : isDropboxSnapshot(media.dropbox)
+    ? { size: media.dropbox.size, mtimeMs: media.dropbox.mtimeMs } : null;
   if (!validTrackDate(version.releaseDate) || !validTrackDate(version.localAddedDate)) throw new Error('Invalid local recording dates.');
   const hostAnnotations = parseHostSongAnnotations(version.hostAnnotations);
   if (!text(version.id, 200) || !version.id || media.id !== version.id || !path(media.path) ||
-      typeof media.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(media.fingerprint) ||
+      dropbox === null || dropbox && win32.extname(media.path).toLowerCase() !== '.mp4' ||
+      typeof media.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(media.fingerprint) && !(dropbox && media.fingerprint === '') ||
       media.sourcePath !== undefined && !path(media.sourcePath) ||
       !text(version.title, 500) || !version.title.trim() || !text(version.artist, 500) ||
       typeof version.rating !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(version.rating) ||
@@ -45,7 +49,7 @@ function parseRecording(value: unknown): LocalRecording {
     ...(releaseDate ? { releaseDate } : {}), ...(localAddedDate ? { localAddedDate } : {}),
     ...(metadataFields ? { metadataFields: metadataFields.map(field => ({ ...field })) } : {}),
     ...(hostAnnotations ? { hostAnnotations } : {}) },
-    media: { id, path: media.path, fingerprint: media.fingerprint, sourcePath: media.sourcePath as string | undefined } };
+    media: { id, path: media.path, fingerprint: media.fingerprint, sourcePath: media.sourcePath as string | undefined, ...(dropbox ? { dropbox } : {}) } };
 }
 
 export function parseConfiguration(value: unknown): Configuration {
@@ -100,20 +104,27 @@ export function readConfiguration(file: string): Configuration {
 /** Merge by media identity. Existing locations and request IDs remain usable after a retry. */
 export function mergeConfiguration(state: ShowState, config: Configuration, findMedia: (id: string) => StoredMedia | undefined) {
   const versions = new Map(state.versions.map(version => [version.id, version]));
-  const byHash = new Map(state.versions.flatMap(version => {
+  const byHash = new Map<string, string>(), localPaths = new Map<string, string>(), dropboxPaths = new Map<string, string>();
+  const remember = (item: StoredMedia, id: string) => {
+    if (item.fingerprint) byHash.set(item.fingerprint, id);
+    const key = mediaPathKey(item.path);
+    localPaths.set(key, id);
+    if (item.dropbox) dropboxPaths.set(key, id);
+  };
+  for (const version of state.versions) {
     const item = !version.source && !version.removedFromLibrary ? findMedia(version.id) : undefined;
-    return item ? [[item.fingerprint, version.id] as const] : [];
-  }));
+    if (item) remember(item, version.id);
+  }
   const media: StoredMedia[] = [];
   for (const recording of config.localRecordings) {
-    const existingId = byHash.get(recording.media.fingerprint);
+    const key = mediaPathKey(recording.media.path);
+    const existingId = byHash.get(recording.media.fingerprint) ?? (recording.media.dropbox ? localPaths : dropboxPaths).get(key);
     const id = existingId ?? (versions.has(recording.version.id) ? randomUUID() : recording.version.id);
     // Older configurations did not save annotations. Preserve current annotations when the field is absent.
     const currentAnnotations = versions.get(id)?.hostAnnotations;
     versions.set(id, { ...recording.version, id,
       ...(recording.version.hostAnnotations === undefined && currentAnnotations ? { hostAnnotations: currentAnnotations } : {}) });
-    if (!existingId) media.push({ ...recording.media, id });
-    byHash.set(recording.media.fingerprint, id);
+    if (!existingId) { const item = { ...recording.media, id }; media.push(item); remember(item, id); }
   }
   return { state: { ...state, versions: [...versions.values()] }, media };
 }

@@ -101,7 +101,7 @@ import { requestLibrarySong } from './request-library-song';
 import { downloadLibrarySong } from './download-library-song';
 import type { LocalCatalogResult } from '../main/karaokenerds-local-browser';
 import type { CatalogConnectionStatus } from '../main/shared-catalog-connection';
-import type { ImportProgress } from '../domain/import-job';
+import type { ImportProgress, ImportSelection } from '../domain/import-job';
 import type { BackupResult } from '../main/show-backup';
 import type { RestoreResult } from '../main/show-restore';
 import type { HistoryExportResult } from '../main/history-export';
@@ -214,7 +214,7 @@ declare global {
       cycleAccentColor: () => Promise<Settings['accentColor']>;
       subscribe: (callback: (state: ShowState) => void) => () => void;
       onFocusSearch: (callback: () => void) => () => void;
-      importFiles: (kind?: 'files' | 'folder' | 'choose') => Promise<ImportProgress | null>;
+      importFiles: (kind?: ImportSelection | 'choose') => Promise<ImportProgress | null>;
       imports: ImportBridge;
       cdg: CdgBridge;
       youtubeDownloads: YouTubeDownloadBridge;
@@ -936,7 +936,7 @@ function App() {
       default: return { ok: false, error: 'Show restore could not start. Check app data permissions and available space, then try again.' };
     }
   });
-  const beginImport = async (kind: 'files' | 'folder' | 'choose'): Promise<Result> => {
+  const beginImport = async (kind: ImportSelection | 'choose'): Promise<Result> => {
     if (importPickerBusy || importActive) return { ok: false, error: 'Wait for the current import to finish.' };
     setImportPickerBusy(true); setNotice('');
     try { return { ok: true, cancelled: !await window.tpv.importFiles(kind) }; }

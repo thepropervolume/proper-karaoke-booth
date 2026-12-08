@@ -102,7 +102,7 @@ export class LibraryMediaMetadata {
   }
 
   private async verifyCatalogFile(item: StoredMedia, signal: AbortSignal): Promise<void> {
-    if (!isAbsolute(item.path) || extname(item.path).toLowerCase() !== '.mp4' || !/^[a-f0-9]{64}$/i.test(item.fingerprint)) return;
+    if (item.dropbox || !isAbsolute(item.path) || extname(item.path).toLowerCase() !== '.mp4' || !/^[a-f0-9]{64}$/i.test(item.fingerprint)) return;
     try {
       const before = await lstat(item.path);
       if (!before.isFile() || before.size < 1 || this.catalogTagFor(item, before) || signal.aborted) return;
@@ -146,7 +146,7 @@ export class LibraryMediaMetadata {
     const datedFile = item.sourcePath ? await lstat(item.sourcePath).catch(() => null) : file;
     const dateAdded = datedFile?.isFile() && datedFile.birthtimeMs > 0 ? libraryDate(datedFile.birthtime.toISOString()) : undefined;
     let details: LibraryResultMetadata = dateAdded ? { dateAdded } : {};
-    if (dateOnly || !file?.isFile()) return details;
+    if (dateOnly || item.dropbox || !file?.isFile()) return details;
     const identity = JSON.stringify([item.path, item.fingerprint, file.size, file.mtimeMs, file.birthtimeMs]);
     const cached = this.cache.get(item.id);
     if (cached?.identity === identity) return cached.details;

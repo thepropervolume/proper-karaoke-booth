@@ -72,7 +72,9 @@ export function ImportProgressView({ progress, page, error = '', cancelling = fa
       {active && <button type="button" disabled={cancelling || progress.phase === 'cancelling'} onClick={onCancel}>Cancel import</button>}
     </div>
     <p role="status" aria-live="polite">{progress.processed} processed · {progress.imported} imported · {progress.duplicates} duplicates · {progress.failed} failed{progress.cancelled ? ` · ${progress.cancelled} cancelled` : ''}{progress.needsReview ? ` · ${progress.needsReview} need metadata review` : ''}{progress.directoriesScanned ? ` · ${progress.directoriesScanned} folders scanned` : ''}{progress.skippedUnsupported ? ` · ${progress.skippedUnsupported} other files skipped` : ''}</p>
-    {active && <p className="import-panel__hint">Folder totals grow as files are discovered. Large or cloud-only files may take time to download and fingerprint. Playback controls remain available.</p>}
+    {active && <p className="import-panel__hint">{progress.dropbox
+      ? 'Booth indexes MP4s without downloading them. Dropbox fetches each file when you play it.'
+      : 'Folder totals grow as files are discovered. Large or cloud-only files may take time to download and fingerprint. Playback controls remain available.'}</p>}
     {progress.phase === 'completed' && progress.discovered === 0 && <p className="import-panel__hint">No supported karaoke files were found.</p>}
     {progress.current && <div className="import-panel__current">
       <span className="import-panel__filename">{progress.current.name}</span>
