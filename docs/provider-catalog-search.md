@@ -4,10 +4,10 @@ The 0.4.3 development build extends the 0.4.2 provider metadata search with defa
 
 ## Host Workflow
 
-1. Open **Song Library** and search for an artist or title with **All Songs** selected. Public Sunfly Store mode currently supports title/SF-SKU discovery only; artist search is not verified. Local matches appear immediately, Karaoke Nerds follows its existing search, and **Service Catalogs — Search Only** loads independently after a short typing pause.
+1. In **Preferences → Library & Sources → Search Results**, enable **Show results from unavailable sources**. Enable the desired catalogs in **Search Sources**, then search in **Song Library** with **All songs** selected. Public Sunfly Store discovery covers titles and SF SKUs.
 2. Each service result shows its own service name alongside the artist, replacing the local DJ/brand-code position. These rows cannot be selected as playable songs, double-clicked into the queue, or added as local library versions. **View on Provider**, when available, opens an approved official page; it does not start booth playback.
-3. Open **Sources → Third-Party Services** to see configuration status, search the service catalogs directly, or optionally select a private Sunfly developer profile; Stingray still requires an issued developer profile. No account password or access key is entered into the renderer.
-4. Disable **Preferences → Karaoke Services → Search service catalogs in Song Library** to stop this discovery. Save Preferences to apply the change. Local songs and Karaoke Nerds continue to work normally.
+3. Open **Sources → Third-Party Services** to see KaraFun and Party Tyme connection status or search those service catalogs directly.
+4. Turn off **Show results from unavailable sources** to hide search-only matches from Song Library.
 
 Service results appear only under **All Songs**. The library's local metadata review and content filters do not establish provider content coverage. The host authority also refuses all service discovery when the show is age-restricted or has a version allowlist, because these records have not been approved for that show. Changing the query, selected profile, enablement or policy hides obsolete results; late responses cannot replace the latest search. An unavailable service reports its own status without removing local or Karaoke Nerds matches.
 
@@ -37,11 +37,11 @@ An empty Sunfly developer-profile path selects public Store search by default. T
 
 Store records use `store:productID` rather than protected Sunfly streaming IDs. Optional `providerSku` keeps the exact SF SKU from the product response. Artist, duration and language are enriched only when public Product/MusicRecording JSON-LD cross-matches the chosen product; missing artists remain unknown. Neither artist names nor recording identity are guessed from URL slugs. Store metadata is not a subscription entitlement, download grant or playable booth version.
 
-Store query results are cached for five minutes and product details for 24 hours, only in main-process memory. A restart loses these caches. The Sources card labels public/developer mode. **Choose Developer Profile…** deliberately selects protected access; a missing, invalid or denied selected profile is an error rather than a silent public fallback. **Use Public Store Search** removes only that saved selection and leaves the credential file intact. Stingray's **Remove Profile Selection** also retains its file and returns Stingray to unconfigured status.
+Store query results are cached for five minutes and product details for 24 hours in main-process memory. The app reports an error when a saved developer profile is missing, invalid or denied. An empty profile path selects public Sunfly Store search.
 
 ## Private Provider Profiles
 
-Use **Choose Developer Profile…** in Sources only after the provider issues developer access. The main process reads the selected file and stores its path in settings; it does not copy the credential into settings or return it to the renderer or singers. Keep the file in a private folder. Linux/macOS require current-user ownership and no group/other permissions; symlinks are rejected. Restrict Windows folder ACLs to the account that runs the app; the client does not verify Windows ACLs.
+Existing Sunfly and Stingray developer-profile paths remain available to the opt-in Song Library search. The main process reads the private file. Keep the file in a private folder. Linux and macOS require current-user ownership and no group or other permissions. The app rejects symlinks. Restrict Windows folder ACLs to the account that runs the app.
 
 Stingray expects a UTF-8 JSON object with **only** these four fields, using provider-issued values:
 
@@ -58,7 +58,7 @@ Stingray expects a UTF-8 JSON object with **only** these four fields, using prov
 
 Sunfly expects a UTF-8 text file containing **only** the raw provider-issued access key, with an optional trailing newline. It does not accept an email/password pair or a JSON website account export. See [Sunfly diagnostics and catalog details](sunfly-account-status.md).
 
-In `settings.json`, `providerCatalogEnabled` defaults to `true`. `providerCatalogProfiles` is a record with `karafun`, `partytyme`, `sunfly` and `stingray` keys, each defaulting to an empty path. KaraFun/Party Tyme public catalogs and the default Sunfly Store mode require no profile; use the native picker for optional protected Sunfly or required Stingray access. A profile's presence means it is configured, not that its account or network access has been verified. Invalid files and rejected access remain explicit failures.
+In `settings.json`, `providerCatalogEnabled` defaults to `true`. `providerCatalogProfiles` contains `karafun`, `partytyme`, `sunfly` and `stingray` keys with empty paths by default. The public catalog adapters require no developer profile. An installed profile is configuration only, and invalid files and rejected access report explicit failures.
 
 ## Developer Boundary
 

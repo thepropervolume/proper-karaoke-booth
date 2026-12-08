@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { PermanentCoHosts, RoomCoHosts, type CoHostAuthority } from '../../src/main/cohost-access';
 
 const accountKey = 'a'.repeat(64);
+const secondAccountKey = 'b'.repeat(64);
 const people = [{ singerId: 'guest-one', name: 'Singer' }, { singerId: 'guest-two', name: 'Singer' }];
 const show = { showId: 'show', hostEpoch: 'epoch', revision: 4, liveQueue: true, volume: 0.7,
   singers: [], upcoming: [], pending: [], playback: null };
@@ -73,4 +74,26 @@ test('command receipts apply once, return a fresh view and respect revocation du
   unblock();
   assert.deepEqual(await inFlight, { role: 'guest' });
   assert.equal(writes, 1);
+});
+
+test('the permanent grant targets the current account and an old command cannot rebind it', async t => {
+  const { path, room } = setup(t);
+  const hosts = room();
+  await hosts.invoke('guest-one', { accountKey }, read);
+  hosts.promote('guest-one', 'permanent');
+  await hosts.invoke('guest-two', { accountKey: secondAccountKey }, read);
+  hosts.promote('guest-two', 'permanent');
+  assert.equal((await hosts.invoke('guest-one', { accountKey: secondAccountKey }, read)).role, 'permanent');
+  const command = { id: randomUUID(), action: 'volume', volume: 0.2, showId: show.showId, hostEpoch: show.hostEpoch, revision: show.revision };
+  assert.deepEqual(await hosts.invoke('guest-one', { accountKey, command }, () => assert.fail('An old account cannot control the show')), { role: 'guest' });
+  hosts.revoke('guest-one');
+  assert.deepEqual(new PermanentCoHosts(path).list().map(grant => grant.key), [accountKey]);
+  assert.equal((await hosts.invoke('guest-one', { accountKey }, read)).role, 'permanent');
+
+  await hosts.invoke('guest-one', {}, read);
+  assert.deepEqual(hosts.list()[0], { singerId: 'guest-one', canMakePermanent: false });
+  assert.throws(() => hosts.promote('guest-one', 'permanent'), /sign in/);
+  await hosts.invoke('guest-one', { accountKey: secondAccountKey }, read);
+  hosts.promote('guest-one', 'permanent');
+  assert.deepEqual(new PermanentCoHosts(path).list().map(grant => grant.key), [accountKey, secondAccountKey]);
 });

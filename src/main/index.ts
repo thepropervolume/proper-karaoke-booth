@@ -142,7 +142,7 @@ import { createLocalPresenceTransport } from './local-show-presence-http';
 import { applicationUserData } from './user-data-path';
 import { ProviderCatalogService, lookupKaraFunCatalogDuets } from './provider-catalog-service';
 import { karaFunRecording } from '../domain/karafun-request';
-import { isProviderCatalogId } from '../domain/provider-catalog';
+import { ACCOUNT_CATALOG_IDS, isProviderCatalogId } from '../domain/provider-catalog';
 import { parseHostPolicy } from './host-policy';
 import { KaraFunAccount } from './karafun-account';
 import { KaraFunSessionVault } from './karafun-session-vault';
@@ -3550,8 +3550,13 @@ else {
     const blacklist = compileSongBlacklist(settings);
     return result.status === 'ready' ? { ...result, tracks: result.tracks.filter(row => !blacklist.isBlocked(row)) } : result;
   });
-  ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(); });
-  ipcMain.handle('host:provider-catalog-search', (event, query: unknown) => { guardHost(event.sender.id); return providerCatalog.search(query); });
+  ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(ACCOUNT_CATALOG_IDS); });
+  ipcMain.handle('host:provider-catalog-search', (event, query: unknown, scope: unknown) => {
+    guardHost(event.sender.id);
+    if (scope === undefined) return providerCatalog.search(query);
+    if (scope === 'account-services') return providerCatalog.search(query, ACCOUNT_CATALOG_IDS);
+    throw new Error('Choose a valid catalog search scope.');
+  });
   ipcMain.handle('host:open-karaoke-on-demand-catalog', async event => {
     guardHost(event.sender.id);
     await shell.openExternal('https://karaokeondemand.com/catalog');

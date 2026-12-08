@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { IonButton, IonIcon } from '@ionic/react';
-import { addOutline, albumsOutline, checkmarkOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, closeOutline, createOutline,
+import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
   ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, personOutline, pulseOutline,
   optionsOutline, searchOutline, serverOutline, starOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
@@ -851,49 +851,50 @@ export function SingerWorkspace({
     {sheet && sheet.kind !== 'profile' && <SingerSheet title={sheet.kind === 'song' ? sheet.song.title : sheet.kind === 'join' ? 'Join Room'
       : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
-      dismiss={dismissSheet} busy={connecting || saving}
+      dismiss={dismissSheet} busy={connecting || saving} fitContent={sheet.kind === 'song'}
       focusField={sheet.kind === 'name' || sheet.kind === 'playlist' || (sheet.kind === 'join' && !guest?.joinUncertain)}>
-      {sheet.kind === 'song' ? <>
-        <SongDetails song={sheetSong ?? sheet.song} brand={sheet.browseSong?.brand} />
-        {joined && room && guest ? <>
-          {canAdjustRequest && <div className="singer-request-adjustments">
-            <RequestAdjustment label="Key" value={requestKey ?? 0}
-              display={requestKey === undefined ? 'Default' : (requestKey > 0 ? '+' : '') + requestKey + ' st'}
-              min={TRACK_ADJUSTMENT_LIMITS.key.min} max={TRACK_ADJUSTMENT_LIMITS.key.max} step={1} setValue={setRequestKey} disabled={saving} />
-            <RequestAdjustment label="Speed" value={requestTempo ?? 100} display={requestTempo === undefined ? 'Default' : requestTempo + '%'}
-              min={TRACK_ADJUSTMENT_LIMITS.tempo.min} max={TRACK_ADJUSTMENT_LIMITS.tempo.max} step={5} setValue={setRequestTempo} disabled={saving} />
-            {(requestKey !== undefined || requestTempo !== undefined) && <button type="button" disabled={saving}
-              onClick={() => { setRequestKey(undefined); setRequestTempo(undefined); }}>Use Defaults</button>}
-          </div>}
-          {sheetCanQueue && sheetSong ? <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
-            disabled={!roomLive || guest.busy || guest.uncertain || saving} onClick={async () => {
-              setSaving(true);
-              setSheetError('');
-              try {
-                const adjustments = canAdjustRequest && (requestKey !== undefined || requestTempo !== undefined)
-                  ? { ...(requestKey !== undefined && { key: requestKey }), ...(requestTempo !== undefined && { tempo: requestTempo }) }
-                  : undefined;
-                const queued = await room.client.request(sheetSong.id, listener, adjustments);
-                if (activeSheet.current !== sheet) return;
-                if (queued) navigate({ tab: kiosk ? 'library' : 'queue', playlist: null, sheet: null }, true);
-                else setSheetError(room.client.state().message || 'This recording could not be queued. Try again.');
-              } finally { setSaving(false); }
-            }}>{saving ? 'Requesting…' : 'Add to Queue'}</IonButton> :
-            <p role="status">{sheet.browseSong ? 'Find an available room version of this song.' :
-              'This recording is no longer available in this room.'}</p>}
-          {!kiosk && sheetCanQueue && sheetSong && <SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={guest} listen={listener} />}
-          {!roomLive && <p className="mobile-quiet">Reconnect before sending a request.</p>}
-          {sheetError && <p role="alert">{sheetError}</p>}
-        </> : <IonButton type="button" className="singer-ion-action" expand="block" fill="outline" shape="round" onClick={() => {
-          setPendingSong(sheet.song);
-          search(sheet.song.title.slice(0, 200));
-          changeTab('room', true);
-        }}>Join a Room to Queue</IonButton>}
-        {!kiosk && <div className="singer-inline-actions singer-sheet-song-actions">
+      {sheet.kind === 'song' ? <SongDetails song={sheetSong ?? sheet.song} brand={sheet.browseSong?.brand}>
+        <div className="singer-song-requests">
+          {joined && room && guest ? <>
+            {canAdjustRequest && <div className="singer-request-adjustments">
+              <RequestAdjustment label="Key" value={requestKey ?? 0}
+                display={requestKey === undefined ? 'Default' : (requestKey > 0 ? '+' : '') + requestKey + ' st'}
+                min={TRACK_ADJUSTMENT_LIMITS.key.min} max={TRACK_ADJUSTMENT_LIMITS.key.max} step={1} setValue={setRequestKey} disabled={saving} />
+              <RequestAdjustment label="Speed" value={requestTempo ?? 100} display={requestTempo === undefined ? 'Default' : requestTempo + '%'}
+                min={TRACK_ADJUSTMENT_LIMITS.tempo.min} max={TRACK_ADJUSTMENT_LIMITS.tempo.max} step={5} setValue={setRequestTempo} disabled={saving} />
+              {(requestKey !== undefined || requestTempo !== undefined) && <button type="button" disabled={saving}
+                onClick={() => { setRequestKey(undefined); setRequestTempo(undefined); }}>Use Defaults</button>}
+            </div>}
+            {sheetCanQueue && sheetSong ? <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
+              disabled={!roomLive || guest.busy || guest.uncertain || saving} onClick={async () => {
+                setSaving(true);
+                setSheetError('');
+                try {
+                  const adjustments = canAdjustRequest && (requestKey !== undefined || requestTempo !== undefined)
+                    ? { ...(requestKey !== undefined && { key: requestKey }), ...(requestTempo !== undefined && { tempo: requestTempo }) }
+                    : undefined;
+                  const queued = await room.client.request(sheetSong.id, listener, adjustments);
+                  if (activeSheet.current !== sheet) return;
+                  if (queued) navigate({ tab: kiosk ? 'library' : 'queue', playlist: null, sheet: null }, true);
+                  else setSheetError(room.client.state().message || 'This recording could not be queued. Try again.');
+                } finally { setSaving(false); }
+              }}>{saving ? 'Requesting…' : 'Add to Queue'}</IonButton> :
+              <p role="status">{sheet.browseSong ? 'Find an available room version of this song.' :
+                'This recording is no longer available in this room.'}</p>}
+            {!kiosk && sheetCanQueue && sheetSong && <SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={guest} listen={listener} />}
+            {!roomLive && <p className="mobile-quiet">Reconnect before sending a request.</p>}
+            {sheetError && <p role="alert">{sheetError}</p>}
+          </> : <IonButton type="button" className="singer-ion-action" expand="block" fill="outline" shape="round" onClick={() => {
+            setPendingSong(sheet.song);
+            search(sheet.song.title.slice(0, 200));
+            changeTab('room', true);
+          }}>Join a Room to Queue</IonButton>}
+        </div>
+        {!kiosk && <div className="singer-sheet-song-actions">
           <SingerStarButton store={store} recording={saveRecording(sheet.song, sheet.browseSong)} displayName={snapshot?.singerName} />
           <SaveToSingerPlaylist store={store} recording={saveRecording(sheet.song, sheet.browseSong)} />
         </div>}
-      </> : sheet.kind === 'room-actions' ? <div className="singer-room-menu">
+      </SongDetails> : sheet.kind === 'room-actions' ? <div className="singer-room-menu">
         {room && guest && snapshot?.applauseEnabled && <ListLink icon={pulseOutline} title="Applause"
           subtitle={(snapshot.applauseCredits ?? 3) + ' remaining'}
           disabled={!roomLive || guest.busy || guest.uncertain || (snapshot.applauseCredits ?? 3) === 0}
@@ -962,63 +963,133 @@ function SingerTabs({ tab, joined, cohost, navigate }: { tab: Screen; joined: bo
 }
 
 function PlaylistTitle({ playlist, store }: { playlist: SingerPlaylist; store: SingerProfileStore }) {
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(playlist.name);
+  const [originalName, setOriginalName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const phase = useRef<'view' | 'edit' | 'saving'>('view');
+  const composing = useRef(false);
 
-  function finish() {
-    flushSync(() => { setEditing(false); setError(''); });
-    trigger.current?.focus();
+  function finish(restoreFocus: boolean) {
+    phase.current = 'view';
+    const active = document.activeElement;
+    const focusedEditor = active === field.current;
+    flushSync(() => { setOriginalName(null); setError(''); setSaving(false); });
+    if (restoreFocus && (focusedEditor || active === document.body || !active?.isConnected)) {
+      trigger.current?.focus();
+    }
   }
 
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (saving || !name.trim()) return;
-    if (name.trim() === playlist.name) { finish(); return; }
+  async function save(editor: HTMLSpanElement, restoreFocus: boolean) {
+    if (phase.current !== 'edit') return;
+    const name = editor.textContent?.trim() ?? '';
+    if (!name || name.length > 100) {
+      if (!restoreFocus && !name) finish(false);
+      else setError('Enter a playlist name of up to 100 characters.');
+      return;
+    }
+    if (name === playlist.name) { finish(restoreFocus); return; }
+    phase.current = 'saving';
     setSaving(true);
     setError('');
     try {
       await store.renamePlaylist(playlist.id, name);
-      finish();
+      finish(restoreFocus);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save the playlist name.');
-    } finally {
+      phase.current = 'edit';
       setSaving(false);
+      setError(failure instanceof Error ? failure.message : 'Could not save the playlist name.');
     }
   }
 
-  if (!editing) return <h1><button type="button" ref={trigger} className="singer-playlist-title" disabled={!store.ready}
-    aria-label={'Rename ' + playlist.name} onClick={() => {
-      // Focus within the tap so iOS can open the software keyboard.
-      flushSync(() => { setName(playlist.name); setEditing(true); });
-      field.current?.select();
-      field.current?.focus();
-    }}>{playlist.name}<IonIcon icon={createOutline} aria-hidden="true" /></button></h1>;
+  useLayoutEffect(() => {
+    const editor = field.current;
+    if (!editor) return;
+    const beforeInput = (event: InputEvent) => {
+      if (phase.current !== 'edit') { event.preventDefault(); return; }
+      // Some software keyboards issue a paragraph input without a keydown.
+      if ((event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') &&
+        !event.isComposing && !composing.current) {
+        event.preventDefault();
+        void save(editor, true);
+      }
+    };
+    editor.addEventListener('beforeinput', beforeInput);
+    return () => editor.removeEventListener('beforeinput', beforeInput);
+  });
 
-  return <form className="singer-playlist-title-form" onSubmit={save} onKeyDown={event => {
-    if (event.key === 'Escape' && !saving) { event.preventDefault(); finish(); }
-  }}>
-    <div>
-      <input ref={field} aria-label="Playlist name" autoComplete="off" enterKeyHint="done" maxLength={100}
-        required value={name} readOnly={saving} onChange={event => setName(event.currentTarget.value)} />
-      <button type="submit" aria-label="Save playlist name" disabled={saving || !name.trim()}>
-        <IonIcon icon={checkmarkOutline} aria-hidden="true" />
-      </button>
-      <button type="button" aria-label="Cancel editing playlist name" disabled={saving} onClick={finish}>
-        <IonIcon icon={closeOutline} aria-hidden="true" />
-      </button>
-    </div>
-    {error && <p role="alert">{error}</p>}
-  </form>;
+  function edit() {
+    phase.current = 'edit';
+    composing.current = false;
+    // Mount and focus in the tap itself so iOS can open its keyboard.
+    flushSync(() => setOriginalName(playlist.name));
+    const editor = field.current;
+    if (!editor) return;
+    editor.focus();
+    const selection = editor.ownerDocument.getSelection();
+    if (!selection) return;
+    const range = editor.ownerDocument.createRange();
+    range.selectNodeContents(editor);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  function paste(event: React.ClipboardEvent<HTMLSpanElement>) {
+    event.preventDefault();
+    if (phase.current !== 'edit') return;
+    const editor = event.currentTarget;
+    const selection = editor.ownerDocument.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!editor.contains(range.commonAncestorContainer)) return;
+    const text = event.clipboardData.getData('text/plain').replace(/[\x00-\x1f\x7f]+/g, ' ');
+    if (!text) return;
+    if ((editor.textContent?.length ?? 0) - range.toString().length + text.length > 100) {
+      setError('Enter a playlist name of up to 100 characters.');
+      return;
+    }
+    range.deleteContents();
+    range.insertNode(editor.ownerDocument.createTextNode(text));
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    setError('');
+  }
+
+  return <h1>
+    {originalName === null ? <button type="button" ref={trigger} className="singer-playlist-title" disabled={!store.ready}
+      aria-label={'Rename ' + playlist.name} onClick={edit}>
+      <span className="singer-playlist-title-text">{playlist.name}</span>
+      <IonIcon icon={createOutline} aria-hidden="true" />
+    </button> : <span className="singer-playlist-title">
+      <span className="singer-playlist-title-text singer-playlist-title-editor" ref={field} role="textbox" aria-label="Playlist name"
+        aria-multiline="false" aria-readonly={saving || undefined} aria-invalid={!!error || undefined}
+        contentEditable="plaintext-only" suppressContentEditableWarning enterKeyHint="done" spellCheck={false}
+        onInput={() => { if (error) setError(''); }} onPaste={paste} onDrop={event => event.preventDefault()}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
+        onBlur={event => {
+          const editor = event.currentTarget;
+          if (!composing.current) void save(editor, false);
+          else requestAnimationFrame(() => {
+            if (field.current === editor && editor.ownerDocument.activeElement !== editor) void save(editor, false);
+          });
+        }}
+        onKeyDown={event => {
+          if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === 'Enter') { event.preventDefault(); void save(event.currentTarget, true); }
+          if (event.key === 'Escape' && phase.current === 'edit') { event.preventDefault(); finish(true); }
+        }}>{originalName}</span>
+      <IonIcon className="singer-playlist-title-placeholder" icon={createOutline} aria-hidden="true" />
+    </span>}
+    {error && <span className="singer-playlist-title-error" role="alert">{error}</span>}
+  </h1>;
 }
 
-function SongDetails({ song, brand }: { song: Song; brand?: string }) {
+function SongDetails({ song, brand, children }: { song: Song; brand?: string; children: React.ReactNode }) {
   const metadata = song.metadata;
   const fields: [string, string | undefined][] = [
-    ['Source', SINGER_SOURCE_LABELS[song.source ?? 'local']],
     ['Brand', metadata?.brand || brand],
     ['DJ code', metadata?.djCode],
     ['Track number', metadata?.trackNumber],
@@ -1035,11 +1106,21 @@ function SongDetails({ song, brand }: { song: Song; brand?: string }) {
     ['Arrangement', metadata?.isDuet ? 'Duet' : undefined],
     ['Content', metadata?.explicit ? 'Explicit' : undefined],
   ];
+  const available = fields.filter(([, value]) => value);
   return <div className="singer-song-details">
-    <div><SongArtwork source={song.source} /><p>{song.artist || 'Unknown artist'}</p></div>
-    <dl>{fields.filter(([, value]) => value).map(([label, value]) => <React.Fragment key={label}>
+    <div className="singer-song-identity">
+      <SongArtwork source={song.source} />
+      <div>
+        <p>{song.artist || 'Unknown artist'}</p>
+        <p className="singer-song-source">
+          <span className="singer-visually-hidden">Source </span><span>{SINGER_SOURCE_LABELS[song.source ?? 'local']}</span>
+        </p>
+      </div>
+    </div>
+    {children}
+    {!!available.length && <dl>{available.map(([label, value]) => <React.Fragment key={label}>
       <dt>{label}</dt><dd>{value}</dd>
-    </React.Fragment>)}</dl>
+    </React.Fragment>)}</dl>}
   </div>;
 }
 

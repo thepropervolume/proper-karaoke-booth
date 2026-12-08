@@ -88,8 +88,11 @@ export class RoomCoHosts {
   async invoke(token: string, input: Record<string, unknown>, operate: CoHostAuthority): Promise<CoHostReply> {
     const singer = this.identity(token);
     const key = isCoHostAccountKey(input.accountKey) ? input.accountKey : undefined;
-    if (key && !this.accounts.has(singer)) {
-      this.accounts.set(singer, key);
+    const hasCommand = Object.hasOwn(input, 'command');
+    // A read refreshes login or logout. A delayed command cannot rebind an old account.
+    if (!hasCommand && key !== this.accounts.get(singer)) {
+      if (key) this.accounts.set(singer, key);
+      else this.accounts.delete(singer);
       this.changed();
     }
     const permission = (): CoHostScope | undefined => {
@@ -100,7 +103,7 @@ export class RoomCoHosts {
     const scope = permission();
     if (!scope) return { role: 'guest' };
     const authorized = () => permission() === scope;
-    if (!Object.hasOwn(input, 'command')) {
+    if (!hasCommand) {
       const result = await operate(scope, authorized);
       return authorized() ? result : { role: 'guest' };
     }

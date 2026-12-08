@@ -93,7 +93,7 @@ import { KaraFunPanel, useKaraFunAccount } from './KaraFunPanel';
 import type { KaraFunBridge, KaraFunSearchReply } from '../domain/karafun';
 import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
 import { SourceToggles } from './SourceToggles';
-import { searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
+import { isCatalogOnlySource, searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
 import type { PartyTymeBridge, PartyTymeSearchReply } from '../domain/partytyme';
 
 import { useProviderCatalogSearch } from './use-provider-catalog-search';
@@ -187,7 +187,7 @@ declare global {
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
       getCatalogDiscover: () => Promise<DiscoverResult>;
       getProviderCatalogStatus: () => Promise<ProviderCatalogStatus[]>;
-      searchProviderCatalog: (query: string) => Promise<ProviderCatalogSearchResult[]>;
+      searchProviderCatalog: (query: string, scope?: 'account-services') => Promise<ProviderCatalogSearchResult[]>;
       chooseProviderCatalogProfile: (provider: ProviderCatalogId) => Promise<ProviderCatalogStatus[]>;
       clearProviderCatalogProfile: (provider: ProviderCatalogId) => Promise<ProviderCatalogStatus[]>;
       openProviderCatalogSong: (input: { provider: ProviderCatalogId; id: string }) => Promise<void>;
@@ -295,7 +295,6 @@ function App() {
   const libraryBrowse = browseSession?.facet ?? null;
   const browseIntent = useRef(0);
   const [libraryTagFilter, setLibraryTagFilter] = useState('');
-  const [providerCatalogRevision, setProviderCatalogRevision] = useState(0);
   const [librarySortOverride, setLibrarySort] = useState<LibraryResultSort>();
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
   const [savingLibrarySources, setSavingLibrarySources] = useState(false);
@@ -551,8 +550,11 @@ function App() {
   const columnChoices = useMemo(() => libraryColumns(versions, settings.libraryResultFields), [versions, settings.libraryResultFields]);
   const hostVersionAllowed = (versionId: string) => !!(state && isVersionAllowed(state, versionId) && !blacklist.isBlocked(state.versions.find(version => version.id === versionId) ?? {}));
   const communityCatalogScope = JSON.stringify([settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility]);
-  const sourceChoices = settings.librarySourceOrder.filter(provider => settings.sourceVisibility[provider]);
-  const sourceFilters = browseSession?.sources ?? settings.librarySourceFilters;
+  const sourceChoices = settings.librarySourceOrder.filter(provider => settings.sourceVisibility[provider] &&
+    (settings.showUnavailableSources || !isCatalogOnlySource(provider)));
+  const savedSourceFilters = browseSession?.sources ?? settings.librarySourceFilters;
+  const sourceFilters = useMemo(() => settings.showUnavailableSources ? savedSourceFilters :
+    savedSourceFilters.filter(provider => !isCatalogOnlySource(provider)), [savedSourceFilters, settings.showUnavailableSources]);
   const sourceFilterKey = sourceFilters.join(',');
   const offersSource = (provider: SongResultProvider) => (!activeLibraryTag || provider === 'local') &&
     settings.sourceVisibility[provider] && (!sourceFilters.length || sourceFilters.includes(provider));
@@ -621,7 +623,7 @@ function App() {
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey, libraryBrowse, activeLibraryTag]);
   const catalogSearch = useLibraryCatalogSearch(catalogQuery, screen === 'library' && !discoverTrack && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
     communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, !!libraryBrowse);
-  const providerCatalogScope = JSON.stringify([providerCatalogRevision, settings.providerCatalogEnabled, settings.showUnavailableSources, settings.providerCatalogProfiles, state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymeAccount.state, partyTymeAccount.revision]);
+  const providerCatalogScope = JSON.stringify([settings.providerCatalogEnabled, settings.showUnavailableSources, settings.providerCatalogProfiles, state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymeAccount.state, partyTymeAccount.revision]);
   const providerSearch = useProviderCatalogSearch(providerQuery, settings.providerCatalogEnabled && settings.showUnavailableSources && screen === 'library' && libraryFilter === 'all'
     && (offersSource('partytyme') || offersSource('sunfly') || offersSource('stingray')), providerCatalogScope, window.tpv.searchProviderCatalog);
   const libraryRows = useMemo(() => {
@@ -1317,7 +1319,7 @@ function App() {
             </form>
           </details>
         </>}
-        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} /><ProviderCatalogPanel bridge={window.tpv} enabled={settings.providerCatalogEnabled} sourceVisibility={settings.sourceVisibility} karaFunConnected={karaFunAccount.state === 'connected'} partyTymeConnected={partyTymeAccount.state === 'connected'} partyTymePremium={partyTymeAccount.premium} scope={providerCatalogScope} onConfigurationChanged={() => setProviderCatalogRevision(value => value + 1)} />
+        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} /><ProviderCatalogPanel bridge={window.tpv} enabled={settings.providerCatalogEnabled} sourceVisibility={settings.sourceVisibility} karaFunConnected={karaFunAccount.state === 'connected'} partyTymeConnected={partyTymeAccount.state === 'connected'} partyTymePremium={partyTymeAccount.premium} scope={providerCatalogScope} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
             <button type="button" onClick={() => setHiddenBulkId(null)}>Show Cache Progress</button>

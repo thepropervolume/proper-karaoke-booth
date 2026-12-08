@@ -8,6 +8,8 @@ Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse,
 
 Enter your email address and choose **Continue**. If KaraBooth recognizes the address, enter your Booth or Proper Volume password to sign in. Otherwise, enter the name you sing under and choose a password of at least 12 characters. KaraBooth signs you in as soon as it creates the account.
 
+Use **Show password** to check what you typed. If sign-in fails, KaraBooth keeps your email, clears the password, restores masking, and shows the error in red.
+
 Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Booth Support** in Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. Use **Singer Name** to change the name this device offers when joining a room.
 
 The dark interface starts with Pink. Use **Account → Vibe** to choose Blue, Purple, or Pink. The choice is saved on this device.
@@ -28,7 +30,9 @@ The same flow will be available from the browser account-deletion page after the
 
 Open **Search** and enter at least two characters of a song title or artist. The list mixes your enabled catalogs and shows each recording's DJ code or brand when available. Karaoke Nerds is selected by default outside a room. Enable public KaraFun and Party Tyme Karaoke listings in **Account**. Joined search uses the host's sources. Open a result for its artwork and available details, including duration, key, tempo, dates, and catalog numbers. Where offered, **Load More Songs** continues through the catalog. Public Party Tyme catalog listings can differ from a host's consumer recordings.
 
-Star a recording to save it to your starred playlist, or choose **Save to Playlist** to keep it in a named list. Open a playlist, drag a track’s handle to change the order, or swipe a track right and tap **Delete** to remove it. The track’s actions menu also offers move and delete controls. Tap a playlist’s title to rename it in place. Use **Playlist options** to delete a custom playlist.
+Star a recording to save it to your starred playlist, or choose **Save to Playlist** to keep it in a named list. Open a playlist and drag a track’s handle to change the order. Swipe left on a track to reveal **Delete** on the right, then tap it to remove the track. The track’s actions menu also offers move and delete controls.
+
+Tap a playlist title to select the heading text, then type its replacement. Press **Done** or tap outside the title to save. **Escape** restores the original title. Use **Playlist options** to delete a custom playlist.
 
 In a room, tap a saved track to find a version your host can queue. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
 

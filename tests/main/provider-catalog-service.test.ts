@@ -3,9 +3,24 @@ import assert from 'node:assert/strict';
 import { ProviderCatalogService } from '../../src/main/provider-catalog-service';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { createInitialState } from '../../src/domain';
-import { PROVIDER_CATALOG_LABELS, type ProviderCatalogId, type ProviderCatalogSearchResult } from '../../src/domain/provider-catalog';
+import { ACCOUNT_CATALOG_IDS, PROVIDER_CATALOG_LABELS, type ProviderCatalogId, type ProviderCatalogSearchResult } from '../../src/domain/provider-catalog';
 const result = (provider: ProviderCatalogId, webUrl: string | null = null): ProviderCatalogSearchResult => ({ provider, label: PROVIDER_CATALOG_LABELS[provider], status: 'ok', message: 'Search only', songs: [{ provider, id: '1', title: 'Song', artist: 'Artist', durationSeconds: null, language: null, webUrl, playbackAvailable: false }] });
 const scope = () => ({ ...structuredClone(DEFAULT_SETTINGS), policy: createInitialState('s', 'h').policy });
+test('the Sources catalog checks and searches only KaraFun and Party Tyme even with experimental profiles configured', async () => {
+  const state = { ...scope(), karaFunConnected: true };
+  state.sourceVisibility.sunfly = true;
+  state.sourceVisibility.stingray = true;
+  state.providerCatalogProfiles.sunfly = '/synthetic/sunfly-profile';
+  state.providerCatalogProfiles.stingray = '/synthetic/stingray-profile';
+  const calls: ProviderCatalogId[] = [];
+  const service = new ProviderCatalogService(() => state, {
+    status: async () => assert.fail('Sources inspected an experimental provider profile'),
+    search: async provider => { calls.push(provider); return result(provider); },
+  });
+  assert.deepEqual((await service.status(ACCOUNT_CATALOG_IDS)).map(row => row.provider), ACCOUNT_CATALOG_IDS);
+  assert.deepEqual((await service.search('Song', ACCOUNT_CATALOG_IDS)).map(row => row.provider), ACCOUNT_CATALOG_IDS);
+  assert.deepEqual(calls, ACCOUNT_CATALOG_IDS);
+});
 test('Sunfly defaults to public store metadata and explicit developer profiles never silently fall back', async () => {
   const state = scope(), calls: string[] = [];
   const service = new ProviderCatalogService(() => state, { status: async (provider, path) => {

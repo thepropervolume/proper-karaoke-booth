@@ -193,7 +193,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <MetadataPreview draft={metadataDraft} canApply={metadataSaved} />
           </> },
         { title: 'Search Sources', keywords: 'KaraFun Party Tyme Stingray Sunfly YouTube Karaoke Nerds services source filters search only include provider catalogs', controls: <>
-          <SearchSourceCheckboxes value={searchSourceChoices(draft)} onChange={(id, checked) => setDraft(current => ({
+          <SearchSourceCheckboxes value={searchSourceChoices(draft)} showCatalogOnly={draft.showUnavailableSources} onChange={(id, checked) => setDraft(current => ({
               ...current, ...sourceSearchPatch(current, { ...searchSourceChoices(current), [id]: checked }),
             }))} />
           </> },
