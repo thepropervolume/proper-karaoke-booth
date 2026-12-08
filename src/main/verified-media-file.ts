@@ -27,3 +27,29 @@ export async function openVerifiedMediaFile(path: string, expected: MediaIdentit
     throw new VerifiedMediaFileError();
   }
 }
+
+/** Check that a replacement has both MP4 metadata and a complete media box
+ * before we save its fingerprint. Read box headers from the verified handle. */
+export async function hasMp4MediaBoxes(path: string, identity: MediaIdentity): Promise<boolean> {
+  const file = await openVerifiedMediaFile(path, identity);
+  try {
+    const header = Buffer.alloc(16);
+    let offset = 0, metadata = false, media = false;
+    for (let count = 0; count < 256 && offset + 8 <= identity.size; count++) {
+      const { bytesRead } = await file.read(header, 0, 16, offset);
+      if (bytesRead < 8) return false;
+      let size = header.readUInt32BE(0);
+      const minimum = size === 1 ? 16 : 8;
+      if (size === 1 && bytesRead < minimum) return false;
+      if (size === 1) size = Number(header.readBigUInt64BE(8));
+      else if (size === 0) size = identity.size - offset;
+      if (!Number.isSafeInteger(size) || size < minimum || size > identity.size - offset) return false;
+      const kind = header.toString('ascii', 4, 8);
+      metadata ||= kind === 'moov' && size > minimum;
+      media ||= kind === 'mdat' && size > minimum;
+      if (metadata && media) return true;
+      offset += size;
+    }
+    return false;
+  } finally { await file.close(); }
+}

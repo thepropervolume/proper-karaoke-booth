@@ -220,11 +220,11 @@ try {
   // Change only the disposable imported file; the exact original remains in matchingFixture.
   await writeFile(copiedFixture, 'changed synthetic file');
   await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
-  await host.getByText('The song file has changed since import. Relink the original file before playing.', { exact: true }).waitFor();
-  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Changed source must not start.');
+  await host.getByText('The updated file is not a complete MP4. Wait for the export or sync to finish and try again.', { exact: true }).waitFor();
+  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'An incomplete replacement must not start.');
   await rm(copiedFixture);
   await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
-  await host.getByText('The source file is unavailable. Right-click the song in Song Library and choose Relink File.', { exact: true }).waitFor();
+  await host.getByText('The saved song file could not be found.', { exact: true }).waitFor();
   await songRow.click({ button: 'right' });
   await host.getByRole('menuitem', { name: 'Relink File…' }).click();
   await host.getByText(/does not match the original recording/).waitFor();
