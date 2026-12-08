@@ -71,6 +71,7 @@ test('an unavailable provider never renders songs carried by a failed result', (
 test('connected account badges are visible and accessible only for active connections', () => {
   const connected = renderToStaticMarkup(React.createElement(ProviderConnectionBadge, { provider: 'Party Tyme', connected: true }));
   assert.match(connected, /Party Tyme account connected/);
+  assert.match(connected, /class="badge provider-connected"/);
   assert.match(connected, /✓/);
   assert.equal(renderToStaticMarkup(React.createElement(ProviderConnectionBadge, { provider: 'Party Tyme', connected: false })), '');
 });
