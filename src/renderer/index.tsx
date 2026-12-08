@@ -60,7 +60,8 @@ import { LibraryTagFilter, libraryTagOptions, matchesLibraryTag } from './Librar
 import type { BumperInfo } from './BumperPanel';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
-import type { InternetSessionBridge } from '../remote/internet-session-control';
+import type { InternetSessionBridge, InternetSessionStatus } from '../remote/internet-session-control';
+import type { CoHostChange } from '../domain/cohost';
 import type { LocalShowPresenceBridge } from './LocalShowPresenceSettings';
 import { ImportPanel, type ImportBridge } from './ImportPanel';
 import { CdgImportPanel, type CdgBridge } from './CdgImportPanel';
@@ -264,6 +265,17 @@ declare global {
 // and search text are local UI state. Never write SQLite or infer a committed
 // queue change merely because a button was clicked.
 function App() {
+  const [coHosts, setCoHosts] = useState<InternetSessionStatus['coHosts']>();
+  useEffect(() => {
+    const bridge = window.tpv.internetSessions;
+    let alive = true, received = false;
+    const unsubscribe = bridge.subscribe(value => {
+      received = true;
+      if (alive) setCoHosts(value.coHosts);
+    });
+    void bridge.status().then(value => { if (alive && !received) setCoHosts(value.coHosts); }).catch(() => {});
+    return () => { alive = false; unsubscribe(); };
+  }, []);
   const karaFunAccount = useKaraFunAccount(window.tpv.karaFun);
   const partyTymeAccount = usePartyTymeAccount(window.tpv.partyTyme);
   const [appVersion, setAppVersion] = useState('');
@@ -327,6 +339,14 @@ function App() {
     setNoticeState(message); setNoticeTone(tone); setNoticeRecovery(recovery);
     if (message && tone !== 'error' && !recovery) noticeTimer.current = window.setTimeout(() => setNoticeState(current => current === message ? '' : current), 8000);
   }, []);
+  const changeCoHost = (change: CoHostChange) => {
+    const bridge = window.tpv.internetSessions;
+    if (!bridge.changeCoHost) return;
+    const removing = change.action === 'revoke' || change.action === 'remove-permanent';
+    void bridge.changeCoHost(change).then(() => {
+      setNotice(removing ? 'Co-host access revoked.' : 'Co-host access granted.', 'success');
+    }).catch(error => setNotice(String(error), 'error'));
+  };
   const dismissNotice = () => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
     noticeTimer.current = null; setNoticeState(''); setNoticeRecovery(undefined);
@@ -1320,7 +1340,24 @@ function App() {
         </>}
         {screen === 'singers' && <>
           <h2>Singers</h2><form className="inline-form" onSubmit={addSinger}><label>Singer name<input autoComplete="off" value={singerName} onChange={e => setSingerName(e.target.value)} placeholder="Enter a name" maxLength={100} /></label><button className="primary" disabled={busy || !singerName.trim()} type="submit">Add singer</button></form>
-          <h3>In This Show</h3><p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>{state.singers.filter(s => !s.archived).map(s => <SingerAvailabilityControl key={s.id} singer={s} nowMs={clockMs} busy={busy} points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.points ?? 0 : undefined} credits={settings.applauseEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.credits ?? 3 : undefined} onChange={minutes => setAvailability(s.id, minutes)} onHold={() => holdSinger(s.id)} removeBlocked={state.requests.some(r => ['pending', 'accepted', 'staged', 'playing'].includes(r.status) && performerIds(r).includes(s.id))}
+          <h3>In This Show</h3>
+          {coHosts && <details className="section">
+            <summary>Manage Co-Hosts</summary>
+            <h4>This Room</h4>
+            {coHosts.singers.filter(s => s.scope === 'session').map(({ singerId }) => <div className="track-row" key={singerId}>
+              <strong>{state.singers.find(s => s.id === singerId)?.name ?? 'Singer'}</strong>
+              <button type="button" onClick={() => changeCoHost({ action: 'revoke', singerId })}>Revoke</button>
+            </div>)}
+            {!coHosts.singers.some(s => s.scope === 'session') && <p className="muted">No room co-hosts.</p>}
+            <h4>Permanent</h4>
+            {coHosts.permanent.map(({ key, name }) => <div className="track-row" key={key}>
+              <strong>{name}</strong>
+              <button type="button" onClick={() => changeCoHost({ action: 'remove-permanent', key })}>Revoke</button>
+            </div>)}
+            {coHosts.permanent.length === 0 && <p className="muted">No permanent co-hosts.</p>}
+          </details>}
+          <p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>{state.singers.filter(s => !s.archived).map(s => <SingerAvailabilityControl key={s.id} singer={s} nowMs={clockMs} busy={busy} points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.points ?? 0 : undefined} credits={settings.applauseEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.credits ?? 3 : undefined} onChange={minutes => setAvailability(s.id, minutes)} onHold={() => holdSinger(s.id)} removeBlocked={state.requests.some(r => ['pending', 'accepted', 'staged', 'playing'].includes(r.status) && performerIds(r).includes(s.id))}
+            coHost={coHosts?.singers.find(singer => singer.singerId === s.id)} onCoHost={changeCoHost}
             onRename={async name => {
               let saved = false;
               await run(async () => { const result = await window.tpv.command({ type: 'renameSinger', singerId: s.id, name }); saved = result.ok; return result; }, 'Singer renamed.');

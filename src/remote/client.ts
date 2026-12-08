@@ -7,6 +7,7 @@ import type { GuestStage } from '../domain/guest-stage';
 import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 import type { GuestSongMetadata } from '../domain/guest-song-metadata';
+import type { CoHostCommand, CoHostReply } from '../domain/cohost';
 
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
@@ -18,6 +19,7 @@ export type GuestTransport = {
   join(invitation: string, joinId: string, resumeSecret: string, name: string, revision: number): Promise<{ session: string; singerId: string }>;
   resume(resumeSecret: string): Promise<{ session: string; singerId: string }>;
   snapshot(session: string): Promise<GuestSnapshot>;
+  coHost?(session: string, accountToken?: string, command?: CoHostCommand): Promise<CoHostReply>;
   catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null }>;
   submit(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments }): Promise<Outcome>;
   withdraw(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; requestId: string }): Promise<Outcome>;
@@ -81,6 +83,12 @@ export class SingerClient {
     this.view = { ...this.view, ...changes }; listener(this.state());
   }
   state(): GuestView { return structuredClone(this.view); }
+  async coHost(accountToken?: string, command?: CoHostCommand): Promise<CoHostReply> {
+    const session = this.session;
+    if (!session || !this.transport.coHost) return { role: 'guest' };
+    const reply = await this.transport.coHost(session, accountToken, command);
+    return session === this.session ? reply : { role: 'guest' };
+  }
   /** A lost join response can be retried using the exact same identity and revision. */
   async join(name: string, listener: (view: GuestView) => void): Promise<void> {
     if (this.view.busy || this.session) return;

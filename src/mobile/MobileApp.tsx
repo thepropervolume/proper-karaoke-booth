@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { SingerWorkspace } from './SingerWorkspace';
 import { AccountAccess, Welcome } from './MobileOnboarding';
 import { MobileHttpError } from './api';
+import type { ConnectCohost } from './cohost-connection';
 import { readSingerVibe, saveSingerVibe, type SingerVibe } from './SingerVibe';
 import {
   accountLinkToken, knownSessionToken, readAccount, rememberSessionToken, signOut,
@@ -29,7 +30,7 @@ function takeAccountLink(): string | undefined {
   return token ?? undefined;
 }
 
-export function MobileApp() {
+export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } = {}) {
   const [link, setLink] = useState(takeAccountLink);
   const [entered, setEntered] = useState(() => entersRooms() || welcomeComplete());
   const [showAccount, setShowAccount] = useState(() => !!link ||
@@ -167,7 +168,7 @@ export function MobileApp() {
 
   return <>
     {entered && <div className="intro-hidden" hidden={showAccount} inert={showAccount}>
-      <SingerWorkspace accountSession={session} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut}
+      <SingerWorkspace accountSession={session} connectCohost={connectCohost} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut}
         accountDashboardRequest={accountDashboardRequest} onAccountSessionEnded={endAccountSession}
         vibe={vibe} onVibeChange={changeVibe} notificationInvitationBlocked={showAccount}
         accountStatus={accountStatus} onRetryAccount={() => setAccountRetry(attempt => attempt + 1)} />

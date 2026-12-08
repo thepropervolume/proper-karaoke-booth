@@ -246,6 +246,7 @@ contextBridge.exposeInMainWorld('tpv', {
     openShareLink: () => ipcRenderer.invoke('host:internet-open-share'),
     openShareMenu: (source: 'mouse' | 'keyboard') => ipcRenderer.invoke('host:internet-share-menu', source),
     revokeGuest:(id:string)=>ipcRenderer.invoke('host:internet-revoke',id),
+    changeCoHost:(input:unknown)=>ipcRenderer.invoke('host:internet-cohost',input),
     subscribe:(callback:(value:unknown)=>void)=>{const listener=(_event:unknown,value:unknown)=>callback(value);ipcRenderer.on('host:internet-state',listener);return()=>ipcRenderer.removeListener('host:internet-state',listener);},
   },
   getBumpers: () => ipcRenderer.invoke('host:get-bumpers'),

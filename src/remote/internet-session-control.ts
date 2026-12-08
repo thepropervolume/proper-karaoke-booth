@@ -11,6 +11,8 @@ export type InternetSessionStatus = {
   screenActive?: boolean;
   screenUrl?: string | null;
   canImportConnection?: boolean;
+  admissionsOpen?: boolean;
+  coHosts?: import('../domain/cohost').CoHostAccess;
 };
 export type InternetSessionBridge = {
   status(): Promise<InternetSessionStatus>;
@@ -23,6 +25,7 @@ export type InternetSessionBridge = {
   openShareLink?(): Promise<void>;
   openShareMenu?(source: 'mouse' | 'keyboard'): Promise<void>;
   revokeGuest(singerId: string): Promise<void>;
+  changeCoHost?(input: import('../domain/cohost').CoHostChange): Promise<void>;
   startScreen?(): Promise<void>;
   stopScreen?(): Promise<void>;
   copyScreenLink?(): Promise<void>;

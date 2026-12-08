@@ -1,0 +1,100 @@
+.cohost-track-list {
+  display: block;
+  padding: 0;
+  margin: 0;
+}
+
+.cohost-track-list > .cohost-track-row,
+.cohost-roster > .cohost-track-row {
+  border-block-end: 1px solid var(--line);
+}
+
+.cohost-track-row .singer-copy { flex: 1; }
+.cohost-track-row .singer-artwork { inline-size: 2.5rem; block-size: 2.5rem; }
+.cohost-track-row .cohost-position {
+  min-inline-size: 1.4em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.cohost-drag {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 44px;
+  min-block-size: 44px;
+  color: var(--muted);
+  touch-action: none;
+}
+.cohost-drag ion-icon { font-size: 1.375rem; }
+
+.cohost-roster { margin: 0; padding: 0; list-style: none; }
+.cohost-roster .singer-list-icon { font-size: 1.15rem; }
+.cohost-editor {
+  display: grid;
+  gap: .9rem;
+}
+.cohost-editor h3,
+.cohost-editor p { margin: 0; }
+.cohost-editor h3 { font-size: 1.0625rem; }
+.cohost-editor label { min-inline-size: 0; }
+.cohost-editor :is(input:not([type='radio']), select) {
+  inline-size: 100%;
+  box-sizing: border-box;
+  min-block-size: 44px;
+  margin-block-start: .35rem;
+}
+.cohost-editor .cohost-selected-track {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-inline-size: 0;
+}
+.cohost-editor .cohost-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+.cohost-editor .cohost-editor-actions > button {
+  flex: 1 1 auto;
+  min-block-size: 44px;
+}
+.cohost-editor .cohost-destructive { color: var(--danger); }
+.cohost-editor fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+.cohost-partners {
+  padding: 0;
+  margin: .2rem 0;
+  list-style: none;
+}
+.cohost-partners li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem;
+  padding-block: .18rem;
+}
+.cohost-partners li > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.cohost-editor .cohost-search {
+  display: grid;
+  gap: .45rem;
+}
+.cohost-editor .cohost-search button { min-block-size: 44px; }
+.cohost-choices { display: grid; gap: .25rem; }
+.cohost-choice {
+  min-block-size: 48px;
+  display: flex;
+  gap: .65rem;
+  align-items: center;
+  padding: .35rem;
+  overflow-wrap: anywhere;
+  border-block-end: 1px solid var(--line);
+}
+.cohost-choice input { flex: none; accent-color: var(--accent); }
+.cohost-editor [role='alert'] { color: var(--danger); }

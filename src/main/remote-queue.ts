@@ -234,6 +234,7 @@ export class RemoteQueue {
     if (!row || row.showId !== this.state().showId || !this.state().singers.some(s => s.id === row.singerId && !s.archived) || this.guestScope(row.id) !== scope) throw denied();
     return row;
   }
+  coHostSinger(token: string, scope: string): string { return this.authenticate(token, scope).singerId; }
   /** Host-only bounded list. Guest access expires with the private resume credential. */
   listGuests(scope = ''): { singerId: string; name: string }[] {
     this.requireAuthority();

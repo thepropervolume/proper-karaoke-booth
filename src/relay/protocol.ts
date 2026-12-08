@@ -1,4 +1,5 @@
-/** Bounded relay DTOs. No host control, file path, or provider credential belongs on this wire. */
+/** Bounded relay DTOs. File paths and provider credentials never travel on this wire. */
+import { isCoHostAccountKey, parseCoHostCommand, projectCoHostReply } from '../domain/cohost';
 import { isGuestRecordingId, isGuestSource, isGuestSourceList } from '../domain/guest-sources';
 import { MAX_PHOTO_BODY_BYTES, MAX_PHOTO_DATA_URL, validPhotoDataUrl } from '../domain/photo';
 import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers';
@@ -6,7 +7,7 @@ import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
-export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers'] as const;
+export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
 export const MAX_GUEST_BODY_BYTES = 8192;
@@ -80,6 +81,14 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
     if (anonymous ? session !== undefined && session !== null : !isRelaySecret(session)) return null;
     let payload: Record<string, unknown>;
     switch (op) {
+      case 'cohost': {
+        if (Object.keys(input).some(key => key !== 'accountKey' && key !== 'command') ||
+            (Object.hasOwn(input, 'accountKey') && !isCoHostAccountKey(input.accountKey))) return null;
+        const command = Object.hasOwn(input, 'command') ? parseCoHostCommand(input.command) : undefined;
+        if (command === null) return null;
+        payload = { ...(input.accountKey ? { accountKey: input.accountKey } : {}), ...(command ? { command } : {}) };
+        break;
+      }
       case 'admission':
       case 'snapshot':
         if (!exact(input, [])) return null;
@@ -172,6 +181,9 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
     if (!record(input)) return null;
     let body: Record<string, unknown> | null;
     switch (op) {
+      case 'cohost':
+        body = projectCoHostReply(input); if (!body) return null;
+        break;
       case 'admission':
         if (!domainId(input.showId) || !domainId(input.hostEpoch) || !integer(input.revision)) return null;
         body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision }; break;

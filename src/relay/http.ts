@@ -247,6 +247,11 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (/^\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2?)$/.test(path)) {
           if (await options.staticHandler(request, response)) return;
         } else if (isRelaySlug(path.replace(/^\//, '').replace(/\/$/, ''))) {
+          const slug = path.slice(1).replace(/\/$/, '');
+          if (options.mobileEnabled && await options.broker.hasMobileCoHosts(slug)) {
+            response.writeHead(302, { Location: '/app/?room=' + slug, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).end();
+            return;
+          }
           request.url = '/singer/';
           try { if (await options.staticHandler(request, response)) return; }
           finally { request.url = path; }
@@ -314,8 +319,12 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (host[1] === 'reply') { respond(response, 200, await options.broker.reply(ownerId, input)); return; }
         const identity = parseRoomIdentity(input); if (!identity) throw new HttpError(400, 'INVALID_ROOM');
         if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
-        const result = await options.broker.poll(ownerId, identity, controller.signal);
-        nearby.refresh(identity, client, request.headers['x-tpv-room-discovery'] === 'yes');
+        const mode = request.headers['x-tpv-cohost-mode'];
+        if (mode !== undefined && (headerCount(request, 'x-tpv-cohost-mode') !== 1 || mode !== 'open' && mode !== 'closed'))
+          throw new HttpError(400, 'INVALID_COHOST_MODE');
+        const coHostMode = mode === 'open' || mode === 'closed' ? mode : undefined;
+        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode);
+        nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
       const guest = GUEST_ROUTE.exec(path);
@@ -333,6 +342,14 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       let input: unknown;
       try { input = await readJson(request, photo ? MAX_PHOTO_BODY_BYTES : 8192, bodyTimeout); }
       finally { if (photo) photoReaders--; }
+      if (guest[3] === 'cohost') {
+        if (!token || !input || typeof input !== 'object' || Array.isArray(input) ||
+            Object.keys(input).some(key => key !== 'command')) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
+        const proof = request.headers['x-tpv-cohost-account'];
+        const accountKey = options.mobileEnabled && typeof proof === 'string' && isRelaySecret(proof)
+          ? await options.mobileAccounts?.coHostAccountKey(proof) : undefined;
+        if (accountKey) input = { ...input, accountKey };
+      }
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
       if (controller.signal.aborted) return;

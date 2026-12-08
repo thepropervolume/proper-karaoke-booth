@@ -100,6 +100,12 @@ export class MobileAccounts {
   constructor(private readonly store: AccountStore, private readonly mail: AccountMailer, private readonly now = Date.now,
     private readonly site?: SiteAccountAuthority) {}
 
+  async coHostAccountKey(token: string): Promise<string | undefined> {
+    if (!PROOF.test(token)) return undefined;
+    const account = await this.store.session(hash(token), this.now());
+    return account ? hash('tpv-cohost-account-v1:' + account.id) : undefined;
+  }
+
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {
     if (action === 'profile') {
       if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');

@@ -20,6 +20,34 @@ test('mobile endpoints remain disabled unless explicitly enabled', async () => f
   assert.equal((await call('/v1/mobile/nearby')).status, 404);
   assert.equal((await call('/')).status, 200);
 }));
+test('co-host routing follows the authenticated desktop room mode and preserves the legacy join page', async () => fixture(async call => {
+  const slug = 'cohost-room';
+  const opened = await (await call('/v1/relay/host/open', { slug, openId: randomUUID() }, { token })).json();
+  const identity = { roomId: opened.roomId, generation: opened.generation };
+  const poll = (mode?: string) => call('/v1/relay/host/poll', identity, { token, headers: mode ? { 'x-tpv-cohost-mode': mode } : {} });
+  const guest = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
+  await poll();
+  assert.equal((await call('/' + slug)).status, 200);
+  assert.equal((await call(guest + 'cohost', {}, { token: second, origin })).status, 404);
+  assert.equal((await poll('bogus')).status, 400);
+  await poll('open');
+  assert.equal((await call('/' + slug)).headers.get('location'), '/app/?room=' + slug);
+  assert.equal((await call(guest + 'cohost', { accountKey: 'f'.repeat(64) }, { token: second, origin })).status, 400);
+  await poll('closed');
+  assert.equal((await call('/v1/relay/lookup/' + slug)).status, 404);
+  assert.equal((await call(guest + 'join', { joinId: 'join-00001', resumeSecret: second, name: 'Guest', expectedRevision: 0 }, { origin })).status, 403);
+  const stillJoined = call(guest + 'cohost', {}, { token: second, origin, headers: { 'x-tpv-cohost-account': second } });
+  const batch = await (await poll('closed')).json();
+  assert.equal(batch.requests.length, 1);
+  assert.deepEqual(batch.requests[0].payload, {});
+  assert.equal(batch.requests[0].session, second);
+  const [request] = batch.requests;
+  const response = { requestId: request.requestId, status: 200, body: { role: 'guest' } };
+  assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [response] }, { token })).status, 200);
+  assert.deepEqual(await (await stillJoined).json(), { role: 'guest' });
+  await poll('open');
+  assert.equal((await call('/v1/relay/lookup/' + slug)).status, 200);
+}, false, true));
 test('queue home opens Rooms, and nearby discovery matches a trusted IPv6 subnet only', async () => fixture(async call => {
   const host = '2001:db8:abcd:12::1', singer = '2001:DB8:ABCD:0012::9876', other = '2001:db8:abcd:13::1';
   const proxy = (client: string) => ({ 'x-tpv-client-ip': client });

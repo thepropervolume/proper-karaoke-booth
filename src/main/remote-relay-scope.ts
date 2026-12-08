@@ -1,11 +1,20 @@
 /** Host-owned, separate relay room on the same show authority. No network is opened here. */
 import type { RemoteQueue } from './remote-queue';
+import { RoomCoHosts, type CoHostAuthority, type PermanentCoHosts } from './cohost-access';
 
 export class RemoteRelayScope {
   private readonly scope: string;
   private active = true;
   private revoked = false;
-  constructor(private readonly queue: RemoteQueue, private readonly notify: { guests?: () => void; missing?: () => void } = {}) { this.scope = queue.beginRelayScope(); }
+  readonly coHosts?: RoomCoHosts;
+  constructor(private readonly queue: RemoteQueue, private readonly notify: { guests?: () => void; missing?: () => void } = {},
+    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }) {
+    this.scope = queue.beginRelayScope();
+    if (coHost) this.coHosts = new RoomCoHosts(coHost.permanent, token => {
+      this.requireActive();
+      return this.queue.coHostSinger(token, this.scope);
+    }, () => this.guests(), () => this.changed(this.notify.guests));
+  }
   private requireActive(): void { if (!this.active) throw new Error('Guest access denied.'); }
   private changed(callback: (() => void) | undefined): void { try { callback?.(); } catch { /* Never turn a committed request into a failure. */ } }
   createInvitation(ttlMs: number): string { this.requireActive(); return this.queue.createInvitation(ttlMs, this.scope); }
@@ -18,6 +27,11 @@ export class RemoteRelayScope {
     if (!this.revoked) { this.queue.closeRoom(this.scope); this.revoked = true; }
   }
   readonly authority = {
+    coHost: (token: string, input: Record<string, unknown>) => {
+      this.requireActive();
+      if (!this.coHosts || !this.coHost) return Promise.resolve({ role: 'guest' } as const);
+      return this.coHosts.invoke(token, input, this.coHost.operate);
+    },
     admissionInfo: (invitation: unknown) => { this.requireActive(); return this.queue.admissionInfo(invitation, this.scope); },
     join: (invitation: unknown, id: unknown, secret: unknown, name: unknown, revision: unknown) => { this.requireActive(); const result = this.queue.join(invitation, id, secret, name, revision, this.scope); this.changed(this.notify.guests); return result; },
     resume: (secret: unknown) => { this.requireActive(); return this.queue.resume(secret, this.scope); },

@@ -72,6 +72,9 @@ import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } f
 import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
 import { karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
+import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
+import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
+import { matchesCatalogQuery, normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { loadOrCreateRoomDeviceKey } from './room-device-key';
 import { createRemoteHostStaticHandler, createSingerStaticHandler } from './remote-static';
 import { RemoteHostController } from './remote-host-controller';
@@ -1581,7 +1584,10 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
     if (youtubeSettingsChanged) youtubeSearch.cancel();
     if (singerScreenEnabledChanged) singerScreenRequested = settings.singerScreenEnabled;
     if (singerScreenEnabledChanged || singerScreenPortChanged) await reconcileSingerScreen();
-    if (internetQueue) mobileRoomBeacon.update(internetQueue.status(), settings.boothName, settings.mobileRoomDiscovery);
+    if (internetQueue) {
+      const room = internetQueue.status();
+      mobileRoomBeacon.update(room, settings.boothName, settings.mobileRoomDiscovery && room.admissionsOpen !== false);
+    }
     await reconcileLocalControl();
     if (disabledPrecacheDirectory) setImmediate(() => {
       void reviewDisabledKaraokeNerdsCache(disabledPrecacheDirectory).catch(() => {
@@ -1646,15 +1652,120 @@ async function stopInternetRoom(): Promise<void> {
 async function toggleInternetRoom(): Promise<void> {
   const client = activeRoomClient(), status = client.status();
   if (status.state === 'starting' || status.state === 'stopping') throw new ControlError('busy', 'Wait for the current room action to finish.');
+  if (status.state === 'online' && status.admissionsOpen === false) { client.setAdmissions(true); return; }
   if (client.needsShutdownWait()) await stopInternetRoom();
   else await startInternetRoom({ slug: defaultRoomCode(client) });
 }
+function coHostText(value: string, limit: number, fallback = ''): string {
+  return value.replace(/[\x00-\x1f\x7f]/gu, ' ').trim().slice(0, limit) || fallback;
+}
+function coHostShow(): CoHostShow {
+  const versions = new Map(state.versions.map(version => [version.id, version]));
+  const turn = (request: ShowState['requests'][number]): CoHostTurn => {
+    const version = versions.get(request.versionId);
+    return { id: request.id, versionId: request.versionId, singerIds: performerIds(request),
+      title: coHostText(version?.title ?? '', 500, 'Unknown song'), artist: coHostText(version?.artist ?? '', 500) };
+  };
+  const active = state.playback;
+  const current = active && state.requests.find(request => request.id === active.requestId);
+  const timeline = timelineState();
+  const stems = karaFunMixer.status()?.stems.slice(0, 40).map(stem => ({
+    id: String(stem.id), label: coHostText(stem.label, 100, 'Audio'), volume: stem.volume,
+  })) ?? [];
+  return {
+    showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision,
+    liveQueue: internetQueue?.status().admissionsOpen !== false, volume: settings.masterVolume,
+    singers: state.singers.filter(singer => !singer.archived).slice(0, 512).map(singer => ({
+      id: singer.id, name: coHostText(singer.name, 100, 'Singer'),
+    })),
+    upcoming: orderedFuture(state, settings.rotationMode, Date.now()).slice(0, 512).map(turn),
+    pending: state.requests.filter(request => request.status === 'pending').slice(0, 512).map(turn),
+    playback: active && current ? { ...turn(current), generation: active.generationId, status: active.status,
+      position: Math.min(86400, timeline.position), duration: timeline.seekable && timeline.duration <= 86400 ? timeline.duration : null, stems } : null,
+  };
+}
+const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
+  if (!authorized() || shuttingDown || restorePending) return { role: 'guest' };
+  if (!command) return { role, show: coHostShow() };
+  const sameShow = () => authorized() && !shuttingDown && !restorePending &&
+    state.showId === command.showId && state.hostEpoch === command.hostEpoch;
+  const exact = () => sameShow() && state.revision === command.revision &&
+    (!('generation' in command) || state.playback?.generationId === command.generation);
+  const result = (ok: boolean) => ({ role, show: coHostShow(), outcome: ok ? 'applied' as const : 'unavailable' as const });
+  if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
+  const savedLibrary = () => visibleVersions(state, settings).filter(version =>
+    sourceIsVisible(version, settings.sourceVisibility) &&
+    (version.source?.provider !== 'karafun' || karaFunAccount.status().state === 'connected') &&
+    (version.source?.provider !== 'partytyme' || partyTymeAccount.status().state === 'connected'));
+  switch (command.action) {
+    case 'play': {
+      if (state.playback?.status === 'playing') return result(true);
+      if (hostTransport.busy()) return result(false);
+      let entered = false;
+      return result((await hostPlayPause(() => {
+        if (entered) return sameShow();
+        entered = exact();
+        return entered;
+      })).ok);
+    }
+    case 'pause':
+    case 'resume': {
+      const playing = command.action === 'resume';
+      if ((state.playback?.status === 'playing') === playing) return result(true);
+      return result(!hostTransport.busy() && (await hostPlayPause(exact)).ok);
+    }
+    case 'skip':
+      return result((await executeHostCommand({ type: 'skip', generationId: command.generation, confirmed: true })).ok);
+    case 'seek':
+      if (playbackTransition || !displayReady) return result(false);
+      timelineState();
+      return result((await playbackTimeline.seek({ generation: command.generation, position: command.position })).ok);
+    case 'volume':
+      return settingsUpdates.run(async () => {
+        if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' } as const;
+        await applyDesktopPreferences({ ...settings, masterVolume: command.volume });
+        return result(true);
+      });
+    case 'stem': {
+      const stem = karaFunMixer.status()?.stems.find(item => String(item.id) === command.stemId);
+      if (!stem || !displayReady) return result(false);
+      karaFunMixer.set({ generation: command.generation, stemId: stem.id, volume: command.volume });
+      publishDisplay();
+      return result(true);
+    }
+    case 'move': return result(perform({ type: 'moveRequest', requestId: command.requestId, beforeRequestId: command.beforeRequestId }).ok);
+    case 'remove': return result(perform({ type: 'removeRequest', requestId: command.requestId }).ok);
+    case 'approve': return result(perform({ type: 'accept', requestId: command.requestId }).ok);
+    case 'decline': return result(perform({ type: 'rejectRequest', requestId: command.requestId }).ok);
+    case 'rename': return result(perform({ type: 'renameSinger', singerId: command.singerId, name: command.name }).ok);
+    case 'edit': {
+      const existing = state.requests.find(request => request.id === command.requestId);
+      if (existing?.versionId !== command.versionId && !savedLibrary().some(version => version.id === command.versionId)) return result(false);
+      const error = await localQueueMediaError(command.versionId);
+      if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
+      if (error) return result(false);
+      const [singerId, ...additionalSingerIds] = command.singerIds;
+      return result(perform({ type: 'editRequest', requestId: command.requestId, versionId: command.versionId,
+        singerId: singerId ?? null, additionalSingerIds }).ok);
+    }
+    case 'search': {
+      const query = normalizeGuestCatalogQuery(command.query);
+      const songs = query ? savedLibrary().filter(version => matchesCatalogQuery(version, query)).slice(0, 50).map(version => ({
+        id: version.id, title: coHostText(version.title, 500, 'Unknown song'), artist: coHostText(version.artist, 500),
+      })) : [];
+      return { ...result(true), songs };
+    }
+    case 'live-queue':
+      activeRoomClient().setAdmissions(command.enabled);
+      return result(true);
+  }
+};
 function currentLiveQueueUrl(): string | null {
   return roomShareUrl(internetQueue?.status() ?? null, settings.roomQrUrl);
 }
 function currentLiveQueueMenu() {
   const status = internetQueue?.status();
-  return { available: !shuttingDown && !!status?.available, active: status?.state === 'online' || status?.state === 'reconnecting',
+  return { available: !shuttingDown && !!status?.available, active: status?.admissionsOpen !== false && (status?.state === 'online' || status?.state === 'reconnecting'),
     busy: status?.state === 'starting' || status?.state === 'stopping', shareable: !shuttingDown && !!currentLiveQueueUrl(),
     showQr: settings.showRoomQr };
 }
@@ -2959,12 +3070,16 @@ else {
           ...downloads.pendingVersionIds, ...(downloads.activeVersionId ? [downloads.activeVersionId] : []),
         ]) };
       }, preferExactLocalRecording);
+    let permanentCoHosts: PermanentCoHosts | undefined;
+    try { permanentCoHosts = new PermanentCoHosts(join(app.getPath('userData'), 'cohosts.json')); }
+    catch { eventLog?.record('warning', 'Live Queue', 'The permanent co-host list could not be opened.'); }
     internetQueue = new InternetQueueClient({ coordinator: remoteAuthority, configurationFile: roomConnectionFile, deviceProof: roomDeviceProof,
+      coHost: permanentCoHosts && { permanent: permanentCoHosts, operate: operateCoHost },
       suggestedSlug: () => settings.hostHandle,
       publish: value => {
         localShowPresence?.setInternetActive(value.state !== 'stopped');
         refreshApplicationMenu();
-        mobileRoomBeacon.update(value, settings.boothName, settings.mobileRoomDiscovery);
+        mobileRoomBeacon.update(value, settings.boothName, settings.mobileRoomDiscovery && value.admissionsOpen !== false);
         if (host && !host.isDestroyed()) host.webContents.send('host:internet-state', value);
         publishDisplay();
       }, onMissingRequest: publishMissingRequests, writeClipboard: value => clipboard.writeText(value),
@@ -3654,6 +3769,12 @@ else {
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});
   ipcMain.handle('host:internet-start', async (event, input: unknown) => { guardHost(event.sender.id); await startInternetRoom(input); });
   ipcMain.handle('host:internet-toggle', async event => { guardHost(event.sender.id); await toggleInternetRoom(); });
+  ipcMain.handle('host:internet-cohost', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    const change = parseCoHostChange(input);
+    if (shuttingDown || !internetQueue || !change) throw new Error('Choose a current co-host or singer.');
+    internetQueue.changeCoHost(change);
+  });
   ipcMain.handle('host:internet-choose-connection', async event => {
     guardHost(event.sender.id);
     if (shuttingDown || !host || !internetQueue?.status().canImportConnection) throw new Error('Connection file installation is unavailable.');

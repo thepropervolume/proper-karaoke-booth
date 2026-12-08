@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import type { Singer } from '../domain';
 import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availability';
+import type { CoHostAccess, CoHostChange } from '../domain/cohost';
 
 /** Singer actions are tucked into a keyboard-accessible context menu. */
-export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onRename, removeBlocked, points, credits }: {
+export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onRename, removeBlocked, points, credits, coHost, onCoHost }: {
   singer: Singer; nowMs: number; busy: boolean; onChange: (minutes: number) => void; onHold: () => void; onRemove: () => void;
   onRename: (name: string) => Promise<boolean>;
   removeBlocked: boolean; points?: number; credits?: number;
+  coHost?: CoHostAccess['singers'][number]; onCoHost?: (change: CoHostChange) => void;
 }) {
   const [minutes, setMinutes] = useState(5);
   const [menu, setMenu] = useState<{x:number;y:number} | null>(null);
@@ -23,6 +25,7 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
   const open = (x:number, y:number) => setMenu({x: Math.max(0, Math.min(x, window.innerWidth - 280)), y: Math.max(0, Math.min(y, window.innerHeight - 260))});
   return <div className="track-row" onContextMenu={event => {event.preventDefault(); open(event.clientX, event.clientY);}}>
     <div><strong>{singer.name}</strong><small>{held ? 'On hold' : remaining ? `Unavailable · back in ${remaining} min` : 'Available'}</small>
+      {coHost?.scope && <small>{coHost.scope === 'permanent' ? 'Permanent co-host' : 'Room co-host'}</small>}
       {(points !== undefined || credits !== undefined) && <small>{points !== undefined && `${points} points`}{points !== undefined && credits !== undefined && ' · '}{credits !== undefined && `${credits} applause credits`}</small>}</div>
     <button type="button" aria-label={`Actions for ${singer.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); open(rect.left, rect.bottom); }}>⋯</button>
     {rename !== null && <form className="inline-form" style={{ gridColumn: '1 / -1' }}
@@ -37,6 +40,17 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
     </form>}
     {menu && <div className="song-menu" role="menu" aria-label={`${singer.name} actions`} data-singer-menu={singer.id} style={{left:menu.x,top:menu.y,maxHeight:`calc(100vh - ${menu.y + 8}px)`}}>
       <button role="menuitem" disabled={busy} onClick={() => { setMenu(null); setRename(singer.name); }}>Rename Singer…</button>
+      {coHost && onCoHost && <>
+        {!coHost.scope && <button role="menuitem" disabled={busy} onClick={() => {
+          setMenu(null); onCoHost({ action: 'promote', singerId: singer.id });
+        }}>Promote as Co-Host</button>}
+        {coHost.canMakePermanent && coHost.scope !== 'permanent' && <button role="menuitem" disabled={busy} onClick={() => {
+          setMenu(null); onCoHost({ action: 'permanent', singerId: singer.id });
+        }}>Promote to Permanent Co-Host</button>}
+        {coHost.scope && <button role="menuitem" disabled={busy} onClick={() => {
+          setMenu(null); onCoHost({ action: 'revoke', singerId: singer.id });
+        }}>Revoke Co-Host Access</button>}
+      </>}
       {!held && <>
         <label>Unavailable for <input type="number" aria-label={`${singer.name} unavailable minutes`} min="1" max="60" step="1" value={minutes}
           disabled={busy} onChange={event => setMinutes(Number(event.target.value))} style={{width:'5em'}} /> min</label>

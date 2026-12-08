@@ -48,6 +48,14 @@ The installed app offers alerts when it first finds a nearby show or you join a 
 
 See [mobile requirements](mobile-requirements.md) for version and device test coverage.
 
+## Co-host playback controls
+
+Join the host’s internet room. When a compatible desktop host grants you co-host access, **Playback** appears first in the tab bar. Use it to start the next turn, pause, resume, scrub, and adjust the room’s output and any available vocal channels. **Skip Song** asks for confirmation before using the singer’s turn.
+
+In **Queue**, drag a turn or use its move actions. Open a turn’s edit sheet to search the host’s library for a replacement, add up to five partners, or remove the turn after confirmation. **Active Singers** shows the show roster and lets you rename a singer throughout the show. When **Live Queue** is off, singers cannot join or use Live Queue. Connected co-hosts retain playback control.
+
+During a connection interruption, Playback shows the last confirmed state and pauses controls. If your co-host access ends while you are still joined, the app returns to the singer queue. Co-host controls require compatible desktop and relay software.
+
 ## Update the web app
 
 A reopened web app checks for the current Booth interface when online. If a browser or Home Screen shortcut still shows an older screen, [open a fresh copy](https://queue.thepropervolume.com/app/?fresh=1). This keeps your local profile and playlists. For the installed iPhone beta, use **TestFlight → Karaoke Booth** to check which build you have.

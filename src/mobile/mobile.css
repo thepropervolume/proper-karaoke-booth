@@ -1069,6 +1069,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   padding-inline: max(.3rem, var(--singer-safe-left)) max(.3rem, var(--singer-safe-right));
   padding-block-end: var(--singer-safe-bottom);
 }
+.singer-tab-bar[data-cohost='true'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .singer-tab-bar > button {
   display: flex;
   flex-direction: column;
@@ -1096,6 +1097,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 /* Give enlarged labels a second row when four complete names cannot fit. */
 @container (max-width: 17rem) {
   .singer-tab-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .singer-tab-bar[data-cohost='true'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .singer-tab-bar > button { min-block-size: 48px; gap: .12rem; padding-block: .25rem; }
   .singer-tab-bar ion-icon { font-size: 24px; }
 }
@@ -1304,6 +1306,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 .singer-sheet-scroll { --background: var(--bg); --color: var(--text); }
 .singer-sheet-body { padding: 1.45rem max(1rem, env(safe-area-inset-right, 0px)) calc(1.25rem + env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
+.singer-sheet-full .singer-sheet-body { padding-block-start: max(1.45rem, env(safe-area-inset-top, 0px)); }
 .singer-sheet-heading { display: flex; align-items: center; gap: .7rem; margin-block-end: .6rem; }
 .singer-sheet-heading h2 { flex: 1; min-inline-size: 0; margin: 0; color: var(--text); font-size: 1.74rem; font-weight: 900; overflow-wrap: anywhere; }
 .singer-sheet p { color: var(--muted); }

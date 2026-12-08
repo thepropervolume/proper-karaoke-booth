@@ -42,6 +42,7 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
     ['resume', { resumeSecret: secret }, undefined],
     ['snapshot', {}, secret],
     ['song-offers', {}, secret],
+    ['cohost', {}, secret],
     ['catalog', { offset: 0, limit: 100 }, secret],
     ['outcome', { commandId: command.commandId }, secret],
     ['request', { command: { ...command, versionId: song.id } }, secret],

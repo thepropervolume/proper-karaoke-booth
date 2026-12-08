@@ -14,7 +14,7 @@ export function RoomToggleButton({ bridge, hint, onToggle }: {
     void bridge.status().then(value => { if (active && !received) setRoom(value); }).catch(() => {});
     return () => { active = false; unsubscribe(); };
   }, [bridge]);
-  const live = room?.state === 'online' || room?.state === 'reconnecting';
+  const live = room?.admissionsOpen !== false && (room?.state === 'online' || room?.state === 'reconnecting');
   const busy = room?.state === 'starting' || room?.state === 'stopping';
   const status = room?.state === 'starting' ? 'Starting Live Queue.' : room?.state === 'stopping' ? 'Stopping Live Queue.' :
     room?.state === 'reconnecting' ? 'Reconnecting Live Queue.' : live ? 'Live Queue is active.' : 'Live Queue is off.';
