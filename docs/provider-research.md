@@ -19,6 +19,14 @@ Karaoke Nerds subsequently granted access to its community metadata feed and ask
 
 The owner also identified the [KaraFun affiliate program](https://affiliate.recisio.com/karafun/). Its [turnkey guide](https://affiliate.recisio.com/karafun/turnkey.html) documents referral links with an affiliate ID for promoting KaraFun. The affiliate program also describes separate offerings for hardware manufacturers; its public turnkey link examples do not grant access to the OEM API, playback, or existing-account authentication. KaraFun says OEM partners may also participate in affiliation, but app integration requires its separately discussed OEM partnership and confirmed rights. No affiliate or OEM account has been verified for this app.
 
+## Singa Karaoke catalog and playback
+
+A saved Singa consumer-search response from `api.singa.com` establishes a useful catalog shape. Songs and karaoke recordings have separate numeric IDs. Keep both when selecting a version. The supplied page has five songs and 26 versions. Sabrina Carpenter's “Taste” is song 83848, with seven recordings including variant 142061, catalog code VS5510. Duration, genre, year, duet and explicit metadata can be projected separately from media.
+
+Use `node --import tsx scripts/inspect-singa-catalog.ts <saved-search.json>` to check a saved response offline. The inspector outputs recording metadata for each exact variant. It leaves lyrics, audio and preview locations, and account fields out of the result. No recording is added to the library or made queueable by this command.
+
+The [Signa-Lingua specification](https://github.com/Signa-Lingua/singa-api/blob/master/spec.md) and [its SwaggerHub reference](https://app.swaggerhub.com/apis-docs/RIZRMDHNWORK/singa-api/1.0.1) cover a separate translation service. Singa Karaoke advertises a [Business API for venue integrations](https://singa.com/business/product/business/). Catalog and playback credentials for an independent app require confirmation from Singa. A test-access inquiry sent on 7 December 2026 asks about U.S. personal use, eligible subscriptions, timed lyrics and full-track playback. Audio and timed lyrics still need a supported authorization and delivery contract before integration with the Booth queue and player.
+
 ## YouTube embedded playback investigation
 
 Karaoke Nerds metadata includes YouTube watch links. A separate experimental playback source uses YouTube's official [embedded player](https://developers.google.com/youtube/iframe_api_reference), subject to the video's embed availability and the applicable platform and public-performance rules. This is not KaraFun subscription access, a paid provider catalog, an offline download, or evidence that each Karaoke Nerds result can play.
