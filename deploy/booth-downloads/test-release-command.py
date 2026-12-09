@@ -51,7 +51,7 @@ class ReleaseCommandTests(unittest.TestCase):
             (self.root / directory).mkdir(parents=True)
         for file in ('release-command.py', 'publish-release.mjs'):
             shutil.copyfile(DEPLOY / file, self.code / file)
-        for file in ('scripts/release-artifacts.mjs', 'scripts/render-downloads.mjs'):
+        for file in ('scripts/release-artifacts.mjs', 'scripts/release-screenshots.mjs', 'scripts/render-downloads.mjs'):
             shutil.copyfile(REPO / file, self.code / file)
 
     def command(self, args, data=b'', success=True):
