@@ -15,6 +15,8 @@ on:
     outputs:
       stage-attempt:
         value: ${{ jobs.package.outputs.stage-attempt }}
+      mac-intel-artifact:
+        value: ${{ jobs.package.outputs.mac-intel-artifact }}
     secrets:
       BOOTH_RELEASE_SSH_KEY:
         required: true
@@ -32,6 +34,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       stage-attempt: ${{ steps.upload.outputs.attempt }}
+      mac-intel-artifact: ${{ format('mac-intel-{0}', github.run_attempt) }}
     env:
       TPV_RELEASE_PLATFORM: ${{ inputs.platform }}
     steps:
@@ -66,6 +69,17 @@ jobs:
         run: npm run "package:$TPV_RELEASE_PLATFORM"
       - name: Verify source, payloads and packaged app
         run: node scripts/github-release.mjs platform "$TPV_RELEASE_PLATFORM"
+      - name: Pass the exact Intel ZIP and build receipt to the native runner
+        if: inputs.platform == 'mac'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-intel-${{ github.run_attempt }}
+          path: |
+            release/Proper-Karaoke-Booth-*-mac-x64.zip
+            release/Proper-Karaoke-Booth-*-mac-build.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
       - name: Stage verified release assets on the download server
         id: upload
         env:
