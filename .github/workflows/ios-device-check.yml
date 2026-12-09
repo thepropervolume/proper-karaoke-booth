@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   iphoneos:
+    if: github.ref != 'refs/heads/qa/ios-store-screenshots'
     name: Compile and inspect iPhoneOS Release
     runs-on: xcode-27
     timeout-minutes: 35
@@ -87,3 +88,26 @@ jobs:
           console.log(`Verified ${required.length} bundled interface files and native configuration.`);
           NODE
           echo 'Unsigned arm64 iPhoneOS Release app verified. This is not a signed IPA or store submission.'
+
+  store-screenshot-probe:
+    name: Capture the published 0.10.39 simulator app
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-store-screenshots'
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify published simulator artifact and capture native launches
+        shell: bash
+        env:
+          SCREENSHOT_OUTPUT: ${{ runner.temp }}/karabooth-ios-screenshots
+        run: bash scripts/capture-ios-store-screenshots.sh
+      - name: Save the unmodified simulator captures and source receipt
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: karabooth-0.10.39-ios-simulator-screenshots
+          path: ${{ runner.temp }}/karabooth-ios-screenshots/
+          if-no-files-found: warn
+          retention-days: 1
