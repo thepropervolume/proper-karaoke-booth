@@ -25,25 +25,29 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.39 on Windows, Android, and iOS, with fictional songs and singers.
+KaraBooth 0.10.40 on Windows and mobile web, with sample songs and singers. Native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
 Search the library and manage the singer rotation with the singer preview alongside.
 
-![KaraBooth in Night mode showing matching library tracks, Avery on stage, and two waiting singers](docs/screenshots/screenshot-booth-desktop-host-b7643d65216b.png)
+![KaraBooth in Night mode showing matching library tracks, Avery on stage, and two waiting singers](docs/screenshots/screenshot-booth-desktop-host-5b6893705eb8.png)
 
 ### Singer display
 
 Give singers a separate screen with all-caps lyrics, the next singers, and a custom show banner.
 
-![Singer display playing original Midnight Satellites lyrics with the current singer, two upcoming singers, and a welcome banner](docs/screenshots/screenshot-booth-desktop-singer-38536ed6c866.png)
+![Singer display playing original Midnight Satellites lyrics with the current singer, two upcoming singers, and a welcome banner](docs/screenshots/screenshot-booth-desktop-singer-839ca52e6772.png)
 
 ### Preferences · light mode
 
 Search Preferences to find Live Queue settings and choose where the QR code goes.
 
-![Day-mode Preferences open to Queue and Rooms with the custom QR destination set to the Proper Volume website](docs/screenshots/screenshot-booth-desktop-preferences-73eb49a0e1d6.png)
+![Day-mode Preferences open to Queue and Rooms with the custom QR destination set to the Proper Volume website](docs/screenshots/screenshot-booth-desktop-preferences-2ee2a1d3d571.png)
+
+### Singer companion on mobile web
+
+<img src="docs/screenshots/screenshot-booth-mobile-web-search-d0425112f237.png" width="240" alt="KaraBooth singer web search with sample results from several sources.">
 
 ### Mobile companion on Android
 
