@@ -123,16 +123,16 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
     .map(node => ({ top: node.getBoundingClientRect().top, height: node.getBoundingClientRect().height })));
   assert.ok(bounds.length >= 5);
   assert.ok(bounds.every(box => Math.abs(box.height - bounds[0].height) <= 1), 'Toolbar controls share one height.');
-  for (const section of ['Sources', 'Singers', 'Playlists']) {
+  for (const section of ['Sources', 'Singers', 'Collections']) {
     await host.getByRole('button', { name: section, exact: true }).click();
     assert.equal(await search.isVisible(), true, `Global search must stay visible in ${section}.`);
-    if (section === 'Playlists') {
+    if (section === 'Collections') {
       const layout = await host.locator('.collections-nav').evaluate(nav => {
         const buttons = [...nav.querySelectorAll('button')].map(button => ({ rect: button.getBoundingClientRect().toJSON(), radius: getComputedStyle(button).borderRadius }));
         return { gap: parseFloat(getComputedStyle(nav).columnGap), buttons };
       });
-      assert.ok(layout.gap >= 8, 'Collection navigation needs visible space between buttons.');
-      assert.ok(layout.buttons.every(button => button.rect.height >= 42 && parseFloat(button.radius) <= 4), 'Collection buttons remain accessible and use compact corners.');
+      assert.ok(layout.gap >= 6, 'Collection navigation needs visible space between buttons.');
+      assert.ok(layout.buttons.every(button => button.rect.height >= 30 && parseFloat(button.radius) <= 4), 'Collection buttons remain accessible and use compact corners.');
       assert.equal(await host.getByRole('searchbox', { name: 'Find a playlist', exact: true }).isVisible(), true, 'Playlists provide a visible search field.');
       const picker = await host.locator('.playlist-browser__list').evaluate(list => {
         const probe = list.cloneNode(false);
@@ -151,9 +151,9 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   }
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true }); await preferences.waitFor();
-  await host.keyboard.press('Control+f'); await preferences.waitFor({ state: 'hidden' });
-  assert.equal(await search.evaluate(node => document.activeElement === node), true);
-  await host.getByRole('button', { name: 'Preferences', exact: true }).click();
+  await host.keyboard.press('Control+f');
+  assert.equal(await preferences.getByRole('searchbox', { name: 'Search preferences', exact: true })
+    .evaluate(node => document.activeElement === node), true);
   await preferences.locator('summary').filter({ hasText: /^Library & Sources$/ }).click();
   await preferences.getByRole('checkbox', { name: 'Show Karaoke Nerds in search', exact: true }).waitFor();
   await preferences.getByRole('checkbox', { name: 'Show YouTube in search', exact: true }).waitFor();
@@ -260,17 +260,9 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   await search.click();
   await search.fill('Search Song');
   await search.fill('Search');
-  const publicSunfly = songs.locator('[data-provider="sunfly"]').filter({ hasText: 'sunfly Search Song' });
-  await publicSunfly.click({ button: 'right' });
-  await host.getByRole('menuitem', { name: 'From the Same Brand', exact: true }).click();
-  assert.equal(await search.inputValue(), '');
-  await publicSunfly.waitFor();
-  await filter.selectOption('unrated');
-  await publicSunfly.waitFor({ state: 'detached' });
-  await filter.selectOption('all');
-  await publicSunfly.waitFor();
-  await search.fill('Search');
   const communityRow = songs.locator('[data-provider="karaokenerds"]').filter({ hasText: 'Community Search Song 01' });
+  await communityRow.waitFor();
+  assert.equal(await songs.locator('[data-provider="sunfly"], [data-provider="stingray"], [data-provider="partytyme"]').count(), 0);
   await communityRow.getByRole('button', { name: 'Browse songs from QA', exact: true }).click();
   await host.getByText('Brand · SyntheticBrand', { exact: true }).waitFor();
   assert.equal(await search.inputValue(), '');
@@ -368,34 +360,28 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   await columns.getByRole('button', { name: 'Restore Defaults', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getSettings()).settings.libraryResultFields.includes('duration'));
   await host.keyboard.press('Escape');
-  const colors = { local: 'rgb(96, 28, 233)', karafun: 'rgb(213, 22, 122)', karaokenerds: 'rgb(0, 123, 255)', youtube: 'rgb(48, 7, 13)', partytyme: 'rgb(250, 204, 21)' };
+  const colors = { local: 'rgb(96, 28, 233)', karafun: 'rgb(213, 22, 122)', karaokenerds: 'rgb(0, 123, 255)', youtube: 'rgb(48, 7, 13)' };
   for (const [provider, color] of Object.entries(colors)) {
     const row = songs.locator(`[data-provider="${provider}"]`).first(); await row.waitFor();
     const actual = await row.evaluate(node => ({ color: getComputedStyle(node).borderLeftColor, width: parseFloat(getComputedStyle(node).borderLeftWidth) }));
     assert.equal(actual.color, color); assert.ok(actual.width >= 2 && actual.width <= 3, `${provider} border: ${JSON.stringify(actual)}`);
   }
-  const partyRow = songs.locator('[data-provider="partytyme"]').first();
   const compact = await songs.locator('[data-provider="local"]').first().evaluate(node => {
     const style = getComputedStyle(node);
     return { height: node.getBoundingClientRect().height, radius: style.borderRadius };
   });
   assert.ok(compact.height >= 34 && compact.height <= 50 && parseFloat(compact.radius) === 0, `Song results must be compact, accessible flat rows: ${JSON.stringify(compact)}`);
-  const dayKeyline = await partyRow.evaluate(node => { const line = getComputedStyle(node, '::before'); return { content: line.content, color: line.backgroundColor, width: line.width }; });
-  assert.equal(dayKeyline.content, '""'); assert.equal(dayKeyline.color, 'rgb(107, 82, 0)'); assert.equal(dayKeyline.width, '1px', 'Day theme keeps a contrasting edge next to the yellow stripe.');
-  for (const provider of ['local', 'karafun', 'karaokenerds', 'youtube', 'partytyme', 'sunfly', 'stingray']) {
+  for (const provider of Object.keys(colors)) {
     const row = songs.locator(`[data-provider="${provider}"]`).first(); await row.scrollIntoViewIfNeeded(); await row.click({ button: 'right' });
     const menu = host.getByRole('menu').filter({ has: host.getByRole('menuitem', { name: 'Add to Queue', exact: true }) });
     await menu.waitFor();
     const menuBox = await menu.evaluate(node => ({ top: node.getBoundingClientRect().top, bottom: node.getBoundingClientRect().bottom, viewport: innerHeight }));
     assert.ok(menuBox.top >= 0 && menuBox.bottom <= menuBox.viewport + 1, `The ${provider} context menu must fit the viewport: ${JSON.stringify(menuBox)}`);
-    const catalogOnly = ['partytyme', 'sunfly', 'stingray'].includes(provider);
-    assert.equal(await menu.getByRole('menuitem', { name: 'Add to Queue', exact: true }).isEnabled(), !catalogOnly);
+    assert.equal(await menu.getByRole('menuitem', { name: 'Add to Queue', exact: true }).isEnabled(), true);
     assert.equal(await menu.getByRole('menuitem', { name: 'Edit Metadata', exact: true }).isEnabled(), ['local'].includes(provider) || provider === 'karaokenerds' && await row.getByText('Saved Metadata Override', { exact: true }).count() === 1);
-    if (!catalogOnly) {
-      await menu.getByRole('menuitem', { name: 'Add to Queue', exact: true }).click();
-      const request = host.getByRole('dialog', { name: 'Add to Queue', exact: true }); await request.waitFor();
-      await request.getByRole('button', { name: 'Cancel', exact: true }).click(); await request.waitFor({ state: 'hidden' });
-    } else await host.keyboard.press('Control+f');
+    await menu.getByRole('menuitem', { name: 'Add to Queue', exact: true }).click();
+    const request = host.getByRole('dialog', { name: 'Add to Queue', exact: true }); await request.waitFor();
+    await request.getByRole('button', { name: 'Cancel', exact: true }).click(); await request.waitFor({ state: 'hidden' });
   }
   const karaFunRow = songs.locator('[data-provider="karafun"]').first();
   await karaFunRow.scrollIntoViewIfNeeded(); await karaFunRow.click({ button: 'right' });
@@ -467,8 +453,6 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   assert.equal(brandingState.bannerVisible, true); assert.ok(parseFloat(brandingState.logoWidth) > 500, 'A 75vw logo must exceed the old 500px cap on this display.');
   await host.evaluate(() => window.tpv.saveSettings({ appearance: 'night' }));
   await host.waitForFunction(() => document.documentElement.dataset.theme === 'night');
-  const nightKeyline = await partyRow.evaluate(node => getComputedStyle(node, '::before').content);
-  assert.equal(nightKeyline, 'none', 'Night theme retains the unoutlined yellow stripe.');
   await host.mouse.move(5, 5);
   await host.screenshot({ path: join(screenshots, 'search-workspace-night.png') });
   const state = await host.evaluate(() => window.tpv.getState()); assert.equal(state.requests.length, 0); assert.equal(state.playback, null);

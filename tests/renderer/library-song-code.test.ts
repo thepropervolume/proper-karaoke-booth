@@ -37,7 +37,4 @@ test('online display separates DJ prefixes from canonical catalog numbers and un
   assert.equal(catalogNumberForLibraryResult(verified), 'PVOL-0123');
   assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'youtube', source: { provider: 'youtube', videoId } }), '');
   assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'partytyme', source: { provider: 'partytyme', catalog: 'consumer', videoId: '428' } }), 'PT');
-  assert.equal(djCodeForLibraryResult({ ...local, resultProvider: 'sunfly',
-    catalogOnly: { provider: 'sunfly', id: 'store:428', providerSku: 'SF-428', durationSeconds: null, language: null, webUrl: null, playbackAvailable: false, title: local.title, artist: local.artist },
-  }), 'SF');
 });

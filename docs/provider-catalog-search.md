@@ -2,14 +2,7 @@
 
 The 0.4.3 development build extends the 0.4.2 provider metadata search with default public Sunfly Store title/SF-SKU discovery. Windows 0.4.3 is built and installed; packaged and installed search/identity, privacy, profile-file retention and no-autoplay checks passed. Linux 0.4.3 AppImage/Debian package checks passed from the same frozen runtime, including 52 focused tests and actual search/CLI/profile-clear checks. It does **not** connect their subscription playback. Windows 0.4.2 setup/ZIP and the actual 0.4.1→0.4.2 upgrade are verified. Live public KaraFun/Party Tyme metadata search passed in both the packaged and installed app. Linux 0.4.2 package checks passed; no native macOS build is claimed. See [installation status](installation.md) for delivered artifacts.
 
-## Host Workflow
-
-1. In **Preferences → Library & Sources → Search Results**, enable **Show results from unavailable sources**. Enable the desired catalogs in **Search Sources**, then search in **Song Library** with **All songs** selected. Public Sunfly Store discovery covers titles and SF SKUs.
-2. Each service result shows its own service name alongside the artist, replacing the local DJ/brand-code position. These rows cannot be selected as playable songs, double-clicked into the queue, or added as local library versions. **View on Provider**, when available, opens an approved official page; it does not start booth playback.
-3. Open **Sources → Third-Party Services** to see KaraFun and Party Tyme connection status or search those service catalogs directly.
-4. Turn off **Show results from unavailable sources** to hide search-only matches from Song Library.
-
-Service results appear only under **All Songs**. The library's local metadata review and content filters do not establish provider content coverage. The host authority also refuses all service discovery when the show is age-restricted or has a version allowlist, because these records have not been approved for that show. Changing the query, selected profile, enablement or policy hides obsolete results; late responses cannot replace the latest search. An unavailable service reports its own status without removing local or Karaoke Nerds matches.
+These metadata adapters describe historical releases and internal diagnostics. For current desktop search and account setup, see [Karaoke source status](source-status.md).
 
 ## Available Catalogs
 
@@ -41,7 +34,7 @@ Store query results are cached for five minutes and product details for 24 hours
 
 ## Private Provider Profiles
 
-Existing Sunfly and Stingray developer-profile paths remain available to the opt-in Song Library search. The main process reads the private file. Keep the file in a private folder. Linux and macOS require current-user ownership and no group or other permissions. The app rejects symlinks. Restrict Windows folder ACLs to the account that runs the app.
+Diagnostic adapters can still read existing Sunfly and Stingray developer-profile paths. The main process reads each private file. Keep these files in a private folder. Linux and macOS require current-user ownership and no group or other permissions. The app rejects symlinks. Restrict Windows folder ACLs to the account that runs the app.
 
 Stingray expects a UTF-8 JSON object with **only** these four fields, using provider-issued values:
 
@@ -62,7 +55,7 @@ In `settings.json`, `providerCatalogEnabled` defaults to `true`. `providerCatalo
 
 ## Developer Boundary
 
-The host renderer calls `getProviderCatalogStatus`, `searchProviderCatalog`, `chooseProviderCatalogProfile`, `clearProviderCatalogProfile` and `openProviderCatalogSong` through host-only IPC. Search results contain projected metadata and `playbackAvailable: false`; they are not show versions or commands to play. Provider credentials, tokens, media URLs and licensing payloads stay outside the renderer and singer projections. Official external links are resolved from the latest search by provider/ID and checked against an HTTPS allowlist rather than accepting an arbitrary renderer-supplied URL.
+The host-only compatibility IPC provides metadata with `playbackAvailable: false`. Provider credentials, tokens, media URLs and licensing payloads stay outside the renderer and singer projections. The main process checks any official external link against an HTTPS allowlist.
 
 The initial local control API/CLI does not yet expose provider search or connection mutations. No playback, media download, license acquisition, play reporting or subscription change occurs during catalog search. These capabilities need their own approved implementation and tests. Keep metadata discovery available independently from a future playable-provider adapter, and preserve local hosting during provider failures.
 

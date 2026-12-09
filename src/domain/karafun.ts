@@ -15,6 +15,7 @@ export type KaraFunAccountStatus = {
   revision: number;
   message?: string;
   retrySavedSignIn?: boolean;
+  reauthenticationRequired?: boolean;
   persistence: 'memory-only' | 'os-protected';
 };
 export type KaraFunSong = LibraryResultMetadata & {

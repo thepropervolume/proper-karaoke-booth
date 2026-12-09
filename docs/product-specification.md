@@ -112,7 +112,7 @@ Use clear status words alongside color, strong headings, visible keyboard focus 
 
 Preferences uses compact selectors and action rows that wrap as needed. Help beside the related control is available on hover and keyboard focus. Live connection, preparation and update messages remain visible.
 
-**Service catalogs:** The desktop Sources workspace shows the KaraFun and Party Tyme accounts with green Connected badges for active sessions. Those two services also have a dedicated metadata search in Sources. Song Library can include Sunfly and Stingray metadata through the existing **Show results from unavailable sources** preference. Stored developer profiles remain available for that opt-in workflow. Profiles store paths, and credentials stay in the main process. An empty Sunfly profile path uses public store search. An explicitly configured profile must be valid to use the protected catalog.
+**Service catalogs:** Sources shows account setup for KaraFun and Party Tyme Premium. Song Library uses those services when their accounts are ready for playback. Settings and filters expose sources that support playback. Older metadata-only settings remain readable for compatibility, and diagnostics stay outside the search workspace. The search shortcut focuses Preferences when that dialog is open. The desktop splash stays visible for at least 3.5 seconds and holds the handoff while hovered after loading.
 
 **Planned:** complete settings coverage, migrations and helpful error recovery; layout variants including a genuinely compact single-screen show; complete shortcut coverage for remaining specialized actions; and a global action/command interface. Appearance changes must not interrupt a show. Confirm skip and other show-interrupting actions; routine pause, volume and valid queue edits should not require repeated confirmation. Undo of eligible queue edits is a proposed feature, with any expiry and conflict behavior to be specified.
 
@@ -123,6 +123,8 @@ Preferences uses compact selectors and action rows that wrap as needed. Help bes
 ## 4. Library, import and metadata
 
 **Available:** import local MP4 files or recursively scan a selected folder. Hashing runs in a worker; the host sees progress and paged per-file outcomes and can cancel without losing songs already committed. Results are kept in memory until the next import or app exit. Duplicate contents are detected using SHA-256; source files stay in place. Unreadable or changed files are reported. Actual large-library, network-drive, Dropbox and codec performance require testing. Changed-file errors now receive at most two new complete fingerprint checks after short cancellation-aware waits; other errors are not retried. The real 237-MP4 Dropbox folder first reproduced all-file changed errors, then imported successfully. Final packaged 0.3 imported and persisted all 237 files into a disposable library with zero failures and two non-MP4 files skipped. A separate test injected a changed error on every file before a successful full rehash. Original media and the real show database were unchanged; the exact underlying transient metadata cause is not proven.
+
+**Dropbox desktop folders:** the library manager can index an MP4 folder from a signed-in Dropbox desktop client without reading the video bytes. Booth stores a private path and filesystem snapshot. The first playback preparation verifies the snapshot and binds the exact SHA-256. Later playback checks that hash. Background metadata reads and a restored paused show leave the file alone. Re-indexing can add files and enables the same lazy behavior for previously imported paths. Dropbox handles file transfer and any decision to keep a local copy. Dropbox-supported placeholder behavior requires a native device check.
 
 **Available:** host search covers title, artist, filename basename, DJ code and track number, with sort and metadata/rating filters. Filenames are supplied only to the host. Relink verifies the exact original MP4 or asks the host to explicitly confirm changed contents. A confirmed replacement atomically updates the existing song’s path and fingerprint and resets its content rating. Booth rejects duplicate, stale, nonregular and active replacements and keeps the original files. Before start the full stored fingerprint is checked. An unchanged ordinary resume uses a quick identity check, with a full recheck after an observed change or restart.
 
@@ -334,7 +336,7 @@ Logical entities include Song, exact SongVersion and LocalAsset; Show/Party, Sin
 
 **Saved-library lookup:** `karabooth-cli library` and `GET /v1/library` search visible saved songs and return exact IDs for queue commands. The result includes artist, title, rating and source, with no file paths. Continuation cursors bind to the show, query and visible result sequence. Catalog-wide provider search remains separate.
 
-The host-only catalog IPC introduced in 0.4.2 provides `getProviderCatalogStatus`, `searchProviderCatalog`, `chooseProviderCatalogProfile`, `clearProviderCatalogProfile` and `openProviderCatalogSong`. It projects metadata, configuration state and approved official links. The CLI reads KaraFun and Party Tyme connection states and source visibility. Provider sign-in, catalog search and profile file selection remain in the desktop interface.
+The host-only catalog IPC introduced in 0.4.2 remains available for diagnostic and compatibility checks. It projects metadata, configuration state and approved official links. Account sign-in for playable services is in Sources. The CLI reads KaraFun and Party Tyme connection states and source visibility.
 
 For revisioned queue commands, validate role, show and epoch, expected revision, item state and active policy. Persist the original result with the command ID before replying and reject reused IDs with different content. Stale clients refresh an authorized snapshot. Clients read current state following an uncertain non-queue action. Generation identifiers protect playback from late events and can guard CLI tempo changes when the song advances.
 
@@ -385,6 +387,8 @@ Add to Queue uses the usual optional-singer dialog; the host may leave it empty,
 **Experimental native KaraFun integration, introduced in 0.6.0 and extended in 0.7.0:** connect an existing account through the official, isolated sign-in window in **Sources → KaraFun**. Its first-party engine opens the session; TPV's independent account client checks the session, searches canonical catalog metadata and requests eligible recordings without an embedded vendor application key. Signed-in library results show **KaraFun**, open the ordinary singer dialog and become durable TPV requests. Approved requests prepare and auto-stage without arming a new show. Host Play uses a fresh authorization, verified account-scoped KIT media, one Web Audio clock for its Ogg stems, and timed canvas lyrics over a muted optional backdrop in TPV's singer screen. Pause, resume, seek, Previous, Stop, output recovery, preview and the visual browser mirror share the normal show authority. A denied search or recording request only clears an encrypted sign-in if the session check confirms expiration. Genuine expiration requires sign-in in the KaraFun window.
 
 Remembered sessions use Electron safeStorage only when OS-backed encryption is available; Linux basic_text/plaintext fallback is refused. Restore validates an accepted saved session without opening a browser and retains its opaque account/cache scope. Normal close preserves encrypted records. Explicit sign-out forgets them and silences native playback. On expiry or revocation the host can fill KaraFun’s official form from a previously selected credentials file, then submit it manually. Every performance still requires current authorization. Private cached KITs do not establish permanent/offline rights. Acquisition is bounded to 128 MiB, retained prepared data targets 128 MiB with a pinned active performance, and decoded audio to 512 MiB. Version 0.8.0 adds current-performance per-stem Vocal Mix. Native community playback, pitch/tempo, fixed-mix fallback and distribution/venue terms remain open. Global ratings now use numeric catalog/community keys without imported fingerprints; production needs the compatible validator deployment and no SQL migration. Schema 5 retains schema 4’s native-asset distinction and adds nullable request/history singer identity; older clients refuse the upgraded database.
+
+When a previously connected, enabled source needs a fresh sign-in, the host sees a dismissible notice above playback. Startup checks for renewal and waits for the host to choose **Re-authenticate** before opening the KaraFun sign-in window. With verified credentials on file, KaraBooth submits the visible official form once. The host completes any additional provider prompts. Temporarily unavailable services can retry their saved session from Sources. First-time and explicitly signed-out profiles receive no renewal notice.
 
 Verification separates real account evidence from simulated flows: ordinary official sign-in, session information, canonical search and acquisition of one eligible 5,516,449-byte recording passed, including size/MD5/SHA256 verification and parsing three stems, six artwork members and timing. Generated Ogg playback passed a real muted Electron audio-clock/lyrics test. The complete TPV synthetic account/search/singer/queue/download/player/pause/seek/Previous/sign-out flow also passed. The actual-account TPV Windows rehearsal also passed official sign-in, search, singer selection, queueing, verified preparation, native audio-clock playback with rendered lyrics, pause, seek to 35 seconds, Previous, sign-out fencing and restart without autoplay. It was muted and used a disposable profile; audible sound, full-song listening, physical display/output recovery and native Linux/macOS playback remain separate acceptance gates. The connected TPV mailbox has no new API/SDK approvals; KaraFun's cancellation email gives no access end date, and successful acquisition does not prove plan duration. See the [native integration guide](karafun-native-integration.md).
 
@@ -1087,9 +1091,9 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
   "id": "D13",
   "title": "Song sources",
   "status": "Partial",
-  "description": "Karaoke Nerds, curated YouTube discovery, KaraFun and Party Tyme consumer connections, plus other service metadata.",
+  "description": "Imported folders, Karaoke Nerds, curated YouTube discovery, and KaraFun and Party Tyme consumer connections.",
   "layout": "panels",
-  "toolbar": "Show in Search | Local · Nerds · YouTube · KaraFun · Party Tyme · Sunfly · Stingray",
+  "toolbar": "Show in Search | My Sources · Karaoke Nerds · YouTube · KaraFun · Party Tyme",
   "heading": "KaraFun Account",
   "rows": [
     "Sign In | Official account window",
@@ -1110,37 +1114,33 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
     "Search and Queue | Consumer recordings",
     "Play | Fresh account check every time"
   ],
-  "detail": "Independent source switches hide discovery without disconnecting accounts or stopping queued songs. Party Tyme has yellow rows; its consumer Premium joins the unified queue. Other public service metadata remains search-only."
+  "detail": "Source switches hide eligible results without disconnecting accounts or stopping queued songs. Party Tyme Premium joins the unified queue and uses yellow rows."
 }
 ```
 ```mockup
 {
   "id": "D14",
-  "title": "Service catalog search",
+  "title": "Search sources in Preferences",
   "status": "Current",
-  "description": "Public catalog/store metadata beside local playback; optional developer access stays separate.",
+  "description": "Choose which playable sources participate in library search.",
   "layout": "panels",
-  "toolbar": "Title / artist search | Sunfly Store: title or SF SKU; artist search unverified",
-  "heading": "Service Catalogs - Search Only",
+  "toolbar": "Preferences | Search Sources",
+  "heading": "Library & Sources",
   "rows": [
-    "Catalog Example | Sample Artist | KaraFun | Search only",
-    "Another Example | Another Artist | Party Tyme | Search only",
-    "Store Example | Artist unknown | Sunfly Store | SF123456",
-    "Stingray | Developer API profile needed"
+    "My Sources | Filesystem",
+    "Community | Karaoke Nerds",
+    "Commercial | KaraFun and Party Tyme",
+    "Unmanaged | YouTube"
   ],
-  "side_heading": "Local Queue",
+  "side_heading": "Search Results",
   "side_rows": [
-    "ON STAGE | Alex - Local Song",
-    "NEXT | Casey - Saved Video",
-    "Transport | Local playback unchanged"
+    "Default song sort | Date Added ↓"
   ],
-  "footer_heading": "Catalog Access",
+  "footer_heading": "Preferences",
   "footer_rows": [
-    "Public metadata | No login needed",
-    "Profiles | Sources picker",
-    "Playback | Pending"
+    "Cancel | Save preferences"
   ],
-  "detail": "Provider metadata appears in the shared library with source color/label and the common context menu. Unsupported queue/edit actions are disabled. Sunfly Store remains five first-page songs; store IDs/SKUs never prove streaming access."
+  "detail": "The keyboard search shortcut focuses Search preferences while this dialog is open."
 }
 ```
 

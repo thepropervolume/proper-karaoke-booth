@@ -13,6 +13,8 @@ const tempRoot = await realpath(tmpdir());
 const scratch = await realpath(await mkdtemp(join(tempRoot, 'tpv-startup-splash-')));
 assert.equal(dirname(scratch), tempRoot);
 const bootstrap = join(scratch, 'bootstrap.cjs');
+const screenshots = process.argv[2] ? resolve(process.argv[2]) : null;
+if (screenshots) await mkdir(screenshots, { recursive: true });
 
 await writeFile(bootstrap, `
 const { app, BrowserWindow, nativeTheme, shell } = require('electron');
@@ -22,10 +24,20 @@ if (require('node:fs').realpathSync(app.getPath('userData')) !== process.env.TPV
 nativeTheme.themeSource = 'dark';
 globalThis.qaOpened = [];
 globalThis.qaHostInactive = false;
+globalThis.qaTimes = {};
 shell.openExternal = async url => { globalThis.qaOpened.push(url); };
 const { showInactive } = BrowserWindow.prototype;
+const { show } = BrowserWindow.prototype;
+BrowserWindow.prototype.show = function () {
+  if (this.webContents.getURL().includes('/splash/')) globalThis.qaTimes.splash = performance.now();
+  if (this.webContents.getURL().includes('/renderer/')) globalThis.qaTimes.host ??= performance.now();
+  return show.call(this);
+};
 BrowserWindow.prototype.showInactive = function () {
-  if (this.webContents.getURL().includes('/renderer/')) globalThis.qaHostInactive = true;
+  if (this.webContents.getURL().includes('/renderer/')) {
+    globalThis.qaHostInactive = true;
+    globalThis.qaTimes.host ??= performance.now();
+  }
   return showInactive.call(this);
 };
 const ready = new Promise(resolve => { globalThis.qaReleaseHost = resolve; });
@@ -42,7 +54,8 @@ async function launch(appearance) {
   const profile = join(scratch, appearance);
   await mkdir(profile);
   await writeFile(join(profile, 'settings.json'), JSON.stringify({
-    appearance, desktopUpdateMode: 'off', providerCatalogEnabled: false, sharedCatalogEnabled: false,
+    appearance, desktopUpdateMode: 'off', providerCatalogEnabled: true, showUnavailableSources: true,
+    sharedCatalogEnabled: false, librarySourceFilters: ['sunfly', 'stingray'],
     autoBumper: false, bumperOnLaunch: false,
   }));
   const env = { ...process.env, TPV_SPLASH_PROFILE: profile,
@@ -101,8 +114,52 @@ try {
   await handoff;
   await host.getByRole('searchbox', { name: 'Search library' }).waitFor();
   assert.ok(await electron.evaluate(() => globalThis.qaHostInactive), 'Website activation preserves browser focus.');
-  console.log('Checking Escape on startup in System appearance.');
+  const timing = await electron.evaluate(() => globalThis.qaTimes);
+  assert.ok(timing.host - timing.splash >= 3_480, 'The splash stays visible for the minimum duration.');
+  await host.getByRole('button', { name: 'Preferences', exact: true }).click();
+  const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
+  await preferences.waitFor();
+  await preferences.getByRole('button', { name: 'Close preferences', exact: true }).focus();
+  await host.keyboard.press('Control+f');
+  const preferenceSearch = preferences.getByRole('searchbox', { name: 'Search preferences', exact: true });
+  assert.ok(await preferenceSearch.evaluate(input => input === document.activeElement));
+  await preferenceSearch.fill('Search Sources');
+  await preferences.getByRole('group', { name: 'My Sources', exact: true }).waitFor();
+  assert.equal(await preferences.getByRole('checkbox', { name: /Sunfly|Stingray|DigiTrax|Singa|unavailable sources/i }).count(), 0);
+  if (screenshots) await host.screenshot({ path: join(screenshots, 'preferences-my-sources-day.png') });
+  await preferences.getByRole('button', { name: 'Close preferences', exact: true }).click();
+  await host.keyboard.press('Control+f');
+  const librarySearch = host.getByRole('searchbox', { name: 'Search library', exact: true });
+  assert.ok(await librarySearch.evaluate(input => input === document.activeElement));
+  await host.getByRole('button', { name: 'Filter Sources', exact: false }).click();
+  assert.equal(await host.getByRole('checkbox', { name: /Sunfly|Stingray/i }).count(), 0);
+  await host.keyboard.press('Escape');
+  await host.getByRole('button', { name: 'Sources', exact: true }).click();
+  const sources = host.locator('.sources-panel');
+  await sources.waitFor();
+  assert.doesNotMatch(await sources.innerText(), /Sunfly|Stingray|Karaoke On Demand|Singa|Developer Profile/);
+  if (screenshots) await host.screenshot({ path: join(screenshots, 'sources-day.png') });
   await electron.close();
+
+  console.log('Checking pointer hold after the workspace loads.');
+  electron = await launch('night');
+  const hoverSplash = await splashPage(electron);
+  await electron.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/splash/'))?.focus();
+    globalThis.qaReleaseHost();
+  });
+  await hoverSplash.mouse.move(90, 90);
+  await hoverSplash.waitForFunction(() => document.documentElement.matches(':hover'));
+  await hoverSplash.getByText('Workspace ready.', { exact: true }).waitFor();
+  await new Promise(resolve => setTimeout(resolve, 3_650));
+  assert.equal(await electron.evaluate(() => globalThis.qaTimes.host), undefined, 'Pointer hover keeps the host hidden.');
+  if (screenshots) await hoverSplash.screenshot({ path: join(screenshots, 'splash-workspace-ready-night.png') });
+  const hoveredHandoff = hoverSplash.waitForEvent('close', { timeout: 8000 });
+  await hoverSplash.mouse.move(-4, -4);
+  await hoveredHandoff;
+  await electron.close();
+
+  console.log('Checking Escape on startup in System appearance.');
 
   electron = await launch('system');
   const systemSplash = await splashPage(electron);
@@ -127,7 +184,7 @@ try {
   });
   await quit;
   electron = undefined;
-  console.log('PASS: Signature Band, Day/System themes, accessible license help, compact reflow, restricted website link, host-ready handoff and early Quit.');
+  console.log('PASS: Splash timing, pointer hold, Day/Night/System themes, accessible licensing and link, compact reflow, early Quit, preference search focus and playable source visibility.');
 } finally {
   await electron?.close().catch(() => {});
   await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

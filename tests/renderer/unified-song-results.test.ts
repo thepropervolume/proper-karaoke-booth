@@ -4,18 +4,16 @@ import { unifiedSongResults, RESULT_PROVIDER_COLORS } from '../../src/renderer/u
 import type { KaraFunSearchReply } from '../../src/domain/karafun';
 import { createInitialState } from '../../src/domain';
 import { unifiedLibrary, type LibraryCatalogTrack } from '../../src/domain/unified-library';
-import type { ProviderCatalogSearchResult } from '../../src/domain/provider-catalog';
 import { emptyYouTubeSearchCounts, type YouTubeSearchResult, type YouTubeKaraokeSong } from '../../src/domain/youtube-search';
 const reply: KaraFunSearchReply = { status: 'ok', searchId: 'receipt', songs: [
   { catalog: 'catalog', songId: '123', title: 'Provider Title', artist: 'Provider Artist', durationSeconds: 200, explicit: false },
   { catalog: 'community', songId: '123', title: 'Another Recording', artist: 'Same Artist', durationSeconds: 210, explicit: null },
 ] };
 
-test('authenticated Party Tyme results use normal rows, hide when signed out and supersede its Pro metadata catalog',()=>{
+test('authenticated Party Tyme results use queueable rows and hide when signed out',()=>{
   const partyTyme={status:'ok' as const,searchId:'party-receipt',songs:[{videoId:'34962',title:'Wonderwall',artist:'Oasis',durationSeconds:258,explicit:null}]};
-  const catalogs=[{provider:'partytyme',label:'Party Tyme',status:'ok',message:'',songs:[{provider:'partytyme',id:'PH123',title:'Wonderwall',artist:'Oasis',durationSeconds:258,language:'English',webUrl:null,playbackAvailable:false}]}] as ProviderCatalogSearchResult[];
-  const connected=unifiedSongResults([],new Set(),{karaFunConnected:false,partyTymeConnected:true,partyTyme,catalogs,sort:'import-oldest'});
-  assert.equal(connected.length,1);assert.equal(connected[0].catalogOnly,undefined);assert.deepEqual(connected[0].partyTymeReceipt,{searchId:'party-receipt',videoId:'34962'});assert.equal(connected[0].resultProvider,'partytyme');
+  const connected=unifiedSongResults([],new Set(),{karaFunConnected:false,partyTymeConnected:true,partyTyme,sort:'import-oldest'});
+  assert.equal(connected.length,1);assert.deepEqual(connected[0].partyTymeReceipt,{searchId:'party-receipt',videoId:'34962'});assert.equal(connected[0].resultProvider,'partytyme');
   const signedOut=unifiedSongResults(connected,new Set(),{karaFunConnected:false,partyTymeConnected:false,partyTyme,sort:'import-oldest'});assert.deepEqual(signedOut,[]);
 });
 test('exact source identity merges search matches with the host library, preserving host edits and distinct catalogs', () => {
@@ -35,15 +33,8 @@ test('duet selection preserves exact source, saved host overrides and local mark
   assert.deepEqual(unifiedSongResults([{ ...saved, isDuet: false }, local], new Set([saved.id, local.id]), options).map(row => row.id), ['imported']);
 });
 
-test('connected native results replace search-only KaraFun catalog matches; unsupported services stay visible in the same sort', () => {
-  const catalogs = [{ provider: 'karafun', status: 'ok', songs: [{ provider: 'karafun', id: '123', title: 'Duplicate', artist: 'A' }] },
-    { provider: 'sunfly', status: 'ok', songs: [{ provider: 'sunfly', id: 'SF10', title: 'A First Song', artist: 'Z' }] }] as ProviderCatalogSearchResult[];
-  const rows = unifiedSongResults([], new Set(), { karaFun: reply, catalogs, karaFunConnected: true, sort: 'title-asc' });
-  assert.deepEqual(rows.map(row => row.title), ['A First Song', 'Another Recording', 'Provider Title']);
-  assert.equal(rows[0].catalogOnly?.provider, 'sunfly'); assert.equal(rows[0].source, undefined); assert.equal(rows[0].karaFunReceipt, undefined);
-  const disconnected = unifiedSongResults([], new Set(), { catalogs, karaFunConnected: false, sort: 'import-oldest' });
-  assert.deepEqual(disconnected.map(row => row.resultProvider), ['sunfly']);
-  const saved = unifiedSongResults([{ id: 'saved', title: 'Host Title', artist: 'A', rating: 'clean', source: { provider: 'karafun', catalog: 'catalog', songId: '123' } }], new Set(['saved']), { catalogs, karaFunConnected: false, sort: 'import-oldest' });
+test('disconnected KaraFun hides saved and live matches', () => {
+  const saved = unifiedSongResults([{ id: 'saved', title: 'Host Title', artist: 'A', rating: 'clean', source: { provider: 'karafun', catalog: 'catalog', songId: '123' } }], new Set(['saved']), { karaFunConnected: false, sort: 'import-oldest' });
   assert.equal(saved.filter(row => row.resultProvider === 'karafun').length, 0);
   assert.equal(unifiedSongResults([], new Set(), { karaFun: reply, karaFunConnected: false, sort: 'import-oldest' }).length, 0);
 });
@@ -62,8 +53,8 @@ test('YouTube discovery falls back by song across local, community and other cat
       { videoId: 'Discovery03', title: 'Champagne Supernova', artist: 'Oasis' }, { videoId: 'Discovery04', title: 'Wonderwall', artist: 'Ryan Adams' },
       { videoId: 'Discovery05', title: 'Wonderwall', artist: null }, { videoId: 'Discovery06', title: 'Wonderwall (Live)', artist: 'Oasis' },
       { videoId: 'Discovery07', title: 'Some Might Say', artist: 'Oasis' }]),
-    catalogs: [{ provider: 'sunfly', status: 'ok', songs: [{ provider: 'sunfly', id: 'SF1', title: 'Some Might Say', artist: 'Oasis' }] }] as ProviderCatalogSearchResult[] });
-  assert.deepEqual(rows.map(row => row.id), ['local', 'kn', 'catalog:sunfly:SF1', 'youtube-search:Discovery03', 'youtube-search:Discovery04', 'youtube-search:Discovery06']);
+  });
+  assert.deepEqual(rows.map(row => row.id), ['local', 'kn', 'youtube-search:Discovery03', 'youtube-search:Discovery04', 'youtube-search:Discovery06', 'youtube-search:Discovery07']);
   assert.equal(rows[0].rating, 'clean');
 });
 test('video-title guesses can be reversed; verified artist/track metadata cannot', () => {

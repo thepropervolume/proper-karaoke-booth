@@ -4,7 +4,7 @@ import { karaFunCatalogSongId, type KaraFunAccountStatus, type KaraFunSong } fro
 import { libraryBpm, libraryDate, libraryMusicalKey } from '../domain/library-result-fields';
 import type { KaraFunSource } from '../domain/streaming-source';
 import { karaFunElements, karaFunEnvelopeOk, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
-import { type ProviderCredentials, type ProviderCredentialStore } from './provider-credentials';
+import type { ProviderCredentials, ProviderCredentialStore, ProviderReauthenticationStore } from './provider-credentials';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from './karafun-session-vault';
 
 /** Private account material is never an IPC DTO, show-state field or cache sidecar. */
@@ -37,27 +37,29 @@ export class KaraFunAccount {
   private persistence: KaraFunAccountStatus['persistence'] = 'memory-only';
   constructor(private readonly dependencies: {
     onChange?: (value: KaraFunAccountStatus) => void;
-    authenticate?: (parent?: BrowserWindow, signal?: AbortSignal, credentials?: ProviderCredentials) => Promise<KaraFunAccountSession>;
+    authenticate?: (parent?: BrowserWindow, signal?: AbortSignal, credentials?: ProviderCredentials, submitSavedCredentials?: boolean) => Promise<KaraFunAccountSession>;
     fetch?: typeof fetch; clock?: () => number; timeoutMs?: number;
     sessionStore?: KaraFunSessionStore;
     credentialStore?: ProviderCredentialStore;
+    reauthentication?: ProviderReauthenticationStore;
   } = {}) {}
   status(): KaraFunAccountStatus { return { ...this.current }; }
   revision(): number { return this.current.revision; }
   accountScope(): string | null { return this.current.state === 'connected' ? this.scope : null; }
   subscribe(callback: (value: KaraFunAccountStatus) => void): () => void { this.listeners.add(callback); return () => this.listeners.delete(callback); }
-  private publish(state: KaraFunAccountStatus['state'], message?: string, retrySavedSignIn = false): void {
+  private publish(state: KaraFunAccountStatus['state'], message?: string, retrySavedSignIn = false, reauthenticationRequired = state === 'expired'): void {
     this.current = { state, revision: this.current.revision + 1, persistence: this.persistence,
-      ...(message ? { message } : {}), ...(retrySavedSignIn ? { retrySavedSignIn } : {}) };
+      ...(message ? { message } : {}), ...(retrySavedSignIn ? { retrySavedSignIn } : {}), ...(reauthenticationRequired ? { reauthenticationRequired } : {}) };
     for (const callback of [this.dependencies.onChange, ...this.listeners]) try { callback?.(this.status()); } catch { /* A view cannot invalidate an account operation. */ }
   }
   private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; try { await material?.dispose?.(); } catch {} }
   async disconnect(): Promise<KaraFunAccountStatus> {
     this.controller?.abort(); this.controller = null; this.signingIn = null;
     // Enqueue forgetting before any new connection can save its own session.
-    const clearing = Promise.all([this.dependencies.sessionStore?.clear(), this.dependencies.credentialStore?.clear()]).then(() => true, () => false);
-    this.persistence = 'memory-only'; this.publish('disconnected'); await this.forget();
-    if (await clearing === false) this.publish('disconnected', 'Signed out for this launch. Saved sign-in could not be removed.');
+    const clearing = Promise.all([this.dependencies.sessionStore?.clear(), this.dependencies.credentialStore?.clear(), this.dependencies.reauthentication?.clear()]).then(() => true, () => false);
+    this.persistence = 'memory-only'; this.publish('disconnected'); const revision = this.revision();
+    await this.forget();
+    if (await clearing === false && revision === this.revision()) this.publish('disconnected', 'Signed out for this launch. Saved sign-in could not be removed.');
     return this.status();
   }
   /** App shutdown disposes the live browser/session but preserves OS protection. */
@@ -70,7 +72,7 @@ export class KaraFunAccount {
   /** Startup restores only an already accepted owned session, then validates it.
    * It never opens a browser, resumes a show or retries a password. */
   restore(signal?: AbortSignal): Promise<KaraFunAccountStatus> {
-    if (this.current.state === 'connected' || !this.dependencies.sessionStore) return Promise.resolve(this.status());
+    if (this.current.state === 'connected' || !this.dependencies.sessionStore && !this.dependencies.credentialStore && !this.dependencies.reauthentication) return Promise.resolve(this.status());
     if (this.signingIn) return this.signingIn;
     const controller = new AbortController(); this.controller = controller;
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
@@ -79,9 +81,16 @@ export class KaraFunAccount {
       let saved: KaraFunRememberedSession | null = null;
       let canRetry = false;
       try {
-        saved = await this.dependencies.sessionStore!.load(combined);
+        saved = await this.dependencies.sessionStore?.load(combined) ?? null;
         if (combined.aborted || revision !== this.revision()) return this.status();
-        if (!saved) { this.publish('disconnected'); return this.status(); }
+        if (!saved) {
+          // A verified password or a prior explicit expiry means this profile
+          // has connected before. Never open a sign-in window during launch.
+          const required = await this.dependencies.reauthentication?.required() ||
+            !!await this.dependencies.credentialStore?.load(combined);
+          if (!combined.aborted && revision === this.revision()) this.publish(required ? 'expired' : 'disconnected', required ? messages.expired : undefined);
+          return this.status();
+        }
         if (!/^[A-Za-z0-9._~-]{1,4096}$/.test(saved.sessionKey) || !/^[a-f0-9]{64}$/.test(saved.accountScope) ||
             saved.clientId !== undefined && !/^\d{1,5}$/.test(saved.clientId)) throw failure('invalid-response');
         canRetry = true;
@@ -91,13 +100,17 @@ export class KaraFunAccount {
         // Re-encrypt after validation so safeStorage key rotation can be adopted.
         try { await this.dependencies.sessionStore!.save(saved, combined); } catch { /* Existing encrypted record remains usable. */ }
         if (combined.aborted || revision !== this.revision()) return this.status();
+        await this.dependencies.reauthentication?.clear().catch(() => {});
+        if (combined.aborted || revision !== this.revision()) return this.status();
         this.material = { sessionKey: saved.sessionKey, ...(saved.clientId ? { clientId: saved.clientId } : {}) };
         this.scope = saved.accountScope; this.persistence = 'os-protected'; this.publish('connected');
       } catch (error) {
         if (combined.aborted || revision !== this.revision()) return this.status();
         if (error instanceof KaraFunAccountError && error.code === 'expired') {
-          try { await this.dependencies.sessionStore!.clear(saved?.accountScope); } catch {}
-          if (revision === this.revision()) this.publish('expired', messages.expired);
+          const mark = this.dependencies.reauthentication?.require().catch(() => {});
+          try { await this.dependencies.sessionStore?.clear(saved?.accountScope); } catch {}
+          await mark;
+          if (!combined.aborted && revision === this.revision()) this.publish('expired', messages.expired);
         } else if (canRetry) {
           this.publish('disconnected', 'Saved sign-in could not be checked. Check the connection and retry.', true);
         } else if (error instanceof KaraFunSessionVaultError && error.code === 'unavailable') {
@@ -116,7 +129,8 @@ export class KaraFunAccount {
     const controller = new AbortController(); this.controller = controller;
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     const retrySaved = this.current.retrySavedSignIn === true;
-    this.publish('connecting'); const revision = this.revision();
+    const reauthenticationRequired = this.current.reauthenticationRequired === true;
+    this.publish('connecting', undefined, false, reauthenticationRequired); const revision = this.revision();
     const task = (async () => {
       let material: KaraFunAccountSession | null = null;
       let savedScope: string | null = null;
@@ -128,9 +142,9 @@ export class KaraFunAccount {
           try { credentials = await this.dependencies.credentialStore.load(combined) ?? undefined; } catch {}
         }
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
-        const authenticate = this.dependencies.authenticate ?? (async (parent, signal, credentials) =>
-          (await import('./karafun-account-auth')).authenticateKaraFunAccount(parent, signal, { credentials }));
-        material = await authenticate(parent, combined, credentials);
+        const authenticate = this.dependencies.authenticate ?? (async (parent, signal, credentials, submitSavedCredentials) =>
+          (await import('./karafun-account-auth')).authenticateKaraFunAccount(parent, signal, { credentials, submitSavedCredentials }));
+        material = await authenticate(parent, combined, credentials, credentials !== undefined && !selectedCredentials);
         if (!material || !/^[A-Za-z0-9._~-]{1,4096}$/.test(material.sessionKey) || material.clientId !== undefined && !/^\d{1,5}$/.test(material.clientId)) throw failure('invalid-response');
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         const response = await this.read('session/info', material.clientId ? { client: material.clientId } : {}, material.sessionKey, combined);
@@ -156,6 +170,8 @@ export class KaraFunAccount {
           if (credentialsSaved) savedCredentialScope = scope;
           if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         }
+        await this.dependencies.reauthentication?.clear().catch(() => {});
+        if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         this.material = material; material = null; this.scope = scope; this.persistence = remembered ? 'os-protected' : 'memory-only';
         this.publish('connected', selectedCredentials && !credentialsSaved ? 'Signed in. The selected credentials could not be remembered securely.' :
           this.dependencies.sessionStore && !remembered
@@ -168,7 +184,7 @@ export class KaraFunAccount {
         if (savedCredentialScope) try { await this.dependencies.credentialStore?.clear(savedCredentialScope); } catch {}
         if (revision === this.revision()) {
           const message = error instanceof KaraFunAccountError ? error.message : combined.aborted ? messages.cancelled : messages.unavailable;
-          this.publish('disconnected', message, retrySaved);
+          this.publish(reauthenticationRequired ? 'expired' : 'disconnected', message, retrySaved);
         }
         return this.status();
       } finally { if (this.controller === controller) this.controller = null; }
@@ -232,8 +248,10 @@ export class KaraFunAccount {
         if (!expired) throw failure('unavailable');
       }
       if (error instanceof KaraFunAccountError && error.code === 'expired' && context.scope === this.accountScope()) {
+        const mark = this.dependencies.reauthentication?.require().catch(() => {});
         this.persistence = 'memory-only'; this.publish('expired', messages.expired); await this.forget();
         try { await this.dependencies.sessionStore?.clear(context.scope); } catch {}
+        await mark;
       }
       throw error instanceof KaraFunAccountError ? error : failure('invalid-response');
     }

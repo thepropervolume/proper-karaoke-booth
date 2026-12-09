@@ -6,6 +6,7 @@ import type { PlaylistDestination } from '../domain/playlist-transfer';
 import type { ShowState } from '../domain';
 import { Collections } from './collections';
 import { addImportedPlaylistItem } from './imported-playlists';
+import type { DropboxSnapshot } from './dropbox-media';
 import { RemoteQueue, type RemoteApplause, type RemotePhoto, type RemoteQueueLocalRecording, type RemoteQueueSettings, type RemoteStageTelemetry } from './remote-queue';
 import type { RemoteCatalog } from './remote-catalog';
 import { migrateShowSchema } from './schema-migrations';
@@ -20,6 +21,7 @@ export interface StoredMedia {
   path: string;
   fingerprint: string;
   sourcePath?: string;
+  dropbox?: DropboxSnapshot;
 }
 
 export function mediaPathKey(path: string): string {
@@ -89,11 +91,13 @@ export class Store<T> {
       const remove = this.db.prepare('DELETE FROM media WHERE id = ?');
       const removeOrigin = this.db.prepare('DELETE FROM library_media_origins WHERE version_id = ?');
       const removeImported = this.db.prepare('DELETE FROM imported_playlist_items WHERE version_id = ?');
+      const removeDropbox = this.db.prepare('DELETE FROM dropbox_media WHERE version_id = ?');
       for (const { id, path } of selected) {
         if (this.media(id)?.path !== path) throw new Error('A source location changed. Select the files again.');
         remove.run(id);
         removeOrigin.run(id);
         removeImported.run(id);
+        removeDropbox.run(id);
       }
       this.writeState(state);
     });
@@ -113,6 +117,8 @@ export class Store<T> {
     for (const item of media) {
       putMedia.run(item.id, item.path, item.fingerprint);
       if (item.sourcePath) this.db.prepare('INSERT OR REPLACE INTO library_media_origins (version_id, source_path) VALUES (?, ?)').run(item.id, item.sourcePath);
+      if (item.dropbox) this.db.prepare('INSERT OR REPLACE INTO dropbox_media (version_id, size, mtime_ms) VALUES (?, ?, ?)')
+        .run(item.id, item.dropbox.size, item.dropbox.mtimeMs);
     }
     recordQueuedSongs(this.db, before, state);
     this.db.prepare('INSERT INTO show_state (id, value) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(JSON.stringify(state));
@@ -233,11 +239,36 @@ export class Store<T> {
   }
 
   media(id: string): StoredMedia | undefined {
-    return this.db.prepare('SELECT id, path, fingerprint FROM media WHERE id = ?').get(id) as StoredMedia | undefined;
+    const row = this.db.prepare(`SELECT m.id, m.path, m.fingerprint, d.size, d.mtime_ms AS mtimeMs
+      FROM media m LEFT JOIN dropbox_media d ON m.id=d.version_id WHERE m.id=?`).get(id) as
+      (StoredMedia & { size: number | null; mtimeMs: number | null }) | undefined;
+    if (!row) return;
+    const { size, mtimeMs, ...media } = row;
+    return size === null || mtimeMs === null ? media : { ...media, dropbox: { size, mtimeMs } };
   }
 
   byFingerprint(fingerprint: string): StoredMedia | undefined {
+    if (!fingerprint) return;
     return this.db.prepare('SELECT id, path, fingerprint FROM media WHERE fingerprint = ? LIMIT 1').get(fingerprint) as StoredMedia | undefined;
+  }
+
+  /** Bind the original Dropbox row after its first verified, explicit read. */
+  bindDropboxFingerprint(expected: StoredMedia, fingerprint: string): boolean {
+    this.assertAuthority();
+    if (expected.fingerprint || !expected.dropbox || !/^[a-f0-9]{64}$/.test(fingerprint)) return false;
+    const result = this.db.prepare(`UPDATE media SET fingerprint=? WHERE id=? AND path=? AND fingerprint=''
+      AND EXISTS (SELECT 1 FROM dropbox_media d WHERE d.version_id=media.id AND d.size=? AND d.mtime_ms=?)`)
+      .run(fingerprint, expected.id, expected.path, expected.dropbox.size, expected.dropbox.mtimeMs);
+    return result.changes === 1;
+  }
+
+  /** Re-indexing an already imported Dropbox path keeps its proven hash and saved recording ID. */
+  markDropboxMedia(expected: StoredMedia, dropbox: DropboxSnapshot): void {
+    this.assertAuthority();
+    if (expected.dropbox || !/^[a-f0-9]{64}$/.test(expected.fingerprint)) return;
+    this.db.prepare(`INSERT OR IGNORE INTO dropbox_media (version_id, size, mtime_ms)
+      SELECT id, ?, ? FROM media WHERE id=? AND path=? AND fingerprint=?`)
+      .run(dropbox.size, dropbox.mtimeMs, expected.id, expected.path, expected.fingerprint);
   }
 
   /** Content-identical local files share one host-only vote, independent of filenames or metadata. */
@@ -278,7 +309,8 @@ export class Store<T> {
   detachCachedMedia(expected: StoredMedia): boolean {
     this.assertAuthority();
     const result = this.db.prepare(`DELETE FROM media WHERE id = ? AND path = ? AND fingerprint = ?
-      AND NOT EXISTS (SELECT 1 FROM library_media_origins WHERE version_id = media.id)`)
+      AND NOT EXISTS (SELECT 1 FROM library_media_origins WHERE version_id = media.id)
+      AND NOT EXISTS (SELECT 1 FROM dropbox_media WHERE version_id = media.id)`)
       .run(expected.id, expected.path, expected.fingerprint);
     return result.changes === 1;
   }

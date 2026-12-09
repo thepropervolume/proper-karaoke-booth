@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
-import type { ImportProgress, ImportResult, ImportResultsPage } from '../domain/import-job';
+import type { ImportProgress, ImportResult, ImportResultsPage, ImportSelection } from '../domain/import-job';
 import { hashImportFile, ImportCancelled, ImportFileError } from './import-hash';
 
 type Candidate = { path: string; name: string; kind: 'file' | 'directory'; error?: true; convert?: true; importDirectory?: string };
@@ -9,6 +9,7 @@ type ImportCommitResult = { outcome: 'imported' | 'duplicate'; needsReview?: boo
 /** Optional metadata reading may yield before the atomic commit. */
 export type ImportCommit = (path: string, fingerprint: string, importDirectory?: string, signal?: AbortSignal) => ImportCommitResult | Promise<ImportCommitResult>;
 type Conversion = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal, importDirectory?: string): Promise<ImportCommitResult> };
+type IndexDropboxFile = (path: string, importDirectory: string, signal: AbortSignal) => ImportCommitResult | Promise<ImportCommitResult>;
 export class KaraokeImportFileError extends Error {}
 type Hash = typeof hashImportFile;
 const changedRetryDelays = [100, 250] as const;
@@ -44,7 +45,7 @@ export class ImportJob {
   private results: ImportResult[] = [];
   private completion: Promise<ImportProgress> | null = null;
   constructor(private readonly commit: ImportCommit, private readonly publish: (progress: ImportProgress) => void = () => {},
-    private readonly hash: Hash = hashImportFile, private readonly conversion?: Conversion) {}
+    private readonly hash: Hash = hashImportFile, private readonly conversion?: Conversion, private readonly indexDropbox?: IndexDropboxFile) {}
 
   snapshot(): ImportProgress | null {
     if (!this.progress) return null;
@@ -52,12 +53,14 @@ export class ImportJob {
   }
   private changed(): void { const value = this.snapshot(); if (value) try { this.publish(value); } catch { /* UI notifications must not affect persistence. */ } }
   /** Paths must come from the main-process native picker, never from renderer input. */
-  start(kind: 'files' | 'folder', paths: string[]): ImportProgress {
+  start(kind: ImportSelection, paths: string[]): ImportProgress {
     if (this.controller) throw new Error('An import is already in progress.');
-    if (!['files', 'folder'].includes(kind) || !Array.isArray(paths) || !paths.length || !paths.every(path => typeof path === 'string' && isAbsolute(path))) throw new Error('Invalid import selection.');
+    if (!['files', 'folder', 'dropbox'].includes(kind) || kind === 'dropbox' && !this.indexDropbox ||
+        !Array.isArray(paths) || !paths.length || !paths.every(path => typeof path === 'string' && isAbsolute(path))) throw new Error('Invalid import selection.');
     const signal = new AbortController();
     this.controller = signal; this.results = [];
-    this.progress = { jobId: randomUUID(), phase: 'scanning', discovered: 0, processed: 0, imported: 0, duplicates: 0, failed: 0, cancelled: 0, needsReview: 0, directoriesScanned: 0, skippedUnsupported: 0, current: null };
+    this.progress = { jobId: randomUUID(), phase: 'scanning', discovered: 0, processed: 0, imported: 0, duplicates: 0, failed: 0, cancelled: 0, needsReview: 0, directoriesScanned: 0, skippedUnsupported: 0, current: null,
+      ...(kind === 'dropbox' ? { dropbox: true } : {}) };
     this.changed();
     this.completion = this.run(kind, [...paths], signal);
     return this.snapshot()!;
@@ -103,7 +106,7 @@ export class ImportJob {
     if (signal.aborted) throw new ImportCancelled();
     return this.commit(candidate.path, fingerprint, candidate.importDirectory, signal);
   }
-  private async run(kind: 'files' | 'folder', paths: string[], controller: AbortController): Promise<ImportProgress> {
+  private async run(kind: ImportSelection, paths: string[], controller: AbortController): Promise<ImportProgress> {
     const state = this.progress!;
     let lastScanUpdate = 0;
     const onScan = (event: 'directory' | 'unsupported', name: string) => {
@@ -113,17 +116,20 @@ export class ImportJob {
       if (now - lastScanUpdate >= 200) { lastScanUpdate = now; this.changed(); }
     };
     try {
-      for await (const candidate of candidates(kind, paths, controller.signal, onScan, this.conversion?.selectedExtensions)) {
+      const dropbox = kind === 'dropbox';
+      for await (const candidate of candidates(kind === 'files' ? 'files' : 'folder', paths, controller.signal, onScan, dropbox ? [] : this.conversion?.selectedExtensions)) {
         if (controller.signal.aborted) throw new ImportCancelled();
         state.discovered++;
         if (candidate.error) {
           this.add({ name: candidate.name, kind: candidate.kind, outcome: 'failed', needsReview: false, message: candidate.kind === 'directory' ? 'The directory could not be read.' : this.conversion ? 'Choose a supported video or karaoke lyric file.' : 'Choose an MP4 video file.' });
           this.changed(); continue;
         }
-        state.phase = 'hashing'; state.current = { name: candidate.name, bytesRead: 0, bytesTotal: 0, ...(candidate.convert ? { converting: true } : {}) }; this.changed();
+        state.phase = dropbox ? 'scanning' : 'hashing';
+        state.current = { name: candidate.name, bytesRead: 0, bytesTotal: 0, ...(candidate.convert ? { converting: true } : {}) }; this.changed();
         try {
           // Once an atomic commit begins, finish recording its actual result even if cancellation arrives.
-          const committed = candidate.convert && this.conversion ? await this.conversion.convert(candidate.path, controller.signal, candidate.importDirectory)
+          const committed = dropbox ? await this.indexDropbox!(candidate.path, candidate.importDirectory!, controller.signal)
+            : candidate.convert && this.conversion ? await this.conversion.convert(candidate.path, controller.signal, candidate.importDirectory)
             : await this.importVideo(candidate, controller.signal);
           this.add({ name: candidate.name, kind: 'file', outcome: committed.outcome, needsReview: committed.outcome === 'imported' && !!committed.needsReview });
         } catch (error) {

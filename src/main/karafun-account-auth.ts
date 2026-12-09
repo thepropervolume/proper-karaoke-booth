@@ -5,10 +5,10 @@ import type { ProviderCredentials } from './provider-credentials';
 import { karaFunEnvelopeOk, karaFunSessionKey, parseKaraFunXml } from './karafun-account-protocol';
 
 const LOGIN_URL = 'https://www.karafun.com/my/login.html?backurl=%2Fweb%2Fdiscover%2F';
-type Options = { show?: boolean; timeoutMs?: number; credentials?: ProviderCredentials; onWindow?: (window: BrowserWindow, session: Session) => Promise<void> };
+type Options = { show?: boolean; timeoutMs?: number; credentials?: ProviderCredentials; submitSavedCredentials?: boolean; onWindow?: (window: BrowserWindow, session: Session) => Promise<void> };
 
-/** A password-manager style fill in the first-party page. Leave submission, challenges and errors to KaraFun and the user. */
-export function karaFunCredentialFill({ username, password }: ProviderCredentials): string {
+/** Fill the official form and optionally submit it once after the host starts sign-in. */
+export function karaFunCredentialFill({ username, password }: ProviderCredentials, submit = false): string {
   return `(() => {
     if (location.href !== ${JSON.stringify(LOGIN_URL)}) return;
     const form = document.querySelector('form#frm_login[name="signform"]');
@@ -18,6 +18,10 @@ export function karaFunCredentialFill({ username, password }: ProviderCredential
     if (!(login instanceof HTMLInputElement) || !(password instanceof HTMLInputElement) || login.value || password.value) return;
     login.value = ${JSON.stringify(username)};
     password.value = ${JSON.stringify(password)};
+    if (!${submit}) return;
+    const button = form.querySelector('input[type="submit"][name="sbm_signin"]');
+    if (button instanceof HTMLInputElement && button.form === form && !button.disabled && !button.hasAttribute('formaction') &&
+        !button.hasAttribute('formmethod') && !button.hasAttribute('formtarget') && (!form.target || form.target === '_self')) form.requestSubmit(button);
   })()`;
 }
 /** Official first-party browser sign-in creates its own session. No vendor app key,
@@ -59,7 +63,7 @@ export async function authenticateKaraFunAccount(parent?: BrowserWindow, signal?
     let credentials: ProviderCredentials | undefined = options.credentials;
     window.webContents.on('dom-ready', () => {
       if (!credentials || window.webContents.getURL() !== LOGIN_URL || signal?.aborted) return;
-      const code = karaFunCredentialFill(credentials);
+      const code = karaFunCredentialFill(credentials, options.submitSavedCredentials);
       credentials = undefined;
       void window.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code }]).catch(() => {});
     });
@@ -94,7 +98,8 @@ export async function authenticateKaraFunAccount(parent?: BrowserWindow, signal?
           ...(client && /^\d{1,5}$/.test(client) ? { clientId: client } : {}) });
       } else if (method === 'Network.responseReceived') {
         const url = new URL(params.response.url);
-        if ([401, 403, 429].includes(params.response.status) && (requests.has(params.requestId) || url.hostname === 'www.karafun.com' && params.type === 'Document')) fail('unavailable');
+        if ([401, 403, 429].includes(params.response.status) && (requests.has(params.requestId) ||
+            !loginFormSubmitted && url.hostname === 'www.karafun.com' && params.type === 'Document')) fail('unavailable');
       } else if (method === 'Network.loadingFinished') {
         const request = requests.get(params.requestId); if (!request) return; requests.delete(params.requestId);
         if (!request.accountLoginPresent) return; // Never connect TPV to an anonymous browsing session.

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Version } from '../domain';
+import type { ImportSelection } from '../domain/import-job';
 import type { LibraryMediaEntry, LibraryMediaRemoval } from '../domain/media-review';
 import { ImportPanel, type ImportBridge } from './ImportPanel';
 import '../styles/library-media-manager.scss';
@@ -14,7 +15,7 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
   refresh: number;
   importing: boolean;
   fileOperation: boolean;
-  onAdd(kind: 'files' | 'folder'): Promise<ActionResult>;
+  onAdd(kind: ImportSelection): Promise<ActionResult>;
   onRemove(input: LibraryMediaRemoval): Promise<ActionResult>;
   onClose(): void;
 }) {
@@ -66,7 +67,7 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
   const start = activePage * PAGE_SIZE;
   const disabled = importing || fileOperation || adding || editing;
   const switchTab = (next: typeof tab) => { setTab(next); setQuery(''); setPage(0); };
-  const add = async (kind: 'files' | 'folder') => {
+  const add = async (kind: ImportSelection) => {
     setAdding(true); setError(''); setMessage('');
     try {
       const result = await onAdd(kind);
@@ -100,6 +101,8 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
       <div role="group" aria-label="Add to library">
         <button type="button" disabled={disabled} onClick={() => void add('files')}>Add Files…</button>
         <button type="button" disabled={disabled} onClick={() => void add('folder')}>Add Folder…</button>
+        <button type="button" disabled={disabled} title="Choose a folder from the Dropbox desktop app. Dropbox fetches online-only videos when Booth opens them for playback."
+          onClick={() => void add('dropbox')}>Add Dropbox Desktop Folder…</button>
       </div>
     </div>
     <label>Find {tab}<input type="search" value={query} autoFocus onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>

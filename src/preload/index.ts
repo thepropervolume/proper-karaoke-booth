@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ImportSelection } from '../domain/import-job';
 import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { HomeAssistantMqttSettingsInput, HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/track-adjustments';
@@ -269,7 +270,7 @@ contextBridge.exposeInMainWorld('tpv', {
     ipcRenderer.on('host:focus-search', listener);
     return () => ipcRenderer.removeListener('host:focus-search', listener);
   },
-  importFiles: (kind?: 'files' | 'folder' | 'choose') => ipcRenderer.invoke('host:import', kind),
+  importFiles: (kind?: ImportSelection | 'choose') => ipcRenderer.invoke('host:import', kind),
   cdg: {
     status: () => ipcRenderer.invoke('host:cdg-status'),
     start: () => ipcRenderer.invoke('host:cdg-import'),

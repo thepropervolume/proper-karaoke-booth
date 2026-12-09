@@ -21,7 +21,7 @@
 .app > .queue-separator { grid-column: 4; grid-row: 2; }
 .app > .host-queue-panel { grid-column: 5; grid-row: 2; }
 .app[data-library-hidden] > .host-queue-panel { grid-column: 3 / -1; }
-.app > .transport { grid-column: 3 / -1; grid-row: 3; min-width: 0; }
+.app > .host-playback-rail { grid-column: 3 / -1; grid-row: 3; min-width: 0; }
 .host-queue-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--panel); }
 .host-queue-panel > .rotation { flex: 1 1 120px; min-width: 0; min-height: 0; overflow: auto; border-left: 0; }
 .panel-separator { position: relative; z-index: 3; background: var(--line); touch-action: none; user-select: none; outline-offset: -2px; }
@@ -68,7 +68,7 @@
   .app[data-layout='library'] > .queue-separator { grid-column: 3; grid-row: 3; }
   .app[data-layout='library'] > .host-queue-panel { grid-column: 3; grid-row: 4; }
   .app[data-layout='library'][data-library-hidden] > .host-queue-panel { grid-row: 2; }
-  .app[data-layout='library'] > .transport { grid-column: 3; grid-row: 5; }
+  .app[data-layout='library'] > .host-playback-rail { grid-column: 3; grid-row: 5; }
 }
 @media (max-width: 850px) {
   .app {
@@ -90,7 +90,7 @@
   .app > .main-panel { grid-column: 1; grid-row: 3; }
   .app > .host-queue-panel, .app[data-library-hidden] > .host-queue-panel { grid-column: 1; grid-row: 4; }
   // Keep controls reachable when the stacked workspace exceeds the viewport.
-  .app > .transport { grid-column: 1; grid-row: 5; position: sticky; bottom: 0; z-index: 2; }
+  .app > .host-playback-rail { grid-column: 1; grid-row: 5; position: sticky; bottom: 0; z-index: 2; }
   .app > .sidebar-separator, .app > .queue-separator { display: none; }
   .sidebar:has(.room-share-card) {
     display: grid;

@@ -2,16 +2,16 @@ import type { LibrarySearchVersion } from '../domain/unified-library';
 import type { KaraFunSearchReply } from '../domain/karafun';
 import type { PartyTymeSearchReply } from '../domain/partytyme';
 import type { YouTubeSearchResult } from '../domain/youtube-search';
-import type { ProviderCatalogId, ProviderCatalogSearchResult, ProviderCatalogSong } from '../domain/provider-catalog';
+import type { SourceId } from '../domain/settings';
 import type { LibrarySort } from '../domain/library-view';
 import { songSearchIdentity as songKey } from '../domain/song-identity';
 import { sourceForVersion } from '../domain/source-visibility';
 import type { LibraryResultMetadata } from '../domain/library-result-fields';
 import { showNewestVerifiedRevisions } from './recording-revisions';
 
-export type SongResultProvider = 'local' | 'youtube' | 'karaokenerds' | ProviderCatalogId;
+export type SongResultProvider = SourceId;
 export type SongResult = LibrarySearchVersion & LibraryResultMetadata & {
-  resultProvider: SongResultProvider; persisted: boolean; catalogOnly?: ProviderCatalogSong;
+  resultProvider: SongResultProvider; persisted: boolean;
   durationSeconds?: number | null;
   channelName?: string;
   karaFunReceipt?: { searchId: string; songId: string; catalog: 'catalog' | 'community' };
@@ -43,7 +43,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   matches?: (row: SongResult) => boolean;
   filenames?: Readonly<Record<string, string>>;
   missingMedia?: ReadonlySet<string>;
-  catalogs?: readonly ProviderCatalogSearchResult[] | null; karaFunConnected: boolean; sort: LibrarySort;
+  karaFunConnected: boolean; sort: LibrarySort;
 }): SongResult[] {
   const rows: SongResult[] = [], seen = new Set<string>();
   // Apply visibility before YouTube duplicate suppression: a hidden source
@@ -51,7 +51,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   const append = (row: SongResult) => {
     if (input.sourceVisibility?.[row.resultProvider] === false || input.sourceFilters?.length && !input.sourceFilters.includes(row.resultProvider)) return;
     if (input.matches && !input.matches(row)) return;
-    const key = row.catalogOnly ? `catalog:${row.catalogOnly.provider}:${row.catalogOnly.id}` : identity(row);
+    const key = identity(row);
     if (!seen.has(key)) { seen.add(key); rows.push(row); }
   };
   const youtubeMetadata = new Map(input.youtube?.songs.map(song => [song.videoId, song]) ?? []);
@@ -89,12 +89,6 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
     id: `youtube-search:${song.videoId}`, title: song.title, artist: song.artist, rating: 'unrated', source: { provider: 'youtube', videoId: song.videoId },
     resultProvider: 'youtube', persisted: false, durationSeconds: song.durationSeconds, channelName: song.channelName, dateAdded: song.dateAdded,
     youtubeSearchReceipt: { searchId: input.youtube.searchId, videoId: song.videoId },
-  });
-  // KaraFun has one authenticated search path; public metadata must not reappear
-  // as an unplayable substitute when that account is disconnected.
-  for (const result of input.catalogs ?? []) if (result.status === 'ok' && result.provider !== 'karafun' && !(result.provider === 'partytyme' && input.partyTymeConnected)) for (const song of result.songs) append({
-    id: `catalog:${song.provider}:${song.id}`, title: song.title, artist: song.artist || '', rating: song.explicit === true ? 'explicit' : song.explicit === false ? 'clean' : 'unrated',
-    resultProvider: song.provider, persisted: false, catalogOnly: song, durationSeconds: song.durationSeconds,
   });
   const discovery = (row: SongResult) => !!row.youtubeSearchReceipt;
   const availableSongs = new Set(rows.filter(row => row.resultProvider !== 'youtube').map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));

@@ -4,9 +4,10 @@ import '../styles/host-notices.scss';
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
-export function HostNotice({ tone = 'info', title, message, action, onDismiss, children }: {
+export function HostNotice({ tone = 'info', title, label = title, message, action, onDismiss, children }: {
   tone?: NoticeTone;
   title?: string;
+  label?: string;
   message?: string;
   action?: { label: string; run(): void; disabled?: boolean };
   onDismiss?(): void;
@@ -14,7 +15,7 @@ export function HostNotice({ tone = 'info', title, message, action, onDismiss, c
 }) {
   const messageId = useId();
   const icon = tone === 'error' || tone === 'warning' ? 'warning' : tone === 'success' ? 'check' : 'info';
-  return <section className={`host-notice host-notice--${tone}`} aria-label={title}>
+  return <section className={`host-notice host-notice--${tone}`} aria-label={label}>
     <Icon name={icon} />
     <div className="host-notice__body">
       {action ? <button className="host-notice__primary" type="button" disabled={action.disabled} onClick={action.run}
@@ -28,6 +29,6 @@ export function HostNotice({ tone = 'info', title, message, action, onDismiss, c
       </>}
       {children}
     </div>
-    {onDismiss && <button type="button" className="host-notice__dismiss" aria-label={title ? 'Dismiss ' + title : 'Dismiss message'} onClick={onDismiss}><Icon name="close" /></button>}
+    {onDismiss && <button type="button" className="host-notice__dismiss" aria-label={label ? 'Dismiss ' + label : 'Dismiss message'} onClick={onDismiss}><Icon name="close" /></button>}
   </section>;
 }

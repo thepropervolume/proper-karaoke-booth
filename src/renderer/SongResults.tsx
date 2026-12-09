@@ -159,11 +159,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
             title={`Browse songs from ${value}`} aria-label={`Browse songs from ${value}`}
             onClick={event => { event.stopPropagation(); onBrowseBrand(browse); }} onDoubleClick={event => event.stopPropagation()}>{value}</button>;
         }
-        if (field === 'source') {
-          const label = <span className="song-option__cell song-option__source" data-field={field} key={field}
-            title={row.catalogOnly ? undefined : value}>{value}{row.catalogOnly ? ' · Catalog' : ''}</span>;
-          return row.catalogOnly ? <Tooltip key={field} text="Catalog search only. Playback is not connected for this service.">{label}</Tooltip> : label;
-        }
+        if (field === 'source') return <span className="song-option__cell song-option__source" data-field={field} key={field} title={value}>{value}</span>;
         return <span className="song-option__cell" data-field={field} key={field} title={value || undefined}>{value}</span>;
       })}
       <span className="song-option__actions">{star(row)}</span>

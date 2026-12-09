@@ -9,7 +9,7 @@ import desktopIdentity from '../../assets/branding/desktop-identity.json';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync } from 'node:fs';
-import { unlink, readFile, lstat, mkdir, open, rm } from 'node:fs/promises';
+import { unlink, readFile, lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
@@ -84,6 +84,8 @@ import { inspectMediaLocation, MediaReview } from './media-review';
 import { startPolicyError } from './playback-policy';
 import { openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
+import { containsDropboxFolder, dropboxDirectories, DropboxMediaChanged, fingerprintDropboxPlayback, snapshotDropboxMedia, type DropboxSnapshot } from './dropbox-media';
+import type { ImportSelection } from '../domain/import-job';
 import { mediaErrorDetail, mediaVerificationDetail } from './media-error-message';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
@@ -148,7 +150,7 @@ import { KaraFunAccount } from './karafun-account';
 import { KaraFunSessionVault } from './karafun-session-vault';
 import { KaraFunHost } from './karafun-host';
 import { PartyTymeAccount } from './partytyme-account';
-import { ProviderCredentialVault, readProviderCredentials } from './provider-credentials';
+import { ProviderCredentialVault, ProviderReauthenticationMarker, readProviderCredentials } from './provider-credentials';
 import { PartyTymeHost } from './partytyme-host';
 import { PartyTymeMediaCache, type PartyTymePrepared } from './partytyme-media';
 import { KaraFunMediaCache, type KaraFunPreparedMedia } from './karafun-media';
@@ -218,7 +220,7 @@ async function filteredCatalogResult(result: LocalCatalogResult, signal?: AbortS
       if (songs.size) for (const version of state.versions) {
         if (version.source || version.removedFromLibrary || !songs.has(songIdentity(version)) || !isVersionAllowed(state, version.id, settings)) continue;
         const file = store.media(version.id);
-        if (!file || extname(file.path).toLowerCase() !== '.mp4') continue;
+        if (!file || file.dropbox || extname(file.path).toLowerCase() !== '.mp4') continue;
         files.push(file);
         if (files.length === 4) break;
       }
@@ -775,7 +777,7 @@ function queueMediaReady(versionId: string): boolean {
 }
 function availableQueueVideo(id: string) {
   const media = store.media(id);
-  if (!media || !isAbsolute(media.path) || extname(media.path).toLowerCase() !== '.mp4' ||
+  if (!media || media.dropbox || !isAbsolute(media.path) || extname(media.path).toLowerCase() !== '.mp4' ||
       !/^[a-f0-9]{64}$/i.test(media.fingerprint) || mediaIsBeingTrashed(media.path)) return;
   try {
     const file = lstatSync(media.path, { throwIfNoEntry: false });
@@ -1147,7 +1149,7 @@ function publishDisplay(): void {
   const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube');
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
-    trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint ?? version.id),
+    trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint || version.id),
     singerId: partnerIds(request).length ? null : request.singerId,
     trackTitle: version.title,
     artist: version.artist,
@@ -1167,7 +1169,8 @@ function publishDisplay(): void {
   const native = currentNativeKaraFun();
   const backdrop = native ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
   const partyReady = playback && activePartyTyme?.generation === playback.generationId && activePartyTyme.versionId === version?.id && activePartyTyme.revision === partyTymeAccount?.revision() && partyTymeAccount.status().state === 'connected';
-  const current = playback && request && version && media && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
+  const dropboxReady = !media?.dropbox || verifiedPlayback?.generation === playback?.generationId;
+  const current = playback && request && version && media && dropboxReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
     kind: native ? 'karafun' : 'video',
     ...(native ? { karaFun: { timing: native.media.kit.timing, durationSeconds: native.media.kit.timing.durationSeconds,
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
@@ -1294,10 +1297,18 @@ function restrictWindow(window: BrowserWindow): void {
 }
 let hostActionsReady = false;
 function revealStartupHost(): void {
-  if (!startupSplash || !host || !hostWindowPainted || !hostActionsReady || host.isDestroyed() || shuttingDown) return;
-  const splash = startupSplash;
-  startupSplash = null;
-  splash.showHost(host);
+  if (!host || !hostWindowPainted || !hostActionsReady || host.isDestroyed() || shuttingDown) return;
+  const window = host;
+  const ready = () => {
+    if (host !== window || window.isDestroyed() || shuttingDown) return;
+    startupSplash = null;
+    openPendingSession();
+    const actions = pendingHostActions; pendingHostActions = [];
+    for (const action of actions) window.webContents.send('host:app-action', action);
+    void checkForStartupUpdate(window).catch(() => {});
+  };
+  if (startupSplash) startupSplash.showHost(window, ready);
+  else ready();
 }
 const launchIntent = parseLaunchIntent(process.argv);
 let pendingHostActions: AppAction[] = launchIntent ? [launchIntent === 'keybindings' ? 'keybindings' : 'preferences'] : [];
@@ -1308,7 +1319,7 @@ let pendingSession = app.commandLine.hasSwitch(restoreRestartSwitch) ? undefined
 if (pendingSession) startupBumperPending = false;
 
 function openPendingSession() {
-  if (!pendingSession || !hostWindowPainted || !hostActionsReady || shuttingDown) return;
+  if (!pendingSession || startupSplash || !hostWindowPainted || !hostActionsReady || shuttingDown) return;
   const window = showHostWindow();
   if (!window) return;
   const session = pendingSession;
@@ -1325,7 +1336,7 @@ function openPendingSession() {
 }
 
 function showHostWindow(): BrowserWindow | null {
-  if (startupSplash && !hostActionsReady) { startupSplash.focus(); return null; }
+  if (startupSplash) { startupSplash.focus(); return null; }
   if (!host || host.isDestroyed()) return null;
   if (host.isMinimized()) host.restore();
   host.show(); host.focus();
@@ -2005,7 +2016,9 @@ function createHost(): void {
   const window = host;
   restrictWindow(window);
   window.webContents.on('render-process-gone', () => diagnostics?.record('renderer-exited'));
-  window.once('ready-to-show', () => { hostWindowPainted = true; revealStartupHost(); openPendingSession(); });
+  window.once('ready-to-show', () => {
+    if (!hostWindowPainted) { hostWindowPainted = true; revealStartupHost(); }
+  });
   window.webContents.once('did-finish-load', () => {
     // A hidden Wayland window can finish loading without a paint notification.
     const fallback = setTimeout(() => {
@@ -2544,11 +2557,12 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     if (wasIntermission) publishDisplay();
     try {
       const { requestId, versionId } = playbackSelection(command);
-      const media = versionId && store.media(versionId);
+      let media = versionId && store.media(versionId);
       if (!media) return fileProblem(versionId, 'The song has no playable file linked.');
       const nativeVersion = state.versions.find(version => version.id === versionId)?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
-      const pinned = command.type === 'resume' && activeKaraFun?.generation === state.playback?.generationId && activeKaraFun?.versionId === versionId ? activeKaraFun.media : undefined;
+      const pinned = command.type === 'resume' && activeKaraFun && activeKaraFun.generation === state.playback?.generationId &&
+        activeKaraFun.versionId === versionId ? activeKaraFun.media : undefined;
       const nativeMedia = nativeVersion ? await karaFunHost.authorizeStart(versionId!, pinned) : null;
       const partyVersion = state.versions.find(version=>version.id===versionId)?.source?.provider === 'partytyme';
       const partyRevision = partyTymeAccount.revision();
@@ -2561,14 +2575,22 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
             verifiedPlayback.id === media.id && verifiedPlayback.path === media.path && verifiedPlayback.fingerprint === media.fingerprint &&
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
         else {
-          const checked = await fingerprintPlaybackMedia(media.path, check.signal);
+          const checked = media.dropbox && !media.fingerprint
+            ? await fingerprintDropboxPlayback(media.path, media.dropbox, check.signal)
+            : await fingerprintPlaybackMedia(media.path, check.signal);
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-          if (checked.fingerprint !== media.fingerprint) return fileProblem(versionId, 'The saved song file has changed since it was added.');
+          if (media.dropbox && !media.fingerprint) {
+            if (!cachedVideoIdentityMatches(media.path, checked.identity) || !store.bindDropboxFingerprint(media, checked.fingerprint))
+              return fileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
+            media = { ...media, fingerprint: checked.fingerprint };
+          } else if (checked.fingerprint !== media.fingerprint) return fileProblem(versionId, 'The saved song file has changed since it was added.');
           sourceIdentity = checked.identity;
         }
       } catch (error) {
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
         if (!existsSync(media.path)) return fileProblem(versionId, 'The saved song file could not be found.');
+        if (media.dropbox) return fileProblem(versionId, error instanceof DropboxMediaChanged
+          ? error.message : 'Dropbox could not prepare this video. Check that Dropbox is running, connected and able to open the file, then try again.');
         return fileProblem(versionId, mediaVerificationDetail(error, command.type === 'resume'));
       } finally { mediaChecks.delete(check); }
       const verified = await mediaIdentityMatches(media.path, sourceIdentity);
@@ -2606,6 +2628,8 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (partyMedia && (partyRevision !== partyTymeAccount.revision() || partyMedia.accountScope !== partyTymeAccount.accountScope())) return {ok:false,error:'The Party Tyme account changed. Sign in and press Play again.'};
       const previousParty = activePartyTyme;
       const generation = command.type === 'resume' ? state.playback!.generationId : command.generationId;
+      const previousVerification = verifiedPlayback;
+      if (media.dropbox) verifiedPlayback = { ...media, generation, identity: sourceIdentity };
       if(partyMedia)activePartyTyme={generation,versionId:versionId!,media:partyMedia,revision:partyRevision};
       else if (command.type === 'playNow') activePartyTyme = null;
       if (nativeMedia) activeKaraFun = { generation,
@@ -2614,7 +2638,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       let result: ReturnType<typeof perform> | undefined;
       try { result = perform(command); }
       finally {
-        if (!result?.ok) { activeKaraFun = previousNative; activePartyTyme = previousParty; }
+        if (!result?.ok) { activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification; }
       }
       if (result.ok && state.playback) { verifiedPlayback = { ...media, generation: state.playback.generationId, identity: sourceIdentity }; reportedMediaError = ''; outputRecovery = null; }
       if (!result.ok && !state.playback) bumper?.karaokeEnded();
@@ -2642,7 +2666,7 @@ async function startLyricImport(path: string, importSettings: Settings, signal?:
   cdgImportParsing = { metadataFormat: importSettings.metadataFormat, metadataTemplates: importSettings.metadataTemplates };
   return cdgImport!.start(path, backdrop, importDirectory);
 }
-async function importFiles(kind: 'files' | 'folder' | 'choose') {
+async function importFiles(kind: ImportSelection | 'choose') {
   if (!host || host.isDestroyed() || shuttingDown || !importJob) throw new Error('Import is unavailable.');
   if (importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive()) throw new Error('An import is already in progress.');
   importPickerOpen = true;
@@ -2653,10 +2677,21 @@ async function importFiles(kind: 'files' | 'folder' | 'choose') {
       if (chosen.response === 2 || shuttingDown || host.isDestroyed()) return null;
       kind = chosen.response === 1 ? 'folder' : 'files';
     }
-    const selection = await dialog.showOpenDialog(host, kind === 'folder'
+    const dropbox = kind === 'dropbox' ? await dropboxDirectories() : undefined;
+    if (dropbox && !dropbox.length) throw new Error('Open the Dropbox desktop app and sign in before choosing a Dropbox folder.');
+    if (shuttingDown || host.isDestroyed()) return null;
+    const selection = await dialog.showOpenDialog(host, dropbox
+      ? { title: 'Add a Dropbox desktop folder to your song library', defaultPath: dropbox[0], properties: ['openDirectory'] }
+      : kind === 'folder'
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
       : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, paired lyrics and ZIP', extensions: ['mp4', ...LYRIC_FILE_EXTENSIONS] }] });
     if (selection.canceled || shuttingDown || !selection.filePaths.length) return null;
+    if (dropbox) {
+      const selected = await realpath(selection.filePaths[0]).catch(() => null);
+      if (!selected || !containsDropboxFolder(dropbox, selected)) throw new Error('Choose a folder inside your Dropbox desktop folder.');
+      selection.filePaths = [selected];
+      if (shuttingDown || host.isDestroyed()) return null;
+    }
     batchImportSettings = structuredClone(settings);
     importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
     return importJob.start(kind, selection.filePaths);
@@ -2771,6 +2806,7 @@ async function serveMedia(request: Request): Promise<Response> {
   try {
     let certificate = verifiedPlayback;
     if (!certificate || certificate.generation !== playback.generationId || certificate.id !== media.id || certificate.path !== media.path || certificate.fingerprint !== media.fingerprint) {
+      if (media.dropbox) return new Response(null, { status: 404 });
       // A restored paused generation can open its display before an explicit
       // resume verifies it. Verify once here as well, without starting audio.
       const key = JSON.stringify([playback.generationId, media.id, media.path, media.fingerprint]);
@@ -2978,6 +3014,7 @@ else {
   karaFunAccount = new KaraFunAccount({
     sessionStore: new KaraFunSessionVault(join(app.getPath('userData'), 'karafun-session.bin')),
     credentialStore: new ProviderCredentialVault(join(app.getPath('userData'), 'karafun-credentials.bin')),
+    reauthentication: new ProviderReauthenticationMarker(join(app.getPath('userData'), 'karafun-reauthentication')),
   });
   karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(() => protectedMediaDirectory('karafun')), {
     lookupCatalogDuets: lookupKaraFunCatalogDuets,
@@ -2993,6 +3030,7 @@ else {
   partyTymeAccount = new PartyTymeAccount({
     vault: new KaraFunSessionVault(join(app.getPath('userData'), 'partytyme-session.bin')),
     credentials: new ProviderCredentialVault(join(app.getPath('userData'), 'partytyme-credentials.bin')),
+    reauthentication: new ProviderReauthenticationMarker(join(app.getPath('userData'), 'partytyme-reauthentication')),
   });
   partyTymeHost = new PartyTymeHost(partyTymeAccount,new PartyTymeMediaCache(() => protectedMediaDirectory('partytyme')),{
     state:()=>state,settings:()=>settings,media:id=>store.media(id),songSeenBefore:version=>store.songSeenBefore(version),
@@ -3004,9 +3042,20 @@ else {
     partyTymeHost.accountChanged();
     if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
   });
-  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string }, releaseDate?: string) => {
+  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string },
+    releaseDate?: string, dropbox?: DropboxSnapshot) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
+    const linked = store.mediaReferences(path);
+    if (dropbox && linked.length) {
+      for (const id of linked) {
+        const version = state.versions.find(item => item.id === id && !item.source && !item.removedFromLibrary);
+        const media = version && store.media(id);
+        if (media && mediaPathKey(path) === mediaPathKey(media.path)) store.markDropboxMedia(media, dropbox);
+      }
+      return { outcome: 'duplicate' as const };
+    }
+    if (linked.some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
     const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
@@ -3022,7 +3071,7 @@ else {
         ...(releaseDate ? { releaseDate } : {}), ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
-    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
+    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}), ...(dropbox ? { dropbox } : {}) }], importDirectory);
     installShowState(result.state);
     // A UI notification must not make a successful durable import look failed.
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
@@ -3056,6 +3105,11 @@ else {
         throw new KaraokeImportFileError(result?.message || 'The karaoke pair could not be imported. Check the audio, lyric and ZIP files.');
       } finally { signal.removeEventListener('abort', cancel); }
     },
+  }, async (path, directory, signal) => {
+    const metadata = await snapshotDropboxMedia(path).catch(() => null);
+    if (!metadata) throw new KaraokeImportFileError('Dropbox did not report this video’s size. Check that the folder is synced and try again.');
+    signal.throwIfAborted();
+    return commitImported(path, '', directory, undefined, undefined, metadata);
   });
   cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, directory) =>
     commitImported(path, fingerprint, directory, { metadataPath: metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', sourcePath }).outcome);
@@ -3211,7 +3265,7 @@ else {
     const version = state.versions.find(item => item.id === versionId);
     if (!version || version.source || !isVersionAllowed(state, versionId, settings)) return { status: 'unsupported' };
     const original = store.media(versionId);
-    if (!original) return { status: 'unsupported' };
+    if (!original?.fingerprint) return { status: 'unsupported' };
     if (metadataRead) return { status: 'busy' };
     const controller = new AbortController();
     metadataRead = { id: requestId, controller };
@@ -3497,11 +3551,6 @@ else {
     if (hostActionsReady) return;
     hostActionsReady = true;
     revealStartupHost();
-    openPendingSession();
-    const actions = pendingHostActions; pendingHostActions = [];
-    for (const action of actions) host?.webContents.send('host:app-action', action);
-    // The renderer has subscribed and loaded its preferences before an update can be announced.
-    if (host) void checkForStartupUpdate(host).catch(() => {});
   });
   ipcMain.handle('host:save-shortcuts', (event, value: unknown) => {
     guardHost(event.sender.id);
@@ -3907,7 +3956,7 @@ else {
   ipcMain.handle('host:stop-bumper', async event => { guardHost(event.sender.id); automaticBumper.cancel(); if (bumper) await bumper.stop(); publishBumper(); return bumperInfo(); });
   ipcMain.handle('host:import', async (event, kind: unknown) => {
     guardHost(event.sender.id);
-    if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'choose') throw new Error('Invalid import type.');
+    if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'dropbox' && kind !== 'choose') throw new Error('Invalid import type.');
     return importFiles(kind ?? 'files');
   });
   ipcMain.handle('host:import-status', event => { guardHost(event.sender.id); return importJob?.snapshot() ?? null; });

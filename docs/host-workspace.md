@@ -2,7 +2,7 @@
 
 ## First launch and sharing
 
-The Signature Band startup splash uses your saved Day or Night appearance, or follows your system. Hover or focus the question mark to read about KaraBooth's license. Press **Escape** to dismiss the help or quit while the app is loading. The website link opens The Proper Volume in your browser. The splash closes when the workspace is ready.
+The Signature Band startup splash uses your saved Day or Night appearance, or follows your system. Hover or focus the question mark to read about KaraBooth's license. Press **Escape** to dismiss the help or quit while the app is loading. The website link opens The Proper Volume in your browser. The splash stays visible for at least three and a half seconds and remains open while the pointer is over it. Press **Ctrl+F** or **Cmd+F** while Preferences is open to focus **Search preferences**.
 
 On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code. Change the handle in **Preferences → Queue & Rooms → Live Queue**.
 
@@ -138,7 +138,7 @@ Open **Live Queue → LAN Singer Screens** and select **Start Singer-Screen Shar
 
 ## Native KaraFun in 0.7.0
 
-Open **Sources → KaraFun → Sign In to KaraFun** and complete the official sign-in window. Search the unified library, choose a connected KaraFun recording and leave the singer empty or enter/select one. Accepted requests prepare and stage automatically; pending moderation waits. Check **Song Preparation** in Sources and retry failures there. By default, approved requests can start idle playback. Press Play to start manually when queued-request autoplay is off. Booth restores a valid sign-in from operating-system protected storage. If KaraFun confirms expiration, select **Sign In to KaraFun** to renew it.
+Open **Sources → KaraFun → Sign In to KaraFun** and complete the official sign-in window. Search the unified library, choose a connected KaraFun recording and leave the singer empty or choose a singer. Accepted requests prepare and stage automatically. Pending moderation waits. Check **Song Preparation** in Sources and retry failures there. By default, approved requests can start idle playback. Press Play to start manually when queued-request autoplay is off. Booth restores a valid sign-in from operating-system protected storage. If KaraFun confirms expiration, select **Re-authenticate** above the playback controls or **Sign In to KaraFun** in Sources to renew it. The official window can submit securely saved credentials once and remains visible for any remaining steps.
 
 If the app could not check your remembered session at launch, use **Retry Saved Sign-In** in Sources. The app keeps the encrypted session through temporary service or secure-storage errors and a cancelled new login. Sign in again if KaraFun confirms it has expired or the saved record is unreadable.
 
@@ -211,6 +211,14 @@ Each local media range uses a verified open file handle. A changed or replaced s
 
 Library results mark a confirmed missing local file as **File missing** and disable queueing. Use **Relink File** from the row’s context menu to locate the original. If a cloud-synced file is still downloading or temporarily unreadable, let it finish syncing and press **Play** to retry.
 
+### Dropbox desktop folders
+
+Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Desktop Folder…** and select it. KaraBooth reads the folder through the local filesystem using the Dropbox desktop app. It indexes the MP4 filenames and filesystem metadata. Each recording appears under **Filesystem** and goes through the normal queue.
+
+Dropbox fetches an online-only video when Booth opens it to prepare playback. Allow time for Dropbox to download and verify that file. Dropbox controls how long the downloaded copy takes up disk space. Use its online-only command to reclaim the space after a show. Folders excluded from the desktop sync cannot be indexed. For a show with limited connectivity, use Dropbox to make the songs available offline in advance.
+
+Choose the same folder again to add new files. Previously linked paths keep their recording IDs. To remove entries, use the library manager. The media in Dropbox belongs to you and stays in place. Other hosts can choose the same shared folder from their own signed-in Dropbox desktop app.
+
 ## Catalog and KJ Picks
 
 The Song Library opens without tracks until you search or choose sources to browse. Open **Source** to select one or more catalogs, including **Filesystem** for imported tracks. Booth remembers your selections on restart. With the filter cleared, typing searches all enabled sources and shows YouTube for songs without another visible match. Online catalogs need a search term to find new tracks. The source switches in Preferences control which providers can contribute results.
@@ -219,11 +227,9 @@ Open the caret at the end of the results header or right-click a heading to choo
 
 Choose **Filter → Duets** to show recordings marked with a **Duet** badge. KaraBooth uses the KaraFun catalog flag when available, and you can mark saved recordings as duets in **Edit Metadata**. A saved host choice takes priority. The filter works on saved songs and on the current KaraFun search results.
 
-The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any source for the common menu; unsupported actions are disabled. Connected KaraFun and Party Tyme consumer Premium can queue. KaraFun rows stay hidden while signed out. The separate public Party Tyme Pro export and available Sunfly/Stingray metadata remain explicitly Search Only. Sunfly Store is bounded title/SF-SKU discovery, while protected Sunfly/Stingray still requires issued profiles. See [provider limits](provider-catalog-search.md).
+The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any result for the common menu. KaraFun and Party Tyme results appear when you have an eligible account connection.
 
-Sources distinguishes public/developer catalog modes. **Choose Developer Profile…** selects optional protected Sunfly access. **Use Public Store Search** clears its selection only and retains the credential file; a bad explicitly selected profile is an error, never a silent public fallback. Stingray's **Remove Profile Selection** likewise keeps its file and leaves Stingray unconfigured. Store results retain the exact SF SKU separately from `store:productID`; these store identities are not streaming identities or proof of subscription access. Missing artist/duration remains unknown; enrichment never guesses from a URL slug.
-
-In **Preferences → Library & Sources → Search Sources**, choose which providers, local files, YouTube, and Karaoke Nerds appear in search. A successful account connection enables that service for search. The Sources switches edit the same preferences. Use **Search Results → Show results from unavailable sources** to browse search-only commercial entries. Library & Sources also contains the blacklist and song-rating configuration. Public Party Tyme Pro snapshots are held only while the app is running, with a 24-hour refresh interval; failed refreshes may retain a clearly labeled older complete public snapshot. Sunfly Store query results are cached for five minutes and matching product detail for 24 hours in the main process. No central or disk cache exists for these catalogs yet. Strict show age restrictions or a version allowlist block provider discovery at the host boundary; local and Karaoke Nerds behavior continues normally. See [provider catalog setup and limits](provider-catalog-search.md).
+In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** covers your imported files and folders. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The shared service schedules upstream refreshes centrally. The catalog status reports the latest successful refresh when known. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 

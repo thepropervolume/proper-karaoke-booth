@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PartyTymeSong, PartyTymeStatus } from '../domain/partytyme';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from './karafun-session-vault';
-import { parseProviderCredentials, validProviderCredentials, type ProviderCredentials, type ProviderCredentialStore } from './provider-credentials';
+import { parseProviderCredentials, validProviderCredentials, type ProviderCredentials, type ProviderCredentialStore, type ProviderReauthenticationStore } from './provider-credentials';
 export const PARTY_TYME_SITE = 'https://www.partytymestreaming.com';
 export const PARTY_TYME_API = 'https://api-ott.partytymestreaming.com';
 type ObjectValue = Record<string, unknown>;
@@ -126,6 +126,7 @@ export class PartyTymeAccount {
         fetch?: typeof fetch;
         vault?: KaraFunSessionStore;
         credentials?: ProviderCredentialStore;
+        reauthentication?: ProviderReauthenticationStore;
         timeoutMs?: number;
     } = {}) {
     }
@@ -234,7 +235,7 @@ export class PartyTymeAccount {
     private useSession(record: PartyTymeMaterial, scope: string, premium: boolean, remembered: boolean, retrySavedSignIn = remembered): void {
         this.live = record;
         this.scope = scope;
-        this.publish({ state: 'connected', premium, persistence: remembered ? 'os-protected' : 'memory-only', retrySavedSignIn });
+        this.publish({ state: 'connected', premium, persistence: remembered ? 'os-protected' : 'memory-only', retrySavedSignIn, reauthenticationRequired: false });
     }
     private start(work: (signal: AbortSignal, current: () => boolean) => Promise<void>, reconnect: boolean): Promise<PartyTymeStatus> {
         if (this.pending) return this.pending;
@@ -254,7 +255,7 @@ export class PartyTymeAccount {
                     const code = error instanceof PartyTymeError ? error.code : undefined;
                     this.publish({
                         state: code === 'expired' ? 'expired' : 'disconnected', premium: false,
-                        retrySavedSignIn: reconnect ? retrySavedSignIn : code !== 'credentials',
+                        retrySavedSignIn: reconnect ? retrySavedSignIn : code !== 'credentials' && code !== 'expired',
                         message: code === 'cancelled' ? new PartyTymeError('unavailable').message : error instanceof PartyTymeError ? error.message :
                             'Saved Party Tyme sign-in could not be opened. Unlock secure storage or reconnect in Sources.'
                     });
@@ -287,11 +288,13 @@ export class PartyTymeAccount {
             if (!rememberedSession) await this.deps.vault?.clear().catch(() => {});
             if (!current()) return;
             if (!rememberedCredentials) await this.deps.credentials?.clear().catch(() => {});
+            if (!current()) return;
+            await this.deps.reauthentication?.clear().catch(() => {});
             if (current()) this.useSession(record, scope, premium, rememberedSession || rememberedCredentials);
         }, true);
     }
     restore(): Promise<PartyTymeStatus> {
-        if (this.live || !this.deps.vault && !this.deps.credentials) return Promise.resolve(this.status());
+        if (this.live || !this.deps.vault && !this.deps.credentials && !this.deps.reauthentication) return Promise.resolve(this.status());
         return this.start(async (signal, current) => {
             let expired = false;
             let saved: KaraFunRememberedSession | null | undefined;
@@ -304,6 +307,8 @@ export class PartyTymeAccount {
                 try {
                     const record = material(JSON.parse(Buffer.from(saved.sessionKey, 'base64url').toString('utf8')));
                     const premium = await this.validate(record, this.signal(signal));
+                    if (!current()) return;
+                    await this.deps.reauthentication?.clear().catch(() => {});
                     if (current()) this.useSession(record, saved.accountScope, premium, true);
                     return;
                 } catch (error) {
@@ -314,20 +319,26 @@ export class PartyTymeAccount {
             if (!current()) return;
             const credentials = await this.deps.credentials?.load(signal);
             if (!current()) return;
-            if (!credentials) {
-                if (expired) throw new PartyTymeError('expired');
-                this.publish({ state: 'disconnected', retrySavedSignIn: false });
+            // Never try an older saved password after an interrupted explicit account change.
+            if (!credentials || saved && saved.accountScope !== credentials.accountScope) {
+                if (expired) await this.deps.reauthentication?.require().catch(() => {});
+                const required = expired || !!await this.deps.reauthentication?.required();
+                if (current()) this.publish({
+                    state: required ? 'expired' : 'disconnected', retrySavedSignIn: false, reauthenticationRequired: required,
+                    message: required ? 'Sign in to Party Tyme again.' : undefined
+                });
                 return;
             }
-            // Never try an older saved password after an interrupted explicit account change.
-            if (saved && saved.accountScope !== credentials.accountScope) throw new PartyTymeError('expired');
             let renewed: Awaited<ReturnType<PartyTymeAccount['authenticate']>>;
             try { renewed = await this.authenticate(credentials, this.signal(signal)); }
             catch (error) {
                 if (current() && error instanceof PartyTymeError && error.code === 'credentials') {
                     // Stop automatic password retries after the provider rejects the saved login.
+                    const mark = this.deps.reauthentication?.require().catch(() => {});
                     await this.deps.credentials?.clear(credentials.accountScope).catch(() => {});
                     if (saved && current()) await this.deps.vault?.clear(saved.accountScope).catch(() => {});
+                    await mark;
+                    if (current()) this.publish({ state: 'expired', premium: false, retrySavedSignIn: false, reauthenticationRequired: true, message: error.message });
                 }
                 throw error;
             }
@@ -338,7 +349,8 @@ export class PartyTymeAccount {
                 if (remembered) void this.deps.vault?.clear(credentials.accountScope).catch(() => {});
                 return;
             }
-            this.useSession(record, credentials.accountScope, premium, true);
+            await this.deps.reauthentication?.clear().catch(() => {});
+            if (current()) this.useSession(record, credentials.accountScope, premium, true);
         }, false);
     }
     async disconnect(): Promise<PartyTymeStatus> {
@@ -347,8 +359,8 @@ export class PartyTymeAccount {
         this.live = null;
         this.scope = null;
         // Queue forgetting before a new connection can publish its own vault entries.
-        const clear = Promise.all([this.deps.vault?.clear(), this.deps.credentials?.clear()]);
-        this.publish({ state: 'disconnected', premium: false, persistence: 'memory-only', retrySavedSignIn: false });
+        const clear = Promise.all([this.deps.vault?.clear(), this.deps.credentials?.clear(), this.deps.reauthentication?.clear()]);
+        this.publish({ state: 'disconnected', premium: false, persistence: 'memory-only', retrySavedSignIn: false, reauthenticationRequired: false });
         const revision = this.revision();
         try { await clear; }
         catch {
@@ -361,7 +373,7 @@ export class PartyTymeAccount {
         this.pending = null;
         this.live = null;
         this.scope = null;
-        this.publish({ state: 'disconnected', premium: false });
+        this.publish({ state: 'disconnected', premium: false, reauthenticationRequired: false });
     }
     private async guarded<T>(work: (record: PartyTymeMaterial, signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
         const record = this.live, revision = this.revision();
@@ -377,7 +389,8 @@ export class PartyTymeAccount {
             if (error instanceof PartyTymeError && error.code === 'expired' && revision === this.revision()) {
                 this.live = null;
                 this.scope = null;
-                this.publish({ state: 'expired', premium: false });
+                void this.deps.reauthentication?.require().catch(() => {});
+                this.publish({ state: 'expired', premium: false, reauthenticationRequired: true });
                 // Renew the account separately. The failed operation still needs a fresh user request.
                 if (this.deps.credentials) void this.restore();
             }

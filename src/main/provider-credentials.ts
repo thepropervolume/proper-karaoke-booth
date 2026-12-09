@@ -1,11 +1,37 @@
 import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
+import { lstat, open, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { ProtectedProviderVault, type KaraFunVaultCipher } from './karafun-session-vault';
 
 export type ProviderCredentials = { username: string; password: string };
 export type ProtectedProviderCredentials = ProviderCredentials & { accountScope: string };
 export type ProviderCredentialStore = Pick<ProtectedProviderVault<ProtectedProviderCredentials>, 'load' | 'save' | 'clear'>;
+export type ProviderReauthenticationStore = { required(): Promise<boolean>; require(): Promise<void>; clear(): Promise<void> };
+
+/** A local empty marker remembers confirmed expiry after the private credential is removed. */
+export class ProviderReauthenticationMarker implements ProviderReauthenticationStore {
+  private tail: Promise<unknown> = Promise.resolve();
+  constructor(private readonly file: string) {}
+
+  private afterPrevious<T>(operation: () => Promise<T>): Promise<T> {
+    const task = this.tail.then(operation);
+    this.tail = task.catch(() => {});
+    return task;
+  }
+  required(): Promise<boolean> {
+    return this.afterPrevious(async () => (await lstat(this.file).catch(() => null))?.isFile() === true);
+  }
+  require(): Promise<void> {
+    return this.afterPrevious(() => writeFile(this.file, '', { flag: 'wx', mode: 0o600 }).catch(error => {
+      if (error.code !== 'EEXIST') throw error;
+    }));
+  }
+  clear(): Promise<void> {
+    return this.afterPrevious(() => unlink(this.file).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    }));
+  }
+}
 
 const limit = 16 * 1024;
 const invalid = () => new Error('Choose a readable credentials file containing one username:password line.');

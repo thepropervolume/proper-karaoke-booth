@@ -17,7 +17,8 @@ import { ensurePlaylistActivity } from './playlist-activity';
 // Version 10 groups imports separately from singer playlists and KJ Picks.
 // Version 11 remembers that a recording was added to an intentional playlist.
 // Version 12 preserves every performer’s identity in group queue and history records.
-export const SHOW_SCHEMA_VERSION = 12;
+// Version 13 keeps Dropbox placeholders distinct from verified media.
+export const SHOW_SCHEMA_VERSION = 13;
 
 export function ensurePerformanceSingers(db: DatabaseSync): void {
   db.exec("CREATE TABLE IF NOT EXISTS performance_singers (generation_id TEXT NOT NULL REFERENCES performance_history(generation_id), singer_id TEXT NOT NULL, PRIMARY KEY (generation_id, singer_id))");
@@ -34,6 +35,7 @@ const required: Record<string, readonly string[]> = {
   imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
   playlist_activity: ['version_id'],
   performance_singers: ['generation_id', 'singer_id'],
+  dropbox_media: ['version_id', 'size', 'mtime_ms'],
 };
 const primaryKeys: Record<string, readonly string[]> = {
   show_state: ['id'], media: ['id'], checkpoint: ['id'], missing_song_requests: ['id'], missing_song_request_reviews: ['request_id'], playlists: ['id'],
@@ -45,6 +47,7 @@ const primaryKeys: Record<string, readonly string[]> = {
   imported_playlists: ['id'], imported_playlist_items: ['version_id'],
   playlist_activity: ['version_id'],
   performance_singers: ['generation_id', 'singer_id'],
+  dropbox_media: ['version_id'],
 };
 const notNull: Record<string, readonly string[]> = {
   show_state: ['value'], media: ['path', 'fingerprint'], checkpoint: ['generation', 'position'],
@@ -58,10 +61,11 @@ const notNull: Record<string, readonly string[]> = {
   imported_playlists: ['id', 'name'], imported_playlist_items: ['version_id', 'playlist_id'],
   playlist_activity: ['version_id'],
   performance_singers: ['generation_id', 'singer_id'],
+  dropbox_media: ['version_id', 'size', 'mtime_ms'],
 };
 const tableSchemaVersions: Readonly<Record<string, number>> = {
   performance_singers: 12, playlist_activity: 11, imported_playlists: 10, imported_playlist_items: 10, library_media_origins: 9, song_queue_history: 7,
-  local_song_ratings: 3, missing_song_request_reviews: 2,
+  local_song_ratings: 3, missing_song_request_reviews: 2, dropbox_media: 13,
 };
 
 /** Reject unrelated or incompatible legacy tables instead of silently stamping them as upgraded. */
@@ -116,6 +120,11 @@ function validateExisting(db: DatabaseSync, complete: boolean, schemaVersion = S
   if (tables.has('library_media_origins') && db.prepare(`SELECT 1 FROM library_media_origins o LEFT JOIN media ON media.id=o.version_id
     WHERE media.id IS NULL OR typeof(o.source_path) <> 'text' OR length(o.source_path) = 0 LIMIT 1`).get())
     throw new Error('Show database has an invalid library media origin.');
+  if (tables.has('dropbox_media') && db.prepare(`SELECT 1 FROM dropbox_media d LEFT JOIN media m ON m.id=d.version_id
+    WHERE m.id IS NULL OR typeof(d.size) <> 'integer' OR d.size < 1 OR d.size > 9007199254740991
+      OR typeof(d.mtime_ms) <> 'integer' OR abs(CAST(d.mtime_ms AS REAL)) > 9007199254740991
+      OR (m.fingerprint <> '' AND (length(m.fingerprint) <> 64 OR m.fingerprint GLOB '*[^0-9a-f]*')) LIMIT 1`).get())
+    throw new Error('Show database has an invalid Dropbox media link.');
   if (schemaVersion >= 10 && complete) {
     if (!db.prepare('SELECT 1 FROM imported_playlists WHERE id = ?').get(IMPORTED_OTHER_ID) ||
         db.prepare(`SELECT 1 FROM imported_playlists
@@ -198,6 +207,7 @@ export function migrateReservedShowSchema(db: DatabaseSync, current: number): vo
         value INTEGER NOT NULL CHECK (typeof(value) = 'integer' AND value BETWEEN 1 AND 10), updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS song_queue_history (identity TEXT PRIMARY KEY NOT NULL);
       CREATE TABLE IF NOT EXISTS library_media_origins (version_id TEXT PRIMARY KEY NOT NULL, source_path TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS dropbox_media (version_id TEXT PRIMARY KEY NOT NULL, size INTEGER NOT NULL, mtime_ms INTEGER NOT NULL);
       INSERT OR IGNORE INTO playlists (id, name, singer_id) VALUES ('kj-picks', 'KJ Picks', NULL);`);
     const history = db.prepare('PRAGMA table_info(performance_history)').all() as { name: string; notnull: number }[];
     if (history.find(column => column.name === 'singer_id')?.notnull === 1) {
