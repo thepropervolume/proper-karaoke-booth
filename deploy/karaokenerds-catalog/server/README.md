@@ -40,6 +40,15 @@ runtime directory as mode-0400 files, satisfying the application's owner-only
 private-file checks even on systems where credential mounts use mode 0440.
 Runtime copies are removed when the service stops.
 
+## Restore the catalog after database maintenance
+
+The read-only catalog requires MySQL. Enabling the catalog also makes it a weak
+startup dependency of MySQL, so it can restart when MySQL starts again. For an
+already-enabled catalog, run `systemctl add-wants mysql.service tpv-karaoke-catalog.service`
+to add the dependency without restarting either service. If the catalog is
+already stopped, start just `tpv-karaoke-catalog.service` and verify public
+desktop and mobile search.
+
 ## Prepare and provision
 
 1. Review these files, the service/operator bundle being deployed, and the existing
