@@ -36,7 +36,7 @@ async function verifyScreenshotInputs(version) {
   return { source, gallery };
 }
 
-async function publishScreenshots({ source, gallery }, commit, runId, attempt, key) {
+async function publishScreenshots({ source, gallery }, commit, runId, attempt, key, latest = false) {
   const root = join(repo, 'release');
   await mkdir(root, { recursive: true });
   const directory = await mkdtemp(join(root, 'screenshots-upload-'));
@@ -56,6 +56,14 @@ async function publishScreenshots({ source, gallery }, commit, runId, attempt, k
   const response = await fetch(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
   assert.equal(response.status, 200, 'The published gallery is unavailable over HTTPS.');
   assert.deepEqual(await response.json(), publicGallery, 'Published screenshot manifest differs from the staged gallery.');
+  const pages = [`${publicBase}/v${gallery.version}/`, ...(latest ? [publicBase + '/'] : [])];
+  await Promise.all(pages.map(async page => {
+    const result = await fetch(page, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+    assert.equal(result.status, 200, 'Could not check the release download page.');
+    const html = await result.text();
+    for (const file of images) assert.ok(html.includes(screenshotPath('booth', gallery.version) + file),
+      'The release download page is missing a published screenshot: ' + file);
+  }));
 }
 
 async function writePlan({ version, commit }) {
@@ -186,7 +194,7 @@ async function main() {
   const sourceSha256 = await sha256(join(repo, 'docs', 'product-specification.md'));
   await sendSsh(['publish', version, commit, runId, attempt, sourceSha256], key);
   assert.ok(await isHosted(version), 'The published release manifest is unavailable over HTTPS.');
-  await publishScreenshots(screenshots, commit, runId, attempt, key);
+  await publishScreenshots(screenshots, commit, runId, attempt, key, true);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `[Karaoke Booth ${version} downloads](${publicBase}/)\n`);
   console.log(`Verified release ${version} at ${publicBase}/`);
 }

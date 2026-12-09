@@ -74,7 +74,8 @@ export function renderScreenshotGallery(gallery) {
   const figures = gallery.screenshots.map(image =>
     '<figure><a href="' + path + image.file + '"><img src="' + path + image.file +
     '" alt="' + xmlText(image.alt) + '" width="' + image.width + '" height="' + image.height +
-    '" loading="lazy" decoding="async"></a><figcaption><strong>' + (platformNames[image.platform] ?? xmlText(image.platform)) + '</strong> · ' +
+    '" loading="lazy" decoding="async"></a><figcaption><strong>' + (Object.hasOwn(platformNames, image.platform) ?
+      platformNames[image.platform] : xmlText(image.platform)) + '</strong> · ' +
     xmlText(image.caption ?? image.alt) + '</figcaption></figure>');
   return '<section class="card release-screenshots" aria-labelledby="screenshots-title"><h2 id="screenshots-title">Screenshots</h2><div>' +
     figures.join('\n') + '</div></section>';
