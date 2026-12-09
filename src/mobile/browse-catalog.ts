@@ -12,7 +12,7 @@ export const BROWSE_LABELS: Record<BrowseSource, string> = {
   karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme Karaoke',
 };
 export const SINGER_SOURCE_LABELS: Record<SourceId, string> = {
-  ...BROWSE_LABELS, local: 'Host Library', youtube: 'YouTube', sunfly: 'Sunfly', stingray: 'Stingray',
+  ...BROWSE_LABELS, local: 'Host Library', dropbox: 'Dropbox', youtube: 'YouTube', sunfly: 'Sunfly', stingray: 'Stingray',
 };
 export const CATALOG_CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
 export type BrowseSong = Song & { source: BrowseSource; brand?: string };

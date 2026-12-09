@@ -19,13 +19,13 @@ export type SongResult = LibrarySearchVersion & LibraryResultMetadata & {
   youtubeSearchReceipt?: { searchId: string; videoId: string };
 };
 export const RESULT_PROVIDER_LABELS: Record<SongResultProvider, string> = {
-  local: 'Filesystem', youtube: 'YouTube', karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme', sunfly: 'Sunfly', stingray: 'Stingray',
+  local: 'Filesystem', dropbox: 'Dropbox', youtube: 'YouTube', karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme', sunfly: 'Sunfly', stingray: 'Stingray',
 };
 export const RESULT_PROVIDER_COLORS: Record<SongResultProvider, string> = {
-  local: '#601CE9', youtube: '#30070d', karaokenerds: '#007bff', karafun: '#d5167a', partytyme: '#FACC15', sunfly: '#d18300', stingray: '#278b91',
+  local: '#601CE9', dropbox: '#1765cc', youtube: '#30070d', karaokenerds: '#007bff', karafun: '#d5167a', partytyme: '#FACC15', sunfly: '#d18300', stingray: '#278b91',
 };
 export const RESULT_PROVIDER_INK: Record<SongResultProvider, string> = {
-  local: '#fff', youtube: '#fff', karaokenerds: '#060d15', karafun: '#fff',
+  local: '#fff', dropbox: '#fff', youtube: '#fff', karaokenerds: '#060d15', karafun: '#fff',
   partytyme: '#201700', sunfly: '#140d02', stingray: '#050e0e',
 };
 // Artist/title are editable and different recordings can share them. Deduplicate

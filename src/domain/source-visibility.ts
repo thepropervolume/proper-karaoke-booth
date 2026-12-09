@@ -7,6 +7,7 @@ export function isCatalogOnlySource(source: SourceId): boolean {
 
 /** Determine discovery origin without confusing cached provider media with imports. */
 export function sourceForVersion(version: Pick<Version, 'source' | 'discoveryOrigin'> & { catalogTrack?: unknown }): SourceId {
+  if (version.source?.provider === 'dropbox') return 'dropbox';
   if (version.source?.provider === 'karafun') return 'karafun';
   if (version.source?.provider === 'partytyme') return 'partytyme';
   if (version.catalogTrack || version.source?.provider === 'youtube' && (version.source.brandSlug || version.discoveryOrigin === 'karaokenerds')) return 'karaokenerds';

@@ -20,6 +20,18 @@ contextBridge.exposeInMainWorld('tpv', {
     retry: (id: string) => ipcRenderer.invoke('host:partytyme-retry', id),
     subscribe: (callback: (value: unknown) => void) => { const listener=(_event:unknown,value:unknown)=>callback(value);ipcRenderer.on('host:partytyme-account',listener);return()=>ipcRenderer.removeListener('host:partytyme-account',listener); },
   },
+  dropboxCloud: {
+    status: () => ipcRenderer.invoke('host:dropbox-status'),
+    connect: () => ipcRenderer.invoke('host:dropbox-connect'),
+    disconnect: () => ipcRenderer.invoke('host:dropbox-disconnect'),
+    folders: (parent: string | null) => ipcRenderer.invoke('host:dropbox-folders', parent),
+    select: (folder: string) => ipcRenderer.invoke('host:dropbox-select', folder),
+    subscribe: (callback: (value: unknown) => void) => {
+      const listener = (_event: unknown, value: unknown) => callback(value);
+      ipcRenderer.on('host:dropbox-status', listener);
+      return () => ipcRenderer.removeListener('host:dropbox-status', listener);
+    },
+  },
   karaFunMix: {
     status: () => ipcRenderer.invoke('host:karafun-mix-status'),
     set: (input: unknown) => ipcRenderer.invoke('host:karafun-mix-set', input),

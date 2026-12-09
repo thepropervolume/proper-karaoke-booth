@@ -211,6 +211,14 @@ Each local media range uses a verified open file handle. A changed or replaced s
 
 Library results mark a confirmed missing local file as **File missing** and disable queueing. Use **Relink File** from the row’s context menu to locate the original. If a cloud-synced file is still downloading or temporarily unreadable, let it finish syncing and press **Play** to retry.
 
+### Dropbox cloud folders
+
+Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
+
+One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth downloads a temporary copy when a recording starts and clears it after playback. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
+
+Development builds enable the Dropbox controls when a Dropbox App key is supplied through `KARABOOTH_DROPBOX_APP_KEY` or one line in `dropbox-app-key.txt` beside the profile’s `settings.json`. Configure a scoped app with `files.metadata.read` and `files.content.read` and register `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. Select **Full Dropbox** access during app registration to browse existing shared folders. KaraBooth uses Dropbox’s browser sign-in with PKCE and system credential storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://www.dropbox.com/developers/reference/oauth-guide)
+
 ### Dropbox desktop folders
 
 Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Desktop Folder…** and select it. KaraBooth reads the folder through the local filesystem using the Dropbox desktop app. It indexes the MP4 filenames and filesystem metadata. Each recording appears under **Filesystem** and goes through the normal queue.
@@ -229,7 +237,7 @@ Choose **Filter → Duets** to show recordings marked with a **Duet** badge. Kar
 
 The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any result for the common menu. KaraFun and Party Tyme results appear when you have an eligible account connection.
 
-In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** covers your imported files and folders. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
+In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem and the configured Dropbox cloud connection. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The shared service schedules upstream refreshes centrally. The catalog status reports the latest successful refresh when known. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 

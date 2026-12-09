@@ -25,6 +25,8 @@ import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
 import { CacheUsageSettings } from './CacheUsageSettings';
 import { DesktopUpdateSettings } from './DesktopUpdateSettings';
+import { DropboxCloudSettings } from './DropboxCloudSettings';
+import type { DropboxStatus } from '../domain/dropbox-cloud';
 import { SearchSourceCheckboxes } from './SourceToggles';
 import { searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
 import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, findHostWorkspaceView, isHostLayout, selectHostWorkspaceView } from '../domain/host-layout';
@@ -37,10 +39,10 @@ import '../styles/settings.scss';
 const groupForSection = { blacklist: 'library', ratings: 'library', youtube: 'library', 'karaoke-nerds-cache': 'library' } as const;
 
 
-export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, searchInput, onSave, onClose }: {
+export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, searchInput, dropboxStatus, onSave, onClose }: {
   value: Settings; path: string; shortcutsPath: string; onSave: (value: Partial<Settings>) => Promise<void>; onClose: () => void;
   libraryColumns: readonly LibraryColumn[]; shortcuts: Shortcuts; onSaveShortcuts: (value: Shortcuts) => Promise<void>; initialSection?: SettingsSection; focusRequest?: number;
-  searchInput: React.Ref<HTMLInputElement>;
+  searchInput: React.Ref<HTMLInputElement>; dropboxStatus?: DropboxStatus;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(value);
@@ -193,8 +195,9 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             </select></label>
             <MetadataPreview draft={metadataDraft} canApply={metadataSaved} />
           </> },
-        { title: 'Search Sources', keywords: 'My Sources Filesystem KaraFun Party Tyme YouTube Karaoke Nerds services source filters', controls: <>
-          <SearchSourceCheckboxes value={searchSourceChoices(draft)} onChange={(id, checked) => setDraft(current => ({
+        { title: 'Search Sources', keywords: 'My Sources Filesystem Dropbox cloud folder KaraFun Party Tyme YouTube Karaoke Nerds services source filters', controls: <>
+          <SearchSourceCheckboxes value={searchSourceChoices(draft)} dropboxConfigured={!!dropboxStatus && dropboxStatus.state !== 'unconfigured'}
+            dropboxControls={window.tpv.dropboxCloud && dropboxStatus && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onChange={(id, checked) => setDraft(current => ({
               ...current, ...sourceSearchPatch(current, { ...searchSourceChoices(current), [id]: checked }),
             }))} />
           </> },

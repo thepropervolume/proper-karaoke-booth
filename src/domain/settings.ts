@@ -23,10 +23,10 @@ export type LyricBackdrop = 'default' | 'none' | 'custom';
 export const SETTINGS_VERSION = 4;
 export type PlaybackAutomationSettings = { settingsVersion: number; autoAdvance: boolean; autoStartQueued: boolean; bumperOnLaunch: boolean; bumperFadeMs: number };
 export type SingerBrandingSettings = { boothName: string; displayLogoSize: number; displayLogoPosition: LogoPosition; bannerEnabled: boolean; bannerText: string; bannerPosition: 'top' | 'bottom'; bannerExpiresAt: string; bannerOnLaunch: boolean };
-export const SOURCE_IDS = ['local', 'karaokenerds', 'youtube', 'karafun', 'partytyme', 'sunfly', 'stingray'] as const;
+export const SOURCE_IDS = ['local', 'dropbox', 'karaokenerds', 'youtube', 'karafun', 'partytyme', 'sunfly', 'stingray'] as const;
 export type SourceId = typeof SOURCE_IDS[number];
 export type SourceVisibility = Record<SourceId, boolean>;
-export const DEFAULT_SOURCE_VISIBILITY: SourceVisibility = { local: true, karaokenerds: true, youtube: true, karafun: true, partytyme: true, sunfly: true, stingray: true };
+export const DEFAULT_SOURCE_VISIBILITY: SourceVisibility = { local: true, dropbox: true, karaokenerds: true, youtube: true, karafun: true, partytyme: true, sunfly: true, stingray: true };
 const DEFAULT_AUTOMATION_SETTINGS: PlaybackAutomationSettings = { settingsVersion: SETTINGS_VERSION, autoAdvance: true, autoStartQueued: true, bumperOnLaunch: true, bumperFadeMs: 1000 };
 const DEFAULT_SINGER_BRANDING: SingerBrandingSettings = { boothName: 'The Proper Volume Karaoke', displayLogoSize: 50, displayLogoPosition: 'classic', bannerEnabled: false, bannerText: '', bannerPosition: 'bottom', bannerExpiresAt: '', bannerOnLaunch: false };
 export type Settings = { latestTrackDays: number; libraryResultFields: LibraryResultField[]; libraryDefaultSort: LibraryResultSort; librarySourceFilters: SourceId[]; librarySourceOrder: SourceId[]; desktopUpdateMode: DesktopUpdateMode; includeBuiltInBumpers: boolean; mobileRoomDiscovery: boolean; applauseEnabled: boolean; applauseVolume: number; pointsEnabled: boolean; sourceVisibility: SourceVisibility; fontFamily: AppearanceFont } & BoothWorkspaceSettings & HostLayoutSettings & PlaybackAutomationSettings & SingerBrandingSettings & SingerQueueSettings & { appearance: Theme; accentColor: AccentColor; autoApprove: boolean; localControlEnabled: boolean; localQueueControlEnabled: boolean; localPlaybackControlEnabled: boolean; rotationMode: RotationMode; maxFutureRequestsPerSinger: number; layout: Layout; metadataFormat: MetadataFormat; metadataTemplates: string[]; masterVolume: number; audioOutputId: string; autoBumper: boolean; autoBumperTrackId: string; showNextSingers: boolean; showDisplayLogo: boolean; singerDisplayFullscreen: boolean; lyricBackdrop: LyricBackdrop; lyricBackdropFile: string; pauseIntervalSeconds: number; retainRemoteMedia: boolean; karaokeNerdsCacheDirectory: string; ytDlpExecutable: string; ytDlpChannel: YtDlpChannel; providerCatalogEnabled: boolean; showUnavailableSources: boolean; providerCatalogProfiles: Record<ProviderCatalogId, string>; sharedCatalogEnabled: boolean; sharedCatalogConfigFile: string; ratingProfileConfigFile: string; khostBridgeConfigFile: string; karaokeNerdsAutoCache: boolean; karaokeNerdsBrands: string[]; karaokeNerdsArtists: string[]; songBlacklist: BlacklistedSong[]; artistBlacklist: string[]; youtubeSearchEnabled: boolean; youtubeSearchMode: YouTubeSearchMode; youtubeApprovedChannels: string[]; youtubeBlockedChannels: string[] };
@@ -109,7 +109,11 @@ export function parseSettings(value: unknown): Settings {
   if (!Array.isArray(sourceFilters) || sourceFilters.length > SOURCE_IDS.length ||
       !sourceFilters.every(source => SOURCE_IDS.includes(source)) || new Set(sourceFilters).size !== sourceFilters.length)
     throw new Error('Invalid library source filters. List each selected source once.');
-  const visibility = merged.sourceVisibility;
+  const originalVisibility = merged.sourceVisibility;
+  // Older profiles have every legacy source field and no Dropbox field.
+  const visibility = originalVisibility && typeof originalVisibility === 'object' && !Array.isArray(originalVisibility) &&
+    !Object.hasOwn(originalVisibility, 'dropbox') && Object.keys(originalVisibility).length === SOURCE_IDS.length - 1
+    ? { ...originalVisibility, dropbox: true } : originalVisibility;
   if (!visibility || typeof visibility !== 'object' || Array.isArray(visibility) || Object.keys(visibility).length !== SOURCE_IDS.length ||
       SOURCE_IDS.some(id => !Object.hasOwn(visibility, id) || typeof visibility[id] !== 'boolean'))
     throw new Error('Invalid source visibility settings: use true or false for each source.');

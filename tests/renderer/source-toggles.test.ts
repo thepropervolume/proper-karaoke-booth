@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { SearchSourceCheckboxes, SourceToggles } from '../../src/renderer/SourceToggles';
 import type { SourceVisibility } from '../../src/domain/settings';
 
-const value: SourceVisibility = { local: false, karaokenerds: true, youtube: false,
+const value: SourceVisibility = { local: false, dropbox: true, karaokenerds: true, youtube: false,
   karafun: true, partytyme: false, sunfly: true, stingray: false };
 
 test('Sources shows the five regular search controls without claiming an account connection', () => {
