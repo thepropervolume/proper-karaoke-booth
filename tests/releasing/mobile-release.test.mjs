@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,6 +11,9 @@ import { exactIosBundleResource } from '../../scripts/provision-testflight.mjs';
 
 const appId = 'com.thepropervolume.karaoke';
 const widgetId = appId + '.liveactivity';
+const windowsGitBash = process.platform === 'win32'
+  ? join(process.env.ProgramFiles ?? 'C:/Program Files', 'Git', 'bin', 'bash.exe')
+  : null;
 
 test('TestFlight provisioning selects a unique exact iOS App ID from neighboring records', () => {
   const record = (id, identifier, platform = 'IOS') => ({ type: 'bundleIds', id, attributes: { identifier, platform } });
@@ -23,12 +27,16 @@ test('TestFlight provisioning selects a unique exact iOS App ID from neighboring
 });
 
 async function fixture({ androidId = appId, androidVersion = '0.10.1', iosBuilds = [14, 14], iosWidgetId = widgetId,
-  includeWidgetProduct = iosWidgetId !== null } = {}) {
+  includeWidgetProduct = iosWidgetId !== null, includeIosUpload = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'tpv-mobile-release-'));
   await mkdir(join(dir, 'scripts')); await mkdir(join(dir, 'mobile')); await mkdir(join(dir, 'src'));
   await cp(resolve('scripts/mobile-release.mjs'), join(dir, 'scripts/mobile-release.mjs'));
   await cp(resolve('scripts/ios-release-targets.mjs'), join(dir, 'scripts/ios-release-targets.mjs'));
   await cp(resolve('scripts/release-artifacts.mjs'), join(dir, 'scripts/release-artifacts.mjs'));
+  if (includeIosUpload) {
+    const uploadScript = await readFile('scripts/upload-testflight.sh', 'utf8');
+    await writeFile(join(dir, 'scripts/upload-testflight.sh'), uploadScript.replaceAll('\r\n', '\n'));
+  }
   await writeFile(join(dir, '.gitignore'), 'release/\nmobile/android/app/build/\n');
   await writeFile(join(dir, 'package.json'), '{"version":"0.10.1"}\n');
   await writeFile(join(dir, 'package-lock.json'), '{"version":"0.10.1","packages":{"":{"version":"0.10.1"}}}\n');
@@ -50,6 +58,38 @@ async function fixture({ androidId = appId, androidVersion = '0.10.1', iosBuilds
   const run = (...args) => spawnSync(process.execPath, [join(dir, 'scripts/mobile-release.mjs'), ...args], { cwd: dir, env: { ...process.env, GITHUB_SHA: commit }, encoding: 'utf8' });
   return { dir, commit, run };
 }
+
+test('iOS upload defaults to internal-only and validates a distinct App Store audience',
+  { skip: windowsGitBash !== null && !existsSync(windowsGitBash) }, async () => {
+    const { dir, commit } = await fixture({ includeIosUpload: true });
+    try {
+      const run = audience => spawnSync(windowsGitBash ?? 'bash', ['scripts/upload-testflight.sh', 'verify'], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_EVENT_NAME: 'workflow_dispatch',
+          GITHUB_REF: 'refs/heads/main',
+          GITHUB_REPOSITORY: 'thepropervolume/proper-karaoke-booth',
+          GITHUB_SHA: commit,
+          RUNNER_OS: 'macOS',
+          RUNNER_ENVIRONMENT: 'github-hosted',
+          TPV_REVIEWED_COMMIT: commit,
+          TPV_TESTFLIGHT_BUILD_NUMBER: '14',
+          TPV_IOS_UPLOAD_AUDIENCE: audience,
+        },
+      });
+      for (const [audience, label] of [['', 'TestFlight Internal Only'], ['internal-only', 'TestFlight Internal Only'],
+        ['app-store', 'App Store Connect']]) {
+        const result = run(audience);
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(result.stdout.includes('Validated iOS upload audience: ' + label + '.'));
+      }
+      const invalid = run('public');
+      assert.equal(invalid.status, 1);
+      assert.match(invalid.stderr, /Choose internal-only or app-store/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
 
 test('store preflight checks one version and commit with separate platform build counters', async () => {
   const { dir, commit, run } = await fixture();
