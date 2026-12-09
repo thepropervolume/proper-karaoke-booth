@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -88,6 +89,28 @@ class ReleaseIndexTest(unittest.TestCase):
         block = mirror.download_block("https://example.com/v1.0.0/", False,
                                       [("Windows", "Special [build]", "https://example.com/build.exe", 47)])
         self.assertIn(r"[Special \[build\]](https://example.com/build.exe)", block)
+
+    def test_gallery_verifies_images_and_preserves_the_existing_release_prose(self):
+        version, product = "0.26.3", "studio"
+        root = f"{SITE}/{product}/screenshots/{version}/"
+        image = b"fictional screenshot"
+        name = "screenshot-studio-editing.png"
+        manifest = json.dumps({"schemaVersion": 1, "product": product, "version": version, "sourceCommit": COMMIT,
+            "screenshots": [{"file": name, "platform": "desktop", "bytes": len(image),
+                "sha256": hashlib.sha256(image).hexdigest(), "alt": 'Preview of "Lyrics"', "caption": "Waveform & lyrics"}]}).encode()
+        files = {root + "screenshots.json": (manifest, {}), root + name: (image, {"Content-Type": "image/png"})}
+        with patch.object(mirror, "request", side_effect=lambda url, **_: files[url]):
+            block = mirror.load_gallery(product, version, COMMIT)
+            draft = mirror.with_gallery("Existing notes", block)
+            self.assertTrue(draft.startswith("Existing notes\n\n"))
+            self.assertIn("Preview of &quot;Lyrics&quot;", draft)
+            self.assertIn("Waveform &amp; lyrics", draft)
+            self.assertEqual(mirror.with_gallery(draft, block), draft)
+            with self.assertRaisesRegex(ValueError, "identity"):
+                mirror.load_gallery(product, version, "b" * 40)
+            files[root + name] = (b"replacement bytes", {"Content-Type": "image/png"})
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                mirror.load_gallery(product, version, COMMIT)
 
 
 if __name__ == "__main__":
