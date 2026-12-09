@@ -1,4 +1,4 @@
-name: Upload an internal iOS beta to TestFlight
+name: Upload a signed iOS build to Apple
 
 on:
   workflow_dispatch:
@@ -11,6 +11,14 @@ on:
         description: Unused positive Apple build number
         required: true
         type: string
+      audience:
+        description: Internal beta or App Store Connect (eligible for App Review)
+        required: true
+        type: choice
+        default: internal-only
+        options:
+          - internal-only
+          - app-store
 
 permissions:
   contents: read
@@ -27,6 +35,7 @@ jobs:
     env:
       TPV_REVIEWED_COMMIT: ${{ inputs.reviewed_commit }}
       TPV_TESTFLIGHT_BUILD_NUMBER: ${{ inputs.build_number }}
+      TPV_IOS_UPLOAD_AUDIENCE: ${{ inputs.audience }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -46,7 +55,7 @@ jobs:
           xcodebuild -resolvePackageDependencies -project mobile/ios/App/App.xcodeproj -scheme App \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/tpv-testflight-swift" -onlyUsePackageVersionsFromResolvedFile
           bash scripts/upload-testflight.sh verify
-      - name: Sign, verify and upload the internal beta
+      - name: Sign, verify and upload the iOS build
         shell: bash
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}

@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { KARAFUN_ROLE_LABELS, KARAFUN_STEM_ROLES, type KaraFunMixBridge, type KaraFunMixCommand, type KaraFunMixStatus } from '../domain/karafun-mix';
+import { DEFAULT_KARAFUN_MIX, KARAFUN_ROLE_LABELS, KARAFUN_STEM_ROLES, type KaraFunMixBridge, type KaraFunMixCommand, type KaraFunMixStatus } from '../domain/karafun-mix';
+import { Icon } from './Icon';
 import { Tooltip } from './Tooltip';
 import '../styles/karafun-mix.scss';
 
@@ -15,6 +16,7 @@ export function KaraFunMixControl({ bridge, generation }: { bridge: KaraFunMixBr
     return () => { alive = false; unsubscribe(); };
   }, [bridge]);
   const current = status?.generation === generation ? status : null;
+  const modified = current?.stems.some(stem => stem.volume !== DEFAULT_KARAFUN_MIX[stem.role]) ?? false;
 
   function position() {
     const anchor = trigger.current?.getBoundingClientRect();
@@ -49,8 +51,11 @@ export function KaraFunMixControl({ bridge, generation }: { bridge: KaraFunMixBr
   }
 
   return <>
-    <Tooltip text={current ? 'Adjust vocal and instrumental levels for this song' : 'Vocal Mix is available during KaraFun playback'}>
-      <button ref={trigger} type="button" disabled={!current} popoverTarget={id} onClick={position}>Vocal Mix</button>
+    <Tooltip placement="above" text={current ? 'Vocal Mix — adjust vocal and instrumental levels' + (modified ? ' · Adjusted for this song' : '') : 'Vocal Mix is available during KaraFun playback'}>
+      <button ref={trigger} type="button" className="icon-button transport-setting" aria-label="Vocal Mix" aria-haspopup="dialog"
+        data-modified={modified || undefined} aria-disabled={!current || undefined} popoverTarget={current ? id : undefined} onClick={position}>
+        <Icon name="vocal-mix" />
+      </button>
     </Tooltip>
     {current && <div key={current.generation} id={id} ref={panel} popover="auto" className="karafun-mix-popover" role="dialog" aria-labelledby={id + '-title'}>
       <KaraFunMixChannels status={current} bridge={bridge} titleId={id + '-title'} onClose={close} />

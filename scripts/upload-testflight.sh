@@ -6,10 +6,22 @@ fail() {
   exit 1
 }
 
+case "${TPV_IOS_UPLOAD_AUDIENCE:-internal-only}" in
+  internal-only)
+    internal_only=YES
+    audience_label='TestFlight Internal Only'
+    ;;
+  app-store)
+    internal_only=NO
+    audience_label='App Store Connect'
+    ;;
+  *) fail 'Choose internal-only or app-store for the iOS upload audience.' ;;
+esac
+
 verify_source() {
   [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/main &&
      "${GITHUB_REPOSITORY:-}" == thepropervolume/proper-karaoke-booth ]] ||
-    fail 'Only a manual dispatch on the Booth main branch can upload to TestFlight.'
+    fail 'Only a manual dispatch on the Booth main branch can upload an iOS build.'
   [[ "${RUNNER_OS:-}" == macOS && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] ||
     fail 'Use the ephemeral GitHub-hosted macOS runner for signing.'
   [[ "${TPV_REVIEWED_COMMIT:-}" =~ ^[0-9a-f]{40}$ &&
@@ -33,6 +45,7 @@ NODE
 )"
   (( TPV_TESTFLIGHT_BUILD_NUMBER >= source_build )) ||
     fail 'Choose a build number at least as high as the one in the reviewed source.'
+  printf 'Validated iOS upload audience: %s.\n' "$audience_label"
 }
 
 
@@ -350,7 +363,7 @@ NODE
   xcodebuild -help >"$scratch/xcodebuild-help.txt" 2>&1 || true
   for option in -authenticationKeyPath -authenticationKeyID -authenticationKeyIssuerID -allowProvisioningUpdates app-store-connect testFlightInternalTestingOnly; do
     grep -Fq -- "$option" "$scratch/xcodebuild-help.txt" ||
-      fail 'This Xcode does not support the required headless signing or TestFlight export options.'
+      fail 'This Xcode does not support the required headless signing or iOS export options.'
   done
   local apple_auth=(-allowProvisioningUpdates -authenticationKeyPath "$auth_key"
     -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer_id")
@@ -362,7 +375,7 @@ NODE
   local signing_style=automatic manual_profile_name='' manual_profile_uuid='' manual_identity=''
   local manual_widget_profile_name='' manual_widget_profile_uuid=''
   if [[ -n "$reusable_certificate_id" ]]; then
-    printf '%s\n' 'Using the protected reusable App Store distribution identity for this internal TestFlight archive.'
+    printf '%s\n' 'Using the protected reusable App Store distribution identity for this iOS archive.'
     signing_style=manual
   elif ! xcodebuild "${archive_args[@]}" -archivePath "$archive" -derivedDataPath "$scratch/build" \
     "${apple_auth[@]}" archive >"$scratch/archive.log" 2>&1; then
@@ -372,7 +385,7 @@ NODE
       "$scratch/archive.log" &&
       grep -Eiq -- 'no profiles for|iphoneos.*provisioning profile.*not found|requires a provisioning profile' \
         "$scratch/archive.log" || fail 'Xcode could not sign the archive.'
-    printf '%s\n' 'Trying manual App Store distribution signing for this internal TestFlight archive.'
+    printf '%s\n' 'Trying manual App Store distribution signing for this iOS archive.'
     signing_style=manual
   fi
   if [[ "$signing_style" == manual ]]; then
@@ -399,18 +412,18 @@ NODE
   plutil -insert teamID -string "$APPLE_TEAM_ID" "$export_options"
   plutil -insert manageAppVersionAndBuildNumber -bool NO "$export_options"
   plutil -insert uploadSymbols -bool YES "$export_options"
-  plutil -insert testFlightInternalTestingOnly -bool YES "$export_options"
+  plutil -insert testFlightInternalTestingOnly -bool "$internal_only" "$export_options"
   if [[ "$signing_style" == manual ]]; then
     {
       plutil -insert signingCertificate -string "$manual_identity" "$export_options" &&
         /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' "$export_options" &&
         /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.thepropervolume.karaoke string $manual_profile_uuid" "$export_options"
     } >"$scratch/export-options.log" 2>&1 ||
-      fail 'The manual TestFlight export could not be configured.'
+      fail 'The manual iOS export could not be configured.'
     if [[ "$widget_expected" == yes ]]; then
       /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.thepropervolume.karaoke.liveactivity string $manual_widget_profile_uuid" \
         "$export_options" >>"$scratch/export-options.log" 2>&1 ||
-        fail 'The manual TestFlight export is missing the WidgetKit provisioning profile.'
+        fail 'The manual iOS export is missing the WidgetKit provisioning profile.'
     fi
   fi
 
@@ -420,8 +433,8 @@ NODE
     fail 'Xcode did not confirm the upload. Check App Store Connect delivery status before retrying with an unused build number.'
   }
 
-  printf 'Uploaded internal TestFlight build %s (%s) from %s. Wait for Apple to finish processing it.\n' \
-    "$version" "$TPV_TESTFLIGHT_BUILD_NUMBER" "$TPV_REVIEWED_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+  printf 'Uploaded %s build %s (%s) from %s. Wait for Apple to finish processing it.\n' \
+    "$audience_label" "$version" "$TPV_TESTFLIGHT_BUILD_NUMBER" "$TPV_REVIEWED_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
 }
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

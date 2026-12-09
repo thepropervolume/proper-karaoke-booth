@@ -32,7 +32,7 @@ import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { MissingSongRequest, MissingSongReview, MissingSongStatus } from '../domain/missing-request';
 import { KJ_PICKS_ID, type CollectionsAction, type CollectionsSnapshot, type KjDiscoverySelection } from '../domain/collections';
 import { Icon } from './Icon';
-import { CollectionsPanel, type CollectionView } from './CollectionsPanel';
+import { CollectionsPanel, type CollectionView, type CollectionSingerTarget } from './CollectionsPanel';
 import { initialDiscoverView } from './DiscoverPanel';
 import { sourceForVersion } from '../domain/source-visibility';
 import { PlaybackTimeline } from './PlaybackTimeline';
@@ -92,6 +92,8 @@ import { KaraFunPanel, useKaraFunAccount } from './KaraFunPanel';
 import type { KaraFunBridge, KaraFunSearchReply } from '../domain/karafun';
 import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
 import { ProviderReauthenticationNotice } from './ProviderReauthenticationNotice';
+import { DropboxCloudSettings, useDropboxStatus } from './DropboxCloudSettings';
+import type { DropboxCloudBridge } from '../domain/dropbox-cloud';
 import { SourceToggles } from './SourceToggles';
 import { isCatalogOnlySource, searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
 import type { PartyTymeBridge, PartyTymeSearchReply } from '../domain/partytyme';
@@ -187,6 +189,7 @@ declare global {
       singerScreens: SingerScreenBridge;
       youtubeSearch: YouTubeSearchBridge;
       karaFun: KaraFunBridge;
+      dropboxCloud?: DropboxCloudBridge;
       partyTyme: PartyTymeBridge;
       karaFunMix: KaraFunMixBridge;
       chooseRatingProfile: () => Promise<string | null>;
@@ -268,6 +271,7 @@ function App() {
     return () => { alive = false; unsubscribe(); };
   }, []);
   const karaFunAccount = useKaraFunAccount(window.tpv.karaFun);
+  const dropboxStatus = useDropboxStatus(window.tpv.dropboxCloud);
   const partyTymeAccount = usePartyTymeAccount(window.tpv.partyTyme);
   const partyTymePlayable = partyTymeAccount.state === 'connected' && partyTymeAccount.premium;
   const [appVersion, setAppVersion] = useState('');
@@ -278,6 +282,7 @@ function App() {
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
   const [collectionView, setCollectionView] = useState<CollectionView>('playlists');
+  const [collectionSinger, setCollectionSinger] = useState<CollectionSingerTarget>();
   const [discoverView, setDiscoverView] = useState(initialDiscoverView);
   const discoverScrollTop = useRef(0);
   const discoverBackFocus = useRef<string | null>(null);
@@ -367,11 +372,17 @@ function App() {
   const hasRightPanels = hostVisiblePanels.queue || hostVisiblePanels.preview;
   const navigateWorkspace = (screen: Screen, revealSidebar = false) => {
     setScreen(screen);
+    setCollectionSinger(undefined);
     if (!hostVisiblePanels.library || (revealSidebar && !hostVisiblePanels.navigation)) {
       const visible = { ...hostVisiblePanels, library: true, navigation: revealSidebar || hostVisiblePanels.navigation };
       void window.tpv.saveSettings({ hostVisiblePanels: visible }).then(setSettings)
         .catch(() => setNotice('Could not open the workspace. Check that KaraBooth can save preferences.', 'error'));
     }
+  };
+  const showSingerCollection = (target: CollectionSingerTarget) => {
+    navigateWorkspace('playlists');
+    setCollectionView(target.view);
+    setCollectionSinger(target);
   };
   useEffect(() => { if (!hostVisiblePanels.library) setContextMenu(null); }, [hostVisiblePanels.library]);
   useEffect(() => { if (!hostVisiblePanels.queue) setQueueMenu(null); }, [hostVisiblePanels.queue]);
@@ -537,7 +548,11 @@ function App() {
   }, [queueMenu]);
 
   const blacklist = useMemo(() => compileSongBlacklist(settings), [settings.songBlacklist, settings.artistBlacklist]);
-  const versions = useMemo(() => state ? visibleVersions(state).filter(version => !blacklist.isBlocked(version)) : [], [state, blacklist]);
+  const versions = useMemo(() => {
+    const availableDropbox = new Set(dropboxStatus.availableVersionIds);
+    return state ? visibleVersions(state).filter(version => !blacklist.isBlocked(version) &&
+      (version.source?.provider !== 'dropbox' || availableDropbox.has(version.id))) : [];
+  }, [state, blacklist, dropboxStatus]);
   const libraryTags = useMemo(() => libraryTagOptions(versions), [versions]);
   const activeLibraryTag = libraryTags.some(tag => tag.key === libraryTagFilter) ? libraryTagFilter : '';
   useEffect(() => {
@@ -546,9 +561,11 @@ function App() {
   const columnChoices = useMemo(() => libraryColumns(versions, settings.libraryResultFields), [versions, settings.libraryResultFields]);
   const hostVersionAllowed = (versionId: string) => !!(state && isVersionAllowed(state, versionId) && !blacklist.isBlocked(state.versions.find(version => version.id === versionId) ?? {}));
   const communityCatalogScope = JSON.stringify([settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility]);
-  const sourceChoices = settings.librarySourceOrder.filter(provider => settings.sourceVisibility[provider] && !isCatalogOnlySource(provider));
+  const dropboxSearchable = dropboxStatus.state === 'connected' && !!dropboxStatus.selection;
+  const sourceChoices = settings.librarySourceOrder.filter(provider => settings.sourceVisibility[provider] && !isCatalogOnlySource(provider) &&
+    (provider !== 'dropbox' || dropboxSearchable));
   const savedSourceFilters = browseSession?.sources ?? settings.librarySourceFilters;
-  const sourceFilters = useMemo(() => savedSourceFilters.filter(provider => !isCatalogOnlySource(provider)), [savedSourceFilters]);
+  const sourceFilters = useMemo(() => savedSourceFilters.filter(provider => !isCatalogOnlySource(provider) && (provider !== 'dropbox' || dropboxSearchable)), [savedSourceFilters, dropboxSearchable]);
   const sourceFilterKey = sourceFilters.join(',');
   const offersSource = (provider: SongResultProvider) => (!activeLibraryTag || provider === 'local') &&
     settings.sourceVisibility[provider] && (!sourceFilters.length || sourceFilters.includes(provider));
@@ -635,6 +652,7 @@ function App() {
   const partyTymeSearch = usePartyTymeSearch(window.tpv.partyTyme, partyTymeAccount, providerQuery, partyTymePlayable && offersSource('partytyme') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
   const youtubeSearch = useYouTubeSearch(window.tpv.youtubeSearch, providerQuery, settings.sourceVisibility.youtube && offersSource('youtube') && settings.youtubeSearchEnabled && screen === 'library' && libraryFilter === 'all' && !state?.policy.ageRestricted && state?.policy.includeVersionIds === null,
     JSON.stringify([providerCatalogScope, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]));
+  const librarySearching = catalogSearch.phase === 'searching' || karaFunSearch.loading || partyTymeSearch.loading || youtubeSearch.loading || browseMetadata.loading;
   const retained = browseSession?.brandResults?.scope === providerCatalogScope ? browseSession.brandResults : null;
   const filtered = useMemo(() => unifiedSongResults(libraryRows, new Set(state?.versions.map(row => row.id)), {
     karaFun: libraryFilter === 'all' || duetsOnly ? retained?.karaFun ?? karaFunSearch.result : null,
@@ -1279,7 +1297,6 @@ function App() {
             </div>
           </div>
           <div className="search-service-status" role="status">
-            {(catalogSearch.phase === 'searching' || karaFunSearch.loading || partyTymeSearch.loading || youtubeSearch.loading || browseMetadata.loading) && <span>Searching…</span>}
             {catalogSearch.result && catalogSearch.result.status !== 'ready' && <Tooltip text="Karaoke Nerds is unavailable. Check Sources or retry when connected."><span tabIndex={0}>Karaoke Nerds unavailable ⓘ</span></Tooltip>}
             {catalogSearch.result?.status === 'ready' && catalogSearch.result.stale && <Tooltip text="This snapshot may be outdated."><span tabIndex={0}>{catalogSearch.result.source === 'offline-cache' ? 'Cached Karaoke Nerds results' : 'Karaoke Nerds snapshot may be outdated'} ⓘ</span></Tooltip>}
             {karaFunSearch.result && karaFunSearch.result.status !== 'ok' && <Tooltip text={karaFunSearch.result.message || 'Check your account in Sources.'}><span tabIndex={0}>KaraFun unavailable ⓘ</span></Tooltip>}
@@ -1289,6 +1306,7 @@ function App() {
             {youtubeSearch.result && !['ok', 'disabled', 'cancelled'].includes(youtubeSearch.result.status) && <Tooltip text={youtubeSearch.result.message}><span tabIndex={0}>YouTube unavailable ⓘ</span></Tooltip>}
           </div>
           <SongResults rows={filtered} newTrackIds={newTracks.visibleIds} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
+            searching={librarySearching}
             columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} readMetadata={window.tpv.getLibraryMetadata} readDates={window.tpv.getLibraryDates}
             metadataRevision={metadataRevision}
             sort={librarySort} onSort={setLibrarySort} savingColumns={savingLibraryFields} onColumnsChange={fields => void saveLibraryFields(fields)}
@@ -1309,7 +1327,7 @@ function App() {
             </form>
           </details>
         </>}
-        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
+        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
             <button type="button" onClick={() => setHiddenBulkId(null)}>Show Cache Progress</button>
@@ -1346,17 +1364,35 @@ function App() {
             </div>)}
             {coHosts.permanent.length === 0 && <p className="muted">No permanent co-hosts.</p>}
           </details>}
-          <p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>{state.singers.filter(s => !s.archived).map(s => <SingerAvailabilityControl key={s.id} singer={s} nowMs={clockMs} busy={busy} points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.points ?? 0 : undefined} credits={settings.applauseEnabled ? state.points?.accounts.find(account => account.singerId === s.id)?.credits ?? 3 : undefined} onChange={minutes => setAvailability(s.id, minutes)} onHold={() => holdSinger(s.id)} removeBlocked={state.requests.some(r => ['pending', 'accepted', 'staged', 'playing'].includes(r.status) && performerIds(r).includes(s.id))}
-            coHost={coHosts?.singers.find(singer => singer.singerId === s.id)} onCoHost={changeCoHost}
-            onRename={async name => {
-              let saved = false;
-              await run(async () => { const result = await window.tpv.command({ type: 'renameSinger', singerId: s.id, name }); saved = result.ok; return result; }, 'Singer renamed.');
-              return saved;
-            }}
-            onRemove={() => { if (window.confirm(`Remove ${s.name} from this show? Their history, playlists and points will be kept, and their remote access will end.`)) void command({ type: 'removeSinger', singerId: s.id }, 'Singer removed from this show.'); }} />)}
-          {!state.singers.some(s => !s.archived) && <p className="empty">No singers yet.</p>}
+          <p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>
+          {([true, false] as const).map(active => {
+            const singers = state.singers.filter(singer => {
+              const available = !singer.archived && singer.unavailableUntilMs !== SINGER_ON_HOLD && timedSingerReturnAt(singer.unavailableUntilMs) <= clockMs;
+              return active === available;
+            });
+            return <section className="singer-roster" key={active ? 'active' : 'inactive'} aria-label={active ? 'Active singers' : 'Inactive singers'}>
+              <h4>{active ? 'Active Singers' : 'Inactive Singers'}</h4>
+              {singers.map(singer => <SingerAvailabilityControl key={singer.id} singer={singer} nowMs={clockMs} busy={busy}
+                points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === singer.id)?.points ?? 0 : undefined}
+                credits={settings.applauseEnabled ? state.points?.accounts.find(account => account.singerId === singer.id)?.credits ?? 3 : undefined}
+                onChange={minutes => setAvailability(singer.id, minutes)} onHold={() => holdSinger(singer.id)}
+                removeBlocked={state.requests.some(request => ['pending', 'accepted', 'staged', 'playing'].includes(request.status) && performerIds(request).includes(singer.id))}
+                coHost={coHosts?.singers.find(link => link.singerId === singer.id)} onCoHost={changeCoHost}
+                onCollection={view => showSingerCollection({ view, singerId: singer.id })}
+                onRename={async name => {
+                  let saved = false;
+                  await run(async () => { const result = await window.tpv.command({ type: 'renameSinger', singerId: singer.id, name }); saved = result.ok; return result; }, 'Singer renamed.');
+                  return saved;
+                }}
+                onRemove={() => {
+                  if (window.confirm(`Remove ${singer.name} from this show? Their history, playlists and points will be kept, and their remote access will end.`))
+                    void command({ type: 'removeSinger', singerId: singer.id }, 'Singer removed from this show.');
+                }} />)}
+              {singers.length === 0 && <p className="empty">{active ? 'No active singers.' : 'No inactive singers.'}</p>}
+            </section>;
+          })}
         </>}
-        {screen === 'playlists' && <CollectionsPanel view={collectionView} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
+        {screen === 'playlists' && <CollectionsPanel view={collectionView} singerTarget={collectionSinger} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
           onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
           loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} versions={versions} singers={state.singers}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
@@ -1423,10 +1459,10 @@ function App() {
         <Tooltip text={!active && stagedBlocked ? 'The next song is unavailable under the current policy. Change the queue or policy before starting.' : `Play/Pause (${shortcuts.playPause.map(formatShortcut).join(', ')})`}><button className="primary icon-button" aria-label="Play/Pause" disabled={!canPlay} onClick={() => void playPause()}><Icon name={state?.playback?.status === 'playing' ? 'pause' : 'play'} /></button></Tooltip>
         <Tooltip text={shortcutHint('Stop', 'stop')}><button className="icon-button" aria-label="Stop" disabled={!state} onClick={() => void command({ type: 'stop' })}><Icon name="stop" /></button></Tooltip>
         <Tooltip text={shortcutHint('Skip', 'skip')}><button className="icon-button" aria-label="Skip" disabled={busy || !active} onClick={skip}><Icon name="skip" /></button></Tooltip>
-        <Tooltip text={settings.applauseEnabled ? 'Play applause' : 'Enable applause in Preferences'}><button className="icon-button" aria-label="Applause" disabled={!settings.applauseEnabled || !window.tpv.applause} onClick={() => { void window.tpv.applause?.trigger().then(result => { if (!result.ok) setNotice(result.error || 'Could not play applause.', 'error'); }).catch(() => setNotice('Could not play applause.', 'error')); }}><Icon name="applause" /></button></Tooltip>
+        <Tooltip placement="above" text={settings.applauseEnabled ? 'Play applause · ' + Math.round(settings.applauseVolume * 100) + '% volume' : 'Enable applause in Preferences'}><button className="icon-button transport-setting" data-modified={(settings.applauseEnabled && settings.applauseVolume !== DEFAULT_SETTINGS.applauseVolume) || undefined} aria-label="Applause" disabled={!settings.applauseEnabled || !window.tpv.applause} onClick={() => { void window.tpv.applause?.trigger().then(result => { if (!result.ok) setNotice(result.error || 'Could not play applause.', 'error'); }).catch(() => setNotice('Could not play applause.', 'error')); }}><Icon name="applause" /></button></Tooltip>
       </div>
       <PlaybackTimeline generation={state?.playback?.generationId ?? null} disabled={busy} shortcuts={shortcuts} />
-      <label className="transport__volume">Volume <input type="range" aria-label="Global Volume" min="0" max="100" disabled={accentSaving} value={Math.round(settings.masterVolume * 100)} onChange={event => { if (accentSaveInFlight.current) return; const masterVolume = Number(event.target.value) / 100; setSettings(current => ({ ...current, masterVolume })); void window.tpv.saveSettings({ masterVolume }).catch(error => setNotice(`Could not save volume: ${String(error)}`, 'error')); }} /></label>
+      <label className="transport__volume" data-modified={(settings.masterVolume !== DEFAULT_SETTINGS.masterVolume) || undefined}><Icon name="volume" /> Volume <input type="range" aria-label="Global Volume" min="0" max="100" disabled={accentSaving} value={Math.round(settings.masterVolume * 100)} onChange={event => { if (accentSaveInFlight.current) return; const masterVolume = Number(event.target.value) / 100; setSettings(current => ({ ...current, masterVolume })); void window.tpv.saveSettings({ masterVolume }).catch(error => setNotice(`Could not save volume: ${String(error)}`, 'error')); }} /></label>
       <div className="transport__status" role="status">{!active && stagedBlocked ? 'The next song is unavailable under the current policy. Change the queue or policy before starting.' : !active && pauseRemaining > 0 ? `Next song in ${pauseRemaining}s` : ''}</div>
     </footer>}
     </div>
@@ -1463,7 +1499,7 @@ function App() {
       onClose={() => setWorkspaceViewOpen(false)} onSave={async name => setSettings(await window.tpv.saveSettings(
         saveHostWorkspaceView(settings.hostWorkspaceViews, name, { layout: settings.layout, hostVisiblePanels,
           hostPanelSizes: panelSizesRef.current, hostPreviewPosition: settings.hostPreviewPosition })))} />}
-    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} libraryColumns={columnChoices} initialSection={settingsSection} focusRequest={settingsFocusRequest} searchInput={preferencesSearchInput} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
+    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} libraryColumns={columnChoices} initialSection={settingsSection} focusRequest={settingsFocusRequest} searchInput={preferencesSearchInput} dropboxStatus={dropboxStatus} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
     {editingVersion && <EditMetadataDialog version={editingVersion} onClose={() => setEditingVersion(null)} onSave={async (title, artist, isDuet, hostAnnotations) => {
       const result = await window.tpv.command({ type: 'editVersion', id: editingVersion.id, title, artist, isDuet,
         ...(hostAnnotations ? { hostAnnotations } : {}) });

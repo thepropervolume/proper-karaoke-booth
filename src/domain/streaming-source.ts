@@ -1,11 +1,16 @@
+import { isDropboxId } from './dropbox-cloud';
+
 export type YouTubeSource = { provider: 'youtube'; videoId: string; brandSlug?: string };
 export type KaraFunSource = { provider: 'karafun'; catalog: 'catalog' | 'community'; songId: string };
 export type PartyTymeSource = { provider: 'partytyme'; catalog: 'consumer'; videoId: string };
-export type StreamingSource = YouTubeSource | KaraFunSource | PartyTymeSource;
+export type DropboxSource = { provider: 'dropbox'; fileId: string; folderId: string; accountScope: string };
+export type StreamingSource = YouTubeSource | KaraFunSource | PartyTymeSource | DropboxSource;
 
 export function validStreamingSource(value: unknown): value is StreamingSource {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const source = value as Record<string, unknown>;
+  if (source.provider === 'dropbox') return Object.keys(source).every(key => ['provider', 'fileId', 'folderId', 'accountScope'].includes(key)) &&
+    isDropboxId(source.fileId) && isDropboxId(source.folderId) && typeof source.accountScope === 'string' && /^[a-f0-9]{64}$/.test(source.accountScope);
   if (source.provider === 'partytyme') return Object.keys(source).every(key => ['provider', 'catalog', 'videoId'].includes(key)) &&
     source.catalog === 'consumer' && typeof source.videoId === 'string' && /^[1-9]\d{0,11}$/.test(source.videoId);
   if (source.provider === 'karafun') return Object.keys(source).every(key => ['provider', 'catalog', 'songId'].includes(key)) &&
@@ -16,6 +21,7 @@ export function validStreamingSource(value: unknown): value is StreamingSource {
 }
 
 export function streamingSourceLabel(source?: StreamingSource): string {
+  if (source?.provider === 'dropbox') return 'Dropbox';
   return source?.provider === 'karafun' ? 'KaraFun' : source?.provider === 'partytyme' ? 'Party Tyme' : source?.provider === 'youtube' ? 'YouTube' : 'Local';
 }
 

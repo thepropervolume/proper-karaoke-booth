@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { isCoHostAccountKey, parseCoHostCommand, type CoHostAccess, type CoHostCommand, type CoHostReply, type CoHostScope } from '../domain/cohost';
+import { isCoHostAccountKey, isRoomEmailAction, parseCoHostCommand, type CoHostAccess, type CoHostCommand, type CoHostReply, type CoHostScope } from '../domain/cohost';
 
 type Grant = CoHostAccess['permanent'][number];
 const MAX_GRANTS = 200;
@@ -56,6 +56,7 @@ export type CoHostAuthority = (scope: CoHostScope, authorized: () => boolean,
 export class RoomCoHosts {
   private readonly sessions = new Set<string>();
   private readonly accounts = new Map<string, string>();
+  private readonly sharedEmails = new Map<string, string>();
   private readonly receipts = new Map<string, { fingerprint: string; outcome: Promise<CoHostReply> }>();
   constructor(private readonly permanent: PermanentCoHosts, private readonly identity: (session: string) => string,
     private readonly guests: () => { singerId: string; name: string }[], private readonly changed: () => void) {}
@@ -64,9 +65,27 @@ export class RoomCoHosts {
     return this.guests().map(({ singerId }) => {
       const key = this.accounts.get(singerId);
       const scope = key && this.permanent.has(key) ? 'permanent' : this.sessions.has(singerId) ? 'session' : undefined;
-      return { singerId, canMakePermanent: !!key, ...(scope ? { scope } : {}) };
+      const email = key ? this.sharedEmails.get(singerId) : undefined;
+      return { singerId, canMakePermanent: !!key, ...(email ? { email } : {}), ...(scope ? { scope } : {}) };
     });
   }
+  forgetAccount(singerId: string): void {
+    this.accounts.delete(singerId);
+    this.sharedEmails.delete(singerId);
+  }
+
+  // The relay vouches for the account key and supplies the email only after an explicit share action.
+  accountContact(token: string, { accountKey, action, email }: Record<string, unknown>): { shared: boolean } {
+    const singer = this.identity(token);
+    if (!isCoHostAccountKey(accountKey) || accountKey !== this.accounts.get(singer) || !isRoomEmailAction(action))
+      throw new Error('Account contact is unavailable.');
+    if (action === 'share' && typeof email === 'string') {
+      this.sharedEmails.set(singer, email);
+      this.changed();
+    } else if (action === 'clear' && this.sharedEmails.delete(singer)) this.changed();
+    return { shared: this.sharedEmails.has(singer) };
+  }
+
   promote(singerId: string, scope: CoHostScope): void {
     const singer = this.guests().find(item => item.singerId === singerId);
     if (!singer) throw new Error('Choose a singer who has joined this room.');
@@ -91,8 +110,8 @@ export class RoomCoHosts {
     const hasCommand = Object.hasOwn(input, 'command');
     // A read refreshes login or logout. A delayed command cannot rebind an old account.
     if (!hasCommand && key !== this.accounts.get(singer)) {
+      this.forgetAccount(singer);
       if (key) this.accounts.set(singer, key);
-      else this.accounts.delete(singer);
       this.changed();
     }
     const permission = (): CoHostScope | undefined => {

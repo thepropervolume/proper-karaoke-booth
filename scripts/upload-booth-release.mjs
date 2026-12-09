@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFile, lstat, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MOBILE_PLATFORMS, PLANNING_NAMES, mobilePlatformNames, platformNames, releaseVersion, sha256, versionChanged } from './release-artifacts.mjs';
+import { readScreenshotGallery, screenshotManifest, screenshotPath, screenshotSourceTree } from './release-screenshots.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sshHost = '45.79.137.117';
@@ -24,6 +25,47 @@ async function isHosted(version) {
   return true;
 }
 
+async function verifyScreenshotInputs(version) {
+  const source = join(repo, 'docs', 'screenshots');
+  const gallery = await readScreenshotGallery(source, 'booth', version);
+  assert.equal(gallery.captureTree, screenshotSourceTree(repo), 'Recapture release screenshots from the current app source tree.');
+  const readme = await readFile(join(repo, 'README.md'), 'utf8');
+  for (const screenshot of gallery.screenshots)
+    assert.ok(readme.includes('docs/screenshots/' + screenshot.file), 'Update the README screenshot: ' + screenshot.file);
+  assert.ok(gallery.screenshots.some(image => image.platform === 'desktop'), 'Capture the desktop app for this release.');
+  return { source, gallery };
+}
+
+async function publishScreenshots({ source, gallery }, commit, runId, attempt, key, latest = false) {
+  const root = join(repo, 'release');
+  await mkdir(root, { recursive: true });
+  const directory = await mkdtemp(join(root, 'screenshots-upload-'));
+  const images = gallery.screenshots.map(item => item.file);
+  const names = [screenshotManifest, ...images];
+  const { captureTree, ...publicGallery } = { ...gallery, sourceCommit: commit };
+  try {
+    await Promise.all(images.map(async file => copyFile(join(source, file), join(directory, file))));
+    await writeFile(join(directory, screenshotManifest), JSON.stringify(publicGallery, null, 2) + '\n');
+    await sendSsh(['gallery-upload', gallery.version, commit, runId, attempt], key, { directory, names });
+    await sendSsh(['gallery-publish', gallery.version, commit, runId, attempt], key);
+  } finally {
+    await Promise.all(names.map(name => rm(join(directory, name), { force: true })));
+    await rmdir(directory);
+  }
+  const url = new URL(screenshotPath('booth', gallery.version) + screenshotManifest, publicBase);
+  const response = await fetch(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+  assert.equal(response.status, 200, 'The published gallery is unavailable over HTTPS.');
+  assert.deepEqual(await response.json(), publicGallery, 'Published screenshot manifest differs from the staged gallery.');
+  const pages = [`${publicBase}/v${gallery.version}/`, ...(latest ? [publicBase + '/'] : [])];
+  await Promise.all(pages.map(async page => {
+    const result = await fetch(page, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+    assert.equal(result.status, 200, 'Could not check the release download page.');
+    const html = await result.text();
+    for (const file of images) assert.ok(html.includes(screenshotPath('booth', gallery.version) + file),
+      'The release download page is missing a published screenshot: ' + file);
+  }));
+}
+
 async function writePlan({ version, commit }) {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'));
   assert.equal(process.env.GITHUB_REF, `refs/heads/${event.repository.default_branch}`);
@@ -37,6 +79,7 @@ async function writePlan({ version, commit }) {
   const unchanged = !manual && !versionChanged(previous, version);
   const published = !unchanged && await isHosted(version);
   const publish = !unchanged && !published;
+  if (publish) await verifyScreenshotInputs(version);
   await appendFile(process.env.GITHUB_OUTPUT, `publish=${publish}\nversion=${version}\ncommit=${commit}\n`);
   console.log(publish ? `Prepare release ${version} from ${commit}.` : unchanged ? 'Version unchanged.' : `Version ${version} is already hosted.`);
 }
@@ -132,13 +175,26 @@ async function main() {
     return;
   }
 
-  assert.equal(mode, 'publish', 'Use plan, upload <platform>, or publish.');
+  if (mode === 'gallery') {
+    const url = new URL(`${publicBase}/v${version}/release-manifest.json`);
+    const response = await fetch(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+    assert.equal(response.status, 200, 'Publish the matching package version before updating its screenshots.');
+    const hosted = await response.json();
+    assert.equal(hosted.version, version);
+    assert.match(hosted.sourceCommit, /^[a-f0-9]{40}$/);
+    assert.equal(process.argv[3], hosted.sourceCommit, 'The requested gallery commit must match the published release.');
+    return publishScreenshots(await verifyScreenshotInputs(version), hosted.sourceCommit, runId, attempt, key);
+  }
+
+  assert.equal(mode, 'publish', 'Use plan, upload <platform>, publish, or gallery <published-commit>.');
   for (const name of ['WIN_STAGE_ATTEMPT', 'LINUX_STAGE_ATTEMPT', 'MAC_STAGE_ATTEMPT', 'ANDROID_STAGE_ATTEMPT', 'IOS_STAGE_ATTEMPT', 'PLANNING_STAGE_ATTEMPT']) {
     assert.equal(process.env[name], attempt, 'All six upload jobs must use this run attempt. Select Re-run all jobs.');
   }
+  const screenshots = await verifyScreenshotInputs(version);
   const sourceSha256 = await sha256(join(repo, 'docs', 'product-specification.md'));
   await sendSsh(['publish', version, commit, runId, attempt, sourceSha256], key);
   assert.ok(await isHosted(version), 'The published release manifest is unavailable over HTTPS.');
+  await publishScreenshots(screenshots, commit, runId, attempt, key, true);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `[Karaoke Booth ${version} downloads](${publicBase}/)\n`);
   console.log(`Verified release ${version} at ${publicBase}/`);
 }

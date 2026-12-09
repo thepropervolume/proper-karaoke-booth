@@ -65,7 +65,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     return await bounded(async signal => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (session) headers.Authorization = `Bearer ${session}`;
-      if (operation === 'cohost' && accountToken && /^[A-Za-z0-9_-]{43}$/.test(accountToken)) headers['X-TPV-CoHost-Account'] = accountToken;
+      if ((operation === 'cohost' || operation === 'account-contact') && accountToken && /^[A-Za-z0-9_-]{43}$/.test(accountToken)) headers['X-TPV-CoHost-Account'] = accountToken;
       if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) {
         headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
         headers[GUEST_SONG_METADATA_HEADER] = '1';
@@ -100,6 +100,10 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     join: (_invitation, joinId, resumeSecret, name, expectedRevision) => post('join', { joinId, resumeSecret, name, expectedRevision }, parseGuestJoin),
     resume: resumeSecret => post('resume', { resumeSecret }, parseGuestJoin),
     snapshot: session => post('snapshot', {}, parseGuestSnapshot, session),
+    roomEmail: (session, accountToken, action) => post('account-contact', { action }, value => {
+      if (!record(value) || typeof value.shared !== 'boolean') throw new Error('Email sharing is unavailable in this room.');
+      return value.shared;
+    }, session, accountToken),
     coHost: (session, accountToken, command) => post('cohost', command ? { command } : {}, value => {
       const reply = projectCoHostReply(value);
       if (!reply) throw new Error('Invalid co-host response.');

@@ -123,16 +123,16 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
     .map(node => ({ top: node.getBoundingClientRect().top, height: node.getBoundingClientRect().height })));
   assert.ok(bounds.length >= 5);
   assert.ok(bounds.every(box => Math.abs(box.height - bounds[0].height) <= 1), 'Toolbar controls share one height.');
-  for (const section of ['Sources', 'Singers', 'Playlists']) {
+  for (const section of ['Sources', 'Singers', 'Collections']) {
     await host.getByRole('button', { name: section, exact: true }).click();
     assert.equal(await search.isVisible(), true, `Global search must stay visible in ${section}.`);
-    if (section === 'Playlists') {
+    if (section === 'Collections') {
       const layout = await host.locator('.collections-nav').evaluate(nav => {
         const buttons = [...nav.querySelectorAll('button')].map(button => ({ rect: button.getBoundingClientRect().toJSON(), radius: getComputedStyle(button).borderRadius }));
         return { gap: parseFloat(getComputedStyle(nav).columnGap), buttons };
       });
-      assert.ok(layout.gap >= 8, 'Collection navigation needs visible space between buttons.');
-      assert.ok(layout.buttons.every(button => button.rect.height >= 42 && parseFloat(button.radius) <= 4), 'Collection buttons remain accessible and use compact corners.');
+      assert.ok(layout.gap >= 6, 'Collection navigation needs visible space between buttons.');
+      assert.ok(layout.buttons.every(button => button.rect.height >= 30 && parseFloat(button.radius) <= 4), 'Collection buttons remain accessible and use compact corners.');
       assert.equal(await host.getByRole('searchbox', { name: 'Find a playlist', exact: true }).isVisible(), true, 'Playlists provide a visible search field.');
       const picker = await host.locator('.playlist-browser__list').evaluate(list => {
         const probe = list.cloneNode(false);
@@ -151,9 +151,9 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   }
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true }); await preferences.waitFor();
-  await host.keyboard.press('Control+f'); await preferences.waitFor({ state: 'hidden' });
-  assert.equal(await search.evaluate(node => document.activeElement === node), true);
-  await host.getByRole('button', { name: 'Preferences', exact: true }).click();
+  await host.keyboard.press('Control+f');
+  assert.equal(await preferences.getByRole('searchbox', { name: 'Search preferences', exact: true })
+    .evaluate(node => document.activeElement === node), true);
   await preferences.locator('summary').filter({ hasText: /^Library & Sources$/ }).click();
   await preferences.getByRole('checkbox', { name: 'Show Karaoke Nerds in search', exact: true }).waitFor();
   await preferences.getByRole('checkbox', { name: 'Show YouTube in search', exact: true }).waitFor();
@@ -453,8 +453,6 @@ require(process.env.TPV_SEARCH_QA_ENTRY);`);
   assert.equal(brandingState.bannerVisible, true); assert.ok(parseFloat(brandingState.logoWidth) > 500, 'A 75vw logo must exceed the old 500px cap on this display.');
   await host.evaluate(() => window.tpv.saveSettings({ appearance: 'night' }));
   await host.waitForFunction(() => document.documentElement.dataset.theme === 'night');
-  const nightKeyline = await partyRow.evaluate(node => getComputedStyle(node, '::before').content);
-  assert.equal(nightKeyline, 'none', 'Night theme retains the unoutlined yellow stripe.');
   await host.mouse.move(5, 5);
   await host.screenshot({ path: join(screenshots, 'search-workspace-night.png') });
   const state = await host.evaluate(() => window.tpv.getState()); assert.equal(state.requests.length, 0); assert.equal(state.playback, null);

@@ -24,7 +24,7 @@ export function isSingerRequestAdjustments(value: unknown): value is SingerReque
 
 /** These sources all play through the desktop's audio-adjustable video player. */
 export function supportsSingerRequestAdjustments(source?: string): boolean {
-  return source === undefined || source === 'local' || source === 'youtube' || source === 'karaokenerds';
+  return source === undefined || source === 'local' || source === 'dropbox' || source === 'youtube' || source === 'karaokenerds';
 }
 
 export type TrackAdjustmentValue = {

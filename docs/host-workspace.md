@@ -122,7 +122,7 @@ Choose **Stable** or **Nightly** in **Preferences → Library & Sources → Cach
 
 With **All Songs** selected, type at least two characters in global search to include online sources. Local, Karaoke Nerds, curated YouTube, connected KaraFun and public service matches share one selectable list. YouTube discovery uses bounded yt-dlp search, adds karaoke and excludes live/private/restricted/out-of-range candidates. Video/channel hints and artist/title suggestions are heuristics rather than a quality guarantee.
 
-KaraFun results, including previously saved recordings, are hidden until Sources reports a connected account. Signing out hides pending search replies immediately. Other libraries stay available. Generic YouTube results, including cached recordings, are the last fallback even when sorting: they are hidden when another visible source has the same artist and title. Fresh YouTube discoveries also defer to an existing saved YouTube recording. Missing artists and different live/remix titles stay distinct. This changes discovery visibility, not your saved recordings, metadata, ratings or queue.
+Connected catalogs search as you type. The indicator in Song Library stays visible while results are pending, and you can select any results already shown. KaraFun results, including previously saved recordings, are hidden until Sources reports a connected account. Signing out hides pending search replies immediately. Other libraries stay available. Generic YouTube results, including cached recordings, are the last fallback even when sorting: they are hidden when another visible source has the same artist and title. Fresh YouTube discoveries also defer to an existing saved YouTube recording. Missing artists and different live/remix titles stay distinct. This changes discovery visibility, not your saved recordings, metadata, ratings or queue.
 
 When Booth has verified that one recording replaces another from the same brand, search shows the newest available revision. For example, **Conceited** by Lola Young shows **PVOL-0303** from The Proper Volume when that video and **PVOL-0086** are both available. Karaoke Nerds results qualify when the catalog supplies a verified full producer number. Alternate keys, backing-vocal mixes, instrumentals, and unverified versions remain separate. An older revision can still appear when its replacement is missing or filtered out. Existing playlists and requests keep their exact recordings.
 
@@ -148,7 +148,7 @@ A muted real-account Windows rehearsal on 15 November 2026 passed official sign-
 
 During a prepared native KaraFun performance, choose **Vocal Mix** beside the playback controls to open a compact control above the button. Press **Escape** or click outside to close it. Each supplied instrumental, lead or backing channel has its own 0–100% slider. Duets and multiple backing parts appear separately when provided; the app cannot separate voices already mixed into one stem. Lead vocals start at 0%; instrumental/backing/other channels start at 100%. Master Volume still controls the complete output.
 
-Changes apply immediately without restarting the track, including with the singer window hidden. Pause, seek and Previous retain the current mix. **Reset This Song** restores its starting levels. Stop, sign-out or a new performance clears the mix; it is not a saved per-song or per-singer preference. Unavailable/non-native recordings keep the button disabled. These controls were verified with synthetic Ogg audio; listen through the intended mixer before using them in a show.
+Changes apply immediately without restarting the track, including with the singer window hidden. Pause, seek and Previous retain the current mix. **Reset This Song** restores its starting levels. Stop, sign-out or a new performance clears the mix; it is not a saved per-song or per-singer preference. The fader icon opens Vocal Mix and glows gold when a channel differs from its starting level. Hover or focus the icon for availability. These controls were verified with synthetic Ogg audio; listen through the intended mixer before using them in a show.
 
 ## Navigation and Menus
 
@@ -211,9 +211,17 @@ Use **Relink File** when the song moved or disappeared. If you select a differen
 
 Library results mark a confirmed missing local file as **File missing** and disable queueing. Use **Relink File** from the row’s context menu to locate the original. If a cloud-synced file is still downloading or temporarily unreadable, let it finish syncing and press **Play** to retry.
 
-### Dropbox folders
+### Dropbox cloud folders
 
-Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Folder…** and select it. Booth lists the folder’s MP4s using filenames and filesystem metadata without reading video bytes. Opening or sorting the library uses the indexed details. Each recording appears under **Filesystem** and goes through the normal queue.
+Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
+
+One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth downloads a temporary copy when a recording starts and clears it after playback. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
+
+Development builds enable the Dropbox controls when a Dropbox App key is supplied through `KARABOOTH_DROPBOX_APP_KEY` or one line in `dropbox-app-key.txt` beside the profile’s `settings.json`. Configure a scoped app with `files.metadata.read` and `files.content.read` and register `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. Select **Full Dropbox** access during app registration to browse existing shared folders. KaraBooth uses Dropbox’s browser sign-in with PKCE and system credential storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://www.dropbox.com/developers/reference/oauth-guide)
+
+### Dropbox desktop folders
+
+Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Desktop Folder…** and select it. KaraBooth reads the folder through the local filesystem using the Dropbox desktop app. It indexes the MP4 filenames and filesystem metadata. Each recording appears under **Filesystem** and goes through the normal queue.
 
 Dropbox fetches an online-only video when Booth opens it to prepare playback. Allow time for Dropbox to download and verify that file. Dropbox controls how long the downloaded copy takes up disk space. Use its online-only command to reclaim the space after a show. Folders excluded from the desktop sync cannot be indexed. For a show with limited connectivity, use Dropbox to make the songs available offline in advance.
 
@@ -229,7 +237,7 @@ Choose **Filter → Duets** to show recordings marked with a **Duet** badge. Kar
 
 The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any result for the common menu. KaraFun and Party Tyme results appear when you have an eligible account connection.
 
-In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** covers your imported files and folders. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
+In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem and the configured Dropbox cloud connection. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The shared service schedules upstream refreshes centrally. The catalog status reports the latest successful refresh when known. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 

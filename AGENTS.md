@@ -8,6 +8,7 @@ This guide applies across the repository. Read [CONTRIBUTING.md](CONTRIBUTING.md
 - Keep each change focused on its issue. Follow the application flow from its normal entry point through to persistence, playback or display. Reuse existing controllers, domain operations and validation. Avoid unrelated refactors, reformatting, dependency upgrades or policy changes.
 - Send changes through a focused pull request against `main` unless a maintainer has requested a different delivery method. Review the complete diff before committing. Avoid force-pushes to shared branches, destructive Git commands and changes to shared infrastructure as part of ordinary contributions.
 - Use synthetic fixtures and disposable application profiles for tests, demos and screenshots. Do not commit local paths tied to a contributor, auth tokens, database dumps, logs, real show data or downloaded provider media. See [licensing](LICENSING.md), [trademark terms](TRADEMARKS.md) and [dependency notices](docs/dependency-notices.md) before adding assets or vendored code.
+- Embed relevant screenshots in pull requests that change the interface or rendered output. Use the [release screenshot procedure](docs/releasing.md#release-screenshots) for version updates.
 
 ## Code ownership
 

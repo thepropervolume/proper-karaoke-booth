@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { EMPTY_TRACK_ADJUSTMENTS, TRACK_ADJUSTMENT_LIMITS, type TrackAdjustmentKind, type TrackAdjustmentScope, type TrackAdjustmentSnapshot, type TrackAdjustmentValue, type TrackAdjustmentsBridge } from '../shared/track-adjustments';
 import { AdjustmentInfo, positionAdjustmentPopup, useAdjustmentLayers, type AdjustmentLayers } from './track-adjustment-popovers';
+import { Icon } from './Icon';
+import { Tooltip } from './Tooltip';
 import '../styles/track-adjustments.scss';
 
 const kinds: readonly TrackAdjustmentKind[] = ['key', 'tempo'];
@@ -95,8 +97,8 @@ export function TrackAdjustmentsControl({ bridge, generation, current }: {
     };
   }, []);
 
-  const summary = new Set(kinds.map(kind => direction(kind, current[kind])).filter(value => value !== 'neutral'));
-  const summaryDirection = summary.size === 2 ? 'mixed' : [...summary][0] ?? 'neutral';
+  const adjusted = kinds.filter(kind => direction(kind, current[kind]) !== 'neutral');
+  const changed = adjusted.map(kind => displayValue(kind, current[kind].value)).join(' · ');
   const readyLabel = (kind: TrackAdjustmentKind) => {
     const value = current[kind];
     switch (value.state) {
@@ -108,16 +110,15 @@ export function TrackAdjustmentsControl({ bridge, generation, current }: {
   };
   const track = [current.trackTitle, current.artist, current.singer].filter(Boolean).join(' · ') || 'No current performance.';
   const noSong = generation === null;
-  const checking = current.key.state === 'checking' && current.tempo.state === 'checking';
   return <>
-    <button ref={access} type="button" className="track-adjust-trigger" data-direction={summaryDirection}
-      aria-label={'Key and Tempo, ' + (noSong ? 'no song loaded' : kinds.map(readyLabel).join(', '))}
-      aria-haspopup="dialog" aria-expanded={open} aria-controls={id} popoverTarget={id} onClick={position}>
-      <span>Key &amp; Tempo</span>
-      <small aria-hidden="true">{noSong ? 'No song loaded' : checking ? 'Checking…' : <>
-        <AdjustmentSummary kind="key" value={current.key} /> <span>·</span> <AdjustmentSummary kind="tempo" value={current.tempo} />
-      </>}</small>
-    </button>
+    <Tooltip placement="above" text={'Key & Tempo — change key or speed for this song' + (changed ? ' · ' + changed : noSong ? ' · No song loaded' : '')}>
+      <button ref={access} type="button" className="icon-button transport-setting track-adjust-trigger"
+        data-modified={!!changed || undefined}
+        aria-label={'Key and Tempo, ' + (noSong ? 'no song loaded' : kinds.map(readyLabel).join(', '))}
+        aria-haspopup="dialog" aria-expanded={open} aria-controls={id} popoverTarget={id} onClick={position}>
+        <Icon name="key-tempo" />
+      </button>
+    </Tooltip>
     <div ref={popup} id={id} popover="auto" className="track-adjust-panel" role="dialog" aria-labelledby={id + '-heading'}
       onFocusCapture={() => { focusedInside.current = true; }}
       onBlurCapture={event => { focusedInside.current = event.currentTarget.contains(event.relatedTarget); }}
@@ -146,15 +147,6 @@ export function TrackAdjustmentsControl({ bridge, generation, current }: {
         singer={current.singer} canSaveForSinger={current.canSaveForSinger} bridge={bridge} layers={layers} />)}
     </div>
   </>;
-}
-
-function AdjustmentSummary({ kind, value }: { kind: TrackAdjustmentKind; value: TrackAdjustmentValue }) {
-  if (value.state === 'unconfirmed') return <span>{definition[kind].label} ?</span>;
-  if (value.state === 'checking') return <span>{definition[kind].label} …</span>;
-  if (value.state !== 'ready' && value.state !== 'applying') return <span>{definition[kind].label} —</span>;
-  if (kind === 'tempo') return <span>{value.value}%</span>;
-  return <span>{signed(value.value)} <span className="track-adjust-wide-unit">{semitoneLabel(value.value)}</span>
-    <span className="track-adjust-short-unit">s/t</span></span>;
 }
 
 type Operation = 'apply' | 'save' | 'check';

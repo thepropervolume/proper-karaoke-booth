@@ -1,5 +1,5 @@
 import { RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CollectionsAction, CollectionsSnapshot } from '../domain/collections';
 import type { Singer, Version } from '../domain/index';
 import { historyView } from '../domain/history-view';
@@ -8,11 +8,24 @@ import { PlaylistTransferPanel } from './PlaylistTransferPanel';
 import { ImportedPlaylists } from './ImportedPlaylists';
 import { ShowReportsPanel } from './ShowReportsPanel';
 import { DiscoverPanel } from './DiscoverPanel';
+import { Tooltip } from './Tooltip';
 
 export type CollectionView = 'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
+export type CollectionSingerTarget = { view: 'playlists' | 'history'; singerId: string };
+const collectionViews = [
+  ['playlists', 'Singer Playlists', 'Browse and manage playlists saved for individual singers.'],
+  ['latest', 'Latest Tracks', 'Browse recently added tracks from available sources.'],
+  ['imported', 'Imported', 'Organize songs imported from folders and files.'],
+  ['kj', 'KJ Picks', 'Curate tracks you recommend for the show.'],
+  ['discover', 'Discover', 'Browse songs by genre, style, and mood.'],
+  ['artists', 'Artists', 'Browse your saved songs by artist.'],
+  ['history', 'History', 'See completed and skipped performances.'],
+  ['reports', 'Show Reports', 'Review show totals and individual show summaries.'],
+] as const;
 
 type Props = {
   view: CollectionView;
+  singerTarget?: CollectionSingerTarget;
   setView(view: CollectionView): void;
   data: CollectionsSnapshot;
   latest: readonly { song: SongResult; date: string }[];
@@ -32,7 +45,8 @@ type Props = {
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ view, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
+export function CollectionsPanel({ view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     onLatestVisibility(view === 'latest');
     return () => onLatestVisibility(false);
@@ -48,18 +62,20 @@ export function CollectionsPanel({ view, setView, data, latest, latestLoading, l
   }, [latest]);
   const [playlistId, setPlaylistId] = useState('');
   const [playlistSearch, setPlaylistSearch] = useState('');
+  const [playlistSinger, setPlaylistSinger] = useState(singerTarget?.view === 'playlists' ? singerTarget.singerId : '');
   const [ownerId, setOwnerId] = useState('');
   const [name, setName] = useState('');
   const [artist, setArtist] = useState('');
-  const [historySinger, setHistorySinger] = useState('');
+  const [historySinger, setHistorySinger] = useState(singerTarget?.view === 'history' ? singerTarget.singerId : '');
   const [historySearch, setHistorySearch] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [exportCleanup, setExportCleanup] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
   const currentPlaylistId = view === 'kj' ? 'kj-picks' : playlistId;
-  const playlist = data.playlists.find(p => p.id === currentPlaylistId);
-  const songs = data.items.filter(i => i.playlistId === currentPlaylistId).map(i => versions.find(v => v.id === i.versionId)).filter((v): v is Version => !!v);
-  const playlists = data.playlists.filter(p => p.singerId !== null).map(p => ({ playlist: p,
+  useEffect(() => { if (singerTarget) heading.current?.focus(); }, [singerTarget]);
+  const playlist = data.playlists.find(p => p.id === currentPlaylistId && (view === 'kj' || !playlistSinger || p.singerId === playlistSinger));
+  const songs = playlist ? data.items.filter(i => i.playlistId === playlist.id).map(i => versions.find(v => v.id === i.versionId)).filter((v): v is Version => !!v) : [];
+  const playlists = data.playlists.filter(p => p.singerId !== null && (!playlistSinger || p.singerId === playlistSinger)).map(p => ({ playlist: p,
     singer: singers.find(s => s.id === p.singerId)?.name ?? 'Unknown singer',
     count: data.items.filter(item => item.playlistId === p.id).length,
   })).filter(({ playlist: item, singer }) => `${item.name} ${singer}`.toLocaleLowerCase().includes(playlistSearch.trim().toLocaleLowerCase()))
@@ -104,13 +120,18 @@ export function CollectionsPanel({ view, setView, data, latest, latestLoading, l
     event.preventDefault();
     if (!name.trim() || !ownerId) return;
     const id = crypto.randomUUID();
-    if (await mutate({ type: 'create', id, name: name.trim(), singerId: ownerId })) { setPlaylistId(id); setName(''); }
+    if (await mutate({ type: 'create', id, name: name.trim(), singerId: ownerId })) {
+      setPlaylistId(id);
+      if (playlistSinger) setPlaylistSinger(ownerId);
+      setName('');
+    }
   };
   return <section aria-label="Library collections">
-    <h2>Collections</h2>
+    <h2 ref={heading} tabIndex={-1}>Collections</h2>
     <nav className="collections-nav" aria-label="Collection views">
-      {([['playlists', 'Singer Playlists'], ['latest', 'Latest Tracks'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['discover', 'Discover'], ['artists', 'Artists'], ['history', 'History'], ['reports', 'Show Reports']] as const).map(([id, label]) =>
-        <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+      {collectionViews.map(([id, label, hint]) => <Tooltip key={id} text={hint}>
+        <button type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
+      </Tooltip>)}
     </nav>
     {view === 'latest' && <section aria-label="Latest Tracks">
       {latestLoading && <p role="status">Checking recent tracks…</p>}
@@ -132,6 +153,7 @@ export function CollectionsPanel({ view, setView, data, latest, latestLoading, l
         setView(id === 'kj-picks' ? 'kj' : 'playlists');
         setPlaylistId(id);
         setPlaylistSearch('');
+        setPlaylistSinger('');
       }} />
       {view === 'playlists' && <details><summary>Create a playlist</summary><form className="inline-form" onSubmit={make}>
         <label>Singer<select value={ownerId} onChange={e => setOwnerId(e.target.value)}><option value="">Choose a singer</option>{singers.filter(s => !s.archived).map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
@@ -139,12 +161,15 @@ export function CollectionsPanel({ view, setView, data, latest, latestLoading, l
         <button type="submit" disabled={busy || !ownerId || !name.trim()}>Create playlist</button>
       </form></details>}
       {view === 'playlists' ? <div className="playlist-browser">
+        <label>Filter by singer<select value={playlistSinger} onChange={event => { setPlaylistSinger(event.target.value); setPlaylistId(''); }}>
+          <option value="">All singers</option>{singers.map(singer => <option value={singer.id} key={singer.id}>{singer.name}</option>)}
+        </select></label>
         <label>Find a playlist<input type="search" value={playlistSearch} onChange={e => setPlaylistSearch(e.target.value)} placeholder="Playlist or singer" /></label>
         <div className="playlist-browser__list" aria-label="Singer playlists">{playlists.map(({ playlist: item, singer, count }) =>
           <button type="button" className="playlist-browser__item" key={item.id} aria-pressed={playlistId === item.id} onClick={() => setPlaylistId(item.id)}>
             <strong>{item.name}</strong><small>{singer} · {count} {count === 1 ? 'song' : 'songs'}</small>
           </button>)}</div>
-        {!playlists.length && <p className="empty">{playlistSearch.trim() ? 'No playlists match.' : 'No singer playlists yet.'}</p>}
+        {!playlists.length && <p className="empty">{playlistSearch.trim() ? 'No playlists match.' : playlistSinger ? 'No playlists for this singer yet.' : 'No singer playlists yet.'}</p>}
         {playlist && <h3>{playlist.name}</h3>}
       </div> : <h3>KJ Picks</h3>}
       <p className="muted">Select a song in the library to add it here.</p>

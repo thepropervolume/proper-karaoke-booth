@@ -24,7 +24,8 @@ type Guest = { id: string; singerId: string; showId: string };
 type Receipt = { fingerprint: string; outcome: string };
 type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
-  Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility'>>;
+  Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility'>> &
+  { versionAvailable?: (version: Version) => boolean };
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   stillAuthorized: () => boolean) => Promise<Outcome>;
 export type RemotePhoto = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
@@ -308,7 +309,7 @@ export class RemoteQueue {
     const names = new Map(state.singers.map(singer => [singer.id, singer.name]));
     const describe = (request: SongRequest) => {
       const version = visible.get(request.versionId);
-      if (!version || !sourceIsVisible(version, settings.sourceVisibility) ||
+      if (!version || !this.sourceAvailable(version, settings) ||
           !guestStageText(version.title, 500) || !guestStageText(version.artist, 500, true)) return null;
       const singer = guestPerformerLabel(performerIds(request).flatMap(id => names.get(id) ?? []));
       return { version, title: version.title, artist: version.artist, singer };
@@ -340,8 +341,12 @@ export class RemoteQueue {
       queue: all.slice(0, MAX_GUEST_ROTATION).map((row, index) => ({ ...row, position: index + 1 })),
       queueTruncated: all.length > MAX_GUEST_ROTATION });
   }
+  private sourceAvailable(version: Version, settings: RemoteQueueSettings): boolean {
+    return sourceIsVisible(version, settings.sourceVisibility) &&
+      (version.source?.provider !== 'dropbox' || settings.versionAvailable?.(version) === true);
+  }
   private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings, sources?: Set<SourceId>) {
-    return visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) &&
+    return visibleVersions(state, settings).filter(version => this.sourceAvailable(version, settings) &&
       (!sources || sources.has(sourceForVersion(version))) && matchesCatalogQuery(version, query));
   }
   private catalogSong(version: ShowState['versions'][number]): Song {
@@ -487,7 +492,7 @@ export class RemoteQueue {
   catalogItem(token: unknown, versionId: string, scope = '') {
     const state = this.state(); this.authenticate(token, scope);
     const settings = this.settings(), version = state.versions.find(v => v.id === versionId);
-    if (!version || !isVersionAllowed(state, versionId, settings) || !sourceIsVisible(version, settings.sourceVisibility) ||
+    if (!version || !isVersionAllowed(state, versionId, settings) || !this.sourceAvailable(version, settings) ||
       this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version))) return null;
     return this.catalogSong(version);
   }
@@ -652,7 +657,7 @@ export class RemoteQueue {
     const names = new Map(state.singers.filter(singer => validSongOfferLabel(singer.name, 100)).map(singer => [singer.id, singer.name]));
     const singers = [...members].filter(id => id !== guest.singerId && names.has(id)).map(id => ({ id, name: names.get(id)! }));
     const sources = this.remoteCatalog?.sources();
-    const versions = new Map(visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) &&
+    const versions = new Map(visibleVersions(state, settings).filter(version => this.sourceAvailable(version, settings) &&
       (!sources || sources.includes(sourceForVersion(version)))).map(version => [version.id, version]));
     const offers: SongOfferBoard['offers'] = [];
     for (const offer of state.songOffers ?? []) {
@@ -691,7 +696,7 @@ export class RemoteQueue {
           item.status === 'offered' && item.targetId === guest.singerId && change.action !== 'claim'));
       const version = state.versions.find(item => item.id === offer?.versionId);
       const commandId = 'remote-' + guest.id + '-' + change.commandId;
-      const applied = change.action !== 'decline' && version && (!sourceIsVisible(version, settings.sourceVisibility) ||
+      const applied = change.action !== 'decline' && version && (!this.sourceAvailable(version, settings) ||
         this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version)))
         ? { state, outcome: { ok: false as const, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision } }
         : applyCommand(state, { commandId, showId: change.showId, hostEpoch: change.hostEpoch, expectedRevision: change.expectedRevision,
@@ -729,7 +734,7 @@ export class RemoteQueue {
         return refused;
       };
       const sameState = request.showId === state.showId && request.hostEpoch === state.hostEpoch && request.expectedRevision === state.revision;
-      if (version && sameState && (!sourceIsVisible(version, preferences.sourceVisibility) ||
+      if (version && sameState && (!this.sourceAvailable(version, preferences) ||
         this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version)))) {
         return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision });
       }

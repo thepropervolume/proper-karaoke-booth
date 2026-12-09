@@ -43,6 +43,7 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
     ['snapshot', {}, secret],
     ['song-offers', {}, secret],
     ['cohost', {}, secret],
+    ['account-contact', { action: 'read', accountKey: 'a'.repeat(64) }, secret],
     ['catalog', { offset: 0, limit: 100 }, secret],
     ['outcome', { commandId: command.commandId }, secret],
     ['request', { command: { ...command, versionId: song.id } }, secret],

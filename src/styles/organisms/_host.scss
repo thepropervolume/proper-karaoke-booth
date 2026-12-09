@@ -74,9 +74,19 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .sources-panel { display: grid; gap: 1.25rem; }
 .sources-panel > section { padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
 .source-toggles__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .65rem 1rem; }
+.source-toggles__list:has(.dropbox-settings) { align-items: start; }
 .source-toggles__group { min-width: 0; margin: 0; border: 1px solid var(--line); padding: .45rem .65rem; }
 .source-toggles__group legend { padding: 0 .25rem; font-size: .78rem; font-weight: 800; }
 .source-toggles__group label + label { margin-top: .5rem; }
+.dropbox-settings { display: grid; justify-items: start; gap: .55rem; margin-top: .65rem; }
+.dropbox-settings p { margin: 0; overflow-wrap: anywhere; }
+.dropbox-settings__status { font-size: .82rem; color: var(--muted); }
+.dropbox-settings__actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.dropbox-settings__picker { width: 100%; display: grid; gap: .4rem; }
+.dropbox-settings__path { font-weight: 700; }
+.dropbox-settings__picker ul { padding: 0; margin: 0; list-style: none; max-height: 11rem; overflow-y: auto; }
+.dropbox-settings__picker li + li { margin-top: .25rem; }
+.dropbox-settings__picker li button { width: 100%; display: flex; justify-content: space-between; gap: .35rem; text-align: start; overflow-wrap: anywhere; }
 .source-toggles__list label { display: flex; align-items: center; gap: .5rem; }
 .source-toggles__list input { width: 1.2rem; height: 1.2rem; flex: none; }
 
@@ -154,6 +164,18 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .transport__track small { font-size: .78rem; }
 .transport__controls { grid-area: controls; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .transport__controls .primary.icon-button { width: 46px; min-width: 46px; height: 46px; min-height: 46px; border-radius: 50%; }
+.transport { --transport-adjusted: #ffb64c; --transport-adjusted-glow: #f68713; }
+:root[data-theme='day'] .transport { --transport-adjusted: #8c4600; }
+.transport-setting[aria-disabled='true'] { opacity: .55; cursor: default; }
+.transport .transport-setting[data-modified] {
+  color: var(--transport-adjusted);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--transport-adjusted-glow) 30%, transparent);
+}
+.transport-setting[data-modified] > svg,
+.transport__volume[data-modified] > svg {
+  color: var(--transport-adjusted);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--transport-adjusted-glow) 45%, transparent));
+}
 .transport__volume { grid-area: volume; display: flex; align-items: center; justify-content: flex-end; gap: 10px; white-space: nowrap; }
 .transport__volume input { width: 150px; min-height: 26px; padding: 0; }
 .transport__status { grid-area: status; color: var(--muted); font-size: .76rem; line-height: 1.3; }
@@ -210,8 +232,10 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .song-menu button:hover:not(:disabled) { background: var(--panel-raised); }
 .section-gap { margin-top: 25px; }
 
-.collections-nav { display: flex; gap: 6px; margin-bottom: 8px; padding: 3px 2px 5px; overflow-x: auto; scrollbar-width: thin; }
-.collections-nav > button { flex: none; min-height: 30px; white-space: nowrap; }
+.collections-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; padding: 3px 2px 5px; }
+.collections-nav > .tooltip-trigger { flex: 0 0 auto; max-inline-size: 100%; }
+.collections-nav button { min-height: 30px; white-space: normal; }
+.collections-nav button[aria-pressed='true'] { background: var(--panel-selected); border-color: var(--accent); }
 .discover-panel { display: grid; gap: 8px; container-type: inline-size; }
 .discover-refinements, .discover-controls, .discover-facets, .discover-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .discover-refinements { gap: 5px 16px; }
@@ -241,6 +265,17 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 }
 .discover-recordings { max-width: min(220px, 45vw); }
 .discover-recordings button { display: block; margin-block: 5px; width: 100%; text-align: left; }
+.singer-actions-menu__time { display: flex; align-items: center; gap: 6px; }
+.singer-roster + .singer-roster { margin-top: 20px; }
+.singer-roster h4 { margin-block: 12px 6px; }
+.singer-roster__name { display: inline-flex; align-items: center; gap: 6px; }
+.singer-roster__account { color: var(--accent); display: inline-flex; }
+.singer-roster__account svg { width: 16px; height: 16px; }
+.settings-dialog.singer-account-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.singer-account-dialog dt { color: var(--muted); font-size: .875rem; }
+.singer-account-dialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; }
+.singer-account-dialog button { align-self: flex-end; }
+
 .playlist-browser { display: grid; gap: 8px; margin-top: 12px; }
 .playlist-browser > label { max-width: 30rem; }
 .playlist-browser__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 8px; }

@@ -7,7 +7,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 - A host preview, customizable singer screen and bumper music between songs.
 - Phone requests through remote sessions and optional local-network singer screens.
 
-Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Sunfly and Stingray integrations are for catalog discovery. See the [source status](docs/source-status.md) for availability and limitations.
+Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. A configured Dropbox connection can index an account’s cloud folder and play its MP4s on demand. See the [source status](docs/source-status.md) for availability and limitations.
 
 ## Install or Run
 
@@ -25,31 +25,39 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-The Midnight Sessions demo uses fictional songs, singers, and catalog results.
+KaraBooth 0.10.39 on Windows, Android, and iOS, with fictional songs and singers.
 
 ### Host workspace · dark mode
 
-Search Filesystem, Karaoke Nerds, Party Tyme, and KaraFun together while managing the singer rotation.
+Search the library and manage the singer rotation with the singer preview alongside.
 
-![Dark host workspace with one result list showing Filesystem, Karaoke Nerds, Party Tyme, and KaraFun, alongside a singer preview and live rotation](docs/screenshots/host-workspace.png)
+![KaraBooth in Night mode showing matching library tracks, Avery on stage, and two waiting singers](docs/screenshots/screenshot-booth-desktop-host-b7643d65216b.png)
 
 ### Singer display
 
-An imported demo track with all-caps lyrics, the scrolling show banner, and a QR code that opens the public website. [The Proper Volume](https://thepropervolume.com/)
+Give singers a separate screen with all-caps lyrics, the next singers, and a custom show banner.
 
-![Singer display showing all-caps demo lyrics, the current and upcoming singers, a QR code in the lower left, and a banner along the bottom](docs/screenshots/singer-display.png)
+![Singer display playing original Midnight Satellites lyrics with the current singer, two upcoming singers, and a welcome banner](docs/screenshots/screenshot-booth-desktop-singer-38536ed6c866.png)
 
 ### Preferences · light mode
 
-Search Preferences to find the remote queueing controls and choose where the QR code goes.
+Search Preferences to find Live Queue settings and choose where the QR code goes.
 
-![Light-mode Preferences showing the Remote Queueing section and the custom QR destination set to thepropervolume.com](docs/screenshots/workspace-preferences.png)
+![Day-mode Preferences open to Queue and Rooms with the custom QR destination set to the Proper Volume website](docs/screenshots/screenshot-booth-desktop-preferences-73eb49a0e1d6.png)
 
-### Mobile singer companion
+### Mobile companion on Android
 
-| Song search | Live queue |
+| Song search | Song details | Playlists |
+| --- | --- | --- |
+| <img src="docs/screenshots/screenshot-booth-android-search-eab88efeb245.png" width="240" alt="KaraBooth Android Search with fictional matches for Midnight"> | <img src="docs/screenshots/screenshot-booth-android-song-details-06f40401ce63.png" width="240" alt="KaraBooth Android song details with actions for a sample karaoke track"> | <img src="docs/screenshots/screenshot-booth-android-playlists-584324442a37.png" width="240" alt="KaraBooth Android Playlists with fictional saved songs"> |
+
+### Mobile companion on iPhone and iPad
+
+Welcome screens from KaraBooth 0.10.39 running on iPhone 17 Pro Max and iPad Pro 13-inch simulators.
+
+| iPhone | iPad |
 | --- | --- |
-| <img src="docs/screenshots/mobile-search.png" width="320" alt="Mobile song search with catalog filters, results, and a Now Playing bar"> | <img src="docs/screenshots/mobile-queue.png" width="320" alt="Mobile queue with the current performance, upcoming singers, and the guest’s request"> |
+| <img src="docs/screenshots/screenshot-booth-ios-iphone-welcome-20e184e6d5ab.png" width="240" alt="KaraBooth Welcome on iPhone 17 Pro Max (Simulator), with guest and sign-in options."> | <img src="docs/screenshots/screenshot-booth-ios-ipad-welcome-1a6b9bb7de07.png" width="240" alt="KaraBooth Welcome on iPad Pro 13-inch (Simulator), with guest and sign-in options."> |
 
 ## Documentation
 

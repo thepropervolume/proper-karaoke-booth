@@ -12,6 +12,9 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 
 DEPLOY = Path(__file__).resolve().parent
@@ -51,7 +54,7 @@ class ReleaseCommandTests(unittest.TestCase):
             (self.root / directory).mkdir(parents=True)
         for file in ('release-command.py', 'publish-release.mjs'):
             shutil.copyfile(DEPLOY / file, self.code / file)
-        for file in ('scripts/release-artifacts.mjs', 'scripts/render-downloads.mjs'):
+        for file in ('scripts/release-artifacts.mjs', 'scripts/release-screenshots.mjs', 'scripts/render-downloads.mjs'):
             shutil.copyfile(REPO / file, self.code / file)
 
     def command(self, args, data=b'', success=True):
@@ -206,5 +209,145 @@ class ReleaseCommandTests(unittest.TestCase):
         self.assertFalse((self.public / 'v0.8.5').exists())
 
 
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux publication lock required')
+class GalleryCommandTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(prefix='tpv-booth-gallery-test-')
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.incoming = self.root / 'incoming'
+        self.public = self.root / 'public'
+        self.incoming.mkdir(mode=0o700)
+        self.public.mkdir()
+        spec = importlib.util.spec_from_file_location('gallery_publisher_test', DEPLOY / 'release-command.py')
+        self.publisher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.publisher)
+        self.selected, self.latest = '0.10.38', '0.10.39'
+        self.commit, self.latest_commit = 'a' * 40, 'b' * 40
+        for version, commit in ((self.selected, self.commit), (self.latest, self.latest_commit)):
+            directory = self.public / f'v{version}'
+            directory.mkdir()
+            (directory / 'release-manifest.json').write_text(json.dumps({
+                'version': version, 'sourceCommit': commit, 'artifacts': [],
+            }))
+            (directory / 'index.html').write_text(f'original version {version}')
+            (directory / 'package.exe').write_bytes(f'immutable package {version}'.encode())
+            (directory / 'SHA256SUMS.txt').write_text(f'checksums {version}')
+        (self.public / 'index.html').write_text(f'original landing {self.latest}')
+        (self.public / '.latest.map').write_text(f'package.exe /v{self.latest}/package.exe\n')
+        updates = self.public / 'updates'
+        updates.mkdir()
+        (updates / 'latest.yml').write_text('immutable updater feed')
+        package_session = self.incoming / f'7.1.v{self.selected}.{self.commit}'
+        package_session.mkdir()
+        (package_session / 'package-upload').write_bytes(b'preserve package staging')
+        self.renders = []
+        self.helper = SimpleNamespace(stage_gallery=Mock(return_value=self.receipt('staged')),
+                                      promote_gallery=Mock(side_effect=self.promote))
+
+    def receipt(self, status):
+        return {'status': status, 'count': 2}
+
+    def promote(self, root, product, version, commit, session):
+        directory = root / 'public' / 'screenshots' / version
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / 'screenshots.json').write_text('{}')
+        return self.receipt('published')
+
+    def node(self, binary, script, *args, capture=False):
+        self.assertEqual(script, 'scripts/render-downloads.mjs')
+        manifest, output, *flags = args
+        version = json.loads(Path(manifest).read_text())['version']
+        self.renders.append((version, flags))
+        Path(output).write_text(f'rendered {version} {flags}')
+
+    def snapshot(self):
+        return {str(path.relative_to(self.root)): path.read_bytes()
+                for path in self.root.rglob('*') if path.is_file()}
+
+    def command(self, command, data=b'gallery archive'):
+        with patch.dict(sys.modules, {'gallery': self.helper}), \
+                patch.dict(os.environ, SSH_ORIGINAL_COMMAND=command), \
+                patch.object(sys, 'argv', ['release-command.py', '--state', str(self.root)]), \
+                patch.object(sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(data))), \
+                patch.object(self.publisher.signal, 'signal'), \
+                patch.object(self.publisher.signal, 'alarm'), \
+                patch.object(self.publisher.os, 'umask'), \
+                patch.object(self.publisher, 'node', side_effect=self.node), \
+                patch.object(self.publisher, 'maintain_staging', side_effect=AssertionError('package cleanup called')), \
+                redirect_stdout(io.StringIO()):
+            self.publisher.main()
+
+    def test_upload_can_precede_release_and_uses_separate_fixed_product_api(self):
+        version, commit = '0.10.40', 'c' * 40
+        before = self.snapshot()
+        self.command(f'gallery-upload {version} {commit} 456 2')
+        args = self.helper.stage_gallery.call_args.args
+        self.assertEqual(args[:5], (self.root, 'booth', version, commit, f'456.2.v{version}.{commit}'))
+        self.assertEqual(args[5].getvalue(), b'gallery archive')
+        self.helper.promote_gallery.assert_not_called()
+        self.assertEqual(self.renders, [])
+        self.assertEqual(self.snapshot(), before | {'incoming/.lock': b''})
+
+    def test_publish_refreshes_selected_version_and_actual_latest_only(self):
+        before = self.snapshot()
+        self.command(f'gallery-publish {self.selected} {self.commit} 456 2')
+        self.helper.promote_gallery.assert_called_once_with(
+            self.root, 'booth', self.selected, self.commit, f'456.2.v{self.selected}.{self.commit}')
+        self.assertEqual([version for version, _ in self.renders], [self.selected, self.latest])
+        for _, flags in self.renders:
+            self.assertIn('--screenshots-root', flags)
+            self.assertEqual(flags[flags.index('--screenshots-root') + 1], self.public / 'screenshots')
+        self.assertIn('--version-page', self.renders[0][1])
+        self.assertNotIn('--version-page', self.renders[1][1])
+        self.assertIn(f'rendered {self.latest}', (self.public / 'index.html').read_text())
+        after = self.snapshot()
+        permitted = {f'public/v{self.selected}/index.html', 'public/index.html'}
+        self.assertEqual({name for name in before if before[name] != after[name]}, permitted)
+        self.assertEqual(after[f'public/v{self.latest}/index.html'], before[f'public/v{self.latest}/index.html'])
+        self.assertEqual({name for name in after if name not in before}, {
+            'incoming/.lock', f'public/screenshots/{self.selected}/screenshots.json',
+        })
+
+    def test_render_failure_preserves_both_existing_pages_and_immutable_files(self):
+        before = self.snapshot()
+        first = self.node
+        def fail_second(binary, script, *args, **kwargs):
+            if self.renders:
+                raise subprocess.SubprocessError('synthetic renderer failure')
+            return first(binary, script, *args, **kwargs)
+        self.node = fail_second
+        with self.assertRaises(subprocess.SubprocessError):
+            self.command(f'gallery-publish {self.selected} {self.commit} 456 2')
+        after = self.snapshot()
+        self.assertTrue(all(after[name] == content for name, content in before.items()))
+        self.assertFalse(any(path.name.startswith('gallery-refresh-') for path in self.incoming.iterdir()))
+
+    def test_refresh_rejects_wrong_identity_and_linked_version_without_html_changes(self):
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, 'existing published Booth release'):
+            self.command(f'gallery-publish {self.selected} {"d" * 40} 456 2')
+        self.assertTrue(all(self.snapshot()[name] == content for name, content in before.items()))
+        self.assertEqual(self.renders, [])
+        linked_version = '0.10.37'
+        (self.public / f'v{linked_version}').symlink_to(self.public / f'v{self.selected}', target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'existing published Booth release'):
+            self.command(f'gallery-publish {linked_version} {self.commit} 456 2')
+        self.assertEqual(self.renders, [])
+
+    def test_gallery_grammar_rejects_arbitrary_paths_cross_product_and_shell_text(self):
+        valid = f'gallery-upload {self.selected} {self.commit} 456 2'
+        invalid = [valid + ' ; id', valid + ' studio', valid.replace(self.selected, '../studio'),
+                   valid.replace('456 2', '0 2'), valid.replace('456 2', '456 0'),
+                   valid.replace(self.selected, '00.10.38'), valid.replace(self.commit, 'a' * 39)]
+        for command in invalid:
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, 'Unrecognized release command'):
+                self.command(command)
+        self.helper.stage_gallery.assert_not_called()
+        self.helper.promote_gallery.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
+
+
