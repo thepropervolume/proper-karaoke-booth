@@ -21,6 +21,9 @@ VERSION = r'(?:0|[1-9][0-9]{0,11})\.(?:0|[1-9][0-9]{0,11})\.(?:0|[1-9][0-9]{0,11
 JOB = re.compile(rf'(?P<operation>upload|publish) (?P<version>{VERSION}) '
                  r'(?P<commit>[0-9a-f]{40}) (?P<run>[1-9][0-9]{0,19}) '
                  r'(?P<attempt>[1-9][0-9]{0,5}) (?P<scope>win|linux|mac|android|ios|planning|[0-9a-f]{64})')
+GALLERY_JOB = re.compile(rf'gallery-(?P<operation>upload|publish) (?P<version>{VERSION}) '
+                         r'(?P<commit>[0-9a-f]{40}) (?P<run>[1-9][0-9]{0,19}) '
+                         r'(?P<attempt>[1-9][0-9]{0,5})')
 STAGING = re.compile(rf'[1-9][0-9]{{0,19}}\.[1-9][0-9]{{0,5}}\.v{VERSION}\.[0-9a-f]{{40}}')
 SCOPES = ('win', 'linux', 'mac', 'android', 'ios', 'planning')
 RETAIN_RELEASES = 5
@@ -264,7 +267,8 @@ def archive_release(public, version, scratch):
     candidate.rename(target)
 
 
-def render_page(node_binary, manifest, destination, is_version_page=False, history=(), archived=(), public=None):
+def render_page(node_binary, manifest, destination, is_version_page=False, history=(), archived=(), public=None,
+                screenshots=None):
     flags = ['--version-page'] if is_version_page else []
     if history:
         flags.extend(['--history', ','.join(history)])
@@ -272,6 +276,8 @@ def render_page(node_binary, manifest, destination, is_version_page=False, histo
         flags.extend(['--archived', ','.join(archived)])
     if public is not None:
         flags.extend(['--public-dir', public])
+    if screenshots is not None:
+        flags.extend(['--screenshots-root', screenshots])
     node(node_binary, 'scripts/render-downloads.mjs', manifest, destination, *flags)
     destination.chmod(0o644)
 
@@ -349,11 +355,75 @@ def timeout(_signum, _frame):
     raise TimeoutError('Release command exceeded its allotted time.')
 
 
+def refresh_gallery_pages(public, incoming, version, commit, node_binary):
+    """Refresh two fixed HTML paths without touching release assets or shortcuts."""
+    target = public / f'v{version}'
+    if target.is_symlink() or not target.is_dir() or manifest_for(target, version)['sourceCommit'] != commit:
+        raise ValueError('The gallery must match an existing published Booth release.')
+    versions = sorted(published_versions(public), key=version_parts, reverse=True)
+    latest = versions[0]
+    latest_directory = public / f'v{latest}'
+    manifest_for(latest_directory, latest)
+    screenshots = public / 'screenshots'
+    if screenshots.is_symlink() or not screenshots.is_dir():
+        raise ValueError('The public screenshot gallery is invalid.')
+    archive_root = public / 'archive'
+    if archive_root.is_symlink() or (archive_root.exists() and not archive_root.is_dir()):
+        raise ValueError('The release archive is invalid.')
+    archived = [path.name[1:] for path in archive_root.iterdir()
+                if path.is_dir() and not path.is_symlink() and re.fullmatch(f'v{VERSION}', path.name)
+                and path.name[1:] not in versions] if archive_root.exists() else []
+    destinations = (target / 'index.html', public / 'index.html')
+    if any(path.is_symlink() or not path.is_file() for path in destinations):
+        raise ValueError('A download page is missing or invalid.')
+    with tempfile.TemporaryDirectory(dir=incoming, prefix='gallery-refresh-') as scratch:
+        scratch = Path(scratch)
+        version_page, latest_page = scratch / 'version.html', scratch / 'latest.html'
+        render_page(node_binary, target / 'release-manifest.json', version_page,
+                    is_version_page=True, screenshots=screenshots)
+        render_page(node_binary, latest_directory / 'release-manifest.json', latest_page,
+                    history=versions[1:RETAIN_RELEASES], archived=archived, public=public,
+                    screenshots=screenshots)
+        version_page.chmod(0o444)
+        version_page.replace(destinations[0])
+        latest_page.replace(destinations[1])
+
+
+def gallery_command(args, operation, version, commit, run, attempt):
+    """Keep presentation uploads outside the immutable package workflow."""
+    # Import only for the separate gallery grammar: existing package commands do
+    # not need the optional image validator or its dependencies installed.
+    from gallery import promote_gallery, stage_gallery
+
+    state = args.state.resolve(strict=True)
+    incoming, public = (state / 'incoming').resolve(strict=True), (state / 'public').resolve(strict=True)
+    if incoming != state / 'incoming' or public != state / 'public' or incoming.stat().st_dev != public.stat().st_dev:
+        raise ValueError('Private staging and public releases must share the configured filesystem.')
+    session = f'{run}.{attempt}.v{version}.{commit}'
+    os.umask(0o077)
+    signal.signal(signal.SIGALRM, timeout)
+    signal.alarm(1500)
+    # Use the deployed package publisher's lock, so a content refresh cannot
+    # overlap package promotion or pruning. Do not run package staging cleanup.
+    with (incoming / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if operation == 'upload':
+            receipt = stage_gallery(state, 'booth', version, commit, session, sys.stdin.buffer)
+        else:
+            receipt = promote_gallery(state, 'booth', version, commit, session)
+            refresh_gallery_pages(public, incoming, version, commit, args.node)
+    print(f"Gallery {receipt['status']} for Booth {version} ({receipt['count']} screenshots).", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state', type=Path, default=Path('/srv/tpv-booth-releases'))
     parser.add_argument('--node', type=Path, default=Path('/opt/tpv-song-ratings/node'))
     args = parser.parse_args()
+    gallery = GALLERY_JOB.fullmatch(os.environ.get('SSH_ORIGINAL_COMMAND', ''))
+    if gallery is not None:
+        gallery_command(args, *gallery.groups())
+        return
     command = JOB.fullmatch(os.environ.get('SSH_ORIGINAL_COMMAND', ''))
     if command is None:
         raise ValueError('Unrecognized release command.')

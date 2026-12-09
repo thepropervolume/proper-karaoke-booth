@@ -49,3 +49,23 @@ On Linux, run `python3 deploy/booth-downloads/test-release-command.py -v` with N
 The hub and Booth download page link to the KaraBooth and KaraStudio repositories and the same social destinations as the TPV website. `assets/social-icons.svg` uses Simple Icons 11.15.0 brand paths (CC0 1.0); the Karaoke Nerds mark follows the TPV site icon. Brand trademarks belong to their respective owners. Copy the SVG sprite along with the other public assets when updating the server.
 
 The Booth renderer reads changelog headings and bullet points from each release's verified `RELEASE_NOTES.md`. Maintain the Markdown in `docs/release-notes/`. The latest page displays up to five current and retained releases and links to their full notes when available. The publisher supplies its public root for retained notes. Historical releases without a matching note can use reviewed highlights already in the renderer. Keep the publisher, renderer, hub, stylesheet, and public sprite in sync when updating the site.
+
+## Screenshot-only publication
+
+Install the reviewed [shared gallery importer](../release-gallery/README.md) as `gallery.py` beside the publisher, with its pinned root-owned `gallery-deps/pillow` dependency. Install `scripts/release-screenshots.mjs` alongside the compatible download renderer. Existing package commands import no gallery dependency. Provision `/srv/tpv-booth-releases/gallery-incoming` for the release account with mode `0700`.
+
+The existing restricted CI key also accepts exactly:
+
+```text
+gallery-upload VERSION SOURCE_COMMIT RUN_ID ATTEMPT
+gallery-publish VERSION SOURCE_COMMIT RUN_ID ATTEMPT
+```
+
+Upload reads a bounded flat uncompressed USTAR archive on stdin, containing `screenshots.json` and only its declared PNG/JPG files. The separate staging root does not enter the immutable package allowlist. Promotion requires a published release with matching version/source, keeps image filenames immutable, and exposes the gallery at `/booth/screenshots/VERSION/`. Both verbs use the existing `incoming/.lock`; no SSH, Apache, updater or service configuration change is required.
+
+The publish verb regenerates only that retained version's `index.html` and the actual latest landing page after gallery validation succeeds. Both pages are rendered before replacement. No package manifest, checksum, feed, alias map or binary is rewritten, and selecting an older gallery cannot make it the latest release. The gallery remains retryable if rendering fails. CSS additions belong to the reviewed renderer companion change.
+
+Run the shared importer's security tests and `python3 deploy/booth-downloads/test-gallery-integration.py -v` with its pinned workspace decoder prepared. The integration suite requires the companion gallery renderer, uses scratch state and synthetic images, and checks Apache-user readability, retries, selected/latest behavior and preservation of all other release content. It skips explicitly when that renderer is not present.
+
+Pillow is an operator-only validation tool, never an app dependency. Its pinned official wheel retains the included Pillow and bundled-library licenses in the private decoder directory. No third-party decoder code is committed or added to app packages.
+
