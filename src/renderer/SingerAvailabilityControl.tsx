@@ -1,33 +1,58 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Icon } from './Icon';
+import type { CollectionSingerTarget } from './CollectionsPanel';
 import type { Singer } from '../domain';
 import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availability';
 import type { CoHostAccess, CoHostChange } from '../domain/cohost';
 
 /** Singer actions are tucked into a keyboard-accessible context menu. */
-export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onRename, removeBlocked, points, credits, coHost, onCoHost }: {
+export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onRename, removeBlocked, points, credits, coHost, onCoHost, onCollection }: {
   singer: Singer; nowMs: number; busy: boolean; onChange: (minutes: number) => void; onHold: () => void; onRemove: () => void;
   onRename: (name: string) => Promise<boolean>;
   removeBlocked: boolean; points?: number; credits?: number;
+  onCollection: (view: CollectionSingerTarget['view']) => void;
   coHost?: CoHostAccess['singers'][number]; onCoHost?: (change: CoHostChange) => void;
 }) {
   const [minutes, setMinutes] = useState(5);
   const [menu, setMenu] = useState<{x:number;y:number} | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountHeading = useId();
+  const accountDialog = useRef<HTMLDialogElement>(null);
+  const menuElement = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const registered = coHost?.canMakePermanent === true;
+  useEffect(() => {
+    if (accountOpen && registered) accountDialog.current?.showModal();
+    else if (accountOpen) {
+      setAccountOpen(false);
+      menuButton.current?.focus();
+    }
+  }, [accountOpen, registered]);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const element = menuElement.current;
+    if (!element) return;
+    element.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - element.offsetHeight - 8))}px`;
+    element.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [menu]);
   const [rename, setRename] = useState<string | null>(null);
   const held = singer.unavailableUntilMs === SINGER_ON_HOLD;
   const remaining = Math.ceil(Math.max(0, timedSingerReturnAt(singer.unavailableUntilMs) - nowMs) / 60000);
   useEffect(() => {
     if (!menu) return;
     const dismiss = (event: MouseEvent) => { if (!(event.target as HTMLElement).closest(`[data-singer-menu="${CSS.escape(singer.id)}"]`)) setMenu(null); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(null); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setMenu(null); menuButton.current?.focus(); } };
     window.addEventListener('mousedown', dismiss); window.addEventListener('keydown', escape);
     return () => { window.removeEventListener('mousedown', dismiss); window.removeEventListener('keydown', escape); };
   }, [menu, singer.id]);
-  const open = (x:number, y:number) => setMenu({x: Math.max(0, Math.min(x, window.innerWidth - 280)), y: Math.max(0, Math.min(y, window.innerHeight - 260))});
+  const open = (x:number, y:number) => setMenu({x: Math.max(0, Math.min(x, window.innerWidth - 280)), y: Math.max(0, Math.min(y, window.innerHeight - 320))});
   return <div className="track-row" onContextMenu={event => {event.preventDefault(); open(event.clientX, event.clientY);}}>
-    <div><strong>{singer.name}</strong><small>{held ? 'On hold' : remaining ? `Unavailable · back in ${remaining} min` : 'Available'}</small>
+    <div><strong className="singer-roster__name">{singer.name}
+      {registered && <span className="singer-roster__account" role="img" aria-label="Registered account" title="Registered account"><Icon name="account" /></span>}
+    </strong><small>{singer.archived ? 'Removed from this show' : held ? 'On hold' : remaining ? `Unavailable · back in ${remaining} min` : 'Available'}</small>
       {coHost?.scope && <small>{coHost.scope === 'permanent' ? 'Permanent co-host' : 'Room co-host'}</small>}
       {(points !== undefined || credits !== undefined) && <small>{points !== undefined && `${points} points`}{points !== undefined && credits !== undefined && ' · '}{credits !== undefined && `${credits} applause credits`}</small>}</div>
-    <button type="button" aria-label={`Actions for ${singer.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); open(rect.left, rect.bottom); }}>⋯</button>
+    <button ref={menuButton} type="button" aria-label={`Actions for ${singer.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); open(rect.left, rect.bottom); }}>⋯</button>
     {rename !== null && <form className="inline-form" style={{ gridColumn: '1 / -1' }}
       onKeyDown={event => { if (event.key === 'Escape' && !busy) setRename(null); }}
       onSubmit={async event => {
@@ -38,7 +63,11 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
       <button type="submit" disabled={busy || !rename.trim() || rename.trim() === singer.name}>Save Name</button>
       <button type="button" disabled={busy} onClick={() => setRename(null)}>Cancel</button>
     </form>}
-    {menu && <div className="song-menu" role="menu" aria-label={`${singer.name} actions`} data-singer-menu={singer.id} style={{left:menu.x,top:menu.y,maxHeight:`calc(100vh - ${menu.y + 8}px)`}}>
+    {menu && <div ref={menuElement} className="song-menu singer-actions-menu" role="menu" aria-label={`${singer.name} actions`} data-singer-menu={singer.id} style={{left:menu.x,top:menu.y}}>
+      <button role="menuitem" onClick={() => { setMenu(null); onCollection('history'); }}>View Song History</button>
+      <button role="menuitem" onClick={() => { setMenu(null); onCollection('playlists'); }}>View Playlists</button>
+      <button role="menuitem" disabled={!registered} onClick={() => { setMenu(null); setAccountOpen(true); }}>View Account Details</button>
+      {!singer.archived && <>
       <button role="menuitem" disabled={busy} onClick={() => { setMenu(null); setRename(singer.name); }}>Rename Singer…</button>
       {coHost && onCoHost && <>
         {!coHost.scope && <button role="menuitem" disabled={busy} onClick={() => {
@@ -52,7 +81,7 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
         }}>Revoke Co-Host Access</button>}
       </>}
       {!held && <>
-        <label>Unavailable for <input type="number" aria-label={`${singer.name} unavailable minutes`} min="1" max="60" step="1" value={minutes}
+        <label className="singer-actions-menu__time">Unavailable for <input type="number" aria-label={`${singer.name} unavailable minutes`} min="1" max="60" step="1" value={minutes}
           disabled={busy} onChange={event => setMinutes(Number(event.target.value))} style={{width:'5em'}} /> min</label>
         <button role="menuitem" disabled={busy || !Number.isInteger(minutes) || minutes < 1 || minutes > 60} onClick={() => { onChange(minutes); setMenu(null); }}>Mark unavailable</button>
         <button role="menuitem" disabled={busy} onClick={() => { onHold(); setMenu(null); }}>Hold until returned</button>
@@ -60,6 +89,20 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
       {(held || remaining > 0) && <button role="menuitem" disabled={busy} onClick={() => { onChange(0); setMenu(null); }}>Return now</button>}
       {removeBlocked && <small>Remove or reassign this singer’s queued songs first.</small>}
       <button role="menuitem" disabled={busy || removeBlocked} onClick={() => { setMenu(null); onRemove(); }}>Remove from show…</button>
+      </>}
     </div>}
+    {accountOpen && registered && <dialog ref={accountDialog} className="settings-dialog singer-account-dialog" aria-labelledby={accountHeading}
+      onClose={() => { setAccountOpen(false); menuButton.current?.focus(); }}>
+      <form method="dialog">
+        <h2 id={accountHeading}>Account Details</h2>
+        <dl>
+          <dt>Singer name</dt><dd>{singer.name}</dd>
+          <dt>Account</dt><dd>Registered KaraBooth account</dd>
+          <dt>Email</dt><dd>{coHost.email ?? 'The singer hasn’t shared their email with this room.'}</dd>
+          <dt>Room role</dt><dd>{coHost.scope === 'permanent' ? 'Permanent co-host' : coHost.scope === 'session' ? 'Room co-host' : 'Singer'}</dd>
+        </dl>
+        <button type="submit" autoFocus>Close</button>
+      </form>
+    </dialog>}
   </div>;
 }

@@ -19,7 +19,7 @@ export class RemoteRelayScope {
   private changed(callback: (() => void) | undefined): void { try { callback?.(); } catch { /* Never turn a committed request into a failure. */ } }
   createInvitation(ttlMs: number): string { this.requireActive(); return this.queue.createInvitation(ttlMs, this.scope); }
   revokeInvitations(): void { this.requireActive(); this.queue.revokeInvitations(this.scope); }
-  revokeGuest(singerId: string): void { this.requireActive(); this.queue.revokeGuest(singerId, this.scope); this.changed(this.notify.guests); }
+  revokeGuest(singerId: string): void { this.requireActive(); this.queue.revokeGuest(singerId, this.scope); this.coHosts?.forgetAccount(singerId); this.changed(this.notify.guests); }
   guests() { this.requireActive(); return this.queue.listGuests(this.scope); }
   /** Synchronously blocks access first; persistent revocation can be retried if it fails. */
   close(): void {
@@ -27,6 +27,11 @@ export class RemoteRelayScope {
     if (!this.revoked) { this.queue.closeRoom(this.scope); this.revoked = true; }
   }
   readonly authority = {
+    accountContact: (token: string, input: Record<string, unknown>) => {
+      this.requireActive();
+      if (!this.coHosts) throw new Error('Account contact is unavailable.');
+      return this.coHosts.accountContact(token, input);
+    },
     coHost: (token: string, input: Record<string, unknown>) => {
       this.requireActive();
       if (!this.coHosts || !this.coHost) return Promise.resolve({ role: 'guest' } as const);

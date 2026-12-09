@@ -1,3 +1,4 @@
+import type { RoomEmailAction } from '../domain/cohost';
 import type { Outcome, RequestStatus } from '../domain';
 import type { SourceId } from '../domain/settings';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
@@ -19,6 +20,7 @@ export type GuestTransport = {
   join(invitation: string, joinId: string, resumeSecret: string, name: string, revision: number): Promise<{ session: string; singerId: string }>;
   resume(resumeSecret: string): Promise<{ session: string; singerId: string }>;
   snapshot(session: string): Promise<GuestSnapshot>;
+  roomEmail?(session: string, accountToken: string, action: RoomEmailAction): Promise<boolean>;
   coHost?(session: string, accountToken?: string, command?: CoHostCommand): Promise<CoHostReply>;
   catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null }>;
   submit(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments }): Promise<Outcome>;
@@ -88,6 +90,13 @@ export class SingerClient {
     if (!session || !this.transport.coHost) return { role: 'guest' };
     const reply = await this.transport.coHost(session, accountToken, command);
     return session === this.session ? reply : { role: 'guest' };
+  }
+  async roomEmail(accountToken: string, action: RoomEmailAction): Promise<boolean> {
+    const session = this.session;
+    if (!session || !this.transport.roomEmail) throw new Error('Email sharing is unavailable in this room.');
+    const shared = await this.transport.roomEmail(session, accountToken, action);
+    if (session !== this.session) throw new Error('This room has changed.');
+    return shared;
   }
   /** A lost join response can be retried using the exact same identity and revision. */
   async join(name: string, listener: (view: GuestView) => void): Promise<void> {

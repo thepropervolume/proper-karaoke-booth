@@ -58,7 +58,7 @@ function cellText(field: LibraryResultField, value: string | number | null | und
 
 export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
   columnChoices, filenames, readMetadata, readDates, metadataRevision, missingMedia, newTrackIds, onBrowseArtist, onBrowseBrand,
-  sort, onSort, savingColumns, onColumnsChange, emptyMessage }: {
+  sort, onSort, savingColumns, onColumnsChange, emptyMessage, searching }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
   onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
   onBrowseArtist(artist: string): void;
@@ -69,7 +69,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   readMetadata: LibraryMetadataReader; readDates: LibraryMetadataReader;
   metadataRevision: string; missingMedia?: ReadonlySet<string>; newTrackIds?: ReadonlySet<string>;
   sort: LibraryResultSort; onSort(value: LibraryResultSort): void;
-  savingColumns: boolean; onColumnsChange(value: readonly LibraryResultField[]): void; emptyMessage: string;
+  savingColumns: boolean; onColumnsChange(value: readonly LibraryResultField[]): void; emptyMessage: string; searching: boolean;
 }) {
   const [windowStart, setWindowStart] = useState(0);
   const columnsTrigger = useRef<HTMLButtonElement>(null);
@@ -105,7 +105,11 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   const layout = [...visibleColumns.map(column => isCustomLibraryResultField(column) ? { min: 112, flex: 0.8 } : columnsLayout[column]), { min: 40 }];
   const grid = layout.map(({ min, flex }) => flex ? `minmax(${min}px, ${flex}fr)` : `${min}px`).join(' ');
   const gridWidth = layout.reduce((width, { min }) => width + min + 8, 16);
-  return <div ref={listRef} className="library-results" style={{ '--result-grid': grid, '--result-min-width': `${gridWidth}px` } as React.CSSProperties} onScroll={event => {
+  return <div className="library-results-frame">
+    <div className="library-results-searching" role="status">
+      {searching && <><span className="library-results-spinner" aria-hidden="true" /> Searching connected catalogs…</>}
+    </div>
+    <div ref={listRef} className="library-results" aria-busy={searching} style={{ '--result-grid': grid, '--result-min-width': `${gridWidth}px` } as React.CSSProperties} onScroll={event => {
     const option = event.currentTarget.querySelector<HTMLElement>('.song-option');
     if (option?.offsetHeight) setWindowStart(Math.floor(event.currentTarget.scrollTop / option.offsetHeight / 16) * 16);
   }}><div className="song-list">
@@ -167,6 +171,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
     })}
     </div>
   </div>
-    {!rows.length && <p className="empty">{emptyMessage}</p>}
+    {!rows.length && !searching && <p className="empty">{emptyMessage}</p>}
+    </div>
   </div>;
 }

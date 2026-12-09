@@ -1,0 +1,30 @@
+import React, { useState } from 'react';
+import type { RoomEmailAction } from '../domain/cohost';
+import type { SingerClient } from '../remote/client';
+
+export function RoomEmailSharing({ client, accountToken }: { client: SingerClient; accountToken: string }) {
+  const [shared, setShared] = useState<boolean>();
+  const [busy, setBusy] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+
+  const update = async (action: RoomEmailAction) => {
+    if (busy) return;
+    setBusy(true);
+    setUnavailable(false);
+    try { setShared(await client.roomEmail(accountToken, action)); }
+    catch { setUnavailable(true); }
+    finally { setBusy(false); }
+  };
+
+  return <details onToggle={event => { if (event.currentTarget.open) void update('read'); }}>
+    <summary>Share email with room host</summary>
+    <p className="mobile-quiet">Only the host of this room can see the email on your KaraBooth account. You can stop sharing it here at any time.</p>
+    {busy && <p role="status">Checking with the host…</p>}
+    {unavailable && <><p role="status">The room couldn’t confirm email sharing. Try again or ask your host to update KaraBooth.</p>
+      <button type="button" onClick={() => void update('read')}>Check sharing status</button></>}
+    {!unavailable && !busy && shared !== undefined && <>
+      <p role="status">{shared ? 'Your email is shared with this room’s host.' : 'Your email is private.'}</p>
+      <button type="button" onClick={() => void update(shared ? 'clear' : 'share')}>{shared ? 'Stop Sharing' : 'Share Email'}</button>
+    </>}
+  </details>;
+}

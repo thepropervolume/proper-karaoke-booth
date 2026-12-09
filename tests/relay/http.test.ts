@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { MobileAccounts } from '../../src/relay/mobile-accounts';
 import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
@@ -48,6 +49,35 @@ test('co-host routing follows the authenticated desktop room mode and preserves 
   await poll('open');
   assert.equal((await call('/v1/relay/lookup/' + slug)).status, 200);
 }, false, true));
+test('room contact forwards only the authorized account email and projects a boolean receipt', async () => {
+  const email = 'singer@example.test';
+  const proof = 'c'.repeat(43), proofHash = createHash('sha256').update(proof).digest('hex');
+  const account = { id: 2, name: 'Singer', passwordHash: 'test', email };
+  const empty = async () => null, noop = async () => {};
+  const accounts = new MobileAccounts({
+    account: empty, registerPassword: empty, link: empty, redeem: empty,
+    session: async hash => hash === proofHash ? account : null,
+    addSession: async () => false, deleteAccount: async () => false,
+    addLink: noop, removeLink: noop, removeSession: noop,
+  }, noop);
+  await fixture(async call => {
+    const opened = await (await call('/v1/relay/host/open', { slug: 'contact-room', openId: randomUUID() }, { token })).json();
+    const identity = { roomId: opened.roomId, generation: opened.generation };
+    const poll = () => call('/v1/relay/host/poll', identity, { token, headers: { 'x-tpv-cohost-mode': 'open' } });
+    await poll();
+    const path = `/v1/relay/rooms/${identity.roomId}/${identity.generation}/guest/account-contact`;
+    const authorized = { token: second, origin, headers: { 'x-tpv-cohost-account': proof } };
+    assert.equal((await call(path, { action: 'share' }, { token: second, origin })).status, 401);
+    assert.equal((await call(path, { action: 'share', email }, authorized)).status, 400);
+    const result = call(path, { action: 'share' }, authorized);
+    const { requests: [request] } = await (await poll()).json();
+    assert.deepEqual(request.payload, { action: 'share', accountKey: createHash('sha256').update('tpv-cohost-account-v1:2').digest('hex'), email });
+    const responses = [{ requestId: request.requestId, status: 200, body: { shared: true, email } }];
+    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses }, { token })).status, 200);
+    assert.deepEqual(await (await result).json(), { shared: true });
+  }, false, true, undefined, accounts);
+});
+
 test('queue home opens Rooms, and nearby discovery matches a trusted IPv6 subnet only', async () => fixture(async call => {
   const host = '2001:db8:abcd:12::1', singer = '2001:DB8:ABCD:0012::9876', other = '2001:db8:abcd:13::1';
   const proxy = (client: string) => ({ 'x-tpv-client-ip': client });
@@ -125,10 +155,10 @@ test('mobile catalog is bounded read-only search and never an arbitrary URL prox
   assert.equal(response.headers.get('cache-control'), 'no-store');
 }, false, true));
 
-async function fixture(run: (call: (path: string, value?: unknown, options?: { token?: string; origin?: string; host?: string; headers?: Record<string,string>; method?: string }) => Promise<Response>) => Promise<void>, trustProxy = false, mobileEnabled = false, screenOrigin?: string) {
+async function fixture(run: (call: (path: string, value?: unknown, options?: { token?: string; origin?: string; host?: string; headers?: Record<string,string>; method?: string }) => Promise<Response>) => Promise<void>, trustProxy = false, mobileEnabled = false, screenOrigin?: string, mobileAccounts?: MobileAccounts) {
   const db = new DatabaseSync(':memory:');
   const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }), { pollTimeoutMs: 500, rpcTimeoutMs: 1000, offlineAfterMs: 2000 });
-  const service = await startQueueRelayService({ publicOrigin: origin, screenOrigin, owners, broker, trustProxy, port: 0, mobileEnabled, mobileCatalog: async query => ({ items: [{ id: 'youtube_Video123456', title: query, artist: 'Artist', provider: 'karaokenerds', videoId: 'Video123456' }] }),
+  const service = await startQueueRelayService({ publicOrigin: origin, screenOrigin, owners, broker, trustProxy, port: 0, mobileEnabled, mobileAccounts, mobileCatalog: async query => ({ items: [{ id: 'youtube_Video123456', title: query, artist: 'Artist', provider: 'karaokenerds', videoId: 'Video123456' }] }),
     staticHandler: async (request, response) => {
       if (request.url !== '/singer/' && request.url !== '/assets/singer-test.js') return false;
       response.writeHead(200, { 'Content-Type': request.url.endsWith('.js') ? 'text/javascript' : 'text/html' });

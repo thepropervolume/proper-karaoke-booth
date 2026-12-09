@@ -25,9 +25,13 @@ type Action =
   | { action: 'live-queue'; enabled: boolean };
 export type CoHostCommand = Action & { id: string; showId: string; hostEpoch: string; revision: number };
 export type CoHostAccess = {
-  singers: { singerId: string; canMakePermanent: boolean; scope?: CoHostScope }[];
+  singers: { singerId: string; canMakePermanent: boolean; email?: string; scope?: CoHostScope }[];
   permanent: { key: string; name: string }[];
 };
+export type RoomEmailAction = 'read' | 'share' | 'clear';
+export function isRoomEmailAction(value: unknown): value is RoomEmailAction {
+  return value === 'read' || value === 'share' || value === 'clear';
+}
 export type CoHostChange = { singerId: string; action: 'promote' | 'permanent' | 'revoke' } |
   { key: string; action: 'remove-permanent' };
 

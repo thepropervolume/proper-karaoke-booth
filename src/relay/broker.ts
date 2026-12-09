@@ -265,7 +265,8 @@ export class RelayBroker {
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter) throw new RelayError(503, 'host-offline');
     if (signal?.aborted) throw new RelayError(503, 'request-cancelled');
     if (request.operation === 'cohost' && !room.coHostMode) throw new RelayError(404, 'cohost-unavailable');
-    if (room.coHostMode === 'closed' && request.operation !== 'cohost' && request.operation !== 'resume')
+    const canWithdrawContact = request.operation === 'account-contact' && request.payload.action !== 'share';
+    if (room.coHostMode === 'closed' && request.operation !== 'cohost' && request.operation !== 'resume' && !canWithdrawContact)
       throw new RelayError(403, 'live-queue-paused');
     if (request.operation === 'song-offers' && !room.songOffersEnabled) throw new RelayError(404, 'song-offers-unavailable');
     if (room.pending.size >= 16 || this.outstanding >= 1000) throw new RelayError(503, 'request-capacity');
