@@ -54,7 +54,7 @@ jobs:
         if: inputs.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libxtst6 libsecret-1-0 libnotify4 libuuid1 libdrm2 libx11-xcb1 xvfb xauth dpkg fakeroot
+          sudo apt-get install --no-install-recommends -y libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libxtst6 libsecret-1-0 libnotify4 libuuid1 libdrm2 libx11-xcb1 xvfb xauth dpkg fakeroot appstream
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Test application, release rules and branding

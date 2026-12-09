@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "product": "booth",
+  "version": "0.10.39",
+  "sourceCommit": "18978069f23a9807ea5b56862eae94835966e53d",
+  "screenshots": [
+    {
+      "file": "screenshot-booth-desktop-host-b7643d65216b.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1440,
+      "height": 810,
+      "bytes": 195998,
+      "sha256": "b7643d65216bdf5d41bcf40f393afb1c246e9fd04f4a55a5e039c270a009bd96",
+      "alt": "KaraBooth in Night mode showing matching library tracks, Avery on stage and two waiting singers.",
+      "caption": "Search the library while managing the singer rotation."
+    },
+    {
+      "file": "screenshot-booth-desktop-singer-38536ed6c866.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1440,
+      "height": 810,
+      "bytes": 144723,
+      "sha256": "38536ed6c866fc55210308553f1e73f3159c4dafccc53cf2437900bfc646e482",
+      "alt": "Singer display playing original Midnight Satellites lyrics with the current singer, two upcoming singers and a welcome banner.",
+      "caption": "Give singers a separate display with lyrics and a show banner."
+    },
+    {
+      "file": "screenshot-booth-desktop-preferences-73eb49a0e1d6.png",
+      "platform": "desktop",
+      "theme": "day",
+      "width": 1440,
+      "height": 810,
+      "bytes": 122289,
+      "sha256": "73eb49a0e1d6d271bd1c5b25f38eaea19b7de402e020fb2f93bce2a49e86a44c",
+      "alt": "Day mode Preferences open to Queue and Rooms with Custom QR destination set to the public Proper Volume website.",
+      "caption": "Find and customize Live Queue settings in Day mode."
+    },
+    {
+      "file": "screenshot-booth-android-search-eab88efeb245.png",
+      "platform": "android",
+      "theme": "night",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 194176,
+      "sha256": "eab88efeb245c36b8c5803aeeeeb9d6fb230bcf8cf5473abb0fd94abdf701e94",
+      "alt": "KaraBooth Android Search screen showing fictional matches for Midnight.",
+      "caption": "Search the catalog and choose a song to sing."
+    },
+    {
+      "file": "screenshot-booth-android-song-details-06f40401ce63.png",
+      "platform": "android",
+      "theme": "night",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 167328,
+      "sha256": "06f40401ce6378c89b654c6e04c8f7136914961e56aef5e17d775490ae558fe8",
+      "alt": "KaraBooth Android song details sheet with actions for a sample karaoke track.",
+      "caption": "Review a song before adding it to the queue."
+    },
+    {
+      "file": "screenshot-booth-android-playlists-584324442a37.png",
+      "platform": "android",
+      "theme": "night",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 138463,
+      "sha256": "584324442a37c627e9a38b97cd0b56e9db46e606dfc9781273848e97dbe9a41d",
+      "alt": "KaraBooth Android Playlists screen showing fictional saved songs and playlists.",
+      "caption": "Keep your favorite songs in personal playlists."
+    }
+  ],
+  "captureTree": "1fd1d92d1d68fb68e2d9788dd81c906000341ce78e02518ed17ff98874d05940"
+}

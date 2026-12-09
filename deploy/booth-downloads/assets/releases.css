@@ -238,5 +238,11 @@ summary { min-height: 1.6rem; cursor: pointer; font-weight: 800; }
 .changelog h3 { font-size: 1.15rem; }
 .changelog ul { margin: .5rem 0 0; padding-inline-start: 1.3rem; }
 .changelog li + li { margin-block-start: .35rem; }
+.release-screenshots { margin-block-start: 1rem; }
+.release-screenshots > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.25rem; }
+.release-screenshots figure { margin: 0; min-width: 0; }
+.release-screenshots figure a { display: block; }
+.release-screenshots img { display: block; width: 100%; height: auto; max-height: 24rem; object-fit: contain; object-position: center bottom; }
+.release-screenshots figcaption { margin-block-start: .5rem; color: var(--muted); }
 @media (max-width: 39rem) { .social-nav { grid-template-columns: repeat(3, 2.75rem); } }
 @media (prefers-reduced-motion: reduce) { .social-nav a { transition: none; } .social-nav a:hover { transform: none; } }
