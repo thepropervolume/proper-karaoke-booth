@@ -76,7 +76,7 @@ capture_launch() {
   width="$(awk '/pixelWidth:/ { print $2 }' <<<"$dimensions")"
   height="$(awk '/pixelHeight:/ { print $2 }' <<<"$dimensions")"
   case "$label ${width}x${height}" in
-    'iPhone 1260x2736'|'iPhone 1290x2796'|'iPhone 1320x2868'|'iPad 2064x2752'|'iPad 2048x2732') ;;
+    'iPhoneMedium 1179x2556'|'iPhoneMedium 1206x2622'|'iPhone 1260x2736'|'iPhone 1290x2796'|'iPhone 1320x2868'|'iPad 2064x2752'|'iPad 2048x2732') ;;
     *) printf 'Unexpected App Store capture dimensions for %s: %sx%s.\n' "$label" "$width" "$height" >&2; return 1 ;;
   esac
   printf '%s: %s, %sx%s portrait, Night, %s\n' "$label" "$model" "$width" "$height" "$runtime" | tee -a "$receipt"
@@ -86,6 +86,7 @@ capture_launch() {
 
 case "${SCREENSHOT_DEVICE:?}" in
   iPhone) capture_launch iPhone 'iPhone 17 Pro Max' 'iPhone 18 Pro Max' 'iPhone 16 Pro Max' 'iPhone 16 Plus' ;;
+  iPhoneMedium) capture_launch iPhoneMedium 'iPhone 17 Pro' 'iPhone 16 Pro' 'iPhone 15 Pro' 'iPhone 14 Pro' ;;
   iPad) capture_launch iPad 'iPad Pro 13-inch (M5)' 'iPad Pro 13-inch (M4)' 'iPad Air 13-inch (M4)' 'iPad Air 13-inch (M3)' 'iPad Air 13-inch (M2)' ;;
-  *) printf 'Choose iPhone or iPad for the simulator capture.\n' >&2; exit 1 ;;
+  *) printf 'Choose iPhone, iPhoneMedium or iPad for the simulator capture.\n' >&2; exit 1 ;;
 esac
