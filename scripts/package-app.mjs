@@ -31,8 +31,15 @@ if (!['win', 'linux', 'mac'].includes(platform) || (flags.length > 0 && platform
 if (platform === 'mac' && process.platform !== 'darwin') throw new Error('Build macOS packages on a Mac.');
 if (platform === 'win' && process.platform !== 'win32') throw new Error('Build the Windows CLI and packages on Windows.');
 if (monterey && !montereyAvailable()) throw new Error('The Monterey build has reached its Electron security support cutoff.');
-if (developerId && ['TPV_MAC_APPLICATION_IDENTITY', 'TPV_MAC_INSTALLER_IDENTITY', 'TPV_MAC_KEYCHAIN',
-  'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'].some(key => !process.env[key])) {
+const notaryKey = ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'].map(key => process.env[key]);
+const notaryProfile = process.env.APPLE_KEYCHAIN_PROFILE;
+const notaryCredentials = notaryKey.every(Boolean) && !notaryProfile
+  ? ['--key', notaryKey[0], '--key-id', notaryKey[1], '--issuer', notaryKey[2]]
+  : notaryProfile && !notaryKey.some(Boolean)
+    ? ['--keychain-profile', notaryProfile, ...(process.env.APPLE_KEYCHAIN ? ['--keychain', process.env.APPLE_KEYCHAIN] : [])]
+    : null;
+if (developerId && (!notaryCredentials || process.env.APPLE_ID || process.env.APPLE_APP_SPECIFIC_PASSWORD ||
+    ['TPV_MAC_APPLICATION_IDENTITY', 'TPV_MAC_INSTALLER_IDENTITY', 'TPV_MAC_KEYCHAIN'].some(key => !process.env[key]))) {
   throw new Error('Developer ID packaging requires both signing identities and Apple notarization credentials.');
 }
 const outputDirectory = join(repo, 'release', ...(monterey ? ['monterey'] : []));
@@ -43,8 +50,7 @@ const oldCliName = 'tpv-karaoke-booth';
 
 function notarizeContainer(file) {
   const result = execFileSync('/usr/bin/xcrun', ['notarytool', 'submit', file, '--wait', '--timeout', '15m',
-    '--key', process.env.APPLE_API_KEY, '--key-id', process.env.APPLE_API_KEY_ID,
-    '--issuer', process.env.APPLE_API_ISSUER, '--output-format', 'json'], { encoding: 'utf8', timeout: 16 * 60_000 });
+    ...notaryCredentials, '--output-format', 'json'], { encoding: 'utf8', timeout: 16 * 60_000 });
   const submission = JSON.parse(result);
   if (submission.status !== 'Accepted') throw new Error(`Apple did not accept ${basename(file)}. Submission: ${submission.id}.`);
   execFileSync('/usr/bin/xcrun', ['stapler', 'staple', file], { stdio: 'inherit', timeout: 120_000 });
@@ -219,7 +225,7 @@ try {
   const receiptBase = join(outputDirectory, `Proper-Karaoke-Booth-${metadata.version}-${platform}${monterey ? '-monterey' : ''}`);
   await writeFile(receiptBase + '-build.json', JSON.stringify(receipt, null, 2) + '\n');
   await writeFile(receiptBase + '-SHA256SUMS.txt', checksums.map(item => `${item.sha256}  ${item.file}`).join('\n') + '\n');
-  console.log(`Packaged ${metadata.version} for ${platform}; output: ${join(repo, 'release')}`);
+  console.log(`Packaged ${metadata.version} for ${platform}; output: ${outputDirectory}`);
 } finally {
   const actual = await realpath(stage);
   if (!actual.startsWith(temporaryRoot + sep) || dirname(actual) !== temporaryRoot || !actual.split(sep).at(-1)?.startsWith('tpv-package-')) throw new Error('Unsafe package staging cleanup path.');
