@@ -33,7 +33,11 @@ plist_value() { plutil -extract "$1" raw -o - "$plist"; }
 test "$(plist_value CFBundleSupportedPlatforms.0)" = iPhoneSimulator
 test "$(plist_value CFBundleIdentifier)" = "$bundle_id"
 test "$(plist_value CFBundleShortVersionString)" = "$version"
-xcrun lipo -verify_arch "$(uname -m)" "$app/App"
+architectures="$(xcrun lipo -archs "$app/App")"
+case " $architectures " in
+  *" $(uname -m) "*) ;;
+  *) printf 'The simulator app lacks the runner architecture: %s.\n' "$architectures" >&2; exit 1 ;;
+esac
 {
   printf 'App: %s %s (%s), unsigned simulator release\n' "$bundle_id" "$version" "$(plist_value CFBundleVersion)"
   printf 'Source: %s\nArchive: %s/%s\nSHA-256: %s\n' "$source_commit" "$base" "$file" "$artifact_sha"
