@@ -1,0 +1,19 @@
+[Unit]
+Description=Recover an unhealthy TPV karaoke catalog
+ConditionPathExists=/etc/tpv-karaoke-catalog/managed.json
+ConditionPathExists=!/run/tpv-karaoke-catalog-maintenance
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/tpv-karaoke-catalog-watchdog
+Environment=PATH=/usr/sbin:/usr/bin
+RuntimeDirectory=tpv-karaoke-catalog-watchdog
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
