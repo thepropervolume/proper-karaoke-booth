@@ -1,0 +1,61 @@
+name: Rehearse published KaraBooth Intel app
+on:
+  push:
+    branches: [test/macos-intel-release-rehearsal]
+permissions:
+  contents: read
+jobs:
+  publication:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - run: node scripts/check-mac-downloads.mjs 0.10.39 18978069f23a9807ea5b56862eae94835966e53d
+      - name: Reuse the exact public Intel ZIP and its receipt
+        run: |
+          mkdir release
+          base=https://release.thepropervolume.com/booth/v0.10.39
+          for file in Proper-Karaoke-Booth-0.10.39-mac-x64.zip Proper-Karaoke-Booth-0.10.39-mac-build.json; do
+            curl --fail --silent --show-error --retry 2 --max-time 120 "$base/$file" -o "release/$file"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-intel-1
+          path: release/Proper-Karaoke-Booth-0.10.39-mac-*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+  native-intel:
+    needs: publication
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 18978069f23a9807ea5b56862eae94835966e53d
+          path: released-source
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - run: test "$(uname -m)" = x86_64
+      - run: npm ci --no-audit --no-fund
+        working-directory: released-source
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mac-intel-1
+          path: released-source/release
+      - name: Use the proposed checking logic against published source and bytes
+        run: |
+          cp scripts/verify-mac-package.mjs released-source/scripts/verify-mac-package.mjs
+          cd released-source
+          node scripts/verify-mac-package.mjs --native-intel-zip
