@@ -87,12 +87,12 @@ export function releaseNotes(version, commit) {
 
 - Windows x64: setup installer and portable ZIP.
 - Linux x64: Debian package and AppImage.
-- macOS: separate Apple silicon and Intel DMG/ZIP packages.
+- macOS: separate Apple silicon and Intel PKG/DMG/ZIP packages.
 - Generated Word specification, Night/Day mockups, build receipts and SHA256 checksums.
 
 Source: ${commit}. All packages and planning files use this same commit.
 
-${version.startsWith('0.') ? 'Development prerelease; 1.0.0 is the official release target. ' : ''}Windows/Linux packages are unsigned; macOS uses ad-hoc signing without Developer ID/notarization. Automated checks do not establish physical audio/display or installation compatibility. Back up your show before upgrading. External yt-dlp and FFmpeg are not bundled.
+${version.startsWith('0.') ? 'Development prerelease; 1.0.0 is the official release target. ' : ''}See the release verification receipts for package signing and test coverage. Back up your show before upgrading. External yt-dlp and FFmpeg are not bundled.
 
 See the repository installation guide for setup and verification scope. GitHub also provides source archives below.
 `;
