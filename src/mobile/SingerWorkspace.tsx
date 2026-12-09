@@ -12,6 +12,7 @@ import { SingerClient, type GuestView, type Song } from '../remote/client';
 import { internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch } from './api';
 import { cohostUnavailable, type ConnectCohost } from './cohost-connection';
+import { RoomEmailSharing } from './RoomEmailSharing';
 import { createRoomCohostConnection } from './room-cohost-connection';
 import { CohostPlayback } from './CohostPlayback';
 import { BROWSE_LABELS, BROWSE_SOURCES, SINGER_SOURCE_LABELS, browseCatalog, chooseBrowseSources, type BrowseSong,
@@ -815,6 +816,9 @@ export function SingerWorkspace({
         <div className="singer-account-preferences">
           <ListLink icon={personOutline} title="Singer Name" subtitle="Shown to hosts"
             onClick={() => openSheet({ kind: 'name' }, connectName)} disabled={!store.ready} />
+          {cohostRoom && accountSession && <RoomEmailSharing
+            key={cohostRoom.number + ':' + accountSession.token}
+            client={cohostRoom.client} accountToken={accountSession.token} />}
           {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} />}
           <details><summary><IonIcon icon={notificationsOutline} aria-hidden="true" /> Notifications</summary>
             <SingerNotificationSettings controller={notifications} />

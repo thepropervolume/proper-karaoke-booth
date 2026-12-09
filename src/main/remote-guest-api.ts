@@ -7,7 +7,10 @@ import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
   Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer'>> &
-  { coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply> };
+  {
+    coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply>;
+    accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
+  };
 const MAX_BODY = 8192, MAX_RESPONSE = 2 * 1024 * 1024;
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 function exact(value: Record<string, unknown>, fields: string[]): boolean { return Object.keys(value).every(key => fields.includes(key)) && fields.every(key => key in value); }

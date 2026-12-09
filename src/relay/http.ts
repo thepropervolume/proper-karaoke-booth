@@ -1,3 +1,4 @@
+import { isRoomEmailAction } from '../domain/cohost';
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 /** Exact-origin, guest-only relay boundary. The desktop remains the show authority. */
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -349,6 +350,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const accountKey = options.mobileEnabled && typeof proof === 'string' && isRelaySecret(proof)
           ? await options.mobileAccounts?.coHostAccountKey(proof) : undefined;
         if (accountKey) input = { ...input, accountKey };
+      } else if (guest[3] === 'account-contact') {
+        if (!token || !input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 ||
+            !Object.hasOwn(input, 'action') || !('action' in input) || !isRoomEmailAction(input.action)) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
+        const proof = request.headers['x-tpv-cohost-account'];
+        const account = options.mobileEnabled && isRelaySecret(proof) ? await options.mobileAccounts?.roomAccount(proof) : undefined;
+        if (!account || (input.action === 'share' && !account.email)) throw new HttpError(401, 'UNAUTHORIZED');
+        input = { action: input.action, accountKey: account.accountKey, ...(input.action === 'share' ? { email: account.email } : {}) };
       }
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
