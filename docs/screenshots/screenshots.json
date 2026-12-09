@@ -69,6 +69,28 @@
       "sha256": "584324442a37c627e9a38b97cd0b56e9db46e606dfc9781273848e97dbe9a41d",
       "alt": "KaraBooth Android Playlists screen showing fictional saved songs and playlists.",
       "caption": "Keep your favorite songs in personal playlists."
+    },
+    {
+      "file": "screenshot-booth-ios-iphone-welcome-20e184e6d5ab.png",
+      "platform": "ios",
+      "theme": "night",
+      "width": 1320,
+      "height": 2868,
+      "bytes": 99355,
+      "sha256": "20e184e6d5ab2575016a83fb3c36f28e2c3cdfea78bae2bc76c1d106d042ec06",
+      "alt": "KaraBooth Welcome on iPhone 17 Pro Max with Continue as Guest and Sign In / Create Account.",
+      "caption": "Enter KaraBooth on iPhone as a guest or sign in."
+    },
+    {
+      "file": "screenshot-booth-ios-ipad-welcome-1a6b9bb7de07.png",
+      "platform": "ios",
+      "theme": "night",
+      "width": 2064,
+      "height": 2752,
+      "bytes": 79450,
+      "sha256": "1a6b9bb7de0795fff8fd3ff2bd2f8ba9c81294979aa8abcbb6ce7d8693931670",
+      "alt": "KaraBooth Welcome on iPad Pro 13-inch (M5) with Continue as Guest and Sign In / Create Account.",
+      "caption": "Enter KaraBooth on iPad as a guest or sign in."
     }
   ],
   "captureTree": "1fd1d92d1d68fb68e2d9788dd81c906000341ce78e02518ed17ff98874d05940"

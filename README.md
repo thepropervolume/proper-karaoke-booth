@@ -25,7 +25,7 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.39 on Windows and Android, with fictional songs and singers.
+KaraBooth 0.10.39 on Windows, Android, iPhone, and iPad. The host and Android examples use fictional songs and singers.
 
 ### Host workspace · dark mode
 
@@ -44,6 +44,14 @@ Give singers a separate screen with all-caps lyrics, the next singers, and a cus
 Search Preferences to find Live Queue settings and choose where the QR code goes.
 
 ![Day-mode Preferences open to Queue and Rooms with the custom QR destination set to the Proper Volume website](docs/screenshots/screenshot-booth-desktop-preferences-73eb49a0e1d6.png)
+
+### Welcome on iPhone and iPad
+
+Captured in Night mode using the 0.10.39 (44) simulator build. [Capture run](https://github.com/thepropervolume/proper-karaoke-booth/actions/runs/48341514298)
+
+| iPhone 17 Pro Max | iPad Pro 13-inch |
+| --- | --- |
+| <img src="docs/screenshots/screenshot-booth-ios-iphone-welcome-20e184e6d5ab.png" width="184" alt="KaraBooth Welcome on iPhone 17 Pro Max with Continue as Guest and Sign In / Create Account"> | <img src="docs/screenshots/screenshot-booth-ios-ipad-welcome-1a6b9bb7de07.png" width="300" alt="KaraBooth Welcome on iPad Pro 13-inch with Continue as Guest and Sign In / Create Account"> |
 
 ### Mobile companion on Android
 
