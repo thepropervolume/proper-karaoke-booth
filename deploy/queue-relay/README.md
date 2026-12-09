@@ -99,6 +99,23 @@ cannot create tables or write code/web assets. Runtime MySQL credentials are
 loaded through systemd and copied into the same private runtime directory as
 mode 0400 files.
 
+### Recovery after MySQL maintenance
+
+Keep the relay enabled so systemd starts it after MySQL at boot and whenever
+MySQL starts again. The relay's `Requires=mysql.service` stops it when MySQL
+stops. The weak startup dependency in `mysql.service.wants` brings the relay
+back after MySQL starts, while allowing MySQL to run if the relay fails.
+
+For an already-enabled installation, install the updated unit and run
+`sudo systemctl add-wants mysql.service tpv-queue-relay.service` to add the
+persistent dependency. This operation does not restart either service.
+Check that `systemctl show mysql.service --property=Wants` includes the relay
+and that `https://queue.thepropervolume.com/healthz` returns HTTP 200.
+
+Rehearse separate MySQL stop and start operations on a staging host. Plan
+production maintenance for a quiet window because relay startup invalidates
+existing room leases. Verify public HTTPS health after maintenance.
+
 ## MySQL provisioning and migrations
 
 Run `python3 provision-db.py --apply` as root only after reviewing the assets.
