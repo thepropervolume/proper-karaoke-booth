@@ -9,11 +9,12 @@ base=https://release.thepropervolume.com/booth/v${version}
 bundle_id=com.thepropervolume.karaoke
 temp_dir="$(mktemp -d "${RUNNER_TEMP:?}/tpv-ios-capture.XXXXXXXX")"
 device=''
+created_device='no'
 
 clear_simulator() {
   if [[ -n "$device" ]]; then
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
-    xcrun simctl delete "$device" >/dev/null 2>&1 || true
+    if [[ "$created_device" == yes ]]; then xcrun simctl delete "$device" >/dev/null 2>&1 || true; fi
     device=''
   fi
 }
@@ -56,7 +57,14 @@ capture_launch() {
   for model in "$@"; do
     type="$(jq -r --arg name "$model" '.devicetypes[] | select(.name == $name) | .identifier' <<<"$device_types")"
     [[ -n "$type" ]] || continue
-    if device="$(xcrun simctl create "KaraBooth Capture $label" "$type" "$runtime")"; then break; fi
+    device="$(xcrun simctl list -j devices available | jq -r --arg runtime "$runtime" --arg name "$model" '
+      [ .devices[$runtime][]? | select(.name == $name and .isAvailable == true) ]
+      | sort_by(.state != "Booted") | .[0].udid // empty')"
+    if [[ -n "$device" ]]; then break; fi
+    if device="$(xcrun simctl create "KaraBooth Capture $label" "$type" "$runtime")"; then
+      created_device=yes
+      break
+    fi
   done
   if [[ -z "$device" ]]; then
     printf 'No compatible %s simulator for %s.\n' "$label" "$runtime" >&2

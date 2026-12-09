@@ -92,7 +92,7 @@ jobs:
   store-screenshot-probe:
     name: Capture the published 0.10.39 simulator app
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-store-screenshots'
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 12
     strategy:
       fail-fast: false
