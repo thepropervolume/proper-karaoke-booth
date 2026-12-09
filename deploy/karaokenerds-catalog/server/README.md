@@ -49,6 +49,20 @@ to add the dependency without restarting either service. If the catalog is
 already stopped, start just `tpv-karaoke-catalog.service` and verify public
 desktop and mobile search.
 
+### Recover an unhealthy service automatically
+
+Install `watch-catalog.sh` as `/usr/local/libexec/tpv-karaoke-catalog-watchdog`
+owned by root and executable, and install the matching watchdog service and
+timer in `/etc/systemd/system/`. Run `systemctl daemon-reload` and
+`systemctl enable --now tpv-karaoke-catalog-watchdog.timer`. It checks the
+loopback catalog about once a minute. After two failures, it restarts only
+the enabled catalog and only while MySQL is active. Recovery attempts are at
+least ten minutes apart. The service journal records attempts and outcomes.
+
+Before intentionally stopping the catalog for maintenance, create
+`/run/tpv-karaoke-catalog-maintenance` and stop the watchdog timer and service. Remove
+the marker and start the timer when maintenance finishes.
+
 ## Prepare and provision
 
 1. Review these files, the service/operator bundle being deployed, and the existing
