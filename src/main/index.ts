@@ -82,7 +82,7 @@ import { projectHostControllerShow } from '../domain/remote-host-controller';
 import { fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
 import { inspectMediaLocation, MediaReview } from './media-review';
 import { startPolicyError } from './playback-policy';
-import { openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
+import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
 import { DropboxCloud } from './dropbox-cloud';
 import { dropboxAppKey } from './dropbox-authorization';
@@ -637,6 +637,10 @@ let metadataRead: { id: string; controller: AbortController } | null = null;
 const mediaReview = new MediaReview();
 const libraryMediaReview = new MediaReview();
 let verifiedPlayback: { generation: string; id: string; path: string; fingerprint: string; identity: MediaIdentity } | null = null;
+let refreshedPlaybackFile: { generation: string; query: string } | null = null;
+function playbackFileQuery(generation: string): string {
+  return refreshedPlaybackFile?.generation === generation ? refreshedPlaybackFile.query : '';
+}
 let reportedMediaError = '';
 let youtubeDownloads: YouTubeDownloads | null = null;
 let youtubeDownloadConfig = '';
@@ -1198,7 +1202,7 @@ function publishDisplay(): void {
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
       stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })) },
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
-    src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
+    src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
   display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
@@ -1235,7 +1239,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   if (result.outcome.ok && command.type === 'release') autoStageSuspended = true;
   if (result.outcome.ok && command.type === 'playNow') autoStageSuspended = false;
   if (result.outcome.ok && command.type === 'setPolicy') youtubeSearch.cancel();
-  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; activeKaraFun = null; activePartyTyme = null; outputRecovery = null; }
+  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activePartyTyme = null; outputRecovery = null; }
   if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) bumper?.karaokeEnded();
   if (result.outcome.ok && previousGeneration && (command.type === 'complete' || command.type === 'skip')) { automaticBumper.arm(previousGeneration); showAdvance.arm(); }
   if (result.outcome.ok && ['request','accept','editRequest','moveRequest','promoteRequest','removeRequest','rejectRequest','setPolicy'].includes(command.type)) syncQueuedDownloads();
@@ -2496,6 +2500,24 @@ function fileProblem(versionId: string | undefined, error: string): TransportRes
   return { ok: false, error, ...(mediaRecovery ? { mediaRecovery } : {}) };
 }
 
+function saveRevisedLocalFile(version: Version, media: StoredMedia, checked: { fingerprint: string; identity: MediaIdentity }): StoredMedia | undefined {
+  if (extname(media.path).toLowerCase() !== '.mp4' ||
+      !state.versions.some(item => item.id === version.id && !item.source && !item.removedFromLibrary) ||
+      !cachedVideoIdentityMatches(media.path, checked.identity)) return;
+  const dropbox = media.dropbox ? { size: checked.identity.size, mtimeMs: Math.trunc(checked.identity.mtimeMs) } : undefined;
+  const next: ShowState = { ...state, revision: state.revision + 1,
+    versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' } : item) };
+  if (!store.refreshSavedMedia(next, media, checked.fingerprint, dropbox)) return;
+  installShowState(next);
+  const active = state.playback;
+  if (active && state.requests.some(request => request.id === active.requestId && request.versionId === version.id)) {
+    verifiedPlayback = null;
+    refreshedPlaybackFile = { generation: active.generationId, query: `?revision=${randomUUID()}` };
+  }
+  eventLog?.record('info', 'Library', `Updated the saved video for “${version.title}”.`);
+  return { ...media, fingerprint: checked.fingerprint, ...(dropbox ? { dropbox } : {}) };
+}
+
 function playbackBlocker(command: PlaybackCommand): TransportResult | null {
   if (youtubeAudioGate.playbackBlocked()) return { ok: false, error: 'Close the YouTube player before starting or resuming karaoke.' };
   if (youtubeAudioGate.bumperStartPending()) return { ok: false, error: 'Wait for bumper music to finish starting before starting karaoke.' };
@@ -2587,6 +2609,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     const wasIntermission = intermissionQueueVisible();
     playbackTransition = true; publishBumper();
     if (wasIntermission) publishDisplay();
+    let revisedFile = false;
     try {
       const { requestId, versionId } = playbackSelection(command);
       let media = versionId && playbackMedia(versionId);
@@ -2603,12 +2626,13 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
       }
       if (!media) return fileProblem(versionId, 'The song has no playable file linked.');
-      const nativeVersion = state.versions.find(version => version.id === versionId)?.source?.provider === 'karafun';
+      const version = state.versions.find(version => version.id === versionId);
+      const nativeVersion = version?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
       const pinned = command.type === 'resume' && activeKaraFun && activeKaraFun.generation === state.playback?.generationId &&
         activeKaraFun.versionId === versionId ? activeKaraFun.media : undefined;
       const nativeMedia = nativeVersion ? await karaFunHost.authorizeStart(versionId!, pinned) : null;
-      const partyVersion = state.versions.find(version=>version.id===versionId)?.source?.provider === 'partytyme';
+      const partyVersion = version?.source?.provider === 'partytyme';
       const partyRevision = partyTymeAccount.revision();
       const partyMedia = partyVersion ? await partyTymeHost.authorizeStart(versionId!) : null;
       if (!current()) return { ok: false, error: 'Playback was cancelled.' };
@@ -2619,15 +2643,33 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
             verifiedPlayback.id === media.id && verifiedPlayback.path === media.path && verifiedPlayback.fingerprint === media.fingerprint &&
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
         else {
-          const checked = media.dropbox && !media.fingerprint
-            ? await fingerprintDropboxPlayback(media.path, media.dropbox, check.signal)
-            : await fingerprintPlaybackMedia(media.path, check.signal);
+          const path = media.path;
+          let indexedDropbox = !!media.dropbox && !media.fingerprint;
+          const checked = indexedDropbox && media.dropbox
+            ? await fingerprintDropboxPlayback(path, media.dropbox, check.signal).catch(error => {
+              if (!(error instanceof DropboxMediaChanged) || !version || version.source) throw error;
+              indexedDropbox = false;
+              return fingerprintPlaybackMedia(path, check.signal);
+            })
+            : await fingerprintPlaybackMedia(path, check.signal);
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-          if (media.dropbox && !media.fingerprint) {
+          if (indexedDropbox) {
             if (!cachedVideoIdentityMatches(media.path, checked.identity) || !store.bindDropboxFingerprint(media, checked.fingerprint))
               return fileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
             media = { ...media, fingerprint: checked.fingerprint };
-          } else if (checked.fingerprint !== media.fingerprint) return fileProblem(versionId, 'The saved song file has changed since it was added.');
+          } else if (checked.fingerprint !== media.fingerprint) {
+            if (!version || version.source) return fileProblem(versionId, 'The saved song file has changed since it was added.');
+            const completeVideo = await hasMp4MediaBoxes(media.path, checked.identity);
+            if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+            if (!completeVideo) return fileProblem(versionId, 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.');
+            const refreshed = saveRevisedLocalFile(version, media, checked);
+            if (!refreshed) return fileProblem(versionId, 'The video changed while preparing it. Wait for the update to finish and try again.');
+            media = refreshed;
+            revisedFile = true;
+            if (!isVersionAllowed(state, version.id, settings)) {
+              return { ok: false, error: 'The newer video is saved. Review its content rating before playing it in this show.' };
+            }
+          }
           sourceIdentity = checked.identity;
         }
       } catch (error) {
@@ -2673,7 +2715,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       const previousParty = activePartyTyme;
       const generation = command.type === 'resume' ? state.playback!.generationId : command.generationId;
       const previousVerification = verifiedPlayback;
-      if (media.dropbox || source?.provider === 'dropbox') verifiedPlayback = { ...media, generation, identity: sourceIdentity };
+      if (media.dropbox || source?.provider === 'dropbox' || revisedFile) verifiedPlayback = { ...media, generation, identity: sourceIdentity };
       if(partyMedia)activePartyTyme={generation,versionId:versionId!,media:partyMedia,revision:partyRevision};
       else if (command.type === 'playNow') activePartyTyme = null;
       if (nativeMedia) activeKaraFun = { generation,
@@ -2684,7 +2726,13 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       finally {
         if (!result?.ok) { activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification; }
       }
-      if (result.ok && state.playback) { verifiedPlayback = { ...media, generation: state.playback.generationId, identity: sourceIdentity }; reportedMediaError = ''; outputRecovery = null; }
+      if (result.ok && state.playback) {
+        verifiedPlayback = { ...media, generation: state.playback.generationId, identity: sourceIdentity }; reportedMediaError = ''; outputRecovery = null;
+        if (revisedFile) {
+          revisedFile = false;
+          if (host && !host.isDestroyed()) host.webContents.send('host:show-notice', `Using the newer video for “${version?.title ?? 'this song'}”.`, 'info');
+        }
+      }
       if (!result.ok && !state.playback) bumper?.karaokeEnded();
       return result.ok ? { ok: true } : { ok: false, error: result.message };
     } catch (error) {
@@ -2692,8 +2740,13 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (error instanceof PlaybackPreparationPending) return { ok: false, preparing: true, error: error.message };
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     } finally {
-      playbackTransition = false; pruneDropboxMedia(); publishBumper();
-      if (intermissionQueueVisible()) publishDisplay();
+      playbackTransition = false;
+      pruneDropboxMedia();
+      if (revisedFile) broadcast();
+      else {
+        publishBumper();
+        if (intermissionQueueVisible()) publishDisplay();
+      }
     }
   }
   const result = perform(command);
@@ -2831,8 +2884,11 @@ async function serveMedia(request: Request): Promise<Response> {
     } catch { return new Response(null, { status: 404 }); } finally { await file?.close().catch(() => {}); }
   }
   const playback = state.playback;
-  if (request.method !== 'GET' || url.hostname !== 'play' || !playback || url.pathname !== `/${encodeURIComponent(playback.generationId)}`) return new Response(null, { status: 404 });
+  if (request.method !== 'GET' || url.hostname !== 'play' || !playback || url.pathname !== `/${encodeURIComponent(playback.generationId)}` ||
+      url.search !== playbackFileQuery(playback.generationId)) return new Response(null, { status: 404 });
   const song = state.requests.find(r => r.id === playback.requestId);
+  if (song && playback.status === 'paused' && state.policy.ageRestricted && !isVersionAllowed(state, song.versionId, settings))
+    return new Response(null, { status: 404 });
   if (state.versions.find(version => version.id === song?.versionId)?.source?.provider === 'karafun') return new Response(null, { status: 404 });
   const partySource = state.versions.find(version=>version.id===song?.versionId)?.source?.provider === 'partytyme';
   const partyAuthorized = () => !partySource || !!activePartyTyme && activePartyTyme.generation===playback.generationId && activePartyTyme.versionId===song?.versionId && activePartyTyme.revision===partyTymeAccount.revision() && activePartyTyme.media.accountScope===partyTymeAccount.accountScope() && partyTymeAccount.status().state==='connected';
@@ -2840,7 +2896,8 @@ async function serveMedia(request: Request): Promise<Response> {
   const media = song && playbackMedia(song.versionId);
   if (!media) return new Response(null, { status: 404 });
   const currentMediaMatches = () => {
-    if (shuttingDown || state.playback?.generationId !== playback.generationId || !partyAuthorized()) return false;
+    if (shuttingDown || state.playback?.generationId !== playback.generationId ||
+        url.search !== playbackFileQuery(playback.generationId) || !partyAuthorized()) return false;
     const currentRequest = state.requests.find(item => item.id === state.playback?.requestId);
     const currentMedia = currentRequest?.versionId === media.id && playbackMedia(media.id);
     return !!currentMedia && currentMedia.id === media.id && currentMedia.path === media.path && currentMedia.fingerprint === media.fingerprint;
@@ -2894,8 +2951,9 @@ async function serveMedia(request: Request): Promise<Response> {
       try { pauseForOutputLoss(); } catch { /* A faulted authority already requires a restart. */ }
       if (reportedMediaError !== playback.generationId && host && !host.isDestroyed()) {
         reportedMediaError = playback.generationId;
-        host.webContents.send('host:show-notice', 'Playback paused because the saved song file changed or became unavailable.', 'error',
-          recoveryForMedia(media.id));
+        const localFile = recoveryForMedia(media.id)?.kind === 'relink' && existsSync(media.path);
+        if (localFile) host.webContents.send('host:show-notice', 'Playback paused while the saved video was changing. Press Play to check the updated video.', 'info');
+        else host.webContents.send('host:show-notice', 'Playback paused because the saved song file changed or became unavailable.', 'error', recoveryForMedia(media.id));
       }
       return new Response(null, { status: 409 });
     }
@@ -3575,7 +3633,8 @@ else {
         if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable MP4.' };
         if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
         const replacing = checked.fingerprint !== original.fingerprint;
-        if (replacing) {
+        const samePath = mediaPathKey(path) === mediaPathKey(original.path);
+        if (replacing && !samePath) {
           if (store.byFingerprint(checked.fingerprint)) return { ok: false, error: 'This file is already in the library. Choose the original, or use the existing version.' };
           const confirmed = await dialog.showMessageBox(window, { type: 'warning',
             message: 'The selected file differs from the original recording.',
@@ -3585,6 +3644,14 @@ else {
         }
         if (!await mediaIdentityMatches(path, checked.identity) || !current() || check.signal.aborted)
           return { ok: false, error: 'The song or selected file changed while relinking. Try again after it stops or finishes syncing.' };
+        if (replacing && samePath) {
+          const completeVideo = await hasMp4MediaBoxes(path, checked.identity);
+          if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
+          if (!completeVideo) return { ok: false, error: 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.' };
+          if (!saveRevisedLocalFile(version, original, checked)) return { ok: false, error: 'The original link changed. Select the file again.' };
+          try { broadcast(); } catch { /* The updated video was saved. */ }
+          return { ok: true, notice: `The newer video for “${version.title}” will be used.` };
+        }
         if (replacing) {
           const next = { ...state, revision: state.revision + 1,
             versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const } : item) };

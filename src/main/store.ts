@@ -305,6 +305,21 @@ export class Store<T> {
     return result.changes === 1;
   }
 
+  /** Refresh bytes at the exact saved path without changing its library identity or import origin. */
+  refreshSavedMedia(state: T, expected: StoredMedia, fingerprint: string, dropbox?: DropboxSnapshot): boolean {
+    return this.writeTransaction(() => {
+      const current = this.media(expected.id);
+      if (!current || current.path !== expected.path || current.fingerprint !== expected.fingerprint ||
+          current.dropbox?.size !== expected.dropbox?.size || current.dropbox?.mtimeMs !== expected.dropbox?.mtimeMs ||
+          !!dropbox !== !!current.dropbox) return false;
+      this.db.prepare('UPDATE media SET fingerprint=? WHERE id=?').run(fingerprint, current.id);
+      if (dropbox) this.db.prepare('UPDATE dropbox_media SET size=?, mtime_ms=? WHERE version_id=?')
+        .run(dropbox.size, dropbox.mtimeMs, current.id);
+      this.writeState(state);
+      return true;
+    });
+  }
+
   /** Remove the exact retired cache link while keeping the recording and its metadata. */
   detachCachedMedia(expected: StoredMedia): boolean {
     this.assertAuthority();
