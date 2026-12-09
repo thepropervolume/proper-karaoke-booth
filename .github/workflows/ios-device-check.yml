@@ -94,6 +94,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-store-screenshots'
     runs-on: macos-15-intel
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -101,13 +105,14 @@ jobs:
       - name: Verify published simulator artifact and capture native launches
         shell: bash
         env:
+          SCREENSHOT_DEVICE: ${{ matrix.device }}
           SCREENSHOT_OUTPUT: ${{ runner.temp }}/karabooth-ios-screenshots
         run: bash scripts/capture-ios-store-screenshots.sh
       - name: Save the unmodified simulator captures and source receipt
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: karabooth-0.10.39-ios-simulator-screenshots
+          name: karabooth-0.10.39-ios-simulator-${{ matrix.device }}
           path: ${{ runner.temp }}/karabooth-ios-screenshots/
           if-no-files-found: warn
           retention-days: 1

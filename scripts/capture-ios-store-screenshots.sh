@@ -66,7 +66,7 @@ capture_launch() {
   xcrun simctl ui "$device" appearance dark
   xcrun simctl status_bar "$device" override --time '9:41' \
     --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 \
-    --batteryState unplugged --batteryLevel 100
+    --batteryState discharging --batteryLevel 100
   xcrun simctl install "$device" "$app"
   xcrun simctl launch "$device" "$bundle_id"
   sleep 5
@@ -84,5 +84,8 @@ capture_launch() {
   clear_simulator
 }
 
-capture_launch iPhone 'iPhone 17 Pro Max' 'iPhone 18 Pro Max' 'iPhone 16 Pro Max' 'iPhone 16 Plus'
-capture_launch iPad 'iPad Pro 13-inch (M5)' 'iPad Pro 13-inch (M4)' 'iPad Air 13-inch (M4)' 'iPad Air 13-inch (M3)' 'iPad Air 13-inch (M2)'
+case "${SCREENSHOT_DEVICE:?}" in
+  iPhone) capture_launch iPhone 'iPhone 17 Pro Max' 'iPhone 18 Pro Max' 'iPhone 16 Pro Max' 'iPhone 16 Plus' ;;
+  iPad) capture_launch iPad 'iPad Pro 13-inch (M5)' 'iPad Pro 13-inch (M4)' 'iPad Air 13-inch (M4)' 'iPad Air 13-inch (M3)' 'iPad Air 13-inch (M2)' ;;
+  *) printf 'Choose iPhone or iPad for the simulator capture.\n' >&2; exit 1 ;;
+esac
