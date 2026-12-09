@@ -134,10 +134,35 @@ jobs:
             $defaultDir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'The Proper Volume Karaoke Booth'
             if (Test-Path -LiteralPath $defaultDir) { throw 'Default installation path is already in use.' }
             $originalMachinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+            Write-Host ('Fresh setup token elevated: ' + $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
             Invoke-SilentProcess $installer '/S'
             $defaultExe = Join-Path $defaultDir 'proper-karaoke-booth.exe'
             $defaultCli = Join-Path $defaultDir "$cliName.exe"
-            if (!(Test-Path -LiteralPath $defaultExe -PathType Leaf) -or !(Test-Path -LiteralPath $defaultCli -PathType Leaf)) {
+            $hasDefault = (Test-Path -LiteralPath $defaultExe -PathType Leaf) -and (Test-Path -LiteralPath $defaultCli -PathType Leaf)
+            Write-Host ('Both default files present immediately: ' + $hasDefault)
+            for ($index = 0; $index -lt 12 -and !$hasDefault; $index++) {
+              Start-Sleep -Seconds 1
+              $hasDefault = (Test-Path -LiteralPath $defaultExe -PathType Leaf) -and (Test-Path -LiteralPath $defaultCli -PathType Leaf)
+            }
+            if (!$hasDefault) {
+              Write-Host "Expected install directory: $defaultDir"
+              foreach ($key in @('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
+                $entries = @(Get-ItemProperty -Path $key -ErrorAction SilentlyContinue | Where-Object {
+                  $_.DisplayName -match 'The Proper Volume Karaoke Booth|KaraBooth' })
+                if ($entries.Count) { $entries | Select-Object PSPath, DisplayVersion, InstallLocation, DisplayIcon, UninstallString | Format-List | Out-String | Write-Host }
+              }
+              $roots = @($env:ProgramW6432,[Environment]::GetFolderPath('ProgramFiles'),
+                [Environment]::GetFolderPath('ProgramFilesX86'),(Join-Path $env:LOCALAPPDATA 'Programs')) |
+                Where-Object { $_ } | Sort-Object -Unique
+              foreach ($root in $roots) {
+                Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object {
+                  $_.Name -match 'proper.volume|kara.?booth|proper-karaoke'
+                } | ForEach-Object { Write-Host ('Found matching folder: ' + $_.FullName + ' containing ' +
+                  ((Get-ChildItem -LiteralPath $_.FullName -File -Filter '*.exe' | Select-Object -ExpandProperty Name) -join ', ')) }
+              }
               throw 'Fresh setup did not install both executables in the default Program Files directory.'
             }
             $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
