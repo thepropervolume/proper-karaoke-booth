@@ -25,7 +25,7 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.39 on Windows and Android, with fictional songs and singers.
+KaraBooth 0.10.39 on Windows, Android, and iOS, with fictional songs and singers.
 
 ### Host workspace · dark mode
 
@@ -50,6 +50,14 @@ Search Preferences to find Live Queue settings and choose where the QR code goes
 | Song search | Song details | Playlists |
 | --- | --- | --- |
 | <img src="docs/screenshots/screenshot-booth-android-search-eab88efeb245.png" width="240" alt="KaraBooth Android Search with fictional matches for Midnight"> | <img src="docs/screenshots/screenshot-booth-android-song-details-06f40401ce63.png" width="240" alt="KaraBooth Android song details with actions for a sample karaoke track"> | <img src="docs/screenshots/screenshot-booth-android-playlists-584324442a37.png" width="240" alt="KaraBooth Android Playlists with fictional saved songs"> |
+
+### Mobile companion on iPhone and iPad
+
+Welcome screens from KaraBooth 0.10.39 running on iPhone 17 Pro Max and iPad Pro 13-inch simulators.
+
+| iPhone | iPad |
+| --- | --- |
+| <img src="docs/screenshots/screenshot-booth-ios-iphone-welcome-20e184e6d5ab.png" width="240" alt="KaraBooth Welcome on iPhone 17 Pro Max (Simulator), with guest and sign-in options."> | <img src="docs/screenshots/screenshot-booth-ios-ipad-welcome-1a6b9bb7de07.png" width="240" alt="KaraBooth Welcome on iPad Pro 13-inch (Simulator), with guest and sign-in options."> |
 
 ## Documentation
 
