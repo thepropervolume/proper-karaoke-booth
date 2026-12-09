@@ -17,8 +17,11 @@ export function LocalControlSettings({ enabled, queueEnabled, playbackEnabled, o
   const install = async () => {
     if (installing) return;
     setInstalling(true); setError(''); setInstalled('');
-    try { const result = await window.tpv.installControlCli(); setInstalled(result.message); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not install the CLI.'); }
+    try {
+      const result = await window.tpv.installControlCli();
+      if (result.ok) setInstalled(result.message);
+      else setError(result.message);
+    } catch { setError('Could not install the CLI. Reopen Preferences and try again.'); }
     finally { setInstalling(false); }
   };
   return <>

@@ -26,7 +26,7 @@ import { Store, type StoredMedia, mediaPathKey } from './store';
 import { readSettings, writeSettings } from './settings';
 import { nextAccentColor, type Settings } from '../domain/settings';
 import { SettingsUpdateQueue } from './settings-update-queue';
-import { installControlCli } from './cli-installer';
+import { bundledCliLauncher, installControlCli } from './cli-installer';
 import { applySettingsPatch } from './settings-patch';
 import { saveWithDiscoveryRevision } from './source-settings';
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, type Shortcuts } from '../domain/shortcuts';
@@ -3684,19 +3684,22 @@ else {
   let cliInstallInProgress = false;
   ipcMain.handle('host:install-control-cli', async event => {
     guardHost(event.sender.id);
-    if (shuttingDown || cliInstallInProgress) throw new Error('CLI installation is unavailable right now.');
+    if (shuttingDown || cliInstallInProgress) return { ok: false, message: 'CLI installation is unavailable right now.' };
     cliInstallInProgress = true;
     try {
       let shellName = process.env.SHELL ?? '';
       if (!shellName && process.platform !== 'win32') { try { shellName = userInfo().shell ?? ''; } catch { /* Show manual PATH instructions. */ } }
       return await installControlCli({ platform: process.platform, packaged: app.isPackaged, executable: app.getPath('exe'),
-        resources: process.resourcesPath, home: app.getPath('home'), shell: shellName, appImage: process.env.APPIMAGE });
+        resources: process.resourcesPath, home: app.getPath('home'), shell: shellName, appVersion: app.getVersion(), appImage: process.env.APPIMAGE });
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Could not install the CLI.' };
     } finally { cliInstallInProgress = false; }
   });
   ipcMain.handle('host:control-status', event => { guardHost(event.sender.id); return localControlStatus(); });
   ipcMain.handle('host:show-control-cli', event => {
     guardHost(event.sender.id);
-    const path = app.isPackaged ? process.platform === 'darwin' ? join(process.resourcesPath, 'control', 'tpv-karaoke') : join(dirname(app.getPath('exe')), process.platform === 'win32' ? 'tpv-karaoke.cmd' : 'tpv-karaoke') : join(app.getAppPath(), 'dist/control/cli.cjs');
+    const path = app.isPackaged ? bundledCliLauncher(process.platform, app.getPath('exe'), process.resourcesPath)
+      : join(app.getAppPath(), 'dist/control/cli.cjs');
     if (!existsSync(path)) throw new Error('Build or install the current CLI first.');
     shell.showItemInFolder(path);
   });

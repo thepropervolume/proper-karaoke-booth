@@ -22,8 +22,13 @@ function profileBlock(relativeBin: string): string {
 
 export type CliInstallResult = { ok: boolean; command?: string; message: string; files?: string[] };
 export type CliInstallOptions = { platform: NodeJS.Platform; packaged: boolean; executable: string; resources: string;
-  home: string; shell: string; appImage?: string; environment?: NodeJS.ProcessEnv };
+  home: string; shell: string; appVersion: string; appImage?: string; environment?: NodeJS.ProcessEnv };
 type Verified = { target: string; appDirectory: string };
+
+export function bundledCliLauncher(platform: NodeJS.Platform, executable: string, resources: string): string {
+  return platform === 'darwin' ? join(resources, 'control', COMMAND)
+    : join(dirname(executable), platform === 'win32' ? `${COMMAND}.exe` : COMMAND);
+}
 
 function validPath(value: string): boolean { return isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value); }
 function shellQuote(value: string): string { return `'${value.replace(/'/g, "'\\''")}'`; }
@@ -41,7 +46,7 @@ async function verifiedDebianCli(target: string): Promise<boolean> {
 }
 
 /** Test the bundled Electron+CLI pair before changing any user files or PATH. */
-async function verify(options: CliInstallOptions): Promise<Verified> {
+async function verify(options: CliInstallOptions, execute: PathExecutor): Promise<Verified> {
   if (!options.packaged) throw new Error('Install a packaged version of Karaoke Booth before installing its CLI.');
   if (![options.executable, options.resources, options.home].every(validPath)) throw new Error('The app installation path is invalid.');
   if (options.platform !== 'win32' && options.platform !== 'darwin' && options.platform !== 'linux') throw new Error('CLI installation is not supported on this platform.');
@@ -49,15 +54,23 @@ async function verify(options: CliInstallOptions): Promise<Verified> {
     throw new Error('Automatic CLI installation is not available for AppImage yet. Use the CLI included with a Debian installation.');
   const appDirectory = dirname(options.executable);
   const entry = join(options.resources, 'control', 'cli.cjs');
-  const target = options.platform === 'darwin' ? join(options.resources, 'control', COMMAND)
-    : join(appDirectory, options.platform === 'win32' ? `${COMMAND}.exe` : COMMAND);
+  const target = bundledCliLauncher(options.platform, options.executable, options.resources);
   for (const path of [options.executable, entry, target]) {
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('The bundled CLI is missing or is not a regular file.');
   }
-  const { stdout } = await runFile(options.executable, [entry, '--help'], { timeout: 15000, maxBuffer: 1024 * 1024,
-    env: { ...process.env, ...options.environment, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true });
-  if (!/local control CLI/i.test(stdout)) throw new Error('The bundled CLI did not pass its verification check.');
+  let metadata: { version?: unknown; commit?: unknown; buildDate?: unknown } | null;
+  try {
+    const { stdout } = await execute(target, ['--version', '--json'], {
+      timeout: 15000, maxBuffer: 65536, env: { ...process.env, ...options.environment }, windowsHide: true,
+    });
+    metadata = JSON.parse(stdout);
+  } catch {
+    throw new Error('KaraBooth could not run its bundled CLI. Reinstall KaraBooth and try again.');
+  }
+  if (!metadata || metadata.version !== options.appVersion ||
+      typeof metadata.commit !== 'string' || !metadata.commit || typeof metadata.buildDate !== 'string' || !metadata.buildDate)
+    throw new Error('The bundled CLI does not match this version of KaraBooth. Reinstall KaraBooth and try again.');
   return { target, appDirectory };
 }
 
@@ -176,16 +189,20 @@ export async function installPosixCli(home: string, shell: string, target: strin
 type PathExecutor = (file: string, args: string[], options: { timeout: number; maxBuffer: number; windowsHide: boolean; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string }>;
 export async function installWindowsCliPath(appDirectory: string, environment: NodeJS.ProcessEnv, execute: PathExecutor = runFile): Promise<CliInstallResult> {
   if (!validPath(appDirectory) || /[;\x00-\x1f\x7f%"]/.test(appDirectory)) throw new Error('The application directory cannot safely be added to PATH.');
-  await execute(join(appDirectory, `${COMMAND}.exe`), ['--register-windows-path'], {
-    timeout: 15000, maxBuffer: 65536, windowsHide: true, env: { ...process.env, ...environment },
-  });
+  try {
+    await execute(join(appDirectory, `${COMMAND}.exe`), ['--register-windows-path'], {
+      timeout: 15000, maxBuffer: 65536, windowsHide: true, env: { ...process.env, ...environment },
+    });
+  } catch {
+    throw new Error('KaraBooth could not update your Windows user PATH. Use Show CLI Tool to locate the launcher, or rerun Windows Setup with CLI registration selected.');
+  }
   return { ok: true, command: COMMAND, files: [],
     message: `CLI registered in your user PATH. Open a new terminal and run ${COMMAND} --help.` };
 }
 
-export async function installControlCli(options: CliInstallOptions): Promise<CliInstallResult> {
-  const { target, appDirectory } = await verify(options);
-  if (options.platform === 'win32') return installWindowsCliPath(appDirectory, options.environment ?? process.env);
+export async function installControlCli(options: CliInstallOptions, execute: PathExecutor = runFile): Promise<CliInstallResult> {
+  const { target, appDirectory } = await verify(options, execute);
+  if (options.platform === 'win32') return installWindowsCliPath(appDirectory, options.environment ?? process.env, execute);
   if (options.platform === 'linux' && await verifiedDebianCli(target))
     return { ok: true, command: COMMAND, files: [], message: `The Debian package already installed the CLI. Run ${COMMAND} --help or ${DEBIAN_CLI} --help.` };
   return installPosixCli(options.home, options.shell, target, (options.environment ?? process.env).PATH ?? '', (options.environment ?? process.env).ZDOTDIR ?? '');
