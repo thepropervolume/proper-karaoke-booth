@@ -67,12 +67,17 @@ jobs:
       commit: ${{ needs.plan.outputs.commit }}
     secrets:
       BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
+      TPV_MAC_CERTIFICATES: ${{ secrets.TPV_MAC_CERTIFICATES }}
+      TPV_MAC_CERTIFICATES_PASSWORD: ${{ secrets.TPV_MAC_CERTIFICATES_PASSWORD }}
+      TPV_MAC_NOTARY_KEY: ${{ secrets.TPV_MAC_NOTARY_KEY }}
+      TPV_MAC_NOTARY_KEY_ID: ${{ secrets.TPV_MAC_NOTARY_KEY_ID }}
+      TPV_MAC_NOTARY_ISSUER: ${{ secrets.TPV_MAC_NOTARY_ISSUER }}
 
   macos-intel:
     needs: [plan, macos]
     if: needs.plan.outputs.publish == 'true'
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -89,7 +94,17 @@ jobs:
           name: ${{ needs.macos.outputs.mac-intel-artifact }}
           path: release
       - name: Verify and launch the exact Intel release app
+        env:
+          TPV_REQUIRE_MAC_DEVELOPER_ID: '1'
         run: node scripts/verify-mac-package.mjs --native-intel-zip
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.macos.outputs.mac-monterey-artifact != ''
+        with:
+          name: ${{ needs.macos.outputs.mac-monterey-artifact }}
+          path: release/monterey
+      - name: Verify the Monterey DMG and launch its app on native Intel
+        if: needs.macos.outputs.mac-monterey-artifact != ''
+        run: node scripts/verify-mac-package.mjs --monterey
 
   mobile:
     needs: plan
@@ -208,3 +223,37 @@ jobs:
       product: booth
       expected_version: ${{ needs.plan.outputs.version }}
       expected_commit: ${{ needs.plan.outputs.commit }}
+
+  github-monterey-download:
+    needs: [plan, macos, macos-intel, github-releases]
+    if: needs.macos.outputs.mac-monterey-artifact != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.macos.outputs.mac-monterey-artifact }}
+      - name: Attach the independently verified Monterey DMG to the exact release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="Proper-Karaoke-Booth-${RELEASE_VERSION}-mac-monterey-x64.dmg"
+          sums="Proper-Karaoke-Booth-${RELEASE_VERSION}-mac-monterey-SHA256SUMS.txt"
+          digest=$(sha256sum "$image")
+          grep -Fx -- "$digest" "$sums"
+          printf '%s\n' "$digest" > "$image.sha256"
+          for asset in "$image" "$image.sha256"; do
+            local_digest=$(sha256sum "$asset" | cut -d' ' -f1)
+            assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/tags/v$RELEASE_VERSION" --jq '.assets')
+            remote_digest=$(jq -r --arg asset "$asset" '.[] | select(.name == $asset) | .digest // "missing"' <<< "$assets")
+            if [[ -z "$remote_digest" ]]; then
+              gh release upload "v$RELEASE_VERSION" "$asset" --repo "$GITHUB_REPOSITORY"
+            elif [[ "$remote_digest" != "sha256:$local_digest" ]]; then
+              printf 'Existing release asset has a different checksum: %s\n' "$asset" >&2
+              exit 1
+            fi
+          done

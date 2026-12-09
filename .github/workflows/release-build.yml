@@ -17,9 +17,21 @@ on:
         value: ${{ jobs.package.outputs.stage-attempt }}
       mac-intel-artifact:
         value: ${{ jobs.package.outputs.mac-intel-artifact }}
+      mac-monterey-artifact:
+        value: ${{ jobs.package.outputs.mac-monterey-artifact }}
     secrets:
       BOOTH_RELEASE_SSH_KEY:
         required: true
+      TPV_MAC_CERTIFICATES:
+        required: false
+      TPV_MAC_CERTIFICATES_PASSWORD:
+        required: false
+      TPV_MAC_NOTARY_KEY:
+        required: false
+      TPV_MAC_NOTARY_KEY_ID:
+        required: false
+      TPV_MAC_NOTARY_ISSUER:
+        required: false
 
 permissions:
   contents: read
@@ -31,10 +43,11 @@ defaults:
 jobs:
   package:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.platform == 'mac' && 120 || 45 }}
     outputs:
       stage-attempt: ${{ steps.upload.outputs.attempt }}
       mac-intel-artifact: ${{ format('mac-intel-{0}', github.run_attempt) }}
+      mac-monterey-artifact: ${{ steps.monterey.outputs.artifact }}
     env:
       TPV_RELEASE_PLATFORM: ${{ inputs.platform }}
     steps:
@@ -66,8 +79,20 @@ jobs:
           npm run test:release
           node scripts/verify-brand-assets.mjs
       - name: Package native platform
+        if: inputs.platform != 'mac'
         run: npm run "package:$TPV_RELEASE_PLATFORM"
+      - name: Sign and notarize macOS installers with Apple Developer ID
+        if: inputs.platform == 'mac'
+        env:
+          TPV_MAC_CERTIFICATES: ${{ secrets.TPV_MAC_CERTIFICATES }}
+          TPV_MAC_CERTIFICATES_PASSWORD: ${{ secrets.TPV_MAC_CERTIFICATES_PASSWORD }}
+          TPV_MAC_NOTARY_KEY: ${{ secrets.TPV_MAC_NOTARY_KEY }}
+          TPV_MAC_NOTARY_KEY_ID: ${{ secrets.TPV_MAC_NOTARY_KEY_ID }}
+          TPV_MAC_NOTARY_ISSUER: ${{ secrets.TPV_MAC_NOTARY_ISSUER }}
+        run: bash scripts/mac-release-signing.sh
       - name: Verify source, payloads and packaged app
+        env:
+          TPV_REQUIRE_MAC_DEVELOPER_ID: '1'
         run: node scripts/github-release.mjs platform "$TPV_RELEASE_PLATFORM"
       - name: Pass the exact Intel ZIP and build receipt to the native runner
         if: inputs.platform == 'mac'
@@ -77,6 +102,26 @@ jobs:
           path: |
             release/Proper-Karaoke-Booth-*-mac-x64.zip
             release/Proper-Karaoke-Booth-*-mac-build.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+      - name: Locate the temporary Monterey edition
+        id: monterey
+        if: inputs.platform == 'mac'
+        run: |
+          if [[ -d release/monterey ]]; then
+            echo "artifact=mac-monterey-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Pass the signed Monterey DMG and receipts to the Intel runner
+        if: steps.monterey.outputs.artifact != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.monterey.outputs.artifact }}
+          path: |
+            release/monterey/Proper-Karaoke-Booth-*-mac-monterey-x64.dmg
+            release/monterey/Proper-Karaoke-Booth-*-mac-monterey-x64.dmg.blockmap
+            release/monterey/Proper-Karaoke-Booth-*-mac-monterey-build.json
+            release/monterey/Proper-Karaoke-Booth-*-mac-monterey-SHA256SUMS.txt
           compression-level: 0
           if-no-files-found: error
           retention-days: 2

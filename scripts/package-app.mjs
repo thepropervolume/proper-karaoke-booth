@@ -14,20 +14,41 @@ import configuration from '../electron-builder.config.mjs';
 import { productionDependencyNotices } from './production-notices.mjs';
 import { installerNames } from './release-artifacts.mjs';
 import { controlCliBuildMetadata, controlCliDefines, writeCliCompletions } from './control-cli-build.mjs';
+import { montereyAvailable, montereyElectron, montereyMinimum } from './mac-compatibility.mjs';
 
 const repo = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const requireFromRepo = createRequire(join(repo, 'package.json'));
 const git = (...args) => { try { return execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true }).trim(); } catch { return null; } };
 const platform = process.argv[2];
-if (process.argv.length !== 3 || !['win', 'linux', 'mac'].includes(platform)) {
-  throw new Error('Usage: node scripts/package-app.mjs win|linux|mac');
+const flags = process.argv.slice(3);
+const developerId = flags.includes('--developer-id');
+const monterey = flags.includes('--monterey');
+if (!['win', 'linux', 'mac'].includes(platform) || (flags.length > 0 && platform !== 'mac')
+    || flags.some(flag => !['--developer-id', '--monterey'].includes(flag))
+    || new Set(flags).size !== flags.length) {
+  throw new Error('Usage: node scripts/package-app.mjs win|linux|mac [--developer-id] [--monterey]');
 }
 if (platform === 'mac' && process.platform !== 'darwin') throw new Error('Build macOS packages on a Mac.');
 if (platform === 'win' && process.platform !== 'win32') throw new Error('Build the Windows CLI and packages on Windows.');
+if (monterey && !montereyAvailable()) throw new Error('The Monterey build has reached its Electron security support cutoff.');
+if (developerId && ['TPV_MAC_APPLICATION_IDENTITY', 'TPV_MAC_INSTALLER_IDENTITY', 'TPV_MAC_KEYCHAIN',
+  'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'].some(key => !process.env[key])) {
+  throw new Error('Developer ID packaging requires both signing identities and Apple notarization credentials.');
+}
+const outputDirectory = join(repo, 'release', ...(monterey ? ['monterey'] : []));
 const temporaryRoot = await realpath(tmpdir());
 const stage = await mkdtemp(join(temporaryRoot, 'tpv-package-'));
 const cliName = 'karabooth-cli';
 const oldCliName = 'tpv-karaoke-booth';
+
+function notarizeContainer(file) {
+  const result = execFileSync('/usr/bin/xcrun', ['notarytool', 'submit', file, '--wait', '--timeout', '15m',
+    '--key', process.env.APPLE_API_KEY, '--key-id', process.env.APPLE_API_KEY_ID,
+    '--issuer', process.env.APPLE_API_ISSUER, '--output-format', 'json'], { encoding: 'utf8', timeout: 16 * 60_000 });
+  const submission = JSON.parse(result);
+  if (submission.status !== 'Accepted') throw new Error(`Apple did not accept ${basename(file)}. Submission: ${submission.id}.`);
+  execFileSync('/usr/bin/xcrun', ['stapler', 'staple', file], { stdio: 'inherit', timeout: 120_000 });
+}
 
 function buildWindowsCli(output, source) {
   const compiler = join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
@@ -66,8 +87,10 @@ async function buildMacInstaller(app, architecture, version) {
   await mkdir(scripts, { recursive: true });
   await cp(join(stage, 'assets/cli/mac-pkg-preinstall'), join(scripts, 'preinstall'));
   await chmod(join(scripts, 'preinstall'), 0o755);
-  execFileSync('/usr/bin/pkgbuild', ['--root', root, '--component-plist', components, '--scripts', scripts, '--install-location', '/',
+  const signing = developerId ? ['--sign', process.env.TPV_MAC_INSTALLER_IDENTITY, '--keychain', process.env.TPV_MAC_KEYCHAIN] : [];
+  execFileSync('/usr/bin/pkgbuild', ['--root', root, '--component-plist', components, '--scripts', scripts, '--install-location', '/', ...signing,
     '--identifier', configuration.appId, '--version', version, output], { stdio: 'inherit', timeout: 180_000 });
+  if (developerId) notarizeContainer(output);
   return output;
 }
 
@@ -77,6 +100,7 @@ try {
   const sourceStatus = git('status', '--porcelain');
   if (!/^0\.\d+\.\d+$/.test(metadata.version)) throw new Error('Development packaging expects a 0.x.y version until official release approval.');
   const installedElectron = JSON.parse(await readFile(join(repo, 'node_modules/electron/package.json'), 'utf8')).version;
+  const electronVersion = monterey ? montereyElectron : installedElectron;
   await mkdir(join(stage, 'dist'), { recursive: true });
   await cp(join(repo, 'assets/backdrops'), join(stage, 'assets/backdrops'), { recursive: true, errorOnExist: true, force: false });
   await cp(join(repo, 'assets/audio/bumpers'), join(stage, 'assets/audio/bumpers'), { recursive: true, errorOnExist: true, force: false });
@@ -114,10 +138,12 @@ try {
     cp(join(repo, file), join(stage, file))));
   const { build, Platform, Arch } = electronBuilder;
   const target = platform === 'win' ? Platform.WINDOWS : platform === 'linux' ? Platform.LINUX : Platform.MAC;
-  const architectures = platform === 'mac' ? [Arch.x64, Arch.arm64] : [Arch.x64];
+  const architectures = platform === 'mac' && !monterey ? [Arch.x64, Arch.arm64] : [Arch.x64];
   const config = { ...configuration,
-    electronVersion: installedElectron,
-    directories: { app: stage, output: join(repo, 'release') },
+    electronVersion,
+    directories: { app: stage, output: outputDirectory },
+    ...(developerId ? { forceCodeSigning: true, dmg: { sign: true } } : {}),
+    ...(monterey ? { artifactName: 'Proper-Karaoke-Booth-${version}-mac-monterey-x64.${ext}' } : {}),
     win: { ...configuration.win, icon: join(stage, configuration.win.icon) },
     // Debian installs under /opt/<productName>. Chromium's SUID sandbox fallback
     // needs a path without spaces. Keep the friendly name in the launcher entry.
@@ -130,7 +156,10 @@ try {
         entry: { ...configuration.linux.desktop.entry, Name: configuration.productName },
       },
     },
-    mac: { ...configuration.mac, icon: join(stage, configuration.mac.icon) },
+    mac: { ...configuration.mac, icon: join(stage, configuration.mac.icon),
+      ...(developerId ? { identity: process.env.TPV_MAC_APPLICATION_IDENTITY, notarize: true } : {}),
+      ...(monterey ? { target: ['dmg'], minimumSystemVersion: montereyMinimum } : {}),
+    },
     ...(platform === 'linux' ? { deb: { ...configuration.deb, fpm: [cliName, oldCliName].map(name => `${linuxSystemCli}=/usr/bin/${name}`) } } : {}),
     nsis: { ...configuration.nsis, installerIcon: join(stage, configuration.nsis.installerIcon),
       uninstallerIcon: join(stage, configuration.nsis.uninstallerIcon),
@@ -144,39 +173,50 @@ try {
       ...[cliName, oldCliName].map(name => platform === 'win' ? { from: winCli, to: name + '.exe' } : { from: unixCli, to: name })],
     // A multi-architecture build must download each matching Electron runtime.
     // Reusing the host runtime would silently mislabel (for example) an arm64 Mac.
-    ...(target.nodeName === process.platform && architectures.length === 1 && Arch[architectures[0]] === process.arch
+    ...(!monterey && target.nodeName === process.platform && architectures.length === 1 && Arch[architectures[0]] === process.arch
       ? { electronDist: dirname(requireFromRepo('electron')) } : {}),
   };
-  const artifacts = [...await build({ projectDir: repo, targets: target.createTarget(undefined, ...architectures), config, publish: 'never' })];
-  // Apple silicon requires valid integrity signatures even for development builds.
-  // Check the real bundles before calling them ad-hoc signed in the receipt.
+  const artifacts = [...await build({ projectDir: repo, targets: target.createTarget(monterey ? ['dmg'] : undefined, ...architectures), config, publish: 'never' })];
   if (platform === 'mac') {
     for (const architecture of architectures) {
-      const appDirectory = join(repo, 'release', architecture === Arch.arm64 ? 'mac-arm64' : 'mac', `${configuration.executableName}.app`);
+      const appDirectory = join(outputDirectory, architecture === Arch.arm64 ? 'mac-arm64' : 'mac', `${configuration.executableName}.app`);
       execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', appDirectory], { stdio: 'pipe' });
       const signature = spawnSync('/usr/bin/codesign', ['--display', '--verbose=4', appDirectory], { encoding: 'utf8' });
-      if (signature.status !== 0 || !/^Signature=adhoc$/m.test(signature.stderr) || !/^TeamIdentifier=not set$/m.test(signature.stderr)) {
-        throw new Error(`Expected ad-hoc development signature for ${Arch[architecture]}.`);
+      const expected = developerId ? /^Authority=Developer ID Application:/m : /^Signature=adhoc$/m;
+      if (signature.status !== 0 || !expected.test(signature.stderr)) {
+        throw new Error(`Unexpected application signature for ${Arch[architecture]}.`);
       }
-      if (installerNames(metadata.version, 'mac').includes(`Proper-Karaoke-Booth-${metadata.version}-mac-${Arch[architecture]}.pkg`))
+      if (developerId) {
+        execFileSync('/usr/bin/xcrun', ['stapler', 'validate', appDirectory], { stdio: 'inherit', timeout: 120_000 });
+      }
+      if (!monterey && installerNames(metadata.version, 'mac').includes(`Proper-Karaoke-Booth-${metadata.version}-mac-${Arch[architecture]}.pkg`)) {
         artifacts.push(await buildMacInstaller(appDirectory, Arch[architecture], metadata.version));
+      }
+    }
+    if (developerId) {
+      const { buildBlockMap } = requireFromRepo('app-builder-lib/out/targets/blockmap/blockmap');
+      for (const dmg of artifacts.filter(file => file.endsWith('.dmg'))) {
+        notarizeContainer(dmg);
+        // Stapling changes the image bytes after the builder's first block map.
+        await buildBlockMap(dmg, 'gzip', dmg + '.blockmap');
+      }
     }
   }
   const checksums = [];
   for (const artifact of [...new Set(artifacts)].sort()) {
     const actual = await realpath(artifact);
-    if (dirname(actual) !== join(repo, 'release')) throw new Error('Unexpected package output location.');
+    if (dirname(actual) !== outputDirectory) throw new Error('Unexpected package output location.');
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(actual)) hash.update(chunk);
     checksums.push({ file: basename(actual), sha256: hash.digest('hex') });
   }
   const receipt = { version: metadata.version, platform, architectures: architectures.map(value => Arch[value]),
-    electron: installedElectron, builder: requireFromRepo('electron-builder/package.json').version,
+    electron: electronVersion, builder: requireFromRepo('electron-builder/package.json').version,
     sourceCommit, sourceHasUncommittedChanges: sourceStatus === null ? null : sourceStatus.length > 0,
     sourceRevisionChangedDuringBuild: git('rev-parse', 'HEAD') !== sourceCommit || git('status', '--porcelain') !== sourceStatus,
-    createdAt: new Date().toISOString(), signed: false,
-    codeSigning: platform === 'mac' ? 'ad-hoc' : 'none', notarized: false, artifacts: checksums };
-  const receiptBase = join(repo, 'release', `Proper-Karaoke-Booth-${metadata.version}-${platform}`);
+    createdAt: new Date().toISOString(), signed: developerId,
+    codeSigning: developerId ? 'developer-id' : platform === 'mac' ? 'ad-hoc' : 'none', notarized: developerId, artifacts: checksums };
+  const receiptBase = join(outputDirectory, `Proper-Karaoke-Booth-${metadata.version}-${platform}${monterey ? '-monterey' : ''}`);
   await writeFile(receiptBase + '-build.json', JSON.stringify(receipt, null, 2) + '\n');
   await writeFile(receiptBase + '-SHA256SUMS.txt', checksums.map(item => `${item.sha256}  ${item.file}`).join('\n') + '\n');
   console.log(`Packaged ${metadata.version} for ${platform}; output: ${join(repo, 'release')}`);

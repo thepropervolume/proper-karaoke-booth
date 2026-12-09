@@ -10,18 +10,20 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from '../electron-builder.config.mjs';
+import { montereyElectron, montereyMinimum } from './mac-compatibility.mjs';
 
 if (process.platform !== 'darwin') throw new Error('macOS package verification requires a Mac.');
 const intelZipOnly = process.argv[2] === '--native-intel-zip';
-if (process.argv.length !== (intelZipOnly ? 3 : 2))
-  throw new Error('Usage: node scripts/verify-mac-package.mjs [--native-intel-zip]');
-if (intelZipOnly) assert.equal(process.arch, 'x64', 'Intel application verification requires a native Intel runner.');
+const monterey = process.argv[2] === '--monterey';
+if (process.argv.length !== (intelZipOnly || monterey ? 3 : 2))
+  throw new Error('Usage: node scripts/verify-mac-package.mjs [--native-intel-zip | --monterey]');
+if (intelZipOnly || monterey) assert.equal(process.arch, 'x64', 'Intel application verification requires a native Intel runner.');
 const repo = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
-const release = await realpath(join(repo, 'release'));
+const release = await realpath(join(repo, 'release', ...(monterey ? ['monterey'] : [])));
 const metadata = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
 const prefix = `Proper-Karaoke-Booth-${metadata.version}-mac`;
 const intelZip = `${prefix}-x64.zip`;
-const receiptPath = join(release, `${prefix}-build.json`);
+const receiptPath = join(release, `${prefix}${monterey ? '-monterey' : ''}-build.json`);
 const buildReceipt = JSON.parse(await readFile(receiptPath, 'utf8'));
 const command = (file, args, options = {}) => execFileSync(file, args, {
   encoding: 'utf8', cwd: repo, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, ...options,
@@ -34,13 +36,18 @@ const hash = async path => {
 const plist = path => JSON.parse(command('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path]));
 assert.equal(buildReceipt.version, metadata.version);
 assert.equal(buildReceipt.platform, 'mac');
-assert.deepEqual([...buildReceipt.architectures].sort(), ['arm64', 'x64']);
+assert.deepEqual([...buildReceipt.architectures].sort(), monterey ? ['x64'] : ['arm64', 'x64']);
+if (monterey) assert.equal(buildReceipt.electron, montereyElectron);
 assert.equal(buildReceipt.sourceHasUncommittedChanges, false, 'Verify packages built from a clean checkout.');
 assert.equal(buildReceipt.sourceRevisionChangedDuringBuild, false);
 assert.equal(buildReceipt.sourceCommit, command('git', ['rev-parse', 'HEAD']));
-assert.equal(buildReceipt.signed, false, 'These development builds must not claim publisher signing.');
-assert.equal(buildReceipt.codeSigning, 'ad-hoc');
-assert.equal(buildReceipt.notarized, false);
+const publisherSigned = buildReceipt.codeSigning === 'developer-id';
+assert.equal(buildReceipt.codeSigning, publisherSigned ? 'developer-id' : 'ad-hoc');
+assert.equal(buildReceipt.signed, publisherSigned);
+assert.equal(buildReceipt.notarized, publisherSigned);
+if (monterey || process.env.TPV_REQUIRE_MAC_DEVELOPER_ID === '1') {
+  assert.ok(publisherSigned, 'Public Mac packages require Developer ID signing and notarization.');
+}
 const artifacts = new Map();
 for (const artifact of buildReceipt.artifacts) {
   assert.equal(basename(artifact.file), artifact.file, 'Receipt artifact must be a plain filename.');
@@ -56,12 +63,22 @@ const temporaryRoot = await realpath(tmpdir());
 const temporary = await mkdtemp(join(temporaryRoot, 'tpv-mac-verification-'));
 let mounted = null;
 const packages = [];
+const validateTicket = file => command('/usr/bin/xcrun', ['stapler', 'validate', file]);
+const assess = (type, file, context = []) =>
+  command('/usr/sbin/spctl', ['--assess', '--type', type, '--verbose=2', ...context, file]);
 const signature = app => {
   command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
   // codesign intentionally writes display output to stderr even on success.
   const result = spawnSync('/usr/bin/codesign', ['--display', '--verbose=4', app], { encoding: 'utf8', timeout: 30_000 });
   assert.equal(result.status, 0, result.stderr);
   const detail = result.stdout + result.stderr;
+  if (publisherSigned) {
+    assert.match(detail, /^Authority=Developer ID Application:/m);
+    assert.match(detail, /^TeamIdentifier=[A-Z0-9]{10}$/m);
+    validateTicket(app);
+    assess('execute', app);
+    return 'Developer ID Application; Gatekeeper accepted; ticket validated';
+  }
   assert.match(detail, /^Signature=adhoc$/m);
   assert.doesNotMatch(detail, /^Authority=/m);
   return 'ad-hoc; deep strict verification passed; no publisher authority';
@@ -79,15 +96,20 @@ const inspect = async (app, architecture) => {
   assert.equal(information.CFBundleIdentifier, config.appId);
   assert.equal(information.CFBundleShortVersionString, metadata.version);
   assert.equal(information.CFBundleExecutable, config.executableName);
-  assert.equal(information.LSMinimumSystemVersion, config.mac.minimumSystemVersion);
+  assert.equal(information.LSMinimumSystemVersion, monterey ? montereyMinimum : config.mac.minimumSystemVersion);
   assert.ok(information.CFBundleIconFile && basename(information.CFBundleIconFile) === information.CFBundleIconFile);
   const iconName = information.CFBundleIconFile.endsWith('.icns') ? information.CFBundleIconFile : information.CFBundleIconFile + '.icns';
   const executable = join(contents, 'MacOS', information.CFBundleExecutable);
   const resources = join(contents, 'Resources');
   const expectedMachArch = architecture === 'x64' ? 'x86_64' : 'arm64';
-  for (const binary of [executable, join(contents, 'Frameworks', 'Electron Framework.framework', 'Electron Framework')]) {
+  const framework = join(contents, 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+  for (const binary of [executable, framework]) {
     assert.equal(command('/usr/bin/lipo', ['-archs', binary]), expectedMachArch, `Architecture: ${binary}`);
     assert.ok((await stat(binary)).mode & 0o111, 'Mach-O executable permission missing.');
+    if (monterey) {
+      const minimum = command('/usr/bin/xcrun', ['vtool', '-show-build', binary]).match(/^\s*minos\s+(\d+)\./m)?.[1];
+      assert.ok(minimum && Number(minimum) <= 12, `The actual binary must support macOS 12: ${binary}`);
+    }
   }
   const payload = {};
   const matchSource = async (target, source, label) => {
@@ -151,12 +173,34 @@ try {
       artifact: intelZip, sha256: artifacts.get(intelZip), nativeLaunch: true, cliWithoutNode: true,
       operatingSystem: command('/usr/bin/sw_vers', []), runnerArchitecture: process.arch }));
   }
-  for (const architecture of intelZipOnly ? [] : ['x64', 'arm64']) {
+  if (monterey) {
+    const name = `${prefix}-monterey-x64.dmg`;
+    assert.ok(artifacts.has(name), `Missing Monterey DMG: ${name}`);
+    const dmg = join(release, name);
+    validateTicket(dmg);
+    assess('open', dmg, ['--context', 'context:primary-signature']);
+    mounted = join(temporary, 'mounted-monterey'); await mkdir(mounted);
+    command('/usr/bin/hdiutil', ['verify', dmg], { timeout: 180_000 });
+    command('/usr/bin/hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mounted, dmg], { timeout: 180_000 });
+    const local = join(temporary, 'application'); await mkdir(local);
+    const mountedApp = await onlyApp(mounted);
+    command('/usr/bin/ditto', ['--rsrc', mountedApp, join(local, basename(mountedApp))]);
+    command('/usr/bin/hdiutil', ['detach', mounted], { timeout: 60_000 }); mounted = null;
+    await verifyNativeApp(await inspect(await onlyApp(local), 'x64'));
+    console.log(JSON.stringify({ version: metadata.version, sourceCommit: buildReceipt.sourceCommit, electron: buildReceipt.electron,
+      artifact: name, sha256: artifacts.get(name), nativeLaunch: true, gatekeeperAccepted: true,
+      operatingSystem: command('/usr/bin/sw_vers', []), runnerArchitecture: process.arch }));
+  }
+  for (const architecture of intelZipOnly || monterey ? [] : ['x64', 'arm64']) {
     const zipName = `${prefix}-${architecture}.zip`;
     const dmgName = `${prefix}-${architecture}.dmg`;
     const pkgName = `${prefix}-${architecture}.pkg`;
     assert.ok(artifacts.has(dmgName), `Missing DMG: ${dmgName}`);
     const dmg = join(release, dmgName);
+    if (publisherSigned) {
+      validateTicket(dmg);
+      assess('open', dmg, ['--context', 'context:primary-signature']);
+    }
     const zipInspection = await inspectZip(architecture, zipName);
     command('/usr/bin/hdiutil', ['verify', dmg], { timeout: 180_000 });
     const mountpoint = join(temporary, `mounted-${architecture}`); await mkdir(mountpoint);
@@ -172,7 +216,13 @@ try {
       nativeLaunch: false, cliWithoutNode: false };
     if (artifacts.has(pkgName)) {
       const expanded = join(temporary, `pkg-${architecture}`);
-      command('/usr/sbin/pkgutil', ['--expand-full', join(release, pkgName), expanded], { timeout: 180_000 });
+      const pkg = join(release, pkgName);
+      if (publisherSigned) {
+        assert.match(command('/usr/sbin/pkgutil', ['--check-signature', pkg]), /Developer ID Installer:/);
+        validateTicket(pkg);
+        assess('install', pkg);
+      }
+      command('/usr/sbin/pkgutil', ['--expand-full', pkg, expanded], { timeout: 180_000 });
       const payload = join(expanded, 'Payload');
       const installedApp = await onlyApp(join(payload, 'Applications'));
       const pkgInspection = await inspect(installedApp, architecture);
@@ -203,15 +253,16 @@ try {
     packages.push(result);
     console.log(`Verified ${architecture} DMG/ZIP${result.pkgPayloadVerified ? '/PKG' : ''}${result.nativeLaunch ? ', native UI/restart/branding and CLI' : ' (static validation only; architecture differs from runner)'}.`);
   }
-  if (!intelZipOnly) {
+  if (!intelZipOnly && !monterey) {
     assert.ok(packages.some(result => result.nativeLaunch && result.cliWithoutNode), 'A native architecture must pass actual launch and CLI checks.');
     const verification = { version: metadata.version, platform: 'mac', createdAt: new Date().toISOString(),
       sourceCommit: buildReceipt.sourceCommit, buildReceiptSha256: await hash(receiptPath),
       operatingSystem: command('/usr/bin/sw_vers', []), kernel: command('/usr/bin/uname', ['-r']),
-      runnerArchitecture: process.arch, codeSigning: 'ad-hoc', signedByPublisher: false, notarized: false,
-      packages, limitations: ['No Apple Developer ID signing or notarization.',
+      runnerArchitecture: process.arch, codeSigning: buildReceipt.codeSigning, signedByPublisher: publisherSigned, notarized: publisherSigned,
+      packages, limitations: [
+        ...(publisherSigned ? [] : ['No Apple Developer ID signing, notarization or Gatekeeper assessment.']),
         'This receipt records native launch for its runner architecture.',
-        'No physical display, audio device, media codec, Finder installation or Gatekeeper approval test.',
+        'No physical display, audio device, media codec or Finder installation test.',
         'External yt-dlp and FFmpeg are not bundled.'] };
     await writeFile(join(release, `${prefix}-verification.json`), JSON.stringify(verification, null, 2) + '\n');
     console.log(`PASS: macOS ${metadata.version} verification receipt written.`);

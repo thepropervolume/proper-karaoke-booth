@@ -18,9 +18,27 @@ CI uses `BOOTH_RELEASE_SSH_KEY` and the pinned `BOOTH_RELEASE_KNOWN_HOST`. The k
 
 ## What the downloads contain
 
-The hosted set contains Windows x64 setup and portable ZIP; Linux x64 AppImage and Debian packages; macOS Apple silicon and Intel DMG/ZIP files; Android debug APK and unsigned Android App Bundle; an unsigned iOS Simulator ZIP; generated Word specification and mockup PDF; plus checksums and build verification receipts. The Android App Bundle is not a directly installable APK. The iOS Simulator ZIP runs only in the simulator and cannot be installed on an iPhone. Physical-device testing, production signing and store distribution remain separate work. Windows/Linux desktop builds are unsigned; macOS uses ad hoc signing without notarization.
+The hosted set contains Windows x64 setup and portable ZIP, Linux x64 AppImage and Debian packages, macOS Apple silicon and Intel PKG/DMG/ZIP files, mobile development packages, generated planning documents, checksums and verification receipts. The unsigned Android App Bundle requires further processing. The iOS ZIP runs in the simulator. Windows and Linux desktop builds are unsigned.
 
-Starting with 0.10.9, the macOS build adds an unsigned PKG for each supported architecture. The verifier expands each PKG and checks the app bundle, CLI launcher, and installer preflight before staging it. The publisher requires both PKGs for 0.10.9 and later and accepts the earlier file list for older release manifests.
+The verifier expands each PKG and checks the app bundle, CLI launcher and installer preflight before staging it. The publisher requires both PKGs for 0.10.9 and later and accepts the earlier file list for older releases.
+
+### macOS signing and compatibility
+
+Before the first release under the new workflow, configure the repository’s Actions secrets with credentials from The Proper Volume’s Apple Developer team.
+
+| Secret | Value |
+| --- | --- |
+| `TPV_MAC_CERTIFICATES` | Base64 of a password-protected PKCS#12 export containing exactly one Developer ID Application and one Developer ID Installer certificate, both with their private keys. |
+| `TPV_MAC_CERTIFICATES_PASSWORD` | Password for that PKCS#12 export. |
+| `TPV_MAC_NOTARY_KEY` | Base64 of an App Store Connect **team** API private key authorized for notarization. |
+| `TPV_MAC_NOTARY_KEY_ID` | App Store Connect API Key ID. |
+| `TPV_MAC_NOTARY_ISSUER` | App Store Connect API Issuer ID. |
+
+Use an approved secure channel for signing materials. Apple’s Account Holder issues the Developer ID certificates on the [Apple Developer Certificates page](https://developer.apple.com/account/resources/certificates/list). See [Apple notarization setup](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for the API key.
+
+The Apple silicon release runner signs each app and disk image with Developer ID Application and each PKG with Developer ID Installer. It submits the apps, disk images and installer packages to Apple, staples the tickets and rebuilds the DMG block maps before calculating hashes. The verification stage checks Gatekeeper and the stapled tickets before staging. The workflow stops if credentials or verification are missing. Local `npm run package:mac` still builds ad hoc development packages.
+
+Until January 5, 2027 UTC, the same workflow builds a separate Intel Monterey DMG with Electron 43.9.2. It checks the Mach-O deployment target and runs the exact verified image’s application and CLI on the native Intel runner. When the public GitHub release exists, it adds the Monterey DMG and its SHA-256 file to that tag. The Monterey build uses manual updates so the regular Ventura-or-newer feed cannot offer it an incompatible installer. Record physical Monterey installation and launch separately from hosted Intel verification. [Electron support schedule](https://releases.electronjs.org/schedule)
 
 Each retained release has a permanent page under `/vVERSION/`. Its packages, checksums, and manifest are immutable. The `/latest/` aliases redirect to the latest verified files and are suitable for sharing stable download links. Only the five newest release download sets are retained on Linode. When a release ages out, its installers are removed, but the release history and available notes and metadata remain accessible. A version-specific installer URL for a pruned release no longer downloads a file.
 
