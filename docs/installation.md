@@ -8,7 +8,7 @@ Get packages from the [KaraBooth downloads page](https://release.thepropervolume
 | --- | --- | --- |
 | Windows x64 | Setup EXE or portable ZIP | Run Setup to install and create a Start menu shortcut. Choose **All users** for a system install or **Only for me** for a per-user install. The last page offers **Launch KaraBooth**. For portable use, extract the whole ZIP to a folder and open the app from there. |
 | Linux x64 | Debian DEB or AppImage | On Debian or Ubuntu, install the downloaded file with your package manager, for example `sudo apt install ./downloaded-karabooth.deb` using its actual filename. For the AppImage, make it executable and launch it. Integrate the AppImage with your desktop if you want it in the app launcher. |
-| macOS 13 or later | Apple silicon or Intel PKG, DMG or ZIP | Choose the build for your Mac. The PKG installs the app in Applications. From the DMG or extracted ZIP, move the app to Applications before launching it. |
+| macOS 13 Ventura or later | Apple silicon or Intel PKG, DMG or ZIP | Choose the build for your Mac. The PKG installs the app in Applications. From the DMG or extracted ZIP, move the app to Applications before launching it. |
 
 Development builds have no Windows publisher signature. The macOS app is ad hoc signed and the packages are not notarized. The Android debug APK and unsigned App Bundle are development artifacts. The unsigned iOS Simulator ZIP runs in the simulator. See the [mobile singer guide](mobile-app.md) and [store release process](releasing.md#coordinate-ios-and-android-store-releases) for the corresponding workflows.
 
@@ -53,6 +53,12 @@ sh ./install-karabooth-cli.sh VERSION ARCHIVE_SHA256
 ```
 
 The installer downloads the versioned archive and verifies the pinned SHA-256 before checking or installing its executable. It installs to `~/.local/bin` and reports the completion directory. Use the absolute `KARABOOTH_CLI_PREFIX` when you want a separate install directory. For Windows, verify the versioned ZIP with `Get-FileHash -Algorithm SHA256` before extracting it and running `karabooth-cli.exe --version`.
+
+### macOS compatibility
+
+Use the Apple silicon package on an M-series Mac and the Intel package on an Intel Mac. **About This Mac** shows the processor and macOS version. The release workflow records the versions it boots and verifies the ad hoc signatures and supported package layouts. Those checks exercise hosted macOS environments. Physical display, audio and Finder installation checks are tracked separately. [Release verification](release-acceptance.md)
+
+macOS 12 Monterey requires the Electron 43 series. Its upstream support is scheduled to end January 5, 2027. A Monterey preview would require a separate Electron 43 build, isolated profiles, and verification on physical Monterey hardware before it could be offered. The regular release uses Electron 45 and requires Ventura or later. [Electron platform requirements](https://www.electronjs.org/blog/electron-44-0#removed-macos-12-support) · [Electron support schedule](https://releases.electronjs.org/schedule)
 
 ## Check for updates
 

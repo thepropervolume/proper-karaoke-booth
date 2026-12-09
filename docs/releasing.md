@@ -8,9 +8,9 @@ Starting in 0.10.14, the packaged desktop app reads the signed update feed for i
 
 1. Increase the root and mobile package versions and platform version metadata together. Use semantic `0.x.y` versions; **1.0.0** remains the approved official release target.
 2. Commit and push or merge to the default branch. The workflow compares the package version with the preceding push; unchanged versions skip packaging and downgrades fail.
-3. Windows, Linux, macOS, Android, iOS Simulator and planning jobs build the same commit. Each job stages verified artifacts directly on Linode using the restricted SSH deploy key. The publisher verifies the complete set and publishes it only when every required job for that attempt has passed.
-4. After the host publishes, the workflow creates the matching `vVERSION` tag and GitHub release. The GitHub entry links to the versioned installers, notes, checksums, and other listed files on the download site.
-5. Inspect the hosted release and [GitHub Releases](https://github.com/thepropervolume/proper-karaoke-booth/releases) before announcing availability. If packaging or hosting fails, use **Re-run all jobs** to keep staged batches together. If only the GitHub listing fails, run **Sync hosted downloads to GitHub Releases** from the default branch. This sync does not rebuild packages or move existing tags.
+3. Windows, Linux, macOS, Android, iOS Simulator and planning jobs use the same commit. The Apple silicon job builds and verifies both Mac editions and stages both on Linode. The Intel job verifies the build manifest and launches the exact x64 release ZIP on a native Intel runner. Publication waits for all required packages and both Mac launch checks.
+4. After the host publishes, the workflow checks the Mac DMG, ZIP and PKG downloads for both architectures against the versioned manifest and checksum list. It checks the latest aliases while this version is current. The workflow then creates the matching `vVERSION` tag and GitHub release with links to the versioned files.
+5. Inspect the hosted release and [GitHub Releases](https://github.com/thepropervolume/proper-karaoke-booth/releases) before announcing availability. If packaging or hosting fails, use **Re-run all jobs** to keep staged batches together. If the public Mac download check fails, rerun that verification and the dependent GitHub listing job after checking the hosted manifest. If only the GitHub listing fails, run **Sync hosted downloads to GitHub Releases** from the default branch. This sync does not rebuild packages or move existing tags.
 
 Before release, add reviewed notes at `docs/release-notes/vVERSION.md`. The workflow includes that text as `RELEASE_NOTES.md` in the verified release; if the file is absent it uses an explicit no-notes message.
 
@@ -39,6 +39,7 @@ Stable links remove the version component from a verified artifact name. They is
 - [Windows setup](https://release.thepropervolume.com/booth/latest/Proper-Karaoke-Booth-windows-x64-setup.exe)
 - [Linux AppImage](https://release.thepropervolume.com/booth/latest/Proper-Karaoke-Booth-linux-x86_64.AppImage)
 - [macOS Apple silicon DMG](https://release.thepropervolume.com/booth/latest/Proper-Karaoke-Booth-mac-arm64.dmg)
+- [macOS Intel DMG](https://release.thepropervolume.com/booth/latest/Proper-Karaoke-Booth-mac-x64.dmg)
 - [Android debug APK](https://release.thepropervolume.com/booth/latest/Proper-Karaoke-Booth-android-debug.apk)
 - [iOS Simulator ZIP](https://release.thepropervolume.com/booth/latest/Proper-Karaoke-Booth-ios-simulator.zip)
 - [Checksums](https://release.thepropervolume.com/booth/latest/SHA256SUMS.txt) and [release manifest](https://release.thepropervolume.com/booth/latest/release-manifest.json)
