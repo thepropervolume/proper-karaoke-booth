@@ -278,7 +278,8 @@ try {
   const sources = nav.getByRole('button', { name: 'Sources', exact: true }); await sources.click();
   await host.getByRole('heading', { name: 'Sources', exact: true }).waitFor();
   await host.getByRole('textbox', { name: 'YouTube video link' }).waitFor();
-  await host.getByRole('heading', { name: 'Third-Party Services', exact: true }).waitFor();
+  await host.getByRole('heading', { name: 'KaraFun', exact: true }).waitFor();
+  await host.getByRole('heading', { name: 'Party Tyme', exact: true }).waitFor();
   await screenshot('sources-workspace.png');
   if (screenshotDirectory) {
     await host.locator('.main-panel').evaluate(element => element.scrollTo(0, element.scrollHeight));
@@ -292,7 +293,14 @@ try {
   for (const [label, expected] of [['Import Video…', 'Import karaoke files'], ['Import Folder…', 'Import karaoke folder'], ['Import CD+G / LRC / ZIP…', 'Import CD+G, LRC or ZIP']]) {
     const before = await app.evaluate((_electron, title) => globalThis.workspaceQa.dialogs.filter(value => value.title === title).length, expected);
     await clickMenu(['File', label]);
-    await untilApp((_electron, value) => globalThis.workspaceQa.dialogs.filter(item => item.title === value.title).length > value.before, { title: expected, before });
+    try {
+      await untilApp((_electron, value) => globalThis.workspaceQa.dialogs.filter(item => item.title === value.title).length > value.before,
+        { title: expected, before });
+    } catch (cause) {
+      throw new Error('Native menu did not open the ' + expected + ' picker.', { cause });
+    }
+    // Let the cancelled picker's IPC response and resulting menu update settle.
+    await host.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
   await clickMenu(['File', 'Save Session As…']);
   await untilApp(() => globalThis.workspaceQa.dialogs.some(value => value.kind === 'save' && value.title === 'Save Session As'));
