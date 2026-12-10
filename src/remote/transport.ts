@@ -2,6 +2,7 @@ import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { parseGuestOutcome } from './guest-response';
 import { JoinRevisionConflict, type GuestTransport } from './client';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
+import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 
 /** Same-origin HTTPS only. This adapter exposes no host operations. */
 export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetch): GuestTransport {
@@ -13,6 +14,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     if (path === '/api/v1/snapshot') {
       headers[SONG_OFFERS_HEADER] = '1';
       headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
+      headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
     }
     const response = await fetcher(new URL(path, base), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
       mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin' });

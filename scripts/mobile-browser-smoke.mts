@@ -11,6 +11,7 @@ import { RelayBroker } from '../src/relay/broker';
 import { startQueueRelayService } from '../src/relay/http';
 import { MobileShow } from '../src/mobile/show';
 import { MobileRoomAuthority } from '../src/mobile/room-authority';
+import type { SubscribedCatalogSource } from '../src/domain/guest-sources';
 import type { InternetGuestCall } from '../src/main/internet-queue-client';
 import { createSingerStaticHandler } from '../src/main/remote-static';
 
@@ -23,10 +24,8 @@ const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }), { p
 const token = 'x'.repeat(43), slug = 'singer-rehearsal';
 const relay = await startQueueRelayService({ publicOrigin: origin, owners: [{ id: crypto.randomUUID(), tokenSha256: createHash('sha256').update(token).digest('hex') }],
   broker, staticHandler: createSingerStaticHandler(resolve('dist/ui')), port: 0, closeDependencies: () => db.close(), mobileEnabled: true,
-  mobileCatalog: async (_query, _signal, _fetch, filter) => {
-    if (filter?.source === 'karafun') return { items: [{ id: '9217', title: 'KaraFun Recording', artist: 'Oasis' }] };
-    if (filter?.source === 'partytyme') return { items: [{ id: 'PH1215', title: 'Party Tyme Pro Recording', artist: 'Oasis' }] };
-    return filter?.cursor ? { items: [{ id: 'youtube_Catalog1234', title: 'Second Catalog Page', artist: 'Oasis' }], nextCursor: null } :
+  mobileCatalog: async (_query, _signal, _fetch, cursor) => {
+    return cursor ? { items: [{ id: 'youtube_Catalog1234', title: 'Second Catalog Page', artist: 'Oasis' }], nextCursor: null } :
       { items: [{ id: 'youtube_Video123456', title: 'Wonderwall', artist: 'Oasis', metadata: {
         djCode: 'TPV', brand: 'The Proper Volume', durationSeconds: 252, catalogNumber: 'TPV-08',
       } }], nextCursor: 'page_two' };
@@ -81,6 +80,7 @@ const opened = await hostPost('open', { slug, openId: crypto.randomUUID() });
 const room = { roomId: opened.roomId, generation: opened.generation };
 const stopPolling = new AbortController();
 let announceStage = true;
+let subscribedSources: SubscribedCatalogSource[] | undefined;
 const browser = await chromium.launch({ executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 const errors: string[] = [], checks: string[] = [];
 const polling = (async () => {
@@ -103,7 +103,8 @@ const polling = (async () => {
         const reply = authority.dispatch(call);
         if (reply.status === 200 && reply.body && (call.operation === 'catalog' || call.operation === 'snapshot')) {
           if (call.operation === 'snapshot') {
-            reply.body.sources = ['karaokenerds', 'karafun'];
+            reply.body.sources = ['karaokenerds', 'karafun', 'partytyme'];
+            if (subscribedSources) reply.body.subscribedSources = subscribedSources;
             if (announceStage) {
               reply.body.requestAdjustments = true;
               reply.body.songOffersEnabled = true;
@@ -125,6 +126,14 @@ const polling = (async () => {
           if (Array.isArray(reply.body[field])) reply.body[field] = reply.body[field].map(song => ({
             ...song, source: 'karaokenerds', recordingId: 'youtube:' + song.id.slice('youtube_'.length),
           }));
+          if (call.operation === 'catalog' && (call.payload as { query?: string }).query === 'Catalog Fixture') {
+            reply.body.items = [
+              { id: 'youtube_Catalog1234', title: 'Catalog Fixture', artist: 'Example Singer', source: 'karaokenerds', recordingId: 'youtube:Catalog1234' },
+              { id: 'sample-kara-fun', title: 'KaraFun Recording', artist: 'Example Singer', source: 'karafun', recordingId: 'karafun:catalog:9217' },
+              { id: 'sample-party-tyme', title: 'Party Tyme Recording', artist: 'Example Singer', source: 'partytyme', recordingId: 'partytyme:consumer:1215' },
+            ];
+            reply.body.nextOffset = null;
+          }
         }
         return reply;
       }));
@@ -255,6 +264,12 @@ try {
   checks.push('Email and password sign-in and immediate registration stay inside the app and restore the device session after reload.');
   checks.push('An older relay shows a retryable in-app error. An already-issued link can still be used on the web.');
   const singer = await context.newPage();
+  await singer.addInitScript(() => {
+    if (!sessionStorage.getItem('fixture-source-preferences')) {
+      localStorage.setItem('tpv-mobile-browse-sources-v1', JSON.stringify(['karaokenerds', 'karafun', 'partytyme']));
+      sessionStorage.setItem('fixture-source-preferences', 'true');
+    }
+  });
   singer.on('pageerror', error => errors.push(error.message));
   const landing = await fetch(testOrigin + '/', { redirect: 'manual' });
   const roomPath = landing.headers.get('location');
@@ -390,18 +405,14 @@ try {
   await exactButton('Save').click();
   await singer.getByText('Alex', { exact: true }).waitFor();
   await singer.getByText('Browse Sources', { exact: true }).click();
-  await singer.getByLabel('KaraFun', { exact: true }).check();
-  await singer.getByLabel('Party Tyme Karaoke', { exact: true }).check();
+  assert.ok(await singer.getByLabel('Karaoke Nerds', { exact: true }).isChecked());
+  assert.equal(await singer.getByLabel('KaraFun', { exact: true }).count(), 0);
+  assert.equal(await singer.getByLabel('Party Tyme Karaoke', { exact: true }).count(), 0);
   await tab('Search');
-  await singer.getByText('KaraFun Recording').waitFor();
-  await singer.getByText('Party Tyme Pro Recording').waitFor();
-  assert.deepEqual((await singer.locator('.singer-result-row .singer-copy strong').allInnerTexts()).slice(0, 3),
-    ['Wonderwall', 'KaraFun Recording', 'Party Tyme Pro Recording']);
-  await exactButton('Party Tyme Karaoke').click();
-  assert.equal(await singer.getByText('Wonderwall', { exact: true }).count(), 0);
-  await exactButton('All').click();
+  await singer.getByText('Wonderwall', { exact: true }).waitFor();
+  assert.equal(await singer.getByRole('group', { name: 'Filter by source' }).count(), 0);
   await singer.screenshot({ path: resolve(evidence, 'browse.png') });
-  checks.push('Public paid-provider metadata is searchable with no sign-in, and the device stores a profile.');
+  checks.push('Outside a room, saved paid-provider preferences do not add paid providers to search or Account settings.');
 
   await tab('Rooms');
   await exactButton('Join Room').click();
@@ -410,6 +421,39 @@ try {
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
   await songOptions('Wonderwall').waitFor();
   assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'Playlists', 'Account', 'Search']);
+
+  const refreshSearchRoom = async () => {
+    const response = singer.waitForResponse(result => result.url().endsWith('/guest/snapshot') && result.ok());
+    await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await response;
+  };
+  await singer.getByRole('searchbox').fill('Catalog Fixture');
+  await songOptions('Catalog Fixture').waitFor();
+  assert.equal(await songOptions('KaraFun Recording').count(), 0);
+  assert.equal(await songOptions('Party Tyme Recording').count(), 0);
+  await singer.screenshot({ path: resolve(evidence, 'room-no-subscription.png') });
+  subscribedSources = ['karafun'];
+  await refreshSearchRoom();
+  await songOptions('KaraFun Recording').waitFor();
+  await exactButton('KaraFun').waitFor();
+  assert.equal(await exactButton('Party Tyme Karaoke').count(), 0);
+  assert.equal(await songOptions('Party Tyme Recording').count(), 0);
+  await singer.screenshot({ path: resolve(evidence, 'room-karafun-subscription.png') });
+  await songOptions('KaraFun Recording').click();
+  const paidSongSheet = singer.getByRole('dialog', { name: 'KaraFun Recording', exact: true });
+  await paidSongSheet.waitFor();
+  await exactButton('Add to Queue').waitFor();
+  subscribedSources = ['partytyme'];
+  await refreshSearchRoom();
+  await paidSongSheet.waitFor({ state: 'hidden' });
+  assert.equal(await exactButton('KaraFun').count(), 0);
+  assert.equal(await songOptions('KaraFun Recording').count(), 0);
+  await exactButton('Party Tyme Karaoke').waitFor();
+  await songOptions('Party Tyme Recording').waitFor();
+  await singer.getByRole('searchbox').fill('Oasis');
+  await songOptions('Wonderwall').waitFor();
+  checks.push('Legacy hosts hide both providers. Each paid access flag unlocks only its own provider and revoking access closes an already-open paid song sheet.');
+
   await exactButton('Room and account actions').click();
   await singer.getByRole('button', { name: /^Applause/ }).click();
   await singer.getByText('Applause sent.', { exact: true }).waitFor();
@@ -424,7 +468,7 @@ try {
   await singer.getByText('Photo sent to the host.', { exact: true }).waitFor();
   assert.equal(recordedPhotos, 1);
   await exactButton('Close').click();
-  assert.equal(await singer.getByText('Party Tyme Pro Recording').count(), 0);
+  assert.equal(await singer.getByText('Party Tyme Recording').count(), 0);
   const roomLaterResult = songOptions('Room Match 54');
   assert.equal(await roomLaterResult.count(), 0);
   await exactButton('Load More Songs').click();
@@ -553,8 +597,8 @@ try {
   await tab('Queue');
   await singer.getByText(/Live room rotation requires a compatible/).waitFor();
   await tab('Search');
-  assert.equal(await exactButton('KaraFun').count(), 1);
-  checks.push('Updated room relays project the live queue and host timeline; older hosts retain request management and connected sources.');
+  assert.equal(await exactButton('Party Tyme Karaoke').count(), 1);
+  checks.push('The host subscription gate is independent of live stage support; older room projections retain request management.');
 
   const roomPage = await context.newPage();
   roomPage.on('pageerror', error => errors.push(error.message));
@@ -571,9 +615,10 @@ try {
   await openRoomDetails();
   await exactButton('Leave Room').click();
   await tab('Search');
-  await singer.getByText('KaraFun Recording').waitFor();
-  assert.equal(await singer.getByText('Party Tyme Pro Recording').count(), 0);
-  checks.push('Nearby suggestion requires explicit join, match 56 is available after loading more, real relay requests reach the host, and leaving inherits room sources.');
+  await singer.getByText('Wonderwall', { exact: true }).waitFor();
+  assert.equal(await exactButton('KaraFun').count(), 0);
+  assert.equal(await exactButton('Party Tyme Karaoke').count(), 0);
+  checks.push('Nearby suggestion requires explicit join, match 56 is available after loading more, real relay requests reach the host, and public search resumes after leaving without inheriting room sources.');
   checks.push('Room actions send applause and photos through the relay, and the song sheet forwards key and speed with the selected recording.');
   await singer.reload();
   await tab('Playlists');

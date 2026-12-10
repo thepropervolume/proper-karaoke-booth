@@ -163,6 +163,17 @@ async function editQueue(page: Page) {
   await button(editor, 'Swap song').click();
   await editor.getByRole('searchbox', { name: 'Search host library' }).fill('Replacement');
   await button(editor, 'Search').click();
+  const paidChoice = editor.getByRole('radio', { name: /KaraFun Replacement/ });
+  await paidChoice.check();
+  assert.equal(await editor.getByRole('radio', { name: /Party Tyme Replacement|Unknown Replacement/ }).count(), 0);
+  await page.evaluate(() => window.cohostFixture.setSubscribedSources([]));
+  await paidChoice.waitFor({ state: 'detached' });
+  await editor.getByText('The replacement is unavailable. The original song is selected.', { exact: true }).waitFor();
+  assert.equal(await button(editor, 'Save queue item').isEnabled(), false);
+  await page.evaluate(() => window.cohostFixture.setSubscribedSources());
+  await editor.getByText('Update the desktop host to search for replacement songs.', { exact: true }).waitFor();
+  assert.equal(await button(editor, 'Swap song').isEnabled(), false);
+  await page.evaluate(() => window.cohostFixture.setSubscribedSources([]));
   await editor.getByRole('radio', { name: /Replacement Song/ }).check();
   const partnerIds = ['singer-1', 'singer-2', 'singer-3', 'singer-4', 'singer-5'];
   for (const id of partnerIds) await editor.getByLabel('Add another singer').selectOption(id);
@@ -271,6 +282,7 @@ try {
 
       await editQueue(page);
       checks.push(`${platform}: co-hosts reorder, swap songs, add five partners, rename singers and confirm removals.`);
+      checks.push(`${platform}: replacement search requires a compatible host. It hides unverified results and restores the original after paid access ends.`);
       await switchLiveQueue(page);
       checks.push(`${platform}: turning Live Queue on or off requires a separate confirmation. Closing the sheet sends nothing.`);
 

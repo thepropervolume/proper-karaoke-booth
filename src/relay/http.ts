@@ -9,7 +9,7 @@ import type { SingerStaticHandler } from '../main/remote-static';
 import { RelayBroker } from './broker';
 import { RelayError } from './store';
 import { isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGuestRequest, parseHostOpen, parseRoomIdentity, projectGuestResponse } from './protocol';
-import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER } from '../domain/guest-sources';
+import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
@@ -279,7 +279,9 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const cursor = 'cursor' in input ? input.cursor : null;
         if (!(source === 'karaokenerds' || source === 'karafun' || source === 'partytyme') ||
           (cursor !== null && (source !== 'karaokenerds' || typeof cursor !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(cursor)))) throw new HttpError(400, 'INVALID_QUERY');
-        respond(response, 200, await (options.mobileCatalog ?? searchMobileCatalog)(input.query.trim(), controller.signal, undefined, { source, cursor })); return;
+        // Older mobile clients may still send a saved public provider preference.
+        if (source !== 'karaokenerds') { respond(response, 200, { items: [], nextCursor: null }); return; }
+        respond(response, 200, await (options.mobileCatalog ?? searchMobileCatalog)(input.query.trim(), controller.signal, undefined, cursor)); return;
       }
       const host = HOST_ROUTE.exec(path);
       if (host) {
@@ -368,9 +370,11 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeSongOffers = request.headers[SONG_OFFERS_HEADER] === '1';
       const includeMetadata = request.headers[GUEST_SONG_METADATA_HEADER] === '1';
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
+      const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
       if (result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
-          (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || parsed.operation === 'snapshot' && !includeAdjustments)) {
-        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata, includeAdjustments);
+          (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata ||
+            parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources))) {
+        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata, includeAdjustments, includeSubscribedSources);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

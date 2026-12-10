@@ -53,7 +53,8 @@ import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
-import { sourceIsVisible } from '../domain/source-visibility';
+import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
+import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { LocalControlUiStatus } from '../renderer/LocalControlSettings';
 import { parseLaunchIntent, sessionLaunchFile, sessionSavePath } from './launch-intent';
 import { loadLogo, saveLogo } from './logo';
@@ -70,7 +71,6 @@ import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
-import { karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
 import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
@@ -385,13 +385,11 @@ const guestProviderCatalog: RemoteCatalogProviders = {
   localMetadata: id => libraryMediaMetadata.cachedFor(id, () => store.media(id)),
   sources: () => {
     const { sourceVisibility } = settings;
-    const party = partyTymeAccount.status();
     return [
       ...(sourceVisibility.local ? ['local' as const] : []),
       ...(sourceVisibility.dropbox && dropboxCloud?.hasSelection() ? ['dropbox' as const] : []),
       ...(sourceVisibility.karaokenerds ? ['karaokenerds' as const] : []),
-      ...(sourceVisibility.karafun && karaFunAccount.status().state === 'connected' ? ['karafun' as const] : []),
-      ...(sourceVisibility.partytyme && party.state === 'connected' && party.premium ? ['partytyme' as const] : []),
+      ...(sourceVisibility.partytyme && partyTymeAccount.guestPremiumAvailable() ? ['partytyme' as const] : []),
       ...(sourceVisibility.youtube ? ['youtube' as const] : []),
     ];
   },
@@ -402,18 +400,11 @@ const guestProviderCatalog: RemoteCatalogProviders = {
           [settings.youtubeSearchEnabled, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]]),
   async search(source, query, signal): Promise<RemoteCatalogTrack[]> {
     signal.throwIfAborted();
-    if (source === 'karafun') {
-      const rows = await karaFunAccount.search(query, signal);
-      return rows.map(song => {
-        const recording = { provider: 'karafun', catalog: song.catalog, songId: song.songId } as const;
-        return { title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
-          source: recording, metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.karafun, durationSeconds: song.durationSeconds,
-            bpm: song.bpm, musicalKey: song.musicalKey, dateAdded: song.dateAdded, releaseDate: song.releaseDate,
-            isDuet: song.isDuet, explicit: song.explicit, catalogNumber: karaFunCatalogNumber(recording),
-            trackNumber: song.catalog === 'catalog' ? song.songId : undefined }) };
-      });
-    }
+    // KaraFun validates sign-in and authorizes individual recordings. Neither
+    // confirms an active paid account for advertising its catalog to guests.
+    if (source === 'karafun') return [];
     if (source === 'partytyme') {
+      if (!settings.sourceVisibility.partytyme || !partyTymeAccount.guestPremiumAvailable()) return [];
       const rows = await partyTymeAccount.search(query, signal);
       return rows.map(song => ({ title: song.title, artist: song.artist, rating: 'unrated',
         metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.partytyme, durationSeconds: song.durationSeconds, explicit: song.explicit }),
@@ -1712,6 +1703,7 @@ function coHostShow(): CoHostShow {
   return {
     showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision,
     liveQueue: internetQueue?.status().admissionsOpen !== false, volume: settings.masterVolume,
+    subscribedSources: guestProviderCatalog.sources().filter(isSubscribedCatalogSource),
     singers: state.singers.filter(singer => !singer.archived).slice(0, 512).map(singer => ({
       id: singer.id, name: coHostText(singer.name, 100, 'Singer'),
     })),
@@ -1730,10 +1722,14 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
     (!('generation' in command) || state.playback?.generationId === command.generation);
   const result = (ok: boolean) => ({ role, show: coHostShow(), outcome: ok ? 'applied' as const : 'unavailable' as const });
   if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
-  const savedLibrary = () => visibleVersions(state, settings).filter(version =>
-    sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
-    (version.source?.provider !== 'karafun' || karaFunAccount.status().state === 'connected') &&
-    (version.source?.provider !== 'partytyme' || partyTymeAccount.status().state === 'connected'));
+  const savedLibrary = () => {
+    const sources = guestProviderCatalog.sources();
+    return visibleVersions(state, settings).filter(version => {
+      const provider = sourceForVersion(version);
+      return sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
+        (provider !== 'karafun' && provider !== 'partytyme' || sources.includes(provider));
+    });
+  };
   switch (command.action) {
     case 'play': {
       if (state.playback?.status === 'playing') return result(true);
@@ -1777,10 +1773,11 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
     case 'rename': return result(perform({ type: 'renameSinger', singerId: command.singerId, name: command.name }).ok);
     case 'edit': {
       const existing = state.requests.find(request => request.id === command.requestId);
-      if (existing?.versionId !== command.versionId && !savedLibrary().some(version => version.id === command.versionId)) return result(false);
+      const canSelect = () => existing?.versionId === command.versionId || savedLibrary().some(version => version.id === command.versionId);
+      if (!canSelect()) return result(false);
       const error = await localQueueMediaError(command.versionId);
       if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
-      if (error) return result(false);
+      if (error || !canSelect()) return result(false);
       const [singerId, ...additionalSingerIds] = command.singerIds;
       return result(perform({ type: 'editRequest', requestId: command.requestId, versionId: command.versionId,
         singerId: singerId ?? null, additionalSingerIds }).ok);
@@ -1789,6 +1786,7 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
       const query = normalizeGuestCatalogQuery(command.query);
       const songs = query ? savedLibrary().filter(version => matchesCatalogQuery(version, query)).slice(0, 50).map(version => ({
         id: version.id, title: coHostText(version.title, 500, 'Unknown song'), artist: coHostText(version.artist, 500),
+        source: sourceForVersion(version),
       })) : [];
       return { ...result(true), songs };
     }

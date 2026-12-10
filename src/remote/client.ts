@@ -1,6 +1,7 @@
 import type { RoomEmailAction } from '../domain/cohost';
 import type { Outcome, RequestStatus } from '../domain';
 import type { SourceId } from '../domain/settings';
+import type { SubscribedCatalogSource } from '../domain/guest-sources';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
 import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
@@ -13,7 +14,7 @@ import type { CoHostCommand, CoHostReply } from '../domain/cohost';
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
-  stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true;
+  stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestTransport = {
   admission(invitation: string): Promise<{ showId: string; hostEpoch: string; revision: number }>;
@@ -135,7 +136,8 @@ export class SingerClient {
       const newEpoch = !!previous && previous.hostEpoch !== snapshot.hostEpoch;
       if (previous && !newEpoch && previous.revision > snapshot.revision) return null;
       const catalogChanged = !previous || newEpoch || previous.catalogNextOffset !== snapshot.catalogNextOffset ||
-        JSON.stringify(previous.sources) !== JSON.stringify(snapshot.sources) || JSON.stringify(previous.catalog) !== JSON.stringify(snapshot.catalog);
+        JSON.stringify(previous.sources) !== JSON.stringify(snapshot.sources) ||
+        JSON.stringify(previous.subscribedSources) !== JSON.stringify(snapshot.subscribedSources) || JSON.stringify(previous.catalog) !== JSON.stringify(snapshot.catalog);
       if (catalogChanged) this.catalogNeedsRefresh = true;
       const changes: Partial<GuestView> = { snapshot, connection: 'live', lastUpdatedAt: Date.now() };
       if (this.view.connection === 'stale' && !this.view.uncertain) changes.message = '';
