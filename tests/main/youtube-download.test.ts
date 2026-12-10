@@ -18,6 +18,7 @@ async function fixture(action: (root: string) => Promise<void>) {
 const fakeRun: YouTubeDownloadRunner = async (_exe, args, options) => {
   const id = new URL(args.at(-1)!).searchParams.get('v');
   options.onLine(`TPV_ID:${id}`); options.onLine('TPV_PROGRESS: 73.5%');
+  options.onLine('TPV_DURATION:' + id + ':275.25'); options.onLine('TPV_DURATION:someotherid:100');
   await writeFile(join(options.cwd, 'video.mp4'), movie);
 };
 const expectedFile = (root: string) => join(root, 'karaokenerds', 'Brands', 'TheProperVolume', 'Artist', 'Artist - Song.mp4');
@@ -39,6 +40,7 @@ test('downloads exact recording with fixed shell-free arguments and commits perm
   job.start(input); const result = await job.wait();
   assert.equal(result?.phase, 'completed'); assert.equal(called, 1); assert.equal(committed?.path, expectedFile(root));
   assert.equal(committed?.fingerprint, createHash('sha256').update(movie).digest('hex'));
+  assert.equal(committed?.durationSeconds, 275.25);
   assert.deepEqual(await readFile(expectedFile(root)), movie);
   assert.equal(JSON.parse(await readFile(expectedFile(root) + '.tpv.json', 'utf8')).videoId, input.videoId);
   assert.equal((await readdir(dirname(expectedFile(root)))).some(name => name.startsWith('.tpv-youtube-')), false);

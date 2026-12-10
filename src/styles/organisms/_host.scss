@@ -327,6 +327,8 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .playlist-browser__item svg { color: var(--accent); }
 .playlist-browser__title { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
 .playlist-browser__item small { color: var(--muted); }
+.playlist-track.track-row { grid-template-columns: minmax(0, 1fr) auto; }
+.playlist-track[data-status]:not([data-status='available']) strong { color: var(--muted); }
 .playlist-browser__count { text-align: end; font-variant-numeric: tabular-nums; }
 .playlist-browser__list .playlist-browser__item:hover { background: var(--panel-raised); }
 .playlist-browser__list .playlist-browser__item[aria-pressed='true'] {

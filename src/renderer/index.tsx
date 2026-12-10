@@ -520,8 +520,9 @@ function App() {
   }, [state?.revision, filenameRefresh]);
 
   const versionCount = state?.versions.length;
+  const monitorLocalMedia = screen === 'library' || screen === 'playlists' && (collectionView === 'playlists' || collectionView === 'kj');
   useEffect(() => {
-    if (screen !== 'library' || versionCount === undefined || !settings.sourceVisibility.local) return;
+    if (!monitorLocalMedia || versionCount === undefined || !settings.sourceVisibility.local) return;
     let active = true, checking = false;
     const refresh = () => {
       if (checking) return;
@@ -533,7 +534,7 @@ function App() {
     refresh();
     const timer = window.setInterval(refresh, 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [screen, versionCount, filenameRefresh, settings.sourceVisibility.local]);
+  }, [monitorLocalMedia, versionCount, filenameRefresh, settings.sourceVisibility.local]);
 
   useEffect(() => {
     let alive = true;
@@ -1366,7 +1367,7 @@ function App() {
           </div>
           <SongResults rows={filtered} newTrackIds={newTracks.visibleIds} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
             searching={librarySearching}
-            columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} readMetadata={window.tpv.getLibraryMetadata} readDates={window.tpv.getLibraryDates}
+            columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} cachedVideoIds={cachedVideoIds} readMetadata={window.tpv.getLibraryMetadata} readDates={window.tpv.getLibraryDates}
             metadataRevision={metadataRevision}
             sort={librarySort} onSort={setLibrarySort} savingColumns={savingLibraryFields} onColumnsChange={fields => void saveLibraryFields(fields)}
             emptyMessage={libraryBrowsing || revealedLibraryId ? 'No matching songs.' : 'Search for a song or choose sources to browse.'}
@@ -1443,7 +1444,8 @@ function App() {
         </>}
         {screen === 'playlists' && <CollectionsPanel view={collectionView} singerTarget={collectionSinger} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
           onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
-          loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} versions={versions} singers={state.singers}
+          loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} singers={state.singers}
+          playlistAvailability={{ show: state, availableVersions: versions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
           selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack,
             recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}

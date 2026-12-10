@@ -1,6 +1,6 @@
 # KaraBooth local control API and CLI
 
-The CLI controls a running KaraBooth desktop profile through an authenticated loopback API. Start the desktop, enable **Preferences → Advanced Settings → API → Enable Local API and CLI**, and save. The same section has separate opt-ins for **Allow Local API to change the queue** and **Allow Local API to control playback**. Both default off. Playback permission also covers tempo changes. The installer can offer the API for new Windows profiles. [Install the CLI](installation.md#install-the-cli)
+The CLI controls a running KaraBooth desktop profile through an authenticated loopback API. Start the desktop, enable **Preferences → Advanced Settings → API → Enable Local API and CLI**, and save. The same section has separate opt-ins for **Allow Local API to change the queue** and **Allow Local API to control playback**. Both default off. Playback permission also covers bumper music and tempo changes. The installer can offer the API for new Windows profiles. [Install the CLI](installation.md#install-the-cli)
 
 The desktop bundles a launcher. A separately installed CLI can also talk to a compatible running desktop on the same computer. Both clients use the same profile discovery, permissions, and command contract. [Standalone distribution](installation.md#standalone-cli-distribution)
 
@@ -14,7 +14,7 @@ When KaraBooth shows **Connected**, open **Settings → Devices & services → D
 
 The built-in MQTT connection uses the broker details above. The **Bridge URL** and **Bridge token** belong to the separate HTTPS companion setup.
 
-To start and stop Live Queue from Home Assistant, enable **Allow Home Assistant to start and stop Live Queue**, save, and select **Copy Control Key**. Paste the key into that KaraBooth integration entry's options in Home Assistant. The key is specific to the installation and separate from the MQTT account. [Install the Home Assistant extension](https://github.com/thepropervolume/ha-karabooth#install-and-pair-in-home-assistant)
+To start and stop Live Queue from Home Assistant, enable **Allow Home Assistant to start and stop Live Queue**. To start and stop the selected bumper track, enable **Allow Home Assistant to control Bumper Music**. Each permission is independent. Save and select **Copy Control Key**. Paste the key into that KaraBooth integration entry's options in Home Assistant. The key is specific to the installation and separate from the MQTT account. [Install the Home Assistant extension](https://github.com/thepropervolume/ha-karabooth#install-and-pair-in-home-assistant)
 
 The built-in MQTT connection publishes while KaraBooth is open. Use the separate companion for direct HTTPS pairing or Singer Screen snapshots. The CLI's **home-assistant status** command reports the companion's registered endpoint and device ID.
 
@@ -47,6 +47,8 @@ Square brackets indicate optional arguments, parentheses group alternatives, and
 | `shortcuts [list]`, `shortcuts get ACTION`, `shortcuts explain [ACTION]` | Inspect effective bindings and defaults. Shortcut explanations are available offline. |
 | `shortcuts set ACTION (BINDINGS \| none)`, `shortcuts reset ACTION` | Replace a shortcut with comma-separated bindings, disable it with `none`, or restore its defaults. |
 | `playback [status]`, `playback play [VERSION_ID]`, `playback (pause \| stop \| skip \| restart)`, `playback seek SECONDS` | Read playback or use the existing host transport. Play without an ID starts or resumes. Seek uses a nonnegative position on the current track. |
+| `bumper [status]`, `bumper (on \| off \| toggle)` | Read the current bumper status, play the configured bumper track, or stop bumper music. Uses the independent bumper music volume. |
+| `quit` | Request a clean desktop shutdown. Finish active songs, rooms, or imports first. |
 | `tempo [status]`, `tempo set PERCENT [--generation ID]`, `tempo (reset \| check) [--generation ID]`, `tempo save [--scope track\|singer] [--generation ID]` | Inspect playback adjustments, change or check the current performance’s tempo, or save the confirmed tempo as a default for the track or its singer. |
 | `cache [status]`, `providers [status]` | Read cache counts and bytes or provider connection state. These results omit filesystem paths and credentials. |
 | `reports [list] [--period all\|30\|90] [--page N]`, `reports tracks SHOW_ID [--page N]` | Read reports and tracks stored on the desktop. Pages start at zero. |
@@ -55,7 +57,9 @@ Square brackets indicate optional arguments, parentheses group alternatives, and
 
 For a group, pass the primary singer with `--singer` and up to five more with `--with`. The older `--co-singer` flag remains available for one partner. The queue API accepts `additionalSingerIds` on request and edit commands. Use an empty array to remove all additional singers, or omit both partner fields to preserve them in an API edit. Group rows include an ordered `singerIds` array.
 
-Run `karabooth-cli upgrade` with KaraBooth open and the Local API enabled. The command checks the signed feed and waits for the desktop to verify the download. After it accepts the request, the desktop closes normally and hands off to the platform installer. Complete any system prompts and run `karabooth-cli --version` to verify the upgrade. Finish active or paused performances, rooms, and imports first. For an older desktop without this command, use **Preferences → Updates & Support** for the first upgrade. Windows portable ZIPs require manual extraction. Update independently installed CLI packages through their original package manager or archive.
+Run `karabooth-cli upgrade` from the bundled CLI of a Windows Setup, macOS PKG, or Debian installation with KaraBooth closed. It checks the signed feed, verifies the package, and hands off to your system installer. Complete any installer prompts and run `karabooth-cli --version` to check the installed version. Use `update check` or `update download` to prepare an update with the app closed. For the portable Windows ZIP, use `update download` and extract the verified package. AppImage users can upgrade through KaraBooth’s Updates & Support preferences. Use your package manager to upgrade a standalone CLI. When the Local API is enabled and running, the CLI uses the existing desktop handoff so playback, rooms, imports, and profile state are handled before quitting. Playback, queue and live show actions require the desktop because it owns the current show.
+
+Windows portable ZIPs require manual extraction. Update independently installed CLI packages through their package manager or archive. If your bundled CLI predates closed-app updates, use **Preferences → Updates & Support** or install the current package once.
 
 ```sh
 karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
@@ -182,6 +186,9 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `playback.play` | Optional `versionId`. Without an ID, starts the staged request or resumes the active one. |
 | `playback.pause`, `playback.stop`, `playback.skip`, `playback.restart` | No arguments. Use the normal desktop playback controls. |
 | `playback.seek` | `position` in seconds, a finite nonnegative number. The active player must be ready. |
+| `bumper.status` | No arguments. Returns `state`, `available`, `canStart`, `trackId`, and `trackName`. |
+| `bumper.on`, `bumper.off`, `bumper.toggle` | No arguments. Control bumper music and return its status. A bumper can start between songs. |
+| `app.quit` | No arguments. Returns `quit-requested` before clean desktop shutdown. Active playback, rooms, or imports can block the request. |
 | `tempo.status` | No arguments. Returns current generation, track/singer context, and confirmed key/tempo capability and values. |
 | `tempo.set`, `tempo.reset`, `tempo.check` | `tempo.set` requires a `value` from 75–125 in steps of 1. Each accepts an optional `generation`. Reset requests 100 and check asks the singer player to confirm its state. |
 | `tempo.save` | Requires `scope` of `track` or `singer`. Accepts an optional `generation`. Saves the last confirmed supported tempo as a default for the recording or its singer. |
@@ -194,7 +201,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `update.status`, `update.check`, `update.download` | No arguments. Check/download schedule the operation and immediately return current status with `phase` and optional `version`, `message`, and `installable`. Poll `update.status` to confirm the outcome. |
 | `update.install` | Requires the exact `version` from an installable `downloaded` status. Returns `install-requested` before the desktop closes for installer handoff. Confirm the installed version separately. |
 
-For example, `{"operation":"playback.seek","position":30}` is a valid body for `POST /v1/operations`. These routes accept only their listed fields. Playback and tempo changes require the playback opt-in. Settings fields can include dotted keys such as `hostVisiblePanels.queue`. Read the setting definition before writing. The desktop manages private config paths, arbitrary downloader executables, and API authorization preferences. The app maintains its first-run and migration flags.
+For example, `{"operation":"playback.seek","position":30}` is a valid body for `POST /v1/operations`. These routes accept only their listed fields. Playback, bumper, and tempo changes require the playback opt-in. Settings fields can include dotted keys such as `hostVisiblePanels.queue`. Read the setting definition before writing. The desktop manages private config paths, arbitrary downloader executables, and API authorization preferences. The app maintains its first-run and migration flags.
 
 The success envelope is `{"ok":true,"instance":{"pid":123,"instanceId":"…","profileId":"…"},"result":…}`. HTTP transport errors use `{"ok":false,"error":{"code":"…","message":"…"}}`. A syntactically valid show request can return HTTP 200 with `result.ok:false` when domain rules refuse it. The CLI sends that failure to standard error and exits with the appropriate nonzero code.
 

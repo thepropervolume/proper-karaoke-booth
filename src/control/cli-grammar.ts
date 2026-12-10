@@ -27,7 +27,7 @@ const generation = flag(['--generation'], []);
 const scope = choice('--scope', ['track', 'singer']);
 const settingKeys = controlSettingsDefinitions(new URLSearchParams(), true).definitions.map(item => item.key);
 const shortcutKeys = SHORTCUT_ACTIONS.map(item => item.id);
-const upgrade = leaf('Upgrade the desktop and its bundled CLI. KaraBooth will close to start the verified installer.', '', [0, 0],
+const upgrade = leaf('Upgrade the desktop and bundled CLI from a signed release. Works with KaraBooth closed.', '', [0, 0],
   undefined, 'update install');
 
 export const grammar: Command = {
@@ -90,6 +90,13 @@ export const grammar: Command = {
       restart: leaf('Restart the active song.'),
       seek: leaf('Seek to a time in seconds in the active song.', 'SECONDS', [1, 1], undefined, 'playback seek 30'),
     } },
+    bumper: { summary: 'Control bumper music between songs.', defaultAction: 'status', commands: {
+      status: leaf('Show whether bumper music is playing and which track is selected.'),
+      on: leaf('Play the configured bumper track.'),
+      off: leaf('Stop bumper music.'),
+      toggle: leaf('Start or stop bumper music.'),
+    } },
+    quit: leaf('Close the running desktop cleanly after active playback, rooms and imports end.'),
     tempo: { summary: 'Read and change tempo for the current performance.', defaultAction: 'status', commands: {
       status: leaf('Read tempo and key capability, confirmed values, and the generation ID.'),
       set: leaf('Apply a supported tempo. The original is 100 percent.', 'PERCENT [--generation ID]', [1, 1], [generation], 'tempo set 95'),

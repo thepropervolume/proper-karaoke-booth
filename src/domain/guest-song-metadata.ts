@@ -41,7 +41,7 @@ export function projectSongMetadata(value: unknown): GuestSongMetadata | undefin
 
 export function karaokeNerdsSongMetadata(track: {
   brandSlug?: unknown; brand?: unknown; brandCode?: unknown; brandName?: unknown;
-  catalogNumber?: unknown; dateAdded?: unknown; uploadDate?: unknown; publicationDate?: unknown;
+  catalogNumber?: unknown; dateAdded?: unknown; uploadDate?: unknown; publicationDate?: unknown; durationSeconds?: unknown;
 }): GuestSongMetadata | undefined {
   const brand = projectSongMetadata({ brand: track.brandName })?.brand ??
     projectSongMetadata({ brand: track.brand })?.brand;
@@ -53,6 +53,6 @@ export function karaokeNerdsSongMetadata(track: {
     djCode: code?.code ?? knownBrand?.code,
     brand: knownBrand?.name ?? brand ?? slug,
     trackNumber: karaokeTrackCode(catalogNumber)?.trackNumber,
-    catalogNumber, dateAdded: track.dateAdded, uploadDate: track.publicationDate ?? track.uploadDate,
+    catalogNumber, durationSeconds: track.durationSeconds, dateAdded: track.dateAdded, uploadDate: track.publicationDate ?? track.uploadDate,
   });
 }

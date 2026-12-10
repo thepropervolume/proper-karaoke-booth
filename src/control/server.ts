@@ -8,7 +8,7 @@ import { CONTROL_API_VERSION, CONTROL_DISCOVERY_NAME, CONTROL_LIMITS, ControlErr
 import { CONTROL_QUEUE_COMMANDS, parseControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { CONTROL_ROOM_ACTIONS, parseControlRoomAction } from './room';
-import { CONTROL_DESKTOP_OPERATIONS, CONTROL_INSTALL_OPERATION, CONTROL_PLAYBACK_OPERATIONS, CONTROL_READ_OPERATIONS, parseControlOperation } from './operations';
+import { CONTROL_DESKTOP_OPERATIONS, CONTROL_INSTALL_OPERATION, CONTROL_PLAYBACK_OPERATIONS, CONTROL_QUIT_OPERATION, CONTROL_READ_OPERATIONS, parseControlOperation } from './operations';
 import { CONTROL_SETTINGS_ACTIONS, controlSettingsDefinitions, parseControlSettingsAction } from './settings';
 import { controlHomeAssistantTokenJson, parseControlHomeAssistantStatus } from './home-assistant';
 
@@ -130,7 +130,7 @@ export class LocalControlServer{
   }
   private async handle(request:IncomingMessage,response:ServerResponse):Promise<void>{
     let authenticated=false,includeHomeAssistantToken=false,lease:Lease|undefined,timer:ReturnType<typeof setTimeout>|undefined;
-    let installAfterReply: (() => void) | undefined;
+    let actionAfterReply: (() => void) | undefined;
     let maxResponseBytes=this.maxResponseBytes;
     try{
       const d=this.ingress(request);authenticated=true;
@@ -176,9 +176,15 @@ export class LocalControlServer{
           signal.throwIfAborted();
           if (operation.operation === CONTROL_INSTALL_OPERATION) {
             if (!this.options.adapter.prepareDesktopUpgrade) throw new ControlError('unsupported', 'This host does not support CLI upgrades.');
-            installAfterReply = this.options.adapter.prepareDesktopUpgrade(operation.version, signal);
+            actionAfterReply = this.options.adapter.prepareDesktopUpgrade(operation.version, signal);
             return { phase: 'install-requested', version: operation.version,
               message: 'KaraBooth accepted the upgrade. Follow any system installer prompts, then run karabooth-cli --version to verify it.' };
+          }
+          if (operation.operation === CONTROL_QUIT_OPERATION) {
+            if (!this.options.adapter.prepareQuit) throw new ControlError('unsupported', 'This host does not support quitting from the CLI.');
+            actionAfterReply = this.options.adapter.prepareQuit(signal);
+            return { phase: 'quit-requested',
+              message: 'KaraBooth accepted the quit request and is closing.' };
           }
           if (!applyOperation) throw new ControlError('unsupported', 'This host does not provide desktop operations.');
           if (CONTROL_PLAYBACK_OPERATIONS.some(name => name === operation.operation) && !isPlaybackControlEnabled?.())
@@ -201,9 +207,11 @@ export class LocalControlServer{
           reads:['capabilities','state','settings','settings-definitions','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[]),...(this.options.adapter.getHomeAssistant?['home-assistant']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
           ...(this.options.adapter.applySettingsChange ? { settingsActions: CONTROL_SETTINGS_ACTIONS } : {}),
           ...(this.options.adapter.applyRoomAction ? { roomActions: CONTROL_ROOM_ACTIONS } : {}),
-          ...(this.options.adapter.applyOperation ? { operations: [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS,
+          ...(this.options.adapter.applyOperation || this.options.adapter.prepareDesktopUpgrade || this.options.adapter.prepareQuit ? { operations: [
+            ...(this.options.adapter.applyOperation ? [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS] : []),
             ...(this.options.adapter.prepareDesktopUpgrade ? [CONTROL_INSTALL_OPERATION] : []),
-            ...(this.options.adapter.isPlaybackControlEnabled?.() ? CONTROL_PLAYBACK_OPERATIONS : [])] } : {}),
+            ...(this.options.adapter.prepareQuit ? [CONTROL_QUIT_OPERATION] : []),
+            ...(this.options.adapter.applyOperation && this.options.adapter.isPlaybackControlEnabled?.() ? CONTROL_PLAYBACK_OPERATIONS : [])] } : {}),
           ...(this.options.adapter.getQueue ? { queueCommands: this.options.adapter.applyQueueCommand && this.options.adapter.isQueueControlEnabled?.() ? CONTROL_QUEUE_COMMANDS : [] } : {}),
           limits:{requestBytes:this.maxRequestBytes,responseBytes:this.maxResponseBytes,
             settingsRequestBytes:this.options.maxRequestBytes??CONTROL_LIMITS.settingsRequestBytes,
@@ -250,8 +258,8 @@ export class LocalControlServer{
       const json = includeHomeAssistantToken
         ? controlHomeAssistantTokenJson(instance, result, maxResponseBytes)
         : controlJson({ok:true,instance,result}, maxResponseBytes);
-      const install = installAfterReply;
-      if (install) response.once('finish', () => setImmediate(install));
+      const action = actionAfterReply;
+      if (action) response.once('finish', () => setImmediate(action));
       this.respond(response,200,json,true);
     }catch(error){
       try{this.reject(response,error instanceof ControlError?error:new ControlError('adapter-failed','The host could not complete this control request.'),authenticated);}

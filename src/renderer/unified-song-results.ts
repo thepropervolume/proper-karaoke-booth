@@ -64,7 +64,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
     const karaFun = row.source?.provider === 'karafun' ? karaFunMetadata.get(`${row.source.catalog}:${row.source.songId}`) : undefined;
     const partyTyme = row.source?.provider === 'partytyme' ? partyTymeMetadata.get(row.source.videoId) : undefined;
     const isDuet = row.isDuet ?? karaFun?.isDuet;
-    append({ ...row, persisted: savedIds.has(row.id), resultProvider, durationSeconds: youtube?.durationSeconds ?? karaFun?.durationSeconds ?? partyTyme?.durationSeconds,
+    append({ ...row, persisted: savedIds.has(row.id), resultProvider, durationSeconds: row.durationSeconds ?? youtube?.durationSeconds ?? karaFun?.durationSeconds ?? partyTyme?.durationSeconds,
       channelName: youtube?.channelName, dateAdded: row.dateAdded ?? youtube?.dateAdded ?? karaFun?.dateAdded, bpm: karaFun?.bpm, musicalKey: karaFun?.musicalKey,
       ...(isDuet === undefined ? {} : { isDuet }) });
   }
