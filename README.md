@@ -25,29 +25,35 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.40 on Windows and mobile web, with sample songs and singers. Native mobile screenshots below are from 0.10.39.
+KaraBooth 0.10.41 on Windows and mobile web, with sample songs and singers. Native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
 Search the library and manage the singer rotation with the singer preview alongside.
 
-![KaraBooth in Night mode showing matching library tracks, Avery on stage, and two waiting singers](docs/screenshots/screenshot-booth-desktop-host-5b6893705eb8.png)
+![KaraBooth Night host view with search results, singer preview, and a fictional singer rotation.](docs/screenshots/screenshot-booth-desktop-host-70a8d1f70612.png)
 
-### Singer display
+### Singer Display
 
-Give singers a separate screen with all-caps lyrics, the next singers, and a custom show banner.
+Give singers a separate screen for lyrics, the upcoming rotation, and the show banner.
 
-![Singer display playing original Midnight Satellites lyrics with the current singer, two upcoming singers, and a welcome banner](docs/screenshots/screenshot-booth-desktop-singer-839ca52e6772.png)
+![KaraBooth Singer Display shows sample lyrics, the current singer, upcoming turns, and a show banner.](docs/screenshots/screenshot-booth-desktop-singer-c0dbaf0d0db0.png)
 
-### Preferences · light mode
+### Queue Display settings · light mode
 
-Search Preferences to find Live Queue settings and choose where the QR code goes.
+Search Preferences for `queue screen` to find Queue Display actions and options.
 
-![Day-mode Preferences open to Queue and Rooms with the custom QR destination set to the Proper Volume website](docs/screenshots/screenshot-booth-desktop-preferences-2ee2a1d3d571.png)
+![Day-mode Preferences showing Queue Display actions and presentation settings.](docs/screenshots/screenshot-booth-desktop-preferences-907b67fc2af0.png)
+
+### Independent bumper volume
+
+Hover over or focus Bumper Music to adjust its volume separately from karaoke playback.
+
+![KaraBooth host toolbar with its Bumper Music volume control open while the bumper is playing.](docs/screenshots/screenshot-booth-desktop-bumper-76f5f09739ce.png)
 
 ### Singer companion on mobile web
 
-<img src="docs/screenshots/screenshot-booth-mobile-web-search-d0425112f237.png" width="240" alt="KaraBooth singer web search with sample results from several sources.">
+<img src="docs/screenshots/screenshot-booth-mobile-web-search-497455883c65.png" width="240" alt="Night-mode singer web search with five fictional songs matching a Midnight query.">
 
 ### Mobile companion on Android
 
