@@ -21,3 +21,16 @@ test('held singers show a hold label without an invented return time', () => {
   assert.match(html, /On hold/);
   assert.doesNotMatch(html, /back in|minutes/);
 });
+
+test('a joined singer has a visible co-host access action and distinct Live Queue status', () => {
+  const html = renderToStaticMarkup(React.createElement(SingerAvailabilityControl, {
+    singer: { id: 'singer-1', name: 'Alex', unavailableUntilMs: SINGER_ON_HOLD }, nowMs: 0, busy: false,
+    onChange: () => {}, onHold: () => {}, onRemove: () => {}, onRename: async () => true, removeBlocked: false, onCollection: () => {},
+    activity: { connected: true, recentPerformance: true },
+    coHost: { singerId: 'singer-1', canMakePermanent: false }, onCoHost: async () => true,
+  }));
+  assert.match(html, /Grant Co-Host/);
+  assert.match(html, /On hold/);
+  assert.match(html, /Using Live Queue/);
+  assert.match(html, /Sang in the last 3 hours/);
+});

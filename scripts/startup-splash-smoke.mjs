@@ -115,7 +115,7 @@ try {
   await host.getByRole('searchbox', { name: 'Search library' }).waitFor();
   assert.ok(await electron.evaluate(() => globalThis.qaHostInactive), 'Website activation preserves browser focus.');
   const timing = await electron.evaluate(() => globalThis.qaTimes);
-  assert.ok(timing.host - timing.splash >= 3_480, 'The splash stays visible for the minimum duration.');
+  assert.ok(timing.host - timing.splash >= 4_980, 'The splash stays visible for the minimum duration.');
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
   await preferences.waitFor();
@@ -141,7 +141,7 @@ try {
   if (screenshots) await host.screenshot({ path: join(screenshots, 'sources-day.png') });
   await electron.close();
 
-  console.log('Checking pointer hold after the workspace loads.');
+  console.log('Checking the five-second fade with the pointer still over the splash.');
   electron = await launch('night');
   const hoverSplash = await splashPage(electron);
   await electron.evaluate(({ BrowserWindow }) => {
@@ -151,12 +151,18 @@ try {
   await hoverSplash.mouse.move(90, 90);
   await hoverSplash.waitForFunction(() => document.documentElement.matches(':hover'));
   await hoverSplash.getByText('Workspace ready.', { exact: true }).waitFor();
-  await new Promise(resolve => setTimeout(resolve, 3_650));
-  assert.equal(await electron.evaluate(() => globalThis.qaTimes.host), undefined, 'Pointer hover keeps the host hidden.');
   if (screenshots) await hoverSplash.screenshot({ path: join(screenshots, 'splash-workspace-ready-night.png') });
+  const duringFade = hoverSplash.waitForFunction(() => {
+    const main = document.querySelector('main');
+    const opacity = Number(getComputedStyle(main).opacity);
+    return document.documentElement.dataset.fading === 'true' && opacity < .95 && opacity > .05;
+  }, undefined, { timeout: 8000 });
   const hoveredHandoff = hoverSplash.waitForEvent('close', { timeout: 8000 });
-  await hoverSplash.mouse.move(-4, -4);
+  await duringFade;
   await hoveredHandoff;
+  const hoverTiming = await electron.evaluate(() => globalThis.qaTimes);
+  assert.ok(hoverTiming.host - hoverTiming.splash >= 4980 && hoverTiming.host - hoverTiming.splash < 6500,
+    'Pointer hover cannot delay the fixed handoff.');
   await electron.close();
 
   console.log('Checking Escape on startup in System appearance.');
@@ -184,7 +190,7 @@ try {
   });
   await quit;
   electron = undefined;
-  console.log('PASS: Splash timing, pointer hold, Day/Night/System themes, accessible licensing and link, compact reflow, early Quit, preference search focus and playable source visibility.');
+  console.log('PASS: Splash timing, hover-independent fade, Day/Night/System themes, accessible licensing and link, compact reflow, early Quit, preference search focus and playable source visibility.');
 } finally {
   await electron?.close().catch(() => {});
   await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

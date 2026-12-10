@@ -2,11 +2,11 @@
 
 ## First launch and sharing
 
-The Signature Band startup splash uses your saved Day or Night appearance, or follows your system. Hover or focus the question mark to read about KaraBooth's license. Press **Escape** to dismiss the help or quit while the app is loading. The website link opens The Proper Volume in your browser. The splash stays visible for at least three and a half seconds and remains open while the pointer is over it. Press **Ctrl+F** or **Cmd+F** while Preferences is open to focus **Search preferences**.
+The Signature Band startup splash uses your saved Day or Night appearance, or follows your system. Hover or focus the question mark to read about KaraBooth's license. Press **Escape** to dismiss the help or quit while the app is loading. The website link opens The Proper Volume in your browser. The splash fades out after five seconds. Press **Ctrl+F** or **Cmd+F** while Preferences is open to focus **Search preferences**.
 
 On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code. Change the handle in **Preferences → Queue & Rooms → Live Queue**.
 
-Select the phone and microphone icon in the toolbar to open your remote room with its saved code. The icon glows green while Live Queue is active. Select it again to close the room. To choose a different code, use **Live Queue → Start Session**. Share the public join link using **Copy Link** or **View → Live Queue → Copy URL To Clipboard**. Singers can still queue from their phones over mobile data when they have the link.
+Select the satellite-dish icon in the toolbar to open your remote room with its saved code. The icon glows green while Live Queue is active. Select it again to close the room. To choose a different code, use **Live Queue → Start Session**. Share the public join link using **Copy Link** or **View → Live Queue → Copy URL To Clipboard**. Singers can still queue from their phones over mobile data when they have the link.
 
 While the room is online, a QR code is centered between the sidebar’s menu groups and shown at the bottom left of the singer display. Day uses TPV dark purple and Night uses the host window color, both on cream. Click the sidebar code to open its destination in your browser. Right-click it for sharing and visibility controls. Press **Escape** while the fullscreen singer window has focus to return it to windowed mode. Use **View → Live Queue** to show or hide the QR without stopping the queue. Set a custom destination in Preferences. Leave it blank to use the active room’s join link.
 
@@ -14,7 +14,7 @@ While the room is online, a QR code is centered between the sidebar’s menu gro
 
 Use **File → Save Session As…** and **Load Session…** for complete show snapshots. New snapshots use `.json.pbj`. Open one from your file manager to launch KaraBooth and review the restore prompt. **Load Session…** also reads earlier `.sqlite` show backups. To move settings, use **Export Current Configuration…** and **Import Configuration…**. The JSON includes preferences, shortcuts and local library locations and metadata. It contains paths, so keep it private. Copy media separately. Import replaces preferences and shortcuts, and merges tracks by fingerprint while keeping existing local locations and song IDs.
 
-Find the rotating local `karabooth.log` in **Preferences → Configuration Files**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
+Find the rotating local `karabooth.log` in **Preferences → Advanced Settings → External Configuration**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 
 Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. Use **Window → Panels → Choose Visible Panels…** to change several panels without reopening the editor. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
 
@@ -26,11 +26,11 @@ In **Edit → Preferences → Updates & Support**, set **Available Updates Mecha
 
 KaraBooth can hand off a Windows **Upgrade Now** update to Setup and restart. A writable AppImage updates in place and relaunches. macOS PKG and Linux Debian updates open in the system installer and can require approval. The portable Windows ZIP can be downloaded from Preferences for manual extraction. [Installation and updates](installation.md#check-for-updates)
 
-**Audio & Display → Bumper Music** includes Bumper De Sofá, Bumper De Televisión and Bumper De Luna. Turn off **Include built-in tracks** to use only your custom tracks. **Audio & Display → Singer Display** previews your selected logo, its size and its corner placement.
+Use **Bumper music** in the toolbar to play or stop the selected track. Hover or focus the button to adjust bumper volume independently of song volume. **Audio → Bumper Music** includes Bumper De Sofá, Bumper De Televisión and Bumper De Luna. Turn off **Include built-in tracks** to use only your custom tracks. **Displays → Singer Display** previews your selected logo, its size and its corner placement.
 
 ## Applause and Singer Points
 
-**Audio & Display → Audio Controls** has **Enable applause**, and **Queue & Rooms → Queue Management** has **Enable singer points**. Both start enabled. **Applause Volume** defaults to 75% in Audio Controls. Set it to 65% to match the previous level. Global Volume still scales applause. Use the applause button beside the transport controls whenever you want to play a clap sound over the current audio. The app cycles the six supplied clap recordings, playing each for its full duration, with at most three at once; the host has unlimited applause. Recordings range from approximately 4 to 11.2 seconds, so the longest takes more than eight seconds to finish. Check the chosen output and levels on your actual sound system before a show.
+**Audio → Audio Controls** has **Enable applause**, and **Queue & Rooms → Queue Management** has **Enable singer points**. Both start enabled. **Applause Volume** defaults to 75% in Audio Controls. Set it to 65% to match the previous level. Global Volume still scales applause. Use the applause button beside the transport controls whenever you want to play a clap sound over the current audio. The app cycles the six supplied clap recordings, playing each for its full duration, with at most three at once; the host has unlimited applause. Recordings range from approximately 4 to 11.2 seconds, so the longest takes more than eight seconds to finish. Check the chosen output and levels on your actual sound system before a show.
 
 An accepted clap shows a brief **Applause** badge in the upper-left of the singer display and in its captured preview. Close-together claps refresh the same badge. Booth shows it without motion when the system’s Reduce Motion preference is on.
 
@@ -52,7 +52,7 @@ New unbranded Karaoke Nerds entries retain their catalog origin. Older saved You
 
 ## Install the Command-Line Tool
 
-The Windows setup, Debian package, and macOS PKG provide `karabooth-cli` on PATH by default. Open a new terminal and run `karabooth-cli --help`. For a portable Windows ZIP or Mac app from a DMG, use **Preferences → Local API and CLI → Install CLI to PATH** to add the command for your account. The former `tpv-karaoke-booth` command remains available in packaged installs. See the [installation guide](installation.md).
+The Windows setup, Debian package, and macOS PKG provide `karabooth-cli` on PATH by default. Open a new terminal and run `karabooth-cli --help`. For a portable Windows ZIP or Mac app from a DMG, use **Preferences → Advanced Settings → CLI → Install CLI to PATH** to add the command for your account. The former `tpv-karaoke-booth` command remains available in packaged installs. See the [installation guide](installation.md).
 
 Enable the Local API separately when you want to use authenticated control commands. `--help` works without a running host. See [Local API and CLI](local-control-api.md) for available commands.
 
@@ -60,7 +60,7 @@ Enable the Local API separately when you want to use authenticated control comma
 
 Queued YouTube, KaraFun and Party Tyme songs that are still being prepared are shaded and show a status. When a song's turn arrives before its media is ready, the next ready song plays and the waiting request is reconsidered after it finishes. This repeats until the waiting song is ready. If every eligible song is still preparing, an automatically advancing show waits for one to become ready. Right-click a failed request and choose **Retry song preparation**.
 
-Set **Preferences → Queue & Rooms → Queue Management → Automatically play the next song** and **Preferences → Audio & Display → Audio Controls → Pause Interval** to control the transition and gap. The interval ranges from 0 to 300 seconds. Starting a show still requires the host to press Play.
+Set **Preferences → Queue & Rooms → Queue Management → Automatically play the next song** and **Preferences → Audio → Audio Controls → Pause Interval** to control the transition and gap. The interval ranges from 0 to 300 seconds. Starting a show still requires the host to press Play.
 
 ## Search the Library
 
@@ -134,7 +134,7 @@ Open **Preferences → Library & Sources → YouTube Search** and choose **Trust
 
 For the mobile app, **Preferences → Queue & Rooms → Live Queue → Suggest my active internet room to nearby mobile singers** defaults on. It advertises only a live room's public join address on trusted private interfaces and allows same-internet-connection suggestions. A singer still chooses to join; discovery grants no host controls. Disable it to use manual room links only. See [mobile modes](mobile-app.md).
 
-Open **Live Queue → LAN Singer Screens** and select **Start Singer-Screen Sharing**. On Windows, start sharing again after each launch. **Preferences → Audio & Display → Singer Display** retains your preference and port, which defaults to 4051. Copy a displayed Private-network address to each venue browser. This is a silent visual mirror, separate from singer requests. Windows verifies each adapter's Private classification before opening its address, and rechecks trust every 30 seconds. See [LAN setup and limits](singer-screen-sharing.md).
+Open **Live Queue → LAN Singer Screens** and select **Start Singer-Screen Sharing**. On Windows, start sharing again after each launch. **Preferences → Displays → Singer Display** retains your preference and port, which defaults to 4051. Copy a displayed Private-network address to each venue browser. This is a silent visual mirror, separate from singer requests. Windows verifies each adapter's Private classification before opening its address, and rechecks trust every 30 seconds. See [LAN setup and limits](singer-screen-sharing.md).
 
 ## Native KaraFun in 0.7.0
 
@@ -172,9 +172,9 @@ To move a playlist, choose **Export Playlist** in **Singer Playlists** or **KJ P
 
 ## Booth Branding and Bumper Music
 
-Under **Audio & Display → Singer Display**, set a booth name, choose a PNG/JPEG logo and adjust its size from 10–85% of viewport width. The chosen image immediately appears beside the picker. The interlude shows the booth name. A scrolling banner can run at the top or bottom indefinitely or until an expiry; it resets next launch unless **Show After Restart** is selected. Saved text is retained for reuse.
+Under **Displays → Singer Display**, set a booth name, choose a PNG/JPEG logo and adjust its size from 10–85% of viewport width. The chosen image immediately appears beside the picker. The interlude shows the booth name. A scrolling banner can run at the top or bottom indefinitely or until an expiry; it resets next launch unless **Show After Restart** is selected. Saved text is retained for reuse.
 
-**Audio & Display → Bumper Music** controls launch and between-song music. Both start enabled with **Bumper De Sofá** selected. Fade-in defaults to 1000 ms and can be set from 500–1700 ms. Preview a track with **Start with** and **Play bumper**. Choose any bundled track or one of up to five custom files. Clear **Include built-in tracks** to use only your files. The default audio output works with the singer window hidden. Music after completion or Skip waits for karaoke-silence acknowledgement, and the next karaoke waits for bumper-stop acknowledgement. Output changes stop automation and need deliberate recovery. [Bumper behavior](bumper-playback-design.md)
+**Audio → Bumper Music** controls launch and between-song music. Both start enabled with **Bumper De Sofá** selected. Fade-in defaults to 1000 ms and can be set from 500–1700 ms. Preview a track with **Start with** and **Play bumper**. Choose any bundled track or one of up to five custom files. Clear **Include built-in tracks** to use only your files. The default audio output works with the singer window hidden. Music after completion or Skip waits for karaoke-silence acknowledgement, and the next karaoke waits for bumper-stop acknowledgement. Output changes stop automation and need deliberate recovery. [Bumper behavior](bumper-playback-design.md)
 
 When bumper music keeps playing after a track ends, it continues through the available tracks in order.
 
@@ -251,7 +251,7 @@ These navigation flags work with the Local API disabled.
 
 ## Local API and CLI
 
-Enable **Preferences → Local API and CLI → Enable Local API and CLI**, then save. **Check Local API** reports whether the running app accepts local commands. **Show CLI Tool** opens the folder that contains the launcher. The CLI uses the KaraBooth runtime and signs in with the running app’s private connection file.
+Enable **Preferences → Advanced Settings → API → Enable Local API and CLI**, then save. **Check Local API** reports whether the running app accepts local commands. **Show CLI Tool** opens the folder that contains the launcher. The CLI uses the KaraBooth runtime and signs in with the running app’s private connection file.
 
 ```text
 karabooth-cli status
@@ -277,6 +277,8 @@ Search and right-click Party Tyme results to add them to the ordinary queue with
 ### Singers and playlists
 
 In **Singers**, right-click a singer or choose their actions button for **Rename Singer**, availability and **Remove from show**. Rename updates the display name on their existing singer record. Queued songs, playlists and points stay assigned to that record, and past performances retain the names recorded at the time. Removal requires confirmation and is blocked until their pending, waiting, staged or playing songs, including duets, are removed or reassigned. It archives their show identity: existing history, playlist ownership and points remain, but the singer no longer appears in new song selections and their remote session and resume access end. A returning person can join again as a new singer.
+
+**Active Singers** lists people who have recently refreshed an open Live Queue page or completed a performance in the last three hours. This includes singers who performed in a duet. An idle or disconnected phone drops off after about 45 seconds unless the singer has performed recently. Hold and return times continue to control where a singer can enter the rotation.
 
 In **Collections → Singer Playlists**, search the visible list by playlist or singer name and select a result. Choose **New Playlist** to add one for an active singer. KaraBooth fills in the singer when the list is filtered to an active singer. Existing playlists belonging to removed singers retain their names and contents.
 
@@ -309,7 +311,9 @@ Reports are stored on this computer in `show-reports.sqlite` in the app data fol
 
 ## Remote Host Controller
 
-Open **Preferences → Queue & Rooms → Remote Host Controller** and save a separate username and a password of at least 12 characters. Choose the desktop’s private IPv4 address, the HTTPS hostname that resolves to it, a port, and matching TLS certificate and key files. KaraBooth and the controller browser must trust the certificate. **Start Controller** shows the URL. Open it from a phone or other device on that private network and sign in.
+Open **Preferences → Queue & Rooms → Remote Host Controller**. Start Live Queue, then copy the room link and open it on the phone you want to use. Join as a singer. On the desktop, choose **Singers → Grant Co-Host** beside their name. You can grant access for this room or grant permanent access if they joined while signed in to their KaraBooth account. The phone's **Playback** tab appears when the grant is active. The room link only lets someone join as a singer.
+
+For the private-network browser controller, open **Advanced private-network controller** in the same Preferences section. Save a separate username and a password of at least 12 characters. Choose the desktop’s private IPv4 address, the HTTPS hostname that resolves to it, a port, and matching TLS certificate and key files. KaraBooth and the controller browser must trust the certificate. **Start Controller** shows the URL. Open it from a phone or other device on that private network and sign in.
 
 The page shows the current song, upcoming rotation, and pending requests. It can play or pause, stop, skip, and approve or decline pending requests. Choose **Stop Controller** to end all remote sessions. It also stops on quit. Changing the credentials ends current sessions. The desktop stores a salted password verifier outside portable configuration and show backups. The controller uses its own listener and credentials, separate from Live Queue and the loopback CLI.
 

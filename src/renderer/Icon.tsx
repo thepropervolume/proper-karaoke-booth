@@ -1,12 +1,16 @@
 import React from 'react';
 
-export type IconName = 'search' | 'display' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume';
+export type IconName = 'search' | 'display' | 'singer-display' | 'queue-display' | 'satellite' | 'bumper' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume';
 
 /** Decorative icons: the containing control supplies an accessible name. */
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, React.ReactNode> = {
     search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></>,
     display: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>,
+    'singer-display': <><rect x="2" y="3" width="20" height="15" rx="2" /><path d="M8 22h8m-4-4v4M8.5 10.5a3.5 3.5 0 0 0 7 0m-3.5 3.5v1.5" /><rect x="10.5" y="6" width="3" height="5.5" rx="1.5" /></>,
+    'queue-display': <><rect x="2" y="3" width="20" height="15" rx="2" /><path d="M8 22h8m-4-4v4M9 7h8m-8 4h8m-8 4h8M6 7h.1M6 11h.1M6 15h.1" /></>,
+    satellite: <><path d="M4.2 6.7a8.4 8.4 0 0 0 11.9 11.9L4.2 6.7Zm1.8 10-2.6 4.4h5.4m2.9-7.6 4.1-4.1m-.5-4.4a5.5 5.5 0 0 1 4.4 4.4M16.3 2a8.5 8.5 0 0 1 5.6 5.6" /><circle cx="15.8" cy="9.4" r="1" /></>,
+    bumper: <><path d="M9 17V4l6 2.5M16 10a5 5 0 0 1 0 6m3-8a8 8 0 0 1 0 10" /><ellipse cx="6" cy="17.5" rx="3" ry="2.5" /></>,
     fullscreen: <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />,
     play: <path d="M8 4.5v15l12-7.5z" />,
     pause: <><path d="M8 5v14M16 5v14" /></>,

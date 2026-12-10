@@ -89,7 +89,7 @@ require(process.env.TPV_QA_ENTRY);`);
   assert.equal(bundle.preferences.hostZoom, 110);
   assert.equal(bundle.preferences.hostHandle, 'qa-karaoke');
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
-  await host.locator('summary').filter({ hasText: /^Configuration Files$/ }).click();
+  await host.locator('summary').filter({ hasText: /^Advanced Settings$/ }).click();
   await host.getByRole('button', { name: 'Show Diagnostic Log in File Manager' }).click();
   assert.equal(await app.evaluate(() => globalThis.tpvRevealed), join(canonicalProfile, 'karabooth.log'));
   assert.match(await readFile(join(canonicalProfile, 'karabooth.log'), 'utf8'), /"event":"startup"/);

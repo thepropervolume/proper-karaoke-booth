@@ -17,7 +17,7 @@ const require = createRequire(join(repo, 'package.json')), { _electron: electron
 const executablePath = require('electron'), root = await realpath(tmpdir());
 const temp = await mkdtemp(join(root, 'tpv-workspace-qa-')), profile = join(temp, 'profile');
 await mkdir(profile);
-await writeFile(join(profile, 'settings.json'), JSON.stringify({ librarySourceFilters: ['local'], sharedCatalogEnabled: false }));
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ librarySourceFilters: ['local'], sharedCatalogEnabled: false, autoStartQueued: false }));
 const canonicalProfile = await realpath(profile), entry = await realpath(join(repo, 'dist/main/index.cjs'));
 const fixture = join(temp, 'Synthetic Artist - Workspace Shortcuts.mp4'), bootstrap = join(temp, 'bootstrap.cjs');
 const encoded = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=25:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', fixture], { windowsHide: true });
@@ -117,19 +117,39 @@ try {
   assert.equal((await host.evaluate(() => window.tpv.getState())).versions.length, 0);
   assert.ok((await preferences().boundingBox()).width >= 800, 'Desktop settings should use the wider overlay.');
   assert.ok(await preferences().locator('summary').first().evaluate(element => parseFloat(getComputedStyle(element).fontSize) >= 20));
-  assert.equal(await preferences().locator('.settings-groups > details').count(), 8);
+  assert.deepEqual(await preferences().locator('.settings-groups > details > summary').allTextContents(), [
+    'Appearance', 'Library & Sources', 'Queue & Rooms', 'Audio', 'Displays', 'Integrations',
+    'Keyboard Shortcuts', 'Updates & Support', 'Advanced Settings',
+  ]);
+  const headerHelp = preferences().getByRole('button', { name: 'Saving preferences help', exact: true });
+  assert.equal(await host.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Search preferences');
+  assert.equal(await preferences().getByRole('tooltip').count(), 0);
+  await headerHelp.focus();
+  assert.equal(await preferences().getByRole('tooltip').count(), 0);
+  await headerHelp.hover();
+  await preferences().getByRole('tooltip').waitFor();
+  await preferences().getByRole('searchbox', { name: 'Search preferences' }).hover();
   const openGroups = preferences().locator('.settings-groups > details[open] > summary');
   const groupSummary = name => preferences().getByText(name, { exact: true }).and(preferences().locator('summary'));
   assert.deepEqual(await openGroups.allTextContents(), []);
   await groupSummary('Appearance').click();
   await groupSummary('Library & Sources').click();
   assert.deepEqual(await openGroups.allTextContents(), ['Library & Sources']);
-  await groupSummary('Audio & Display').click({ modifiers: ['Alt'] });
-  assert.deepEqual(await openGroups.allTextContents(), ['Library & Sources', 'Audio & Display']);
+  await groupSummary('Audio').click({ modifiers: ['Alt'] });
+  assert.deepEqual(await openGroups.allTextContents(), ['Library & Sources', 'Audio']);
   await preferences().getByRole('button', { name: 'Collapse all' }).click();
   assert.deepEqual(await openGroups.allTextContents(), []);
 
   const preferenceSearch = preferences().getByRole('searchbox', { name: 'Search preferences' });
+  await preferenceSearch.fill('queue screen');
+  await preferences().getByRole('heading', { name: 'Queue Display', exact: true }).waitFor();
+  assert.deepEqual(await preferences().locator('.settings-groups > details:visible > summary').allTextContents(), ['Displays']);
+  await preferenceSearch.fill('Home Assistant');
+  await preferences().getByRole('heading', { name: 'Home Assistant', exact: true }).waitFor();
+  await preferenceSearch.fill('terminal');
+  await preferences().getByRole('heading', { name: 'CLI', exact: true }).waitFor();
+  await preferenceSearch.fill('settings.json');
+  await preferences().getByRole('heading', { name: 'External Configuration', exact: true }).waitFor();
   await preferenceSearch.fill('filename templates');
   const draftTemplates = preferences().getByLabel('Filename and folder templates (1-per-line)');
   const metadataField = preferences().getByRole('combobox', { name: 'Insert metadata field' });
@@ -158,7 +178,7 @@ try {
   await draftTemplates.fill('${Artist}/${Title}');
   await preferenceSearch.fill('  PAUSE interval seconds ');
   await preferences().getByLabel('Pause Interval (seconds)').waitFor();
-  assert.deepEqual(await preferences().locator('.settings-groups > details:visible > summary').allTextContents(), ['Audio & Display']);
+  assert.deepEqual(await preferences().locator('.settings-groups > details:visible > summary').allTextContents(), ['Audio']);
   assert.equal(await draftTemplates.isVisible(), false);
   await preferenceSearch.fill('no setting matches this exact phrase');
   await preferences().getByText('No preferences match your search.').waitFor();
@@ -277,7 +297,7 @@ try {
   await clickMenu(['File', 'Save Session As…']);
   await untilApp(() => globalThis.workspaceQa.dialogs.some(value => value.kind === 'save' && value.title === 'Save Session As'));
   await clickMenu(['View', 'Appearance', 'Appearance Settings…']); await requireSection('appearance');
-  await preferences().locator('summary').filter({ hasText: /^Audio & Display$/ }).click({ modifiers: ['Alt'] });
+  await preferences().locator('summary').filter({ hasText: /^Audio$/ }).click({ modifiers: ['Alt'] });
   await preferences().getByLabel('Pause Interval (seconds)').fill('3');
   await clickMenu(['View', 'Choose Accent Color', 'Pink']);
   await untilHost(async () => (await window.tpv.getSettings()).settings.accentColor === 'pink');

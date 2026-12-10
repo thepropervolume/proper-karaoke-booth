@@ -41,6 +41,7 @@ import { EventLog } from './event-log';
 import { EventLogWindow } from './event-log-window';
 import { makeConfiguration, mergeConfiguration, readConfiguration, saveConfiguration } from './booth-configuration';
 import { openDocumentationWindow } from './documentation-window';
+import { QUEUE_DISPLAY_ACTIONS, type QueueDisplayAction, type QueueDisplayStatus } from '../shared/singer-queue-display';
 import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
 import type { ControlOperation } from '../control/operations';
@@ -72,6 +73,7 @@ import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
+import { mobileCoHostRoomLink } from '../remote/internet-session-control';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
 import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
@@ -1100,7 +1102,7 @@ function bumperInfo() {
   return { tracks: [...builtInBumpers.map(({ id, name }) => ({ id, name, builtIn: true })), ...(bumperCatalog?.list() ?? []).map(track => ({ ...track, builtIn: false }))],
     status: bumper?.getState() ?? { status: 'stopped', trackId: null, generation: null },
     outputReady: !!bumper && bumper.isOutputAvailable() && displayReady,
-    karaokeActive: !!state.playback || playbackTransition, error: bumperError };
+    karaokeActive: !!state.playback || playbackTransition, canStart: !!bumper && !state.playback && !playbackTransition && !youtubeAudioGate.playbackBlocked(), error: bumperError };
 }
 function publishBumper(): void { if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:bumper-state', bumperInfo()); }
 let availabilityTimer: NodeJS.Timeout | undefined;
@@ -1195,7 +1197,7 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.bumperVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1499,15 +1501,8 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
     return;
   }
   if (typeof action === 'object' && action.type === 'queueDisplay') {
-    if (action.action === 'open' || action.action === 'move') {
-      const result = action.action === 'open' ? queueDisplay.open() : queueDisplay.move();
-      void result.catch(error => queueDisplayNotice(error instanceof Error ? error.message : 'Could not open the Queue Display.'));
-    } else if (action.action === 'toggleFullscreen') queueDisplay.toggleFullscreen();
-    else {
-      const direction = action.action === 'previousPage' ? -1 : 1;
-      if (!queueDisplay.page(direction) && intermissionQueueVisible() && displayReady && display && !display.isDestroyed())
-        display.webContents.send('display:queue-page', direction);
-    }
+    void applyQueueDisplayAction(action.action).catch(error =>
+      queueDisplayNotice(error instanceof Error ? error.message : 'Could not open the Queue Display.'));
     return;
   }
   if (action === 'resetVisiblePanels' || typeof action === 'object') {
@@ -1530,15 +1525,35 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
 const workspaceMenuContextKeys = Object.keys(INITIAL_WORKSPACE_MENU_CONTEXT) as (keyof WorkspaceMenuContext)[];
 let workspaceMenuContext = INITIAL_WORKSPACE_MENU_CONTEXT;
 let lastMenuSignature = '';
+function queueDisplayStatus(): QueueDisplayStatus {
+  return { visible: queueDisplay.visible(), canMove: queueDisplay.canMove(), fullscreen: queueDisplay.isFullscreen(),
+    canPage: queueDisplay.visible() || displayReady && !!state && intermissionQueueVisible(),
+    singerVisible: !!display && !display.isDestroyed() && display.isVisible() };
+}
+async function applyQueueDisplayAction(action: QueueDisplayAction): Promise<void> {
+  switch (action) {
+    case 'open': return queueDisplay.open();
+    case 'close': queueDisplay.dismiss(); return;
+    case 'toggle': return applyQueueDisplayAction(queueDisplay.visible() ? 'close' : 'open');
+    case 'move': return queueDisplay.move();
+    case 'toggleFullscreen': queueDisplay.toggleFullscreen(); return;
+    case 'previousPage':
+    case 'nextPage': {
+      const direction = action === 'previousPage' ? -1 : 1;
+      if (!queueDisplay.page(direction) && intermissionQueueVisible() && displayReady && display && !display.isDestroyed())
+        display.webContents.send('display:queue-page', direction);
+    }
+  }
+}
 function refreshApplicationMenu(): void {
-  const singerDisplayVisible = !!display && !display.isDestroyed() && display.isVisible();
+  const queueDisplayContext = queueDisplayStatus();
+  const singerDisplayVisible = queueDisplayContext.singerVisible;
   const liveQueue = currentLiveQueueMenu();
-  const queueDisplayContext = { visible: queueDisplay.visible(), canMove: queueDisplay.canMove(),
-    canPage: queueDisplay.visible() || displayReady && !!state && intermissionQueueVisible() };
   const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext, settings.autoApprove, eventLogWindow.visible()]);
   if (signature === lastMenuSignature) return;
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext, eventLogWindow.visible())));
   lastMenuSignature = signature;
+  if (host && !host.isDestroyed()) host.webContents.send('host:queue-display-status', queueDisplayContext);
 }
 function publishSettings(): void {
   refreshApplicationMenu();
@@ -2143,7 +2158,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     () => { if (window.isDestroyed()) throw new Error('Singer display closed.'); return window.isFullScreen(); },
     () => { if (!shuttingDown && host && !host.isDestroyed() && !window.isDestroyed())
       void dialog.showMessageBox(host, { type: 'warning', message: 'Could not change singer display fullscreen',
-        detail: 'The singer display is still open. Try the fullscreen button again or use the window controls.' }); });
+        detail: 'The singer display is still open. Try again from the Window menu or use the window controls.' }); });
   displayFullscreen = fullscreen;
   // Escape takes precedence over singer shortcuts only during fullscreen or a pending transition.
   window.webContents.on('before-input-event', (event, input) => {
@@ -3262,7 +3277,7 @@ else {
     bumperOutput = new BumperDisplayOutput(request => {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);
-    }, () => settings.masterVolume, () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
+    }, () => settings.bumperVolume, () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
     bumper = new BumperController(bumperOutput, playableBumpers, publishBumper);
   } catch (error) { bumper = null; bumperOutput = null; bumperError = error instanceof Error ? error.message : String(error); }
   const profile = app.getPath('userData');
@@ -3519,6 +3534,11 @@ else {
     return commitCatalogRequest({ singerId: input.singerId, additionalSingerIds: input.additionalSingerIds, requestId: input.requestId, track: { youtubeId: song.videoId, title: song.title, artist: song.artist || '' } }, 'youtube');
   });
   ipcMain.handle('host:get-state', event => { guardHost(event.sender.id); refreshAvailabilityDeadline(); return state; });
+  ipcMain.handle('host:connected-singers', event => {
+    guardHost(event.sender.id);
+    const singerIds = shuttingDown ? [] : remoteAuthority?.connectedSingerIds() ?? [];
+    return { showId: state.showId, singerIds };
+  });
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
   ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });
   ipcMain.handle('host:youtube-download-status', event => { guardHost(event.sender.id); return downloadStatus(); });
@@ -3711,10 +3731,21 @@ else {
     guardHost(event.sender.id);
     return saveHostShortcuts(value);
   });
+  ipcMain.handle('host:preference-action', async (event, action: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown) return;
+    switch (action) {
+      case 'importConfiguration': return transferConfiguration('import');
+      case 'exportConfiguration': return transferConfiguration('export');
+      case 'viewEventLogs': return eventLogWindow.open();
+      case 'copyLiveQueueQr': return applyLiveQueueAction('copyQr');
+      default: throw new Error('Invalid preference action.');
+    }
+  });
   ipcMain.handle('host:edit-shortcuts-file', async event => {
     guardHost(event.sender.id);
     const error = await shell.openPath(shortcutsPath);
-    if (error) throw new Error('Could not open keybindings.json in your default editor. Use Configuration Files to show it in the file manager.');
+    if (error) throw new Error('Could not open keybindings.json in your default editor. Use Advanced Settings → External Configuration to show it in the file manager.');
   });
   ipcMain.handle('host:get-missing-song-reviews', event => { guardHost(event.sender.id); return store.missingSongReviews(); });
   ipcMain.handle('host:set-missing-song-status', (event, id: unknown, expected: unknown, next: unknown) => {
@@ -3999,6 +4030,14 @@ else {
     guardHost(event.sender.id);
     await applyLiveQueueAction('openLink');
   });
+  ipcMain.handle('host:internet-cohost-link', async (event, action: unknown) => {
+    guardHost(event.sender.id);
+    if (action !== 'copy' && action !== 'open') throw new Error('Choose how to use the co-host link.');
+    const link = mobileCoHostRoomLink(activeRoomClient().status());
+    if (!link) throw new Error('Start Live Queue before using the co-host link.');
+    if (action === 'open') await shell.openExternal(link);
+    else clipboard.writeText(link);
+  });
   ipcMain.handle('host:internet-share-menu', (event, source: unknown) => {
     guardHost(event.sender.id);
     if (source !== 'mouse' && source !== 'keyboard') throw new Error('Invalid Live Queue menu source.');
@@ -4073,6 +4112,18 @@ else {
     if (!display || display.isDestroyed() || !displayFullscreen) throw new Error('Open the singer display first.');
     displayFullscreen.toggle();
   });
+  ipcMain.handle('host:toggle-display', async event => {
+    guardHost(event.sender.id);
+    // Keep the audio renderer alive when the presentation is temporarily hidden.
+    if (display && !display.isDestroyed() && display.isVisible()) display.hide();
+    else await createDisplay();
+  });
+  ipcMain.handle('host:queue-display-status', event => { guardHost(event.sender.id); return queueDisplayStatus(); });
+  ipcMain.handle('host:queue-display-command', async (event, action: unknown) => {
+    guardHost(event.sender.id);
+    if (!QUEUE_DISPLAY_ACTIONS.includes(action as QueueDisplayAction)) throw new Error('Invalid Queue Display action.');
+    await applyQueueDisplayAction(action as QueueDisplayAction);
+  });
   ipcMain.handle('host:open-display', async event => { guardHost(event.sender.id); await createDisplay(); });
   ipcMain.handle('host:play-pause', event => { guardHost(event.sender.id); return hostPlayPause(); });
   ipcMain.handle('host:play-song-now', (event, versionId: unknown) => {
@@ -4080,6 +4131,15 @@ else {
     return hostPlayLibrarySong(versionId);
   });
   ipcMain.handle('host:restart-track', event => { guardHost(event.sender.id); return restartCurrentTrack(); });
+  ipcMain.handle('host:set-bumper-volume', async (event, bumperVolume: unknown) => {
+    guardHost(event.sender.id);
+    return settingsUpdates.run(() => {
+      settings = writeSettings(settingsPath, applySettingsPatch(settings, { bumperVolume }));
+      publishSettings();
+      publishDisplay();
+      return settings.bumperVolume;
+    });
+  });
   ipcMain.handle('host:get-bumpers', event => { guardHost(event.sender.id); return bumperInfo(); });
   ipcMain.handle('host:add-bumpers', async event => {
     guardHost(event.sender.id);
@@ -4100,8 +4160,9 @@ else {
   ipcMain.handle('host:start-bumper', async (event, id: unknown) => {
     guardHost(event.sender.id);
     if (!bumper || typeof id !== 'string' || state.playback || playbackTransition) throw new Error('Bumper music is unavailable while a song or the YouTube player is active.');
-    await ensureSingerDisplayReady(false);
     return youtubeAudioGate.startBumper(async () => {
+      await ensureSingerDisplayReady(false);
+      if (state.playback || playbackTransition) throw new Error('Bumper music is unavailable while a song is active.');
       bumperError = '';
       await bumper!.setOutputAvailable(true);
       if (!await bumper!.start(id, true)) throw new Error('Could not start bumper music.');

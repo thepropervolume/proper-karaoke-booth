@@ -33,11 +33,11 @@ Desktop installers bundle completion files in `control/completions` under their 
 | Package | CLI installation |
 | --- | --- |
 | Windows Setup EXE | **Add karabooth-cli to PATH** is selected by default on fresh installs. The command is in the install folder. Setup updates user PATH for a per-user install or system PATH for a system install. |
-| Windows portable ZIP or macOS DMG/ZIP | Put the app where you plan to keep it, then use **Preferences → Local API and CLI → Install CLI to PATH**. This applies to your user account. |
+| Windows portable ZIP or macOS DMG/ZIP | Put the app where you plan to keep it, then use **Preferences → Advanced Settings → CLI → Install CLI to PATH**. This applies to your user account. |
 | Debian DEB | The package owns `/usr/bin/karabooth-cli`. Use the DEB if you need automatic CLI installation on Linux. |
 | macOS PKG | The package installs `/usr/local/bin/karabooth-cli` and its `tpv-karaoke-booth` compatibility launcher. If you remove the app, remove those package-installed launchers too. |
 
-Windows Setup also selects **Enable the local API for new profiles** by default. Existing profile settings are preserved. Change the setting in **Preferences → Local API and CLI**. The API accepts authenticated requests from the same computer. [Local API and CLI guide](local-control-api.md)
+Windows Setup also selects **Enable the local API for new profiles** by default. Existing profile settings are preserved. Change the setting in **Preferences → Advanced Settings → API**. The API accepts authenticated requests from the same computer. [Local API and CLI guide](local-control-api.md)
 
 ### Standalone CLI distribution
 

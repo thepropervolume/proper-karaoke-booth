@@ -9,6 +9,7 @@ import { ImportedPlaylists } from './ImportedPlaylists';
 import { ShowReportsPanel } from './ShowReportsPanel';
 import { DiscoverPanel } from './DiscoverPanel';
 import { Tooltip } from './Tooltip';
+import { Icon } from './Icon';
 
 export type CollectionView = 'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
 export type CollectionSingerTarget = { view: 'playlists' | 'history'; singerId: string };
@@ -235,10 +236,14 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
           <option value="">All singers</option>{singers.map(singer => <option value={singer.id} key={singer.id}>{singer.name}</option>)}
         </select></label>
         <label>Find a playlist<input type="search" value={playlistSearch} onChange={e => setPlaylistSearch(e.target.value)} placeholder="Playlist or singer" /></label>
-        <div className="playlist-browser__list" aria-label="Singer playlists">{playlists.map(({ playlist: item, singer, count }) =>
-          <button type="button" className="playlist-browser__item" key={item.id} aria-pressed={playlistId === item.id} onClick={() => setPlaylistId(item.id)}>
-            <strong>{item.name}</strong><small>{singer} · {count} {count === 1 ? 'song' : 'songs'}</small>
-          </button>)}</div>
+        {playlists.length > 0 && <ul className="playlist-browser__list" aria-label="Singer playlists">{playlists.map(({ playlist: item, singer, count }) =>
+          <li key={item.id}>
+            <button type="button" className="playlist-browser__item" aria-pressed={playlistId === item.id} onClick={() => setPlaylistId(item.id)}>
+              <Icon name="playlist" />
+              <span className="playlist-browser__title"><strong>{item.name}</strong><small>{singer}</small></span>
+              <small className="playlist-browser__count">{count} {count === 1 ? 'song' : 'songs'}</small>
+            </button>
+          </li>)}</ul>}
         {!playlists.length && <p className="empty">{playlistSearch.trim() ? 'No playlists match.' : playlistSinger ? 'No playlists for this singer yet.' : 'No singer playlists yet.'}</p>}
         {playlist && <h3 ref={playlistHeading} tabIndex={-1}>{playlist.name}</h3>}
       </div> : <h3>KJ Picks</h3>}

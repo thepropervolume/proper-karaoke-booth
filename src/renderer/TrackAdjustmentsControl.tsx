@@ -110,12 +110,15 @@ export function TrackAdjustmentsControl({ bridge, generation, current }: {
   };
   const track = [current.trackTitle, current.artist, current.singer].filter(Boolean).join(' · ') || 'No current performance.';
   const noSong = generation === null;
+  const canOpen = !!bridge && !noSong;
   return <>
     <Tooltip placement="above" text={'Key & Tempo — change key or speed for this song' + (changed ? ' · ' + changed : noSong ? ' · No song loaded' : '')}>
       <button ref={access} type="button" className="icon-button transport-setting track-adjust-trigger"
         data-modified={!!changed || undefined}
         aria-label={'Key and Tempo, ' + (noSong ? 'no song loaded' : kinds.map(readyLabel).join(', '))}
-        aria-haspopup="dialog" aria-expanded={open} aria-controls={id} popoverTarget={id} onClick={position}>
+        aria-disabled={!canOpen || undefined} aria-haspopup={canOpen ? 'dialog' : undefined}
+        aria-expanded={canOpen ? open : undefined} aria-controls={canOpen ? id : undefined}
+        popoverTarget={canOpen ? id : undefined} onClick={canOpen ? position : undefined}>
         <Icon name="key-tempo" />
       </button>
     </Tooltip>

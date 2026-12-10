@@ -62,7 +62,7 @@ async function enterPreferences(host) {
   await menu(['Edit', 'Preferences…']);
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
   await preferences.waitFor();
-  await preferences.locator('summary').filter({ hasText: /^Audio & Display$/ }).click();
+  await preferences.locator('summary').filter({ hasText: /^Displays$/ }).click();
   return preferences;
 }
 
@@ -123,6 +123,11 @@ try {
     assert.equal(await option.isChecked(), false);
   }
   assert.equal(await betweenPoints.isDisabled(), true);
+  assert.equal(await venue.getByRole('button', { name: 'Next Page', exact: true }).isDisabled(), true);
+  await venue.getByRole('button', { name: 'Open Queue Display', exact: true }).click();
+  await waitForWindow(queuePath);
+  await venue.getByRole('button', { name: 'Close Queue Display', exact: true }).click();
+  await venue.getByRole('button', { name: 'Open Queue Display', exact: true }).waitFor();
   await showBetween.check();
   await venuePoints.check();
   await preferences.getByRole('button', { name: 'Save preferences', exact: true }).click();

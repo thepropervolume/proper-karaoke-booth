@@ -21,7 +21,7 @@ export function RoomToggleButton({ bridge, hint, onToggle }: {
   return <Tooltip text={`${hint}. ${status}`}>
     <button type="button" className="icon-button room-toggle" aria-label="Toggle Live Queue" aria-pressed={live}
       aria-busy={busy} disabled={!room?.available || busy || !bridge.toggle} onClick={onToggle}>
-      <Icon name="remote-room" />
+      <Icon name="satellite" />
     </button>
   </Tooltip>;
 }
