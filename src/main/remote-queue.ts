@@ -42,6 +42,9 @@ const validId = (value: unknown): value is string => typeof value === 'string' &
 const validRequestId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= 500;
 const denied = () => new Error('Guest access denied.');
 const MAX_ROOM_GUESTS = 200;
+// Existing singer apps refresh at most every 15 seconds while visible.
+export const SINGER_CONNECTION_TIMEOUT_MS = 45_000;
+const MAX_TRACKED_CONNECTIONS = MAX_ROOM_GUESTS * 4;
 const MAX_SNAPSHOT_REQUESTS = 50;
 const MAX_SEARCH_CONTINUATIONS = 40;
 const SEARCH_CONTINUATION_MS = 10 * 60_000;
@@ -69,6 +72,7 @@ export class RemoteQueue {
   private authorityFault = false;
   private readonly guestFulfillments?: StatementSync;
   private readonly catalogContinuations = new Map<string, SearchContinuation>();
+  private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
   constructor(private readonly db: DatabaseSync, private readonly settings: () => RemoteQueueSettings,
     private readonly onCommitted: (state: ShowState) => void, private readonly now: () => number = Date.now,
     private readonly assertAuthority: (cleanup?: boolean) => void = () => {},
@@ -246,16 +250,32 @@ export class RemoteQueue {
     if (rows.length > MAX_ROOM_GUESTS) throw new Error('Remote guest list needs recovery.');
     return rows.map(({ singerId, name }) => ({ singerId, name }));
   }
+  /** Host-only, process-local evidence from successful authenticated refreshes. */
+  connectedSingerIds(): string[] {
+    const show = this.state(), now = this.now();
+    const currentSingers = new Set(show.singers.filter(singer => !singer.archived).map(singer => singer.id));
+    for (const [singerId, guest] of this.recentGuests) {
+      const age = now - guest.seenAt;
+      if (guest.showId !== show.showId || !currentSingers.has(singerId) || age < 0 || age >= SINGER_CONNECTION_TIMEOUT_MS) {
+        this.recentGuests.delete(singerId);
+      }
+    }
+    return [...this.recentGuests.keys()];
+  }
   /** Host-only, revokes both active and future resumed sessions. */
   revokeGuest(singerId: string, scope = ''): void {
     this.requireAuthority();
     if (!validId(singerId)) throw new Error('Invalid singer ID.');
     this.db.prepare("UPDATE remote_guests SET revoked = 1 WHERE singer_id = ? AND show_id = ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ?").run(singerId, this.state().showId, scope);
+    if (this.recentGuests.get(singerId)?.scope === scope) this.recentGuests.delete(singerId);
   }
   revokeInvitations(scope = ''): void { this.db.prepare("UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_invitation_scopes WHERE token_hash = remote_invitations.token_hash), '') = ?").run(this.state().showId, scope); }
   /** Host-only: permanently close this room and all guest/resume credentials. */
   closeRoom(scope = ''): void {
     const showId = this.state(true).showId;
+    for (const [singerId, guest] of this.recentGuests) {
+      if (guest.showId === showId && guest.scope === scope) this.recentGuests.delete(singerId);
+    }
     const closed = this.transaction(() => {
       this.db.prepare("UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_invitation_scopes WHERE token_hash = remote_invitations.token_hash), '') = ?").run(showId, scope);
       this.db.prepare("UPDATE remote_guests SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ?").run(showId, scope);
@@ -290,9 +310,13 @@ export class RemoteQueue {
     const account = state.points?.accounts.find(item => item.singerId === guest.singerId);
     const preferences = this.settings();
     const stage = this.stageTelemetry ? this.guestStage(state, preferences, visible, guest) : null;
+    const now = this.now();
+    this.recentGuests.delete(guest.singerId);
+    this.recentGuests.set(guest.singerId, { showId: state.showId, scope, seenAt: now });
+    if (this.recentGuests.size > MAX_TRACKED_CONNECTIONS) this.recentGuests.delete(this.recentGuests.keys().next().value!);
     return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision, singerId: guest.singerId, singerName,
       ...(stage ? { stage } : {}),
-      unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: this.now(),
+      unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: now,
       catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requestAdjustments: true as const,
       ...(sources ? { sources, subscribedSources } : {}),
       requests: selected.map(({ request }) => {

@@ -1,12 +1,12 @@
 # KaraBooth local control API and CLI
 
-The CLI controls a running KaraBooth desktop profile through an authenticated loopback API. Start the desktop, enable **Preferences → Local API and CLI → Enable Local API and CLI**, and save. The same section has separate opt-ins for **Allow Local API to change the queue** and **Allow Local API to control playback**. Both default off. Playback permission also covers tempo changes. The installer can offer the API for new Windows profiles. [Install the CLI](installation.md#install-the-cli)
+The CLI controls a running KaraBooth desktop profile through an authenticated loopback API. Start the desktop, enable **Preferences → Advanced Settings → API → Enable Local API and CLI**, and save. The same section has separate opt-ins for **Allow Local API to change the queue** and **Allow Local API to control playback**. Both default off. Playback permission also covers tempo changes. The installer can offer the API for new Windows profiles. [Install the CLI](installation.md#install-the-cli)
 
 The desktop bundles a launcher. A separately installed CLI can also talk to a compatible running desktop on the same computer. Both clients use the same profile discovery, permissions, and command contract. [Standalone distribution](installation.md#standalone-cli-distribution)
 
 ## Home Assistant
 
-1. Open **Preferences → Home Assistant** in KaraBooth and turn on **Publish to Home Assistant**. Enter the hostname or IP address of the MQTT broker Home Assistant uses and the username and password for KaraBooth's MQTT account.
+1. Open **Preferences → Integrations → Home Assistant** in KaraBooth and turn on **Publish to Home Assistant**. Enter the hostname or IP address of the MQTT broker Home Assistant uses and the username and password for KaraBooth's MQTT account.
 2. Leave **Use TLS** selected if the broker supports it. The default port is **8883**. For a broker using unencrypted MQTT on your trusted private network, clear **Use TLS** and use port **1883**, or the port configured on the broker. Unencrypted MQTT sends broker credentials in clear text. A broker with a public address requires TLS.
 3. Select **Save Home Assistant Settings**.
 

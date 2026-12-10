@@ -3,7 +3,7 @@ import { Tooltip } from './Tooltip';
 
 export type BumperTrackInfo = { id: string; name: string; builtIn: boolean };
 export type BumperStatus = { status: 'stopped' | 'starting' | 'playing'; trackId: string | null };
-export type BumperInfo = { tracks: BumperTrackInfo[]; status: BumperStatus; outputReady: boolean; karaokeActive: boolean; error: string };
+export type BumperInfo = { tracks: BumperTrackInfo[]; status: BumperStatus; outputReady: boolean; karaokeActive: boolean; canStart: boolean; error: string };
 
 export function BumperControls({ autoBumper, autoBumperTrackId, includeBuiltIn, onBuiltInChange, onAutoChange }: {
   autoBumper: boolean; autoBumperTrackId: string; includeBuiltIn: boolean;

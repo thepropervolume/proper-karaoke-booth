@@ -49,6 +49,8 @@ import { QueueEditDialog } from './QueueEditDialog';
 import { WorkspaceViewDialog } from './WorkspaceViewDialog';
 import { HostPanelsDialog } from './HostPanelsDialog';
 import { SingerAvailabilityControl } from './SingerAvailabilityControl';
+import { CoHostManager } from './CoHostManager';
+import { recentPerformers } from './singer-activity';
 import { Tooltip } from './Tooltip';
 import { SettingsDialog } from './SettingsDialog';
 import { PanelSeparator } from './PanelSeparator';
@@ -58,6 +60,9 @@ import type { YouTubeSearchBridge } from '../domain/youtube-search';
 import { EditMetadataDialog } from './EditMetadataDialog';
 import { LibraryTagFilter, libraryTagOptions, matchesLibraryTag } from './LibraryTagFilter';
 import type { BumperInfo } from './BumperPanel';
+import { BumperToolbar } from './BumperToolbar';
+import { DisplayToolbar } from './DisplayToolbar';
+import type { QueueDisplayBridge } from '../shared/singer-queue-display';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
 import type { InternetSessionBridge, InternetSessionStatus } from '../remote/internet-session-control';
@@ -138,6 +143,7 @@ declare global {
       saveHomeAssistantMqttSettings: (input: import('../shared/home-assistant-settings').HomeAssistantMqttSettingsInput) => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       copyHomeAssistantMqttControlKey: () => Promise<void>;
       getAppVersion: () => Promise<string>;
+      getConnectedSingers?: () => Promise<{ showId: string; singerIds: string[] }>;
       appReady: () => Promise<void>;
       refreshMenu: () => Promise<void>;
       updateMenuContext: (value: WorkspaceMenuContext) => Promise<void>;
@@ -230,13 +236,17 @@ declare global {
       setMissingSongStatus: (id: string, expected: MissingSongStatus, next: MissingSongStatus) => Promise<boolean>;
       addMissingSongRequest: (request: { singer: string; title: string; artist: string }) => Promise<Result>;
       command: (payload: Command) => Promise<Result>;
+      toggleDisplay: () => Promise<void>;
+      queueDisplay: QueueDisplayBridge;
       openDisplay: () => Promise<void>;
       toggleDisplayFullscreen: () => Promise<void>;
+      runPreferenceAction: (action: import('../domain/app-action').PreferenceAction) => Promise<void>;
       revealConfigFile: (kind: 'settings' | 'shortcuts' | 'log') => Promise<void>;
       chooseDisplayLogo: () => Promise<boolean>;
       clearDisplayLogo: () => Promise<void>;
       getDisplayLogo: () => Promise<string | null>;
       onDisplayLogo: (callback: (logo: string | null) => void) => () => void;
+      setBumperVolume: (volume: number) => Promise<number>;
       getBumpers: () => Promise<BumperInfo>;
       addBumpers: () => Promise<BumperInfo>;
       removeBumper: (id: string) => Promise<BumperInfo>;
@@ -259,15 +269,16 @@ declare global {
 // and search text are local UI state. Never write SQLite or infer a committed
 // queue change merely because a button was clicked.
 function App() {
-  const [coHosts, setCoHosts] = useState<InternetSessionStatus['coHosts']>();
+  const [internetStatus, setInternetStatus] = useState<InternetSessionStatus>();
+  const coHosts = internetStatus?.coHosts;
   useEffect(() => {
     const bridge = window.tpv.internetSessions;
     let alive = true, received = false;
     const unsubscribe = bridge.subscribe(value => {
       received = true;
-      if (alive) setCoHosts(value.coHosts);
+      if (alive) setInternetStatus(value);
     });
-    void bridge.status().then(value => { if (alive && !received) setCoHosts(value.coHosts); }).catch(() => {});
+    void bridge.status().then(value => { if (alive && !received) setInternetStatus(value); }).catch(() => {});
     return () => { alive = false; unsubscribe(); };
   }, []);
   const karaFunAccount = useKaraFunAccount(window.tpv.karaFun);
@@ -281,6 +292,30 @@ function App() {
   useEffect(() => { let alive = true; void window.tpv.getAppVersion().then(value => {if(alive)setAppVersion(value);}).catch(() => {});return()=>{alive=false;}; }, []);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
+  const showId = state?.showId;
+  const [activityNow, setActivityNow] = useState(Date.now);
+  const [connectedSingers, setConnectedSingers] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (screen !== 'singers' || !showId) return;
+    let active = true, checking = false;
+    setConnectedSingers(new Set());
+    const refresh = async () => {
+      setActivityNow(Date.now());
+      if (checking) return;
+      checking = true;
+      try {
+        const value = await window.tpv.getConnectedSingers?.();
+        if (active) setConnectedSingers(new Set(value?.showId === showId ? value.singerIds : []));
+      } catch {
+        if (active) setConnectedSingers(new Set());
+      } finally {
+        checking = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [screen, showId]);
   const [collectionView, setCollectionView] = useState<CollectionView>('playlists');
   const [collectionSinger, setCollectionSinger] = useState<CollectionSingerTarget>();
   const [discoverView, setDiscoverView] = useState(initialDiscoverView);
@@ -323,6 +358,8 @@ function App() {
   const [collections, setCollections] = useState<CollectionsSnapshot>({ playlists: [], items: [], history: [], imported: { playlists: [], items: [] } });
   const [starSaving, setStarSaving] = useState(false);
   const starWritePending = useRef(false);
+  const recentlySang = useMemo(() => screen === 'singers' ? recentPerformers(collections.history, activityNow) : new Set<string>(),
+    [screen, collections.history, activityNow]);
   const kjPicks = useMemo(() => new Set(collections.items.filter(item => item.playlistId === KJ_PICKS_ID).map(item => item.versionId)), [collections.items]);
 
   const [singerName, setSingerName] = useState('');
@@ -340,13 +377,18 @@ function App() {
     setNoticeState(message); setNoticeTone(tone); setNoticeRecovery(recovery);
     if (message && tone !== 'error' && !recovery) noticeTimer.current = window.setTimeout(() => setNoticeState(current => current === message ? '' : current), 8000);
   }, []);
-  const changeCoHost = (change: CoHostChange) => {
+  const changeCoHost = async (change: CoHostChange): Promise<boolean> => {
     const bridge = window.tpv.internetSessions;
-    if (!bridge.changeCoHost) return;
-    const removing = change.action === 'revoke' || change.action === 'remove-permanent';
-    void bridge.changeCoHost(change).then(() => {
+    if (!bridge.changeCoHost) return false;
+    try {
+      await bridge.changeCoHost(change);
+      const removing = change.action === 'revoke' || change.action === 'remove-permanent';
       setNotice(removing ? 'Co-host access revoked.' : 'Co-host access granted.', 'success');
-    }).catch(error => setNotice(String(error), 'error'));
+      return true;
+    } catch {
+      setNotice('Could not update co-host access. Check that Live Queue is online and the singer is in the room.', 'error');
+      return false;
+    }
   };
   const dismissNotice = () => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
@@ -410,6 +452,20 @@ function App() {
   const [shortcuts, setShortcuts] = useState<Shortcuts>(DEFAULT_SHORTCUTS);
   const [shortcutsPath, setShortcutsPath] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const pendingCoHostFocus = useRef(false);
+  const focusCoHosts = () => {
+    pendingCoHostFocus.current = true;
+    setSettingsOpen(false);
+    navigateWorkspace('singers');
+  };
+  useEffect(() => {
+    if (settingsOpen || screen !== 'singers' || !hostVisiblePanels.library || !pendingCoHostFocus.current) return;
+    const frame = requestAnimationFrame(() => {
+      pendingCoHostFocus.current = false;
+      document.getElementById('manage-cohosts')?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [settingsOpen, screen, hostVisiblePanels.library]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const [settingsFocusRequest, setSettingsFocusRequest] = useState(0);
   const actionHandler = useRef<(action: AppAction) => void>(() => {});
@@ -1222,9 +1278,11 @@ function App() {
       <div className="topbar__actions">
         <Tooltip text={shortcutHint('Appearance', 'appearance')}><button className="icon-button accent-button" aria-label="Appearance" onClick={() => openPreferences('appearance')} disabled={!settingsPath || accentSaving}><Icon name="palette" /></button></Tooltip>
         <Tooltip text={`Search (${shortcuts.search.map(formatShortcut).join(', ')})`}><button className="icon-button" aria-label="Open library search" onClick={focusSearch}><Icon name="search" /></button></Tooltip>
-        <Tooltip text={shortcutHint('Singer Display', 'singerDisplay')}><button className="icon-button" aria-label="Singer display" onClick={() => void run(() => window.tpv.openDisplay())}><Icon name="display" /></button></Tooltip>
-        <Tooltip text={shortcutHint('Toggle singer display fullscreen', 'toggleFullscreen')}><button className="icon-button" aria-label="Toggle singer display fullscreen" onClick={() => void run(() => window.tpv.toggleDisplayFullscreen())}><Icon name="fullscreen" /></button></Tooltip>
+        <DisplayToolbar bridge={window.tpv.queueDisplay} singerHint={shortcutHint('Singer Display', 'singerDisplay')}
+          toggleSinger={() => run(() => window.tpv.toggleDisplay())} toggleQueue={() => run(() => window.tpv.queueDisplay.command('toggle'))} />
         <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Live Queue', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
+        <BumperToolbar volume={settings.bumperVolume} trackId={settings.autoBumperTrackId} includeBuiltIn={settings.includeBuiltInBumpers}
+          onError={message => setNotice(message, 'error')} />
         <Tooltip text={shortcutHint('Preferences', 'preferences')}><button className="icon-button" aria-label="Preferences" onClick={() => openPreferences()} disabled={!settingsPath || accentSaving}><Icon name="settings" /></button></Tooltip>
       </div>
     </header>
@@ -1350,30 +1408,20 @@ function App() {
         {screen === 'singers' && <>
           <h2>Singers</h2><form className="inline-form" onSubmit={addSinger}><label>Singer name<input autoComplete="off" value={singerName} onChange={e => setSingerName(e.target.value)} placeholder="Enter a name" maxLength={100} /></label><button className="primary" disabled={busy || !singerName.trim()} type="submit">Add singer</button></form>
           <h3>In This Show</h3>
-          {coHosts && <details className="section">
-            <summary>Manage Co-Hosts</summary>
-            <h4>This Room</h4>
-            {coHosts.singers.filter(s => s.scope === 'session').map(({ singerId }) => <div className="track-row" key={singerId}>
-              <strong>{state.singers.find(s => s.id === singerId)?.name ?? 'Singer'}</strong>
-              <button type="button" onClick={() => changeCoHost({ action: 'revoke', singerId })}>Revoke</button>
-            </div>)}
-            {!coHosts.singers.some(s => s.scope === 'session') && <p className="muted">No room co-hosts.</p>}
-            <h4>Permanent</h4>
-            {coHosts.permanent.map(({ key, name }) => <div className="track-row" key={key}>
-              <strong>{name}</strong>
-              <button type="button" onClick={() => changeCoHost({ action: 'remove-permanent', key })}>Revoke</button>
-            </div>)}
-            {coHosts.permanent.length === 0 && <p className="muted">No permanent co-hosts.</p>}
-          </details>}
+          <CoHostManager status={internetStatus} singers={state.singers} onLiveQueue={() => navigateWorkspace('remote')}
+            onCopyLink={() => void window.tpv.internetSessions.copyLink()
+              .then(() => setNotice('Live Queue link copied.', 'success'))
+              .catch(() => setNotice('Could not copy the Live Queue link.', 'error'))}
+            onChange={changeCoHost} />
           <p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>
           {([true, false] as const).map(active => {
-            const singers = state.singers.filter(singer => {
-              const available = !singer.archived && singer.unavailableUntilMs !== SINGER_ON_HOLD && timedSingerReturnAt(singer.unavailableUntilMs) <= clockMs;
-              return active === available;
-            });
+            const singers = state.singers.filter(singer => active ===
+              (!singer.archived && (connectedSingers.has(singer.id) || recentlySang.has(singer.id))));
             return <section className="singer-roster" key={active ? 'active' : 'inactive'} aria-label={active ? 'Active singers' : 'Inactive singers'}>
               <h4>{active ? 'Active Singers' : 'Inactive Singers'}</h4>
+              {active && <p className="muted">Singers using Live Queue or who sang in the last 3 hours.</p>}
               {singers.map(singer => <SingerAvailabilityControl key={singer.id} singer={singer} nowMs={clockMs} busy={busy}
+                activity={{ connected: connectedSingers.has(singer.id), recentPerformance: recentlySang.has(singer.id) }}
                 points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === singer.id)?.points ?? 0 : undefined}
                 credits={settings.applauseEnabled ? state.points?.accounts.find(account => account.singerId === singer.id)?.credits ?? 3 : undefined}
                 onChange={minutes => setAvailability(singer.id, minutes)} onHold={() => holdSinger(singer.id)}
@@ -1500,7 +1548,9 @@ function App() {
       onClose={() => setWorkspaceViewOpen(false)} onSave={async name => setSettings(await window.tpv.saveSettings(
         saveHostWorkspaceView(settings.hostWorkspaceViews, name, { layout: settings.layout, hostVisiblePanels,
           hostPanelSizes: panelSizesRef.current, hostPreviewPosition: settings.hostPreviewPosition })))} />}
-    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} libraryColumns={columnChoices} initialSection={settingsSection} focusRequest={settingsFocusRequest} searchInput={preferencesSearchInput} dropboxStatus={dropboxStatus} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
+    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} libraryColumns={columnChoices} initialSection={settingsSection} focusRequest={settingsFocusRequest} searchInput={preferencesSearchInput} dropboxStatus={dropboxStatus}
+      onManageCoHosts={focusCoHosts}
+      onManageLiveQueue={() => { setSettingsOpen(false); navigateWorkspace('remote'); }} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
     {editingVersion && <EditMetadataDialog version={editingVersion} onClose={() => setEditingVersion(null)} onSave={async (title, artist, isDuet, hostAnnotations) => {
       const result = await window.tpv.command({ type: 'editVersion', id: editingVersion.id, title, artist, isDuet,
         ...(hostAnnotations ? { hostAnnotations } : {}) });

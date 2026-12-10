@@ -19,7 +19,7 @@
 .topbar__status { display: flex; align-items: center; gap: 7px; min-width: 0; margin-left: auto; color: var(--muted); font-size: .8rem; white-space: nowrap; }
 .topbar__status > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .topbar__busy { display: flex; align-items: center; gap: 7px; color: var(--accent); font-size: .76rem; font-weight: 800; white-space: nowrap; }
-.topbar__actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.topbar__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; flex: 0 0 auto; max-width: 100%; }
 .topbar label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .topbar select { width: auto; }
 
@@ -166,7 +166,7 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .transport__controls .primary.icon-button { width: 46px; min-width: 46px; height: 46px; min-height: 46px; border-radius: 50%; }
 .transport { --transport-adjusted: #ffb64c; --transport-adjusted-glow: #f68713; }
 :root[data-theme='day'] .transport { --transport-adjusted: #8c4600; }
-.transport-setting[aria-disabled='true'] { opacity: .55; cursor: default; }
+.transport-setting[aria-disabled='true'] { opacity: .55; cursor: not-allowed; }
 .transport .transport-setting[data-modified] {
   color: var(--transport-adjusted);
   box-shadow: 0 0 8px color-mix(in srgb, var(--transport-adjusted-glow) 30%, transparent);
@@ -266,6 +266,16 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .discover-recordings { max-width: min(220px, 45vw); }
 .discover-recordings button { display: block; margin-block: 5px; width: 100%; text-align: left; }
 .singer-actions-menu__time { display: flex; align-items: center; gap: 6px; }
+.cohost-manager {
+  margin-block: 12px 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.cohost-manager h3 { margin-top: 0; }
+.cohost-manager h4, .cohost-manager p { margin-block: 8px; }
+.singer-roster__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .singer-roster + .singer-roster { margin-top: 20px; }
 .singer-roster h4 { margin-block: 12px 6px; }
 .singer-roster__name { display: inline-flex; align-items: center; gap: 6px; }
@@ -292,11 +302,39 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .playlist-create p { margin: 0; }
 .playlist-browser { display: grid; gap: 8px; margin-top: 12px; }
 .playlist-browser > label { max-width: 30rem; }
-.playlist-browser__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 8px; }
-.playlist-browser__item { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 0; padding: 8px 12px; text-align: left; }
-.playlist-browser__item strong, .playlist-browser__item small { overflow-wrap: anywhere; }
+.playlist-browser__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-block-start: 1px solid var(--line);
+}
+.playlist-browser__list > li { border-block-end: 1px solid var(--line); }
+.playlist-browser__list .playlist-browser__item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 11px;
+  border: 0;
+  border-inline-start: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+}
+.playlist-browser__item svg { color: var(--accent); }
+.playlist-browser__title { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
 .playlist-browser__item small { color: var(--muted); }
-.playlist-browser__item[aria-pressed='true'] { border-color: var(--accent); background: var(--panel-selected); }
+.playlist-browser__count { text-align: end; font-variant-numeric: tabular-nums; }
+.playlist-browser__list .playlist-browser__item:hover { background: var(--panel-raised); }
+.playlist-browser__list .playlist-browser__item[aria-pressed='true'] {
+  border-inline-start-color: var(--accent);
+  background: var(--panel-selected);
+}
+.playlist-browser__list .playlist-browser__item:focus-visible { outline-offset: -3px; }
+
 
 @media (max-width: 1120px) {
   .topbar__status { display: none; }

@@ -95,7 +95,7 @@ const env = { ...process.env, TPV_QA_PUBLIC: publicOrigin, TPV_QA_LOOPBACK: loop
   APPDATA: join(temporary, 'appdata'), LOCALAPPDATA: join(temporary, 'localappdata') };
 delete env.ELECTRON_RUN_AS_NODE;
 
-async function rehearseCoHosts(context, link) {
+async function rehearseCoHosts(context, link, controllerLink) {
   mobile = await context.newPage();
   mobile.setDefaultTimeout(15000);
   const landing = await new Promise((resolve, reject) => {
@@ -105,7 +105,8 @@ async function rehearseCoHosts(context, link) {
     }).once('error', reject);
   });
   assert.deepEqual(landing, { status: 302, location: '/app/?room=' + slug });
-  await mobile.goto(publicOrigin + landing.location);
+  assert.equal(controllerLink, publicOrigin + landing.location);
+  await mobile.goto(controllerLink);
   await mobile.waitForURL(url => url.pathname === '/app/' && url.searchParams.get('room') === slug);
   const join = mobile.locator('ion-modal.singer-sheet');
   await mobile.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Co-Host QA Singer');
@@ -115,10 +116,14 @@ async function rehearseCoHosts(context, link) {
   const playback = nav.getByRole('tab', { name: 'Playback', exact: true });
   assert.equal(await playback.count(), 0);
   await host.getByRole('button', { name: 'Singers', exact: true }).click();
-  await host.getByRole('button', { name: 'Actions for Co-Host QA Singer' }).click();
+  const activeSingers = host.getByRole('region', { name: 'Active singers', exact: true });
+  await activeSingers.getByText('Using Live Queue', { exact: true }).waitFor();
+  await activeSingers.getByRole('button', { name: 'Grant Co-Host…', exact: true }).click();
+  const grant = host.getByRole('dialog', { name: 'Co-host access for Co-Host QA Singer' });
+  assert.equal(await grant.getByRole('button', { name: 'Grant Permanent Access' }).count(), 0);
+  await grant.getByRole('button', { name: 'Grant for This Room', exact: true }).click();
+  await grant.waitFor({ state: 'detached' });
   const actions = host.getByRole('menu', { name: 'Co-Host QA Singer actions' });
-  assert.equal(await actions.getByRole('menuitem', { name: 'Promote to Permanent Co-Host' }).count(), 0);
-  await actions.getByRole('menuitem', { name: 'Promote as Co-Host' }).click();
   await playback.waitFor();
   assert.equal((await nav.getByRole('tab').allTextContents())[0], 'Playback');
   const { singers, versions } = await host.evaluate(() => window.tpv.getState());
@@ -191,8 +196,7 @@ async function rehearseCoHosts(context, link) {
   await host.getByRole('button', { name: 'Actions for Co-Host QA Singer' }).click();
   await actions.getByRole('menuitem', { name: 'Promote to Permanent Co-Host' }).click();
   await playback.waitFor();
-  await host.getByText('Manage Co-Hosts', { exact: true }).click();
-  await host.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await host.getByRole('region', { name: 'Manage Co-Hosts', exact: true }).getByRole('button', { name: 'Revoke', exact: true }).click();
   await playback.waitFor({ state: 'detached' });
   await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
   await host.getByRole('button', { name: 'End Session', exact: true }).click();
@@ -218,7 +222,30 @@ try {
   await host.evaluate(() => window.tpv.importFiles('files'));
   await waitForHostCondition(host, async expected => (await window.tpv.getState()).versions.length === expected, imports.length);
   const roomToggle = host.getByRole('button', { name: 'Toggle Live Queue', exact: true });
-  if (managed) {
+  let controllerLink;
+  if (testCoHosts) {
+    await host.getByRole('button', { name: 'Preferences', exact: true }).click();
+    const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
+    await preferences.getByRole('searchbox', { name: 'Search preferences', exact: true }).fill('remote host controller');
+    const queueSettings = preferences.getByText('Queue & Rooms', { exact: true });
+    if (!await queueSettings.evaluate(element => element.closest('details')?.open)) await queueSettings.click();
+    const controller = preferences.locator('[data-settings-section="remote-host"]');
+    await controller.getByRole('heading', { name: 'Remote Host Controller', exact: true }).waitFor();
+    assert.equal(await controller.getByLabel('Private network address', { exact: true }).isVisible(), false);
+    assert.equal(await controller.getByRole('button', { name: 'Choose TLS Certificate…', exact: true }).isVisible(), false);
+    await controller.getByRole('button', { name: 'Start Live Queue', exact: true }).click();
+    controllerLink = await controller.getByLabel('Room link', { exact: true }).inputValue();
+    await controller.getByRole('button', { name: 'Copy Room Link', exact: true }).click();
+    await controller.getByText('Room link copied.', { exact: true }).waitFor();
+    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), controllerLink);
+    await app.evaluate(({ shell }) => { shell.openExternal = async url => { globalThis.tpvLastOpenedExternal = url; }; });
+    await controller.getByRole('button', { name: 'Open Room', exact: true }).click();
+    await waitForHostCondition(app, () => typeof globalThis.tpvLastOpenedExternal === 'string');
+    assert.equal(await app.evaluate(() => globalThis.tpvLastOpenedExternal), controllerLink);
+    await controller.getByRole('button', { name: 'Manage Co-Hosts…', exact: true }).click();
+    await host.getByRole('heading', { name: 'Manage Co-Hosts', exact: true }).waitFor();
+    await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
+  } else if (managed) {
     await roomToggle.click();
     await waitForHostCondition(host, () => document.querySelector('.room-toggle')?.getAttribute('aria-pressed') === 'true');
     await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
@@ -373,7 +400,7 @@ try {
     const local = await route.fetch({ url: loopback + url.pathname + url.search, headers: { ...headers, host: new URL(publicOrigin).host }, maxRedirects: 0 });
     await route.fulfill({ response: local });
   });
-  if (testCoHosts) await rehearseCoHosts(context, link);
+  if (testCoHosts) await rehearseCoHosts(context, link, controllerLink);
   else {
   const singer = await context.newPage(); await singer.goto(link, { waitUntil: 'domcontentloaded' });
   if (testWebKit) {

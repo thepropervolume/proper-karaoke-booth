@@ -53,6 +53,8 @@ export class QueueDisplayWindow {
   constructor(private readonly options: Options) {}
 
   visible(): boolean { return !!this.window && !this.window.isDestroyed() && this.window.isVisible(); }
+  isFullscreen(): boolean { return !!this.window && !this.window.isDestroyed() && this.window.isFullScreen(); }
+  dismiss(): void { if (this.window && !this.window.isDestroyed()) this.window.close(); }
   hasRenderer(): boolean { return this.ready && !!this.window && !this.window.isDestroyed(); }
   canMove(): boolean { return this.visible() && this.destinations().some(display => display.id !== this.displayId); }
 
@@ -104,8 +106,9 @@ export class QueueDisplayWindow {
       fullscreen.changed(true);
       if (this.protectSingerOutput()) this.options.notice(separateFullscreenMessage);
       else this.rememberPlacement(window);
+      this.options.changed();
     });
-    window.on('leave-full-screen', () => { fullscreen.changed(false); this.rememberPlacement(window); });
+    window.on('leave-full-screen', () => { fullscreen.changed(false); this.rememberPlacement(window); this.options.changed(); });
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && fullscreen.exit()) event.preventDefault();
     });

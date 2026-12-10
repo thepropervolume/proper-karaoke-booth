@@ -3,7 +3,10 @@ const commonWords = new Set(['a', 'an', 'and', 'for', 'in', 'my', 'of', 'on', 't
 
 export function preferenceSearchTerms(query: string): string[] {
   const normalized = normalize(query);
-  return normalized ? normalized.split(' ').filter(term => !commonWords.has(term)) : [];
+  const terms = normalized ? normalized.split(' ').filter(term => !commonWords.has(term)) : [];
+  // A named window should outrank unrelated queue and fullscreen controls.
+  if (['queue screen', 'queue display'].includes(terms.join(' '))) return ['queue display'];
+  return terms;
 }
 
 /** Find every term within the category and one related set of controls. */

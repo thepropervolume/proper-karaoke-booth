@@ -10,7 +10,7 @@ import { BumperControls } from './BumperPanel';
 import { SharedCatalogControls } from './SharedCatalogControls';
 import { KeyboardShortcuts } from './KeyboardShortcuts';
 import { RatingProfileControls } from './RatingProfileControls';
-import { LocalControlSettings } from './LocalControlSettings';
+import { LocalApiSettings, LocalCliSettings } from './LocalControlSettings';
 import { HomeAssistantSettings } from './HomeAssistantSettings';
 import { LocalShowPresenceSettings } from './LocalShowPresenceSettings';
 import { RemoteHostSettings } from './RemoteHostSettings';
@@ -18,8 +18,9 @@ import { Icon } from './Icon';
 import { BlacklistSettings } from './BlacklistSettings';
 import { YouTubeSearchSettings } from './YouTubeSearchSettings';
 import { SingerBrandingSettings } from './SingerBrandingSettings';
-import { SingerIntermissionSettings, SingerQueueDisplaySettings } from './SingerQueueSettings';
+import { QueueDisplayActions, SingerDisplayActions, SingerIntermissionSettings, SingerQueueDisplaySettings } from './SingerQueueSettings';
 import { SettingsHelp } from './SettingsHelp';
+import { LiveQueuePreferenceActions } from './LiveQueuePreferenceActions';
 import { Tooltip } from './Tooltip';
 import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
@@ -29,20 +30,30 @@ import { DropboxCloudSettings } from './DropboxCloudSettings';
 import type { DropboxStatus } from '../domain/dropbox-cloud';
 import { SearchSourceCheckboxes } from './SourceToggles';
 import { searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
-import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, findHostWorkspaceView, isHostLayout, selectHostWorkspaceView } from '../domain/host-layout';
+import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, DEFAULT_HOST_VISIBLE_PANELS, findHostWorkspaceView, HOST_PANELS, isHostLayout, selectHostWorkspaceView } from '../domain/host-layout';
+import { HOST_ZOOM_LEVELS, type HostZoom } from '../domain/booth-workspace-settings';
 import type { Shortcuts } from '../domain/shortcuts';
-import type { SettingsSection } from '../domain/app-action';
+import type { PreferenceAction, SettingsSection } from '../domain/app-action';
 import { PreferenceCategory, type PreferenceTopic } from './PreferenceCategory';
 import { preferenceSearchTerms, preferenceTopicMatches } from './preference-search';
 import '../styles/settings.scss';
 
-const groupForSection = { blacklist: 'library', ratings: 'library', youtube: 'library', 'karaoke-nerds-cache': 'library' } as const;
+const settingsSectionAliases: Partial<Record<SettingsSection, SettingsSection>> = {
+  'audio-display': 'audio', 'local-control': 'api', 'configuration-files': 'external-configuration',
+};
+const groupForSection: Partial<Record<SettingsSection, SettingsSection>> = {
+  blacklist: 'library', ratings: 'library', youtube: 'library', 'karaoke-nerds-cache': 'library',
+  'remote-host': 'queue', 'singer-display': 'displays', 'queue-display': 'displays',
+  'home-assistant': 'integrations', api: 'advanced', cli: 'advanced', 'external-configuration': 'advanced',
+};
+const homeAssistantKeywords = 'MQTT automation smart home discovery broker Mosquitto host port TLS username password bridge URL token device name connectivity live queue control key';
 
 
-export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, searchInput, dropboxStatus, onSave, onClose }: {
+export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, searchInput, dropboxStatus, onManageLiveQueue, onManageCoHosts, onSave, onClose }: {
   value: Settings; path: string; shortcutsPath: string; onSave: (value: Partial<Settings>) => Promise<void>; onClose: () => void;
   libraryColumns: readonly LibraryColumn[]; shortcuts: Shortcuts; onSaveShortcuts: (value: Shortcuts) => Promise<void>; initialSection?: SettingsSection; focusRequest?: number;
   searchInput: React.Ref<HTMLInputElement>; dropboxStatus?: DropboxStatus;
+  onManageLiveQueue(): void; onManageCoHosts(): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(value);
@@ -73,6 +84,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const terms = preferenceSearchTerms(query);
   useEffect(() => { baseline.current!.appearance = value.appearance; setDraft(current => ({ ...current, appearance: value.appearance })); }, [value.appearance]);
+  useEffect(() => { baseline.current!.hostZoom = value.hostZoom; setDraft(current => ({ ...current, hostZoom: value.hostZoom })); }, [value.hostZoom]);
   useEffect(() => { baseline.current!.accentColor = value.accentColor; setDraft(current => ({ ...current, accentColor: value.accentColor })); }, [value.accentColor]);
   useEffect(() => { baseline.current!.fontFamily = value.fontFamily; setDraft(current => ({ ...current, fontFamily: value.fontFamily })); }, [value.fontFamily]);
   useEffect(() => {
@@ -81,26 +93,38 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     Object.assign(baseline.current!, layout);
     setDraft(current => ({ ...current, ...layout }));
   }, [value.layout, value.hostWorkspaceViewName, value.hostPreviewPosition, JSON.stringify(value.hostVisiblePanels), JSON.stringify(value.hostPanelSizes)]);
-  useEffect(() => { dialog.current?.showModal(); return () => dialog.current?.close(); }, []);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    element?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    return () => element?.close();
+  }, []);
   useEffect(() => {
     if (initialSection === 'general') return;
-    const group = initialSection in groupForSection ? groupForSection[initialSection as keyof typeof groupForSection] : initialSection;
+    const target = settingsSectionAliases[initialSection] ?? initialSection;
+    const group = groupForSection[target] ?? target;
     setQuery('');
     setOpenGroups({ [group]: true });
     const frame = requestAnimationFrame(() => {
-      const section = dialog.current?.querySelector(`[data-settings-section="${initialSection}"]`);
+      const section = dialog.current?.querySelector(`[data-settings-section="${target}"]`);
       section?.scrollIntoView({ block: 'start' });
-      section?.querySelector<HTMLElement>('summary, h3')?.focus({ preventScroll: true });
+      section?.querySelector<HTMLElement>('summary, h3, input')?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [initialSection, focusRequest]);
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault(); setSaving(true); setError('');
-    try { const next = { ...draft, metadataTemplates: templates.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+  const draftPatch = (): Partial<Settings> => {
+    const next = { ...draft, metadataTemplates: templates.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
       karaokeNerdsBrands: cacheBrands.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
       karaokeNerdsArtists: cacheArtists.split(/\r?\n/).map(line => line.trim()).filter(Boolean) };
-      const patch = Object.fromEntries((Object.keys(next) as (keyof Settings)[]).filter(key => JSON.stringify(next[key]) !== JSON.stringify(baseline.current![key])).map(key => [key, next[key]]));
-      await onSave(patch); onClose(); }
+    return Object.fromEntries((Object.keys(next) as (keyof Settings)[])
+      .filter(key => JSON.stringify(next[key]) !== JSON.stringify(baseline.current![key])).map(key => [key, next[key]]));
+  };
+  const leavePreferences = (navigate: () => void) => {
+    if (!saving && (!Object.keys(draftPatch()).length || window.confirm('Leave Preferences and discard unsaved changes?'))) navigate();
+  };
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault(); setSaving(true); setError('');
+    try { await onSave(draftPatch()); onClose(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setSaving(false); }
   };
@@ -109,6 +133,12 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     try { await window.tpv.revealConfigFile(kind); }
     catch (reason) { setError(`Could not show the file: ${reason instanceof Error ? reason.message : String(reason)}`); }
   };
+  const runWindowAction = async (action: () => Promise<void>) => {
+    setError('');
+    try { await action(); }
+    catch { setError('Could not complete this action. Try again from the corresponding menu.'); }
+  };
+  const runPreferenceAction = (action: PreferenceAction) => void runWindowAction(() => window.tpv.runPreferenceAction(action));
   const savedView = findHostWorkspaceView(draft.hostWorkspaceViews, draft.hostWorkspaceViewName);
   const viewModified = savedView && (savedView.layout !== draft.layout || savedView.hostPreviewPosition !== draft.hostPreviewPosition ||
     JSON.stringify(savedView.hostVisiblePanels) !== JSON.stringify(draft.hostVisiblePanels) ||
@@ -116,7 +146,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
   const workspaceSelection = savedView ? viewModified ? 'modified' : 'saved:' + savedView.name : draft.layout;
   const groups: { id: string; title: string; topics: PreferenceTopic[] }[] = [
     { id: 'appearance', title: 'Appearance', topics: [
-        { keywords: 'day night theme follow system workspace layout wider singer rotation wide library font accent color colour reset panel sizes singer preview position', controls: <>
+        { title: 'Theme & Font', keywords: 'day night theme follow system zoom text interface size accessibility font accent color colour', controls: <>
           <label>Appearance<select value={draft.appearance} onChange={event => setDraft({ ...draft, appearance: event.target.value as Settings['appearance'] })}>
               <option value="system">Follow system</option><option value="night">Night</option><option value="day">Day</option>
             </select></label>
@@ -132,6 +162,11 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               </select></label>
               <SettingsHelp label="Font help" text="Applies to the host workspace, singer-screen text and live lyrics. Lyrics already drawn into a video keep their original style." />
             </div>
+            <label>Interface zoom<select value={draft.hostZoom} onChange={event => setDraft(current => ({ ...current, hostZoom: Number(event.target.value) as HostZoom }))}>
+              {HOST_ZOOM_LEVELS.map(zoom => <option key={zoom} value={zoom}>{zoom}%</option>)}
+            </select></label>
+          </> },
+        { title: 'Workspace & Panels', keywords: 'workspace layout wider singer rotation wide library choose visible panels sidebar navigation library explorer preview container song queue playback controls reset panel sizes singer preview position host window full screen fullscreen', controls: <>
             <div className="settings-inline-help">
               <label>Workspace layout<select aria-label="Workspace layout" value={workspaceSelection} onChange={event => {
                 const selected = event.currentTarget.value;
@@ -150,7 +185,19 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <label>Singer Preview Position<select aria-label="Singer Preview Position" value={draft.hostPreviewPosition} onChange={event => setDraft({ ...draft, hostPreviewPosition: event.target.value as Settings['hostPreviewPosition'] })}>
               <option value="above">Above Host Queue</option><option value="below">Below Host Queue</option>
             </select></label>
-            <div className="settings-inline-help"><button type="button" onClick={() => setDraft({ ...draft, hostPanelSizes: { ...DEFAULT_HOST_PANEL_SIZES } })}>Reset Panel Sizes</button><SettingsHelp label="Panel resizing help" text="Drag separators to resize panels. Arrow keys move a focused separator; Shift moves farther. Double-click to reset." /></div>
+            <fieldset className="settings-visible-panels">
+              <legend>Visible Panels</legend>
+              {HOST_PANELS.map(({ id, label }) => <label key={id} className="settings-check">
+                <input type="checkbox" checked={draft.hostVisiblePanels[id]} onChange={event => {
+                  const checked = event.currentTarget.checked;
+                  setDraft(current => ({ ...current, hostVisiblePanels: { ...current.hostVisiblePanels, [id]: checked } }));
+                }} /> {label}
+              </label>)}
+            </fieldset>
+            <div className="settings-inline-help">
+              <button type="button" onClick={() => void runWindowAction(() => window.tpv.toggleHostFullscreen())}>Toggle Host Full Screen</button>
+              <button type="button" onClick={() => setDraft(current => ({ ...current, hostVisiblePanels: { ...DEFAULT_HOST_VISIBLE_PANELS } }))}>Reset Visible Panels</button>
+              <button type="button" onClick={() => setDraft({ ...draft, hostPanelSizes: { ...DEFAULT_HOST_PANEL_SIZES } })}>Reset Panel Sizes</button><SettingsHelp label="Panel resizing help" text="Drag separators to resize panels. Arrow keys move a focused separator; Shift moves farther. Double-click to reset." /></div>
           </> }
     ] },
     { id: 'library', title: 'Library & Sources', topics: [
@@ -238,7 +285,8 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               <input id="future-requests-limit" type="number" min="0" max="50" step="1" required value={draft.maxFutureRequestsPerSinger} onChange={event => setDraft({ ...draft, maxFutureRequestsPerSinger: event.target.valueAsNumber })} />
             </div>
           </> },
-        { title: 'Live Queue', keywords: 'remote queueing internet room discover nearby mobile private local network guest LAN TLS certificates invitation access', controls: <>
+        { title: 'Live Queue', keywords: 'enable live queue remote queueing internet room discover nearby mobile guest invitation access QR code image', controls: <>
+          <LiveQueuePreferenceActions bridge={window.tpv.internetSessions} />
           <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show Live Queue QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
           <div className="settings-field">
@@ -251,10 +299,12 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Live Queue button in the toolbar to start or stop accepting requests." />
           </div>
           </> },
-        { id: 'remote-host', title: 'Remote Host Controller', keywords: 'KJ remote browser controller host username password private network TLS transport approve queue',
-          controls: <RemoteHostSettings bridge={window.tpv.remoteHostController} /> },
+        { id: 'remote-host', title: 'Remote Host Controller', keywords: 'remote browser playback mobile phone co-host link KJ username password private network TLS approve queue',
+          controls: <RemoteHostSettings bridge={window.tpv.remoteHostController} room={window.tpv.internetSessions}
+            onManageLiveQueue={() => leavePreferences(onManageLiveQueue)}
+            onManageCoHosts={() => leavePreferences(onManageCoHosts)} /> },
     ] },
-    { id: 'audio-display', title: 'Audio & Display', topics: [
+    { id: 'audio', title: 'Audio', topics: [
         { title: 'Audio Controls', keywords: 'output device speaker headphones sink playback volume gain pause interval seconds gap between songs enable applause clap', controls: <>
           <AudioOutputPicker value={draft.audioOutputId} onChange={audioOutputId => setDraft({ ...draft, audioOutputId })} />
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.applauseEnabled} onChange={event => setDraft({ ...draft, applauseEnabled: event.target.checked })} /> Enable applause</label><SettingsHelp label="Applause help" text="Allows the host and singers to send applause during the show." /></div>
@@ -278,12 +328,25 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
         { title: 'Bumper Music', keywords: 'play music bumper interlude filler auto automatic between songs when app opens launch fade in include built in background soundtrack next track preview add custom audio', controls: <>
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.bumperOnLaunch} onChange={event => setDraft({ ...draft, bumperOnLaunch: event.target.checked })} /> Play bumper music when the app opens</label><SettingsHelp label="Startup music help" text="Starts the selected bumper after your audio output and workspace are ready." /></div>
             <label>Bumper Fade-In<span className="settings-range"><input aria-label="Bumper Fade-In" type="range" min="500" max="1700" step="50" value={draft.bumperFadeMs} onChange={event => setDraft({ ...draft, bumperFadeMs: Number(event.target.value) })} /><output>{draft.bumperFadeMs} ms</output></span></label>
+            <div className="settings-field">
+              <div className="settings-control-help"><label htmlFor="bumper-volume-preference">Bumper Volume</label>
+                <SettingsHelp label="Bumper volume help" text="Adjusts only bumper music, including launch and between-song playback." /></div>
+              <div className="settings-range">
+                <input id="bumper-volume-preference" type="range" min="0" max="100" step="1"
+                  aria-valuetext={Math.round(draft.bumperVolume * 100) + '%'} value={Math.round(draft.bumperVolume * 100)}
+                  onChange={event => setDraft({ ...draft, bumperVolume: Number(event.target.value) / 100 })} />
+                <output htmlFor="bumper-volume-preference">{Math.round(draft.bumperVolume * 100)}%</output>
+              </div>
+            </div>
             <BumperControls autoBumper={draft.autoBumper} autoBumperTrackId={draft.autoBumperTrackId}
               includeBuiltIn={draft.includeBuiltInBumpers}
               onBuiltInChange={(includeBuiltInBumpers, autoBumperTrackId) => setDraft({ ...draft, includeBuiltInBumpers, autoBumperTrackId })}
               onAutoChange={(autoBumper, autoBumperTrackId) => setDraft({ ...draft, autoBumper, autoBumperTrackId })} />
           </> },
+    ] },
+    { id: 'displays', title: 'Displays', topics: [
         { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay between songs intermission full queue totals points songs sung', controls: <>
+          <SingerDisplayActions bridge={window.tpv.queueDisplay} />
           <div className="settings-control-help">
             <label className="settings-check"><input type="checkbox" checked={draft.singerScreenEnabled} onChange={event => setDraft({ ...draft, singerScreenEnabled: event.target.checked })} /> Share the singer screen with browsers on the local network</label>
             <SettingsHelp label="Singer screen sharing help" text="Shares a read-only visual screen in the browser. Sound stays with the host. On Windows, start sharing in Live Queue after each launch." />
@@ -305,8 +368,15 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.singerDisplayFullscreen} onChange={event => setDraft({ ...draft, singerDisplayFullscreen: event.target.checked })} /> Open singer display fullscreen</label><SettingsHelp label="Fullscreen singer display help" text="Open the separate singer window fullscreen on its saved display." /></div>
             <SingerBrandingSettings value={draft} onChange={setDraft} />
           </> },
-        { id: 'queue-display', title: 'Queue Display', keywords: 'singer venue TV separate window monitor upcoming queue all singers totals show points songs sung larger text cycle pages',
-          controls: <SingerQueueDisplaySettings value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /> }
+        { id: 'queue-display', title: 'Queue Display', keywords: 'queue screen singer venue TV separate window monitor upcoming audience queue all singers totals show points songs sung larger text cycle pages move fullscreen full screen',
+          controls: <>
+            <QueueDisplayActions bridge={window.tpv.queueDisplay} />
+            <SingerQueueDisplaySettings value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
+          </> }
+    ] },
+    { id: 'integrations', title: 'Integrations', topics: [
+        { id: 'home-assistant', title: 'Home Assistant', keywords: homeAssistantKeywords,
+          controls: <HomeAssistantSettings active={!!openGroups.integrations && preferenceTopicMatches(terms, 'Integrations', 'Home Assistant', homeAssistantKeywords)} /> },
     ] },
     { id: 'keyboard-shortcuts', title: 'Keyboard Shortcuts', topics: [
         { keywords: 'hotkeys keybindings custom shortcut keyboard binding reset restore defaults edit keys space play pause', controls: <>
@@ -320,20 +390,20 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
         { id: 'analytics', title: 'Analytics', keywords: 'local show activity share report privacy consent telemetry private dashboard',
           controls: <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} learnMore={() => window.tpv.showAnalyticsDocumentation()} /> },
     ] },
-    { id: 'local-control', title: 'Local API and CLI', topics: [
-        { keywords: 'command line local control queue control install CLI PATH documentation tpv karaoke booth shell API localhost port', controls: <>
-          <LocalControlSettings enabled={draft.localControlEnabled} queueEnabled={draft.localQueueControlEnabled} playbackEnabled={draft.localPlaybackControlEnabled}
+    { id: 'advanced', title: 'Advanced Settings', topics: [
+        { id: 'api', title: 'API', keywords: 'local API and CLI control queue playback connection localhost authentication port', controls:
+          <LocalApiSettings enabled={draft.localControlEnabled} queueEnabled={draft.localQueueControlEnabled} playbackEnabled={draft.localPlaybackControlEnabled}
             onChange={localControlEnabled => setDraft({ ...draft, localControlEnabled, localQueueControlEnabled: localControlEnabled && draft.localQueueControlEnabled, localPlaybackControlEnabled: localControlEnabled && draft.localPlaybackControlEnabled })}
             onQueueChange={localQueueControlEnabled => setDraft({ ...draft, localQueueControlEnabled })}
-            onPlaybackChange={localPlaybackControlEnabled => setDraft({ ...draft, localPlaybackControlEnabled })} />
-          </> }
-    ] },
-    { id: 'home-assistant', title: 'Home Assistant', topics: [
-        { keywords: 'MQTT automation smart home discovery broker Mosquitto host port TLS username password bridge URL token device name connectivity live queue control key',
-          controls: <HomeAssistantSettings active={!!openGroups['home-assistant']} /> },
-    ] },
-    { id: 'configuration-files', title: 'Configuration Files', topics: [
-        { keywords: 'settings json keybindings json file manager configuration path edit files restart diagnostics log crash errors', controls: <>
+            onPlaybackChange={localPlaybackControlEnabled => setDraft({ ...draft, localPlaybackControlEnabled })} /> },
+        { id: 'cli', title: 'CLI', keywords: 'command line local API and CLI control install CLI PATH documentation tpv karaoke booth shell terminal',
+          controls: <LocalCliSettings /> },
+        { id: 'external-configuration', title: 'External Configuration', keywords: 'configuration files settings.json keybindings.json file manager path edit files import export restart diagnostics event log crash errors', controls: <>
+          <div className="settings-inline-help">
+            <button type="button" onClick={() => runPreferenceAction('importConfiguration')}>Import Configuration…</button>
+            <button type="button" onClick={() => runPreferenceAction('exportConfiguration')}>Export Current Configuration…</button>
+            <button type="button" onClick={() => runPreferenceAction('viewEventLogs')}>View Logs</button>
+          </div>
           <div className="settings-control-help">
             <Tooltip text={path}><button className="settings-file" type="button" onClick={() => void reveal('settings')}>Show settings.json in file manager</button></Tooltip>
             <SettingsHelp label="Editing preferences file help" text="Close KaraBooth before editing settings.json. Restart the app to apply your edits." />
@@ -361,7 +431,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
       requestAnimationFrame(() => { field.focus(); field.reportValidity(); });
     }}>
       <div className="settings-dialog__header">
-        <div className="settings-inline-help"><h2 id="settings-title">Preferences</h2><SettingsHelp label="Saving preferences help" text="Expand one section or hold Alt or Option while opening another. Save to apply preferences. Logo selection, keyboard shortcuts and Home Assistant save separately." /></div>
+        <div className="settings-inline-help"><h2 id="settings-title">Preferences</h2><SettingsHelp label="Saving preferences help" hoverOnly text="Hold Alt or Option to open multiple sections. Select Save preferences to apply changes. Logo selection, keyboard shortcuts and Home Assistant save separately." /></div>
         <button type="button" className="icon-button settings-dialog__close" aria-label="Close preferences" onClick={onClose} disabled={saving}><Icon name="close" /></button>
       </div>
       <div className="settings-search">

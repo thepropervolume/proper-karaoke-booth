@@ -5,6 +5,14 @@ export type SingerQueuePerson = { name: string; points?: number; songsSung?: num
 export type SingerQueueTurn = { singers: SingerQueuePerson[]; title: string; artist: string };
 export type SingerQueueUpcoming = SingerQueueTurn & { position: number; status: 'queued' | 'preparing' | 'waiting' };
 export type QueuePageDirection = -1 | 1;
+export const QUEUE_DISPLAY_ACTIONS = ['open', 'close', 'toggle', 'move', 'toggleFullscreen', 'previousPage', 'nextPage'] as const;
+export type QueueDisplayAction = typeof QUEUE_DISPLAY_ACTIONS[number];
+export type QueueDisplayStatus = { visible: boolean; canMove: boolean; canPage: boolean; fullscreen: boolean; singerVisible: boolean };
+export type QueueDisplayBridge = {
+  status(): Promise<QueueDisplayStatus>;
+  command(action: QueueDisplayAction): Promise<void>;
+  onStatus(listener: (status: QueueDisplayStatus) => void): () => void;
+};
 
 /** Projection for a public screen. Credentials, local paths and internal IDs stay in main. */
 export type SingerQueueDisplayState = {

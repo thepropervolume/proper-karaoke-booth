@@ -4,18 +4,45 @@ import type { CollectionSingerTarget } from './CollectionsPanel';
 import type { Singer } from '../domain';
 import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availability';
 import type { CoHostAccess, CoHostChange } from '../domain/cohost';
+import type { SingerActivity } from './singer-activity';
 
 /** Singer actions are tucked into a keyboard-accessible context menu. */
-export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onRename, removeBlocked, points, credits, coHost, onCoHost, onCollection }: {
+export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onRename, removeBlocked, points, credits, coHost, onCoHost, onCollection, activity }: {
   singer: Singer; nowMs: number; busy: boolean; onChange: (minutes: number) => void; onHold: () => void; onRemove: () => void;
   onRename: (name: string) => Promise<boolean>;
   removeBlocked: boolean; points?: number; credits?: number;
   onCollection: (view: CollectionSingerTarget['view']) => void;
-  coHost?: CoHostAccess['singers'][number]; onCoHost?: (change: CoHostChange) => void;
+  coHost?: CoHostAccess['singers'][number]; onCoHost?: (change: CoHostChange) => Promise<boolean>;
+  activity?: SingerActivity;
 }) {
   const [minutes, setMinutes] = useState(5);
   const [menu, setMenu] = useState<{x:number;y:number} | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [coHostOpen, setCoHostOpen] = useState(false);
+  const [coHostBusy, setCoHostBusy] = useState(false);
+  const [coHostError, setCoHostError] = useState(false);
+  const coHostHeading = useId();
+  const coHostDialog = useRef<HTMLDialogElement>(null);
+  const coHostButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!coHostOpen) return;
+    if (coHost && coHostDialog.current && !coHostDialog.current.open) coHostDialog.current.showModal();
+    else if (!coHost) {
+      setCoHostOpen(false);
+      menuButton.current?.focus();
+    }
+  }, [coHostOpen, coHost]);
+  const updateCoHost = async (action: 'promote' | 'permanent' | 'revoke') => {
+    if (!onCoHost || coHostBusy) return;
+    setCoHostBusy(true);
+    setCoHostError(false);
+    try {
+      if (await onCoHost({ action, singerId: singer.id })) coHostDialog.current?.close();
+      else setCoHostError(true);
+    } finally {
+      setCoHostBusy(false);
+    }
+  };
   const accountHeading = useId();
   const accountDialog = useRef<HTMLDialogElement>(null);
   const menuElement = useRef<HTMLDivElement>(null);
@@ -50,9 +77,17 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
     <div><strong className="singer-roster__name">{singer.name}
       {registered && <span className="singer-roster__account" role="img" aria-label="Registered account" title="Registered account"><Icon name="account" /></span>}
     </strong><small>{singer.archived ? 'Removed from this show' : held ? 'On hold' : remaining ? `Unavailable · back in ${remaining} min` : 'Available'}</small>
+      {!singer.archived && activity?.connected && <small>Using Live Queue</small>}
+      {!singer.archived && activity?.recentPerformance && <small>Sang in the last 3 hours</small>}
       {coHost?.scope && <small>{coHost.scope === 'permanent' ? 'Permanent co-host' : 'Room co-host'}</small>}
       {(points !== undefined || credits !== undefined) && <small>{points !== undefined && `${points} points`}{points !== undefined && credits !== undefined && ' · '}{credits !== undefined && `${credits} applause credits`}</small>}</div>
-    <button ref={menuButton} type="button" aria-label={`Actions for ${singer.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); open(rect.left, rect.bottom); }}>⋯</button>
+    <div className="singer-roster__actions">
+      {!singer.archived && coHost && onCoHost && <button ref={coHostButton} type="button" aria-haspopup="dialog"
+        disabled={busy || coHostBusy} onClick={() => { setCoHostError(false); setCoHostOpen(true); }}>
+        {coHost.scope ? 'Manage Co-Host…' : 'Grant Co-Host…'}
+      </button>}
+      <button ref={menuButton} type="button" aria-label={`Actions for ${singer.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); open(rect.left, rect.bottom); }}>⋯</button>
+    </div>
     {rename !== null && <form className="inline-form" style={{ gridColumn: '1 / -1' }}
       onKeyDown={event => { if (event.key === 'Escape' && !busy) setRename(null); }}
       onSubmit={async event => {
@@ -91,6 +126,30 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
       <button role="menuitem" disabled={busy || removeBlocked} onClick={() => { setMenu(null); onRemove(); }}>Remove from show…</button>
       </>}
     </div>}
+    {coHostOpen && coHost && <dialog ref={coHostDialog} className="settings-dialog singer-account-dialog"
+      aria-labelledby={coHostHeading}
+      onCancel={event => { if (coHostBusy) event.preventDefault(); }}
+      onClose={() => { setCoHostOpen(false); coHostButton.current?.focus(); }}>
+      <form method="dialog">
+        <h2 id={coHostHeading}>Co-host access for {singer.name}</h2>
+        <p className="muted">Co-hosts can manage playback and the song queue from their phones.</p>
+        {coHost.scope === 'session' && <p>They are a co-host for this room.</p>}
+        {coHost.scope === 'permanent' && <p>Their account has permanent co-host access.</p>}
+        {coHostError && <p role="alert">Could not update access. Check that the singer is still in the room.</p>}
+        <div className="singer-roster__actions">
+          <button type="submit" autoFocus disabled={coHostBusy}>Close</button>
+          {!coHost.scope && <button type="button" className="primary" disabled={coHostBusy} onClick={() => void updateCoHost('promote')}>
+            Grant for This Room
+          </button>}
+          {coHost.scope !== 'permanent' && coHost.canMakePermanent && <button
+            type="button" disabled={coHostBusy} onClick={() => void updateCoHost('permanent')}>Grant Permanent Access</button>}
+          {coHost.scope && <button type="button" disabled={coHostBusy} onClick={() => void updateCoHost('revoke')}>Revoke Access</button>}
+        </div>
+        {coHost.scope !== 'permanent' && <p className="muted">{coHost.canMakePermanent
+          ? 'Permanent access follows this account into future rooms you host.'
+          : 'For permanent access, ask the singer to sign in to their KaraBooth account and open this room.'}</p>}
+      </form>
+    </dialog>}
     {accountOpen && registered && <dialog ref={accountDialog} className="settings-dialog singer-account-dialog" aria-labelledby={accountHeading}
       onClose={() => { setAccountOpen(false); menuButton.current?.focus(); }}>
       <form method="dialog">

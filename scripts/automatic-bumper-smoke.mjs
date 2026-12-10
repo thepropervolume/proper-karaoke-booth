@@ -119,7 +119,7 @@ try {
   assert.equal(custom.length, 1);
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
-  const audioGroup = preferences.locator('summary').filter({ hasText: /^Audio & Display$/ });
+  const audioGroup = preferences.locator('summary').filter({ hasText: /^Audio$/ });
   if (!await audioGroup.evaluate(summary => summary.parentElement.open)) await audioGroup.click();
   await preferences.getByRole('checkbox', { name: 'Include built-in tracks' }).uncheck();
   const trackPicker = preferences.getByLabel('Automatic bumper track');

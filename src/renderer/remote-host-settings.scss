@@ -1,0 +1,15 @@
+.settings-remote-host, .settings-remote-host__local {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+.settings-remote-host__advanced {
+  padding-inline-start: .75rem;
+  border-inline-start: 2px solid var(--line);
+}
+.settings-dialog .settings-remote-host .settings-remote-host__advanced > summary {
+  padding: .25rem 0;
+  font-size: .95rem;
+}
+.settings-remote-host__local { margin-block-start: .5rem; }
+

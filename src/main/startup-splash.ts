@@ -5,15 +5,17 @@ import { BOOTH_PRODUCT_NAME } from './application-menu';
 
 const SITE = 'https://thepropervolume.com/';
 const QUIT = 'about:blank#quit-karabooth-startup';
-const STALL_MS = 15_000;
-const MINIMUM_VISIBLE_MS = 3_500;
+const VISIBLE_MS = 5_000;
+const FADE_MS = 260;
 
 /** A lightweight local window while the host loads its show. It receives no host preload or IPC. */
 export class StartupSplash {
   private readonly window: BrowserWindow;
-  private readonly deadline: ReturnType<typeof setTimeout>;
-  private handoffTimer?: ReturnType<typeof setTimeout>;
-  private shownAt?: number;
+  private deadline?: ReturnType<typeof setTimeout>;
+  private fadeTimer?: ReturnType<typeof setTimeout>;
+  private fading = false;
+  private elapsed = false;
+  private handoffInactive = false;
   private ready?: { host: BrowserWindow; onShown: () => void };
   private webOpened = false;
   private dismissing = false;
@@ -45,67 +47,57 @@ export class StartupSplash {
     window.on('closed', () => {
       if (!this.dismissing) app.quit();
     });
-    const unavailable = () => { if (this.ready) this.finishHandoff(); else this.dismiss(); };
+    const unavailable = () => this.finishHandoff();
     window.webContents.once('render-process-gone', unavailable);
-    const loaded = window.loadFile(join(uiRoot, 'splash/index.html'), { query: { theme: night ? 'night' : 'day' } });
-    void loaded.then(() => {
-      if (window.isDestroyed()) return;
+    this.deadline = setTimeout(unavailable, VISIBLE_MS);
+    void window.loadFile(join(uiRoot, 'splash/index.html'), { query: { theme: night ? 'night' : 'day' } }).then(() => {
+      if (this.elapsed || window.isDestroyed()) return;
+      clearTimeout(this.deadline);
       window.show();
-      this.shownAt = performance.now();
-      if (this.ready) this.scheduleHandoff();
+      this.deadline = setTimeout(() => this.startFade(), VISIBLE_MS);
+      if (this.ready) this.showReadyStatus();
     }).catch(unavailable);
-    this.deadline = setTimeout(() => {
-      void loaded.then(() => {
-        if (!window.isDestroyed() && !this.ready) return window.webContents.executeJavaScript("document.documentElement.dataset.startupState = 'waiting'");
-      }).catch(() => {});
-    }, STALL_MS);
-    this.deadline.unref();
   }
 
   showHost(host: BrowserWindow, onShown: () => void): void {
     if (this.ready) return;
     this.ready = { host, onShown };
-    clearTimeout(this.deadline);
-    this.scheduleHandoff();
+    if (this.elapsed || this.window.isDestroyed()) this.finishHandoff();
+    else if (!this.fading) this.showReadyStatus();
   }
 
-  private scheduleHandoff(): void {
-    clearTimeout(this.handoffTimer);
-    if (this.window.isDestroyed()) { this.finishHandoff(); return; }
-    const shownAt = this.shownAt;
-    if (shownAt === undefined) {
-      // If the splash itself stalls, don't hold an already usable workspace.
-      this.handoffTimer = setTimeout(() => this.finishHandoff(), MINIMUM_VISIBLE_MS);
-      return;
-    }
+  private showReadyStatus(): void {
     void this.window.webContents.executeJavaScript("document.documentElement.dataset.startupState = 'ready'").catch(() => {});
-    this.handoffTimer = setTimeout(() => this.waitForPointer(), Math.max(0, MINIMUM_VISIBLE_MS - (performance.now() - shownAt)));
   }
 
-  private waitForPointer(): void {
-    if (!this.ready) return;
-    if (this.webOpened || this.window.isDestroyed()) { this.finishHandoff(); return; }
-    // Query the local window rather than global coordinates, which Wayland may not expose.
-    // Keep a fallback in case the renderer stops responding during the handoff.
-    this.handoffTimer = setTimeout(() => this.finishHandoff(), 1_000);
-    void this.window.webContents.executeJavaScript("document.documentElement.matches(':hover')").then(hovered => {
-      if (!this.ready) return;
-      clearTimeout(this.handoffTimer);
-      if (hovered === true) this.handoffTimer = setTimeout(() => this.waitForPointer(), 100);
-      else this.finishHandoff();
-    }).catch(() => this.finishHandoff());
+  private startFade(): void {
+    if (this.window.isDestroyed()) return;
+    this.fading = true;
+    this.handoffInactive = this.webOpened || !this.window.isFocused();
+    this.fadeTimer = setTimeout(() => this.finishHandoff(), FADE_MS);
+    void this.window.webContents.executeJavaScript("document.documentElement.dataset.fading = 'true'").catch(() => {});
   }
 
   private finishHandoff(): void {
     const ready = this.ready;
-    if (!ready) return;
-    const { host, onShown } = ready;
-    // A website click or task switch should not pull focus back from another application.
-    if (!host.isDestroyed()) {
-      if (this.webOpened || (!this.window.isDestroyed() && this.window.isVisible() && !this.window.isFocused())) host.showInactive();
-      else host.show();
+    const inactive = this.handoffInactive || this.webOpened ||
+      (!this.window.isDestroyed() && this.window.isVisible() && !this.window.isFocused());
+    if (!ready) {
+      this.elapsed = true;
+      this.handoffInactive = inactive;
+      clearTimeout(this.deadline);
+      clearTimeout(this.fadeTimer);
+      // Retain the hidden window until startup creates the host. Closing the
+      // last window can terminate Electron during a slow workspace load.
+      if (!this.window.isDestroyed()) this.window.hide();
+      return;
     }
     this.dismiss();
+    const { host, onShown } = ready;
+    if (!host.isDestroyed()) {
+      if (inactive) host.showInactive();
+      else host.show();
+    }
     onShown();
   }
 
@@ -115,7 +107,7 @@ export class StartupSplash {
 
   dismiss(): void {
     clearTimeout(this.deadline);
-    clearTimeout(this.handoffTimer);
+    clearTimeout(this.fadeTimer);
     this.ready = undefined;
     this.dismissing = true;
     if (!this.window.isDestroyed()) this.window.destroy();
