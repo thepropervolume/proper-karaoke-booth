@@ -278,7 +278,7 @@ Search and right-click Party Tyme results to add them to the ordinary queue with
 
 In **Singers**, right-click a singer or choose their actions button for **Rename Singer**, availability and **Remove from show**. Rename updates the display name on their existing singer record. Queued songs, playlists and points stay assigned to that record, and past performances retain the names recorded at the time. Removal requires confirmation and is blocked until their pending, waiting, staged or playing songs, including duets, are removed or reassigned. It archives their show identity: existing history, playlist ownership and points remain, but the singer no longer appears in new song selections and their remote session and resume access end. A returning person can join again as a new singer.
 
-In **Collections → Singer Playlists**, search the visible list by playlist or singer name and select a result. Expand **Create a playlist** to add one for an active singer. Existing playlists belonging to removed singers retain their names and contents.
+In **Collections → Singer Playlists**, search the visible list by playlist or singer name and select a result. Choose **New Playlist** to add one for an active singer. KaraBooth fills in the singer when the list is filtered to an active singer. Existing playlists belonging to removed singers retain their names and contents.
 
 In **Collections → Imported**, folder imports appear under the folder you selected, including tracks in its subfolders. Files picked individually appear under **Other**. For an older library, Booth groups tracks with the same saved parent folder and places single tracks or conversions with no saved original location in **Other**.
 

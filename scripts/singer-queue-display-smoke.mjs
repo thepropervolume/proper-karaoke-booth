@@ -90,7 +90,7 @@ try {
   await mkdir(profile);
   await writeFile(join(profile, 'settings.json'), JSON.stringify({
     hostHandle: 'queue-display-smoke', sharedCatalogEnabled: false, providerCatalogEnabled: false, youtubeSearchEnabled: false,
-    singerScreenEnabled: false, localControlEnabled: false, autoBumper: false, bumperOnLaunch: false, autoAdvance: false,
+    singerScreenEnabled: false, localControlEnabled: false, autoBumper: false, bumperOnLaunch: false, autoAdvance: false, autoStartQueued: false,
     autoApprove: true, masterVolume: 0, pointsEnabled: true, desktopUpdateMode: 'off',
   }));
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin',
@@ -137,6 +137,8 @@ try {
   await waitForHostCondition(app, ({ BrowserWindow }, path) => BrowserWindow.getAllWindows()
     .some(window => window.webContents.getURL().includes(path) && window.isVisible()), queuePath);
   const lyrics = await waitForWindow(lyricsPath);
+  await queue.getByRole('heading', { name: 'Ready for the next singer', exact: true }).waitFor();
+  assert.equal(await queue.locator('.sq-spotlights, .sq-rotation').count(), 0, 'An empty rotation needs only one message.');
   assert.equal(await queue.evaluate(() => document.querySelectorAll('audio, video').length), 0);
   assert.deepEqual(await queue.evaluate(() => ({ queue: !!window.tpvQueueDisplay, host: !!window.tpv, transport: !!window.tpvDisplay })), { queue: true, host: false, transport: false },
     'The venue display must not have a host or media bridge.');
@@ -203,6 +205,7 @@ try {
   const paused = await host.evaluate(() => window.tpv.getState());
   assert.equal(paused.playback.status, 'paused');
   assert.equal(paused.playback.generationId, generation);
+  await queue.getByRole('heading', { name: 'Paused', exact: true }).waitFor();
 
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
   let assignedMonitor;
@@ -265,6 +268,9 @@ try {
   const intermission = lyrics.locator(queueOverlay);
   await intermission.waitFor();
   await intermission.getByText('Jamie Queue QA', { exact: true }).first().waitFor();
+  await intermission.getByRole('heading', { name: 'Next up', exact: true }).waitFor();
+  assert.equal(await intermission.locator('.sq-card').count(), 1, 'A ready turn during intermission needs only the next card.');
+  assert.equal(await intermission.locator('.sq-rotation, .sq-ready').count(), 0);
   assert.equal(await intermission.locator('.sq-total').count(), 0, 'Venue totals must not publish to the intermission screen.');
   await menu(labels.open);
   queue = await waitForWindow(queuePath);

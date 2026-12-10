@@ -1,5 +1,5 @@
 import { RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CollectionsAction, CollectionsSnapshot } from '../domain/collections';
 import type { Singer, Version } from '../domain/index';
 import { historyView } from '../domain/history-view';
@@ -65,6 +65,16 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
   const [playlistSinger, setPlaylistSinger] = useState(singerTarget?.view === 'playlists' ? singerTarget.singerId : '');
   const [ownerId, setOwnerId] = useState('');
   const [name, setName] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createSaving, setCreateSaving] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [createMessage, setCreateMessage] = useState('');
+  const createPanelId = useId();
+  const createButton = useRef<HTMLButtonElement>(null);
+  const playlistHeading = useRef<HTMLHeadingElement>(null);
+  const pendingPlaylistFocus = useRef('');
+  const eligibleSingers = singers.filter(singer => !singer.archived);
+  const owner = eligibleSingers.find(singer => singer.id === ownerId);
   const [artist, setArtist] = useState('');
   const [historySinger, setHistorySinger] = useState(singerTarget?.view === 'history' ? singerTarget.singerId : '');
   const [historySearch, setHistorySearch] = useState('');
@@ -74,11 +84,18 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
   const currentPlaylistId = view === 'kj' ? 'kj-picks' : playlistId;
   useEffect(() => { if (singerTarget) heading.current?.focus(); }, [singerTarget]);
   const playlist = data.playlists.find(p => p.id === currentPlaylistId && (view === 'kj' || !playlistSinger || p.singerId === playlistSinger));
+  useEffect(() => {
+    if (view !== 'playlists' || !playlist || playlist.id !== pendingPlaylistFocus.current) return;
+    pendingPlaylistFocus.current = '';
+    playlistHeading.current?.focus();
+  }, [playlist, view]);
   const songs = playlist ? data.items.filter(i => i.playlistId === playlist.id).map(i => versions.find(v => v.id === i.versionId)).filter((v): v is Version => !!v) : [];
+  const searchTerm = playlistSearch.trim().toLocaleLowerCase();
+  const matchesPlaylist = (name: string, singer: string) => `${name} ${singer}`.toLocaleLowerCase().includes(searchTerm);
   const playlists = data.playlists.filter(p => p.singerId !== null && (!playlistSinger || p.singerId === playlistSinger)).map(p => ({ playlist: p,
     singer: singers.find(s => s.id === p.singerId)?.name ?? 'Unknown singer',
     count: data.items.filter(item => item.playlistId === p.id).length,
-  })).filter(({ playlist: item, singer }) => `${item.name} ${singer}`.toLocaleLowerCase().includes(playlistSearch.trim().toLocaleLowerCase()))
+  })).filter(({ playlist: item, singer }) => matchesPlaylist(item.name, singer))
     .sort((a, b) => a.playlist.name.localeCompare(b.playlist.name) || a.singer.localeCompare(b.singer));
   const artists = [...new Set(versions.map(v => v.artist.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const history = useMemo(() => view === 'history' ? historyView(data.history, historySearch, historySinger) : [], [view, data.history, historySearch, historySinger]);
@@ -116,14 +133,38 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
     catch { setExportMessage('Could not complete history export cleanup. Please try again.'); }
     finally { setExportBusy(false); }
   };
+  const closeCreate = () => {
+    setCreateOpen(false);
+    createButton.current?.focus();
+  };
+  const toggleCreate = () => {
+    if (createOpen) { closeCreate(); return; }
+    setOwnerId(eligibleSingers.find(singer => singer.id === playlistSinger)?.id ?? '');
+    setName('');
+    setCreateError('');
+    setCreateMessage('');
+    setCreateOpen(true);
+  };
   const make = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!name.trim() || !ownerId) return;
+    const playlistName = name.trim();
+    if (busy || createSaving || !owner || !playlistName) return;
+    setCreateSaving(true);
+    setCreateError('');
     const id = crypto.randomUUID();
-    if (await mutate({ type: 'create', id, name: name.trim(), singerId: ownerId })) {
+    try {
+      if (!await mutate({ type: 'create', id, name: playlistName, singerId: owner.id })) {
+        setCreateError('Could not create the playlist. Try again.');
+        return;
+      }
+      pendingPlaylistFocus.current = id;
       setPlaylistId(id);
-      if (playlistSinger) setPlaylistSinger(ownerId);
-      setName('');
+      if (playlistSinger) setPlaylistSinger(owner.id);
+      if (!matchesPlaylist(playlistName, owner.name)) setPlaylistSearch('');
+      setCreateOpen(false);
+      setCreateMessage('Playlist created.');
+    } finally {
+      setCreateSaving(false);
     }
   };
   return <section aria-label="Library collections">
@@ -148,18 +189,47 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
     </section>}
     {view === 'imported' && <ImportedPlaylists data={data.imported} versions={versions} busy={busy} mutate={mutate} selectVersion={selectVersion} />}
     {(view === 'playlists' || view === 'kj') && <>
-      <PlaylistTransferPanel bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} onImported={async id => {
+      <PlaylistTransferPanel bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} leadingAction={view === 'playlists' &&
+        <button type="button" className="primary new-playlist-button" ref={createButton}
+          aria-expanded={createOpen} aria-controls={createPanelId} disabled={!eligibleSingers.length || createSaving} onClick={toggleCreate}>
+          <span aria-hidden="true">+</span> New Playlist
+        </button>} onImported={async id => {
         await refreshCollections();
         setView(id === 'kj-picks' ? 'kj' : 'playlists');
         setPlaylistId(id);
         setPlaylistSearch('');
         setPlaylistSinger('');
       }} />
-      {view === 'playlists' && <details><summary>Create a playlist</summary><form className="inline-form" onSubmit={make}>
-        <label>Singer<select value={ownerId} onChange={e => setOwnerId(e.target.value)}><option value="">Choose a singer</option>{singers.filter(s => !s.archived).map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
-        <label>New playlist name<input value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
-        <button type="submit" disabled={busy || !ownerId || !name.trim()}>Create playlist</button>
-      </form></details>}
+      {view === 'playlists' && <>
+        {!eligibleSingers.length && <p className="muted">Add a singer before creating a playlist.</p>}
+        {createMessage && <p role="status">{createMessage}</p>}
+        <div id={createPanelId} hidden={!createOpen}>
+          {createOpen && <form className="playlist-create" aria-label="New playlist" onSubmit={make}
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || createSaving) return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeCreate();
+            }}>
+            <div className="playlist-create__fields">
+              <label>Singer<select required autoFocus={!owner} value={owner?.id ?? ''} disabled={createSaving}
+                onChange={event => setOwnerId(event.target.value)}>
+                <option value="">Choose a singer</option>
+                {eligibleSingers.map(singer => <option value={singer.id} key={singer.id}>{singer.name}</option>)}
+              </select></label>
+              <label>Playlist name<input required autoFocus={!!owner} value={name} disabled={createSaving}
+                onChange={event => setName(event.target.value)} maxLength={100} /></label>
+            </div>
+            {createError && <p role="alert">{createError}</p>}
+            <div className="playlist-create__actions">
+              <button className="primary" type="submit" disabled={busy || createSaving || !owner || !name.trim()}>
+                {createSaving ? 'Creating…' : 'Create playlist'}
+              </button>
+              <button type="button" disabled={createSaving} onClick={closeCreate}>Cancel</button>
+            </div>
+          </form>}
+        </div>
+      </>}
       {view === 'playlists' ? <div className="playlist-browser">
         <label>Filter by singer<select value={playlistSinger} onChange={event => { setPlaylistSinger(event.target.value); setPlaylistId(''); }}>
           <option value="">All singers</option>{singers.map(singer => <option value={singer.id} key={singer.id}>{singer.name}</option>)}
@@ -170,7 +240,7 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
             <strong>{item.name}</strong><small>{singer} · {count} {count === 1 ? 'song' : 'songs'}</small>
           </button>)}</div>
         {!playlists.length && <p className="empty">{playlistSearch.trim() ? 'No playlists match.' : playlistSinger ? 'No playlists for this singer yet.' : 'No singer playlists yet.'}</p>}
-        {playlist && <h3>{playlist.name}</h3>}
+        {playlist && <h3 ref={playlistHeading} tabIndex={-1}>{playlist.name}</h3>}
       </div> : <h3>KJ Picks</h3>}
       <p className="muted">Select a song in the library to add it here.</p>
       <button disabled={busy || !playlist || !selectedVersionId || !versions.some(v => v.id === selectedVersionId)} onClick={() => void mutate({ type: 'add', playlistId: currentPlaylistId, versionId: selectedVersionId })}>Add selected song</button>

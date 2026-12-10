@@ -90,7 +90,7 @@
   .app > .main-panel { grid-column: 1; grid-row: 3; }
   .app > .host-queue-panel, .app[data-library-hidden] > .host-queue-panel { grid-column: 1; grid-row: 4; }
   // Keep controls reachable when the stacked workspace exceeds the viewport.
-  .app > .host-playback-rail { grid-column: 1; grid-row: 5; position: sticky; bottom: 0; z-index: 2; }
+  .app > .host-playback-rail { grid-column: 1; grid-row: 5; position: sticky; bottom: 0; z-index: 4; }
   .app > .sidebar-separator, .app > .queue-separator { display: none; }
   .sidebar:has(.room-share-card) {
     display: grid;
@@ -108,7 +108,7 @@
 }
 
 @media (max-width: 850px) {
-  .app[data-discover]:not([data-library-hidden]) { --stacked-library-row: minmax(min(350px, 70vh), 1fr); }
+  .app:is([data-discover], [data-singer-playlists]):not([data-library-hidden]) { --stacked-library-row: minmax(min(350px, 70vh), 1fr); }
   .app[data-discover] > .main-panel { padding: 10px 12px; }
   .app[data-discover] .main-panel h2 { font-size: 1.35rem; margin-bottom: 5px; }
   .app[data-discover] .discover-panel { row-gap: 6px; }

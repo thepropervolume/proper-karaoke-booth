@@ -1203,6 +1203,7 @@ function App() {
   return <div className="app" data-layout={settings.layout} style={panelStyle}
     data-discover={screen === 'playlists' && collectionView === 'discover' || undefined}
     data-sidebar-hidden={!hostVisiblePanels.navigation || undefined} data-library-hidden={!hostVisiblePanels.library || undefined}
+    data-singer-playlists={screen === 'playlists' && collectionView === 'playlists' || undefined}
     data-right-hidden={!hasRightPanels || undefined} data-queue-hidden={!hostVisiblePanels.queue || undefined}>
     <header className="topbar">
       <div className="brand">

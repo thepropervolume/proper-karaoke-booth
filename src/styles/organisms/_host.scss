@@ -276,6 +276,20 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .singer-account-dialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; }
 .singer-account-dialog button { align-self: flex-end; }
 
+.new-playlist-button { display: inline-flex; align-items: center; gap: .45rem; }
+.new-playlist-button span { font-size: 1.25em; line-height: 1; }
+.playlist-create {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+.playlist-create__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px 12px; }
+.playlist-create__fields label { min-width: 0; }
+.playlist-create__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.playlist-create p { margin: 0; }
 .playlist-browser { display: grid; gap: 8px; margin-top: 12px; }
 .playlist-browser > label { max-width: 30rem; }
 .playlist-browser__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 8px; }
