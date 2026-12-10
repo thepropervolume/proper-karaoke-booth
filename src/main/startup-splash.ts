@@ -14,6 +14,7 @@ export class StartupSplash {
   private deadline?: ReturnType<typeof setTimeout>;
   private fadeTimer?: ReturnType<typeof setTimeout>;
   private fading = false;
+  private elapsed = false;
   private handoffInactive = false;
   private ready?: { host: BrowserWindow; onShown: () => void };
   private webOpened = false;
@@ -50,7 +51,7 @@ export class StartupSplash {
     window.webContents.once('render-process-gone', unavailable);
     this.deadline = setTimeout(unavailable, VISIBLE_MS);
     void window.loadFile(join(uiRoot, 'splash/index.html'), { query: { theme: night ? 'night' : 'day' } }).then(() => {
-      if (window.isDestroyed()) return;
+      if (this.elapsed || window.isDestroyed()) return;
       clearTimeout(this.deadline);
       window.show();
       this.deadline = setTimeout(() => this.startFade(), VISIBLE_MS);
@@ -61,7 +62,7 @@ export class StartupSplash {
   showHost(host: BrowserWindow, onShown: () => void): void {
     if (this.ready) return;
     this.ready = { host, onShown };
-    if (this.window.isDestroyed()) this.finishHandoff();
+    if (this.elapsed || this.window.isDestroyed()) this.finishHandoff();
     else if (!this.fading) this.showReadyStatus();
   }
 
@@ -81,8 +82,17 @@ export class StartupSplash {
     const ready = this.ready;
     const inactive = this.handoffInactive || this.webOpened ||
       (!this.window.isDestroyed() && this.window.isVisible() && !this.window.isFocused());
+    if (!ready) {
+      this.elapsed = true;
+      this.handoffInactive = inactive;
+      clearTimeout(this.deadline);
+      clearTimeout(this.fadeTimer);
+      // Retain the hidden window until startup creates the host. Closing the
+      // last window can terminate Electron during a slow workspace load.
+      if (!this.window.isDestroyed()) this.window.hide();
+      return;
+    }
     this.dismiss();
-    if (!ready) return;
     const { host, onShown } = ready;
     if (!host.isDestroyed()) {
       if (inactive) host.showInactive();

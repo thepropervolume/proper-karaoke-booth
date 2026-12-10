@@ -54,7 +54,7 @@ async function launch(appearance) {
   const profile = join(scratch, appearance);
   await mkdir(profile);
   await writeFile(join(profile, 'settings.json'), JSON.stringify({
-    appearance, desktopUpdateMode: 'off', providerCatalogEnabled: true, showUnavailableSources: true,
+    appearance: appearance === 'system-slow' ? 'system' : appearance, desktopUpdateMode: 'off', providerCatalogEnabled: true, showUnavailableSources: true,
     sharedCatalogEnabled: false, librarySourceFilters: ['sunfly', 'stingray'],
     autoBumper: false, bumperOnLaunch: false,
   }));
@@ -163,6 +163,21 @@ try {
   const hoverTiming = await electron.evaluate(() => globalThis.qaTimes);
   assert.ok(hoverTiming.host - hoverTiming.splash >= 4980 && hoverTiming.host - hoverTiming.splash < 6500,
     'Pointer hover cannot delay the fixed handoff.');
+  await electron.close();
+
+  console.log('Checking timeout before a slow workspace finishes.');
+  electron = await launch('system-slow');
+  const slowSplash = await splashPage(electron);
+  const deadline = Date.now() + 8000;
+  while (await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(window =>
+    window.webContents.getURL().includes('/splash/') && window.isVisible()))) {
+    assert.ok(Date.now() < deadline, 'A slow workspace must not leave the splash visible.');
+    await new Promise(resolve => setTimeout(resolve, 75));
+  }
+  assert.equal(slowSplash.isClosed(), false, 'Keep the hidden splash alive until the workspace is ready.');
+  assert.equal(await electron.evaluate(() => globalThis.qaTimes.host), undefined);
+  await electron.evaluate(() => globalThis.qaReleaseHost());
+  await waitForHostWindow(electron);
   await electron.close();
 
   console.log('Checking Escape on startup in System appearance.');
