@@ -62,7 +62,7 @@ export function CohostPlayback({ connection, state }: {
     {feedback && !confirmation && <p className="singer-workspace-status" role="alert">{feedback}</p>}
     <CohostTransport snapshot={snapshot} disabled={disabled} dispatch={dispatch}
       requestSkip={track => openConfirmation({ kind: 'skip', track })} />
-    <CohostQueue snapshot={snapshot} disabled={disabled} dispatch={dispatch} searchSongs={searchSongs} />
+    <CohostQueue snapshot={snapshot} disabled={disabled} live={!stale} dispatch={dispatch} searchSongs={searchSongs} />
     <section className="cohost-live-queue" aria-labelledby="cohost-live-queue-title">
       <div>
         <h2 className="singer-subheading" id="cohost-live-queue-title">Live Queue</h2>

@@ -1,6 +1,6 @@
 import type { CoHostCommand, CoHostReply, CoHostShow } from '../domain/cohost';
 import type { SingerClient } from '../remote/client';
-import { cohostUnavailable, type CohostAction, type CohostConnection, type CohostSnapshot, type CohostState } from './cohost-connection';
+import { canSelectCohostReplacement, cohostUnavailable, type CohostAction, type CohostConnection, type CohostSnapshot, type CohostState } from './cohost-connection';
 
 const controllerRefreshMs = 3_000;
 const guestRoleRefreshMs = 10_000;
@@ -17,6 +17,7 @@ function projectShow(show: CoHostShow): CohostSnapshot {
     volume: show.volume,
     canPlayNext: !!show.upcoming.length,
     singers: show.singers,
+    ...(show.subscribedSources !== undefined && { subscribedSources: show.subscribedSources }),
     playback: playback && {
       // Playback controls identify an attempt. Restarting the same request gets a different target.
       requestId: playback.generation,
@@ -178,6 +179,7 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
       if (!show || state.kind !== 'ready' || writing || !listeners.size) {
         throw new Error('Reconnect to search the host library.');
       }
+      if (show.subscribedSources === undefined) throw new Error('Update the desktop host to search for replacement songs.');
       const active = lifecycle, sequence = ++issued;
       const command = { ...commandBase(show), action: 'search' as const, query };
       let reply: CoHostReply;
@@ -194,7 +196,8 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
       if (reply.role === 'guest') throw new Error(accessEnded);
       if (reply.outcome === 'conflict') throw new Error(changed);
       if (!reply.songs) throw new Error('The host library search is unavailable.');
-      return reply.songs;
+      if (state.kind !== 'ready' || show?.showId !== reply.show.showId || show.hostEpoch !== reply.show.hostEpoch) throw new Error(changed);
+      return reply.songs.filter(song => canSelectCohostReplacement(song, show?.subscribedSources, true));
     },
   };
 }

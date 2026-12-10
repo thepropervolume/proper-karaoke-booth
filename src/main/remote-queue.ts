@@ -1,5 +1,6 @@
 import { performerIds, partnerIds } from '../domain/performers';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery, validCatalogQuery } from '../domain/guest-catalog-search';
+import type { SubscribedCatalogSource } from '../domain/guest-sources';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -268,6 +269,8 @@ export class RemoteQueue {
   snapshot(token: unknown, scope = '') {
     const guest = this.authenticate(token, scope), state = this.state();
     const catalog = this.catalog(token, 0, 50, '', scope);
+    const sources = this.remoteCatalog?.sources();
+    const subscribedSources = sources?.filter((source): source is SubscribedCatalogSource => source === 'karafun' || source === 'partytyme');
     const visible = new Map(visibleVersions(state, this.settings()).map(version => [version.id, version]));
     const singerName = state.singers.find(singer => singer.id === guest.singerId)?.name ?? '';
     // Preserve active requests even when they are older than recent completed or
@@ -291,7 +294,7 @@ export class RemoteQueue {
       ...(stage ? { stage } : {}),
       unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: this.now(),
       catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requestAdjustments: true as const,
-      ...(this.remoteCatalog ? { sources: this.remoteCatalog.sources() } : {}),
+      ...(sources ? { sources, subscribedSources } : {}),
       requests: selected.map(({ request }) => {
         const version = visible.get(request.versionId);
         const metadata = this.remoteCatalog && version && !!version.title.trim() && version.title.length <= 500 && version.artist.length <= 500 &&
@@ -345,9 +348,13 @@ export class RemoteQueue {
     return sourceIsVisible(version, settings.sourceVisibility) &&
       (version.source?.provider !== 'dropbox' || settings.versionAvailable?.(version) === true);
   }
-  private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings, sources?: Set<SourceId>) {
-    return visibleVersions(state, settings).filter(version => this.sourceAvailable(version, settings) &&
-      (!sources || sources.has(sourceForVersion(version))) && matchesCatalogQuery(version, query));
+  private catalogSourceAvailable(version: Version, settings: RemoteQueueSettings, sources: SourceId[] | undefined): boolean {
+    const source = sourceForVersion(version);
+    return this.sourceAvailable(version, settings) && (sources?.includes(source) ?? (source !== 'karafun' && source !== 'partytyme'));
+  }
+  private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings, sources = this.remoteCatalog?.sources()) {
+    return visibleVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources) &&
+      matchesCatalogQuery(version, query));
   }
   private catalogSong(version: ShowState['versions'][number]): Song {
     return this.remoteCatalog ? this.remoteCatalog.savedSong(version) : { id: version.id, title: version.title, artist: version.artist };
@@ -355,8 +362,8 @@ export class RemoteQueue {
   catalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
     this.authenticate(token, scope);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !validCatalogQuery(query)) throw denied();
-    const state = this.state(), settings = this.settings(), sources = this.remoteCatalog ? new Set(this.remoteCatalog.sources()) : undefined;
-    const versions = this.catalogVersions(state, query, settings, sources);
+    const state = this.state(), settings = this.settings();
+    const versions = this.catalogVersions(state, query, settings);
     const items = versions.slice(offset, offset + limit).map(version => this.catalogSong(version));
     return { revision: state.revision, items, nextOffset: offset + limit < versions.length ? offset + limit : null };
   }
@@ -379,7 +386,7 @@ export class RemoteQueue {
 
   private catalogRows(state: ShowState, settings: RemoteQueueSettings, query: string, candidates: GuestCatalogCandidate[]) {
     const catalog = this.remoteCatalog!;
-    const local = this.catalogVersions(state, query, settings, new Set(catalog.sources()));
+    const local = this.catalogVersions(state, query, settings, catalog.sources());
     const seen = new Set(local.map(version => recordingKeyFor(version.source)));
     const visible = catalog.visible(state, candidates, settings)
       .filter(candidate => {
@@ -492,8 +499,8 @@ export class RemoteQueue {
   catalogItem(token: unknown, versionId: string, scope = '') {
     const state = this.state(); this.authenticate(token, scope);
     const settings = this.settings(), version = state.versions.find(v => v.id === versionId);
-    if (!version || !isVersionAllowed(state, versionId, settings) || !this.sourceAvailable(version, settings) ||
-      this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version))) return null;
+    if (!version || !isVersionAllowed(state, versionId, settings) ||
+      !this.catalogSourceAvailable(version, settings, this.remoteCatalog?.sources())) return null;
     return this.catalogSong(version);
   }
   /** Original outcome lookup is independent of host epoch but still requires the same guest. */
@@ -657,8 +664,8 @@ export class RemoteQueue {
     const names = new Map(state.singers.filter(singer => validSongOfferLabel(singer.name, 100)).map(singer => [singer.id, singer.name]));
     const singers = [...members].filter(id => id !== guest.singerId && names.has(id)).map(id => ({ id, name: names.get(id)! }));
     const sources = this.remoteCatalog?.sources();
-    const versions = new Map(visibleVersions(state, settings).filter(version => this.sourceAvailable(version, settings) &&
-      (!sources || sources.includes(sourceForVersion(version)))).map(version => [version.id, version]));
+    const versions = new Map(visibleVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources))
+      .map(version => [version.id, version]));
     const offers: SongOfferBoard['offers'] = [];
     for (const offer of state.songOffers ?? []) {
       if (offer.scope !== (scope || 'lan')) continue;
@@ -696,8 +703,7 @@ export class RemoteQueue {
           item.status === 'offered' && item.targetId === guest.singerId && change.action !== 'claim'));
       const version = state.versions.find(item => item.id === offer?.versionId);
       const commandId = 'remote-' + guest.id + '-' + change.commandId;
-      const applied = change.action !== 'decline' && version && (!this.sourceAvailable(version, settings) ||
-        this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version)))
+      const applied = change.action !== 'decline' && version && !this.catalogSourceAvailable(version, settings, this.remoteCatalog?.sources())
         ? { state, outcome: { ok: false as const, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision } }
         : applyCommand(state, { commandId, showId: change.showId, hostEpoch: change.hostEpoch, expectedRevision: change.expectedRevision,
           actor: { role: 'singer', id: guest.singerId }, command: { type: 'respondToSongOffer', offerId: change.offerId,
@@ -734,8 +740,7 @@ export class RemoteQueue {
         return refused;
       };
       const sameState = request.showId === state.showId && request.hostEpoch === state.hostEpoch && request.expectedRevision === state.revision;
-      if (version && sameState && (!this.sourceAvailable(version, preferences) ||
-        this.remoteCatalog && !this.remoteCatalog.sources().includes(sourceForVersion(version)))) {
+      if (version && sameState && !this.catalogSourceAvailable(version, preferences, this.remoteCatalog?.sources())) {
         return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision });
       }
       if (offerTo && sameState && !this.listGuests(scope).some(singer => singer.singerId === offerTo))

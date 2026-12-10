@@ -6,6 +6,7 @@ import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chev
   optionsOutline, searchOutline, serverOutline, starOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
+import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { GuestNowPlaying } from '../domain/guest-stage';
 import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
 import { SingerClient, type GuestView, type Song } from '../remote/client';
@@ -14,6 +15,7 @@ import { mobileFetch } from './api';
 import { cohostUnavailable, type ConnectCohost } from './cohost-connection';
 import { RoomEmailSharing } from './RoomEmailSharing';
 import { createRoomCohostConnection } from './room-cohost-connection';
+import { canShowRoomCatalogSource } from './room-catalog-visibility';
 import { CohostPlayback } from './CohostPlayback';
 import { BROWSE_LABELS, BROWSE_SOURCES, SINGER_SOURCE_LABELS, browseCatalog, chooseBrowseSources, type BrowseSong,
   type BrowseSource } from './browse-catalog';
@@ -68,7 +70,7 @@ type WorkspaceProps = {
   onKioskDone?: () => void;
 };
 type Sheet =
-  | { kind: 'song'; song: Song; browseSong?: BrowseSong }
+  | { kind: 'song'; song: Song; browseSong?: BrowseSong; roomNumber?: number; hostEpoch?: string }
   | { kind: 'join'; slug: string; label: string }
   | { kind: 'playlist' }
   | { kind: 'playlist-options'; playlistId: string }
@@ -82,15 +84,6 @@ const elapsed = (seconds: number) => {
   return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
 };
 
-/** Keep provider relevance while bringing multiple catalogs into the first screen. */
-function mixBrowseSongs(pages: readonly (readonly BrowseSong[])[]): BrowseSong[] {
-  const mixed: BrowseSong[] = [];
-  const longest = Math.max(0, ...pages.map(page => page.length));
-  for (let index = 0; index < longest; index++) {
-    for (const page of pages) if (index < page.length) mixed.push(page[index]);
-  }
-  return mixed;
-}
 const sourceKey = 'tpv-mobile-browse-sources-v1';
 const roomKey = 'tpv-mobile-last-room';
 const inviteRoom = () => roomSlug(new URLSearchParams(location.search).get('room') ?? '');
@@ -111,7 +104,11 @@ async function accountRoomKey(email: string): Promise<string> {
 function loadSources(): BrowseSource[] {
   try {
     const value: unknown = JSON.parse(savedValue(sourceKey) ?? 'null');
-    if (Array.isArray(value)) return chooseBrowseSources(value);
+    if (Array.isArray(value)) {
+      const sources = chooseBrowseSources(value);
+      // Older builds copied a joined host's providers to public preferences.
+      if (!value.length || sources.length) return sources;
+    }
   } catch { /* New profiles default to the catalog we can always offer. */ }
   return ['karaokenerds'];
 }
@@ -203,7 +200,7 @@ export function SingerWorkspace({
   const roomBox = useRef<HTMLInputElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [online, setOnline] = useState(() => navigator.onLine);
+  const [{ online, reconnectedAt }, setNetwork] = useState(() => ({ online: navigator.onLine, reconnectedAt: 0 }));
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [sources, setSources] = useState(loadSources);
   const [sourceFilter, setSourceFilter] = useState<SourceId | 'all'>('all');
@@ -268,7 +265,12 @@ export function SingerWorkspace({
     if (workspace.current) workspace.current.scrollTop = scrollOffsets.current.get(scrollKey) ?? 0;
   }, [scrollKey]);
   useEffect(() => {
-    const connectionChanged = () => setOnline(navigator.onLine);
+    const connectionChanged = () => {
+      const connected = navigator.onLine;
+      const then = Date.now();
+      setNetwork(previous => previous.online === connected ? previous :
+        { online: connected, reconnectedAt: connected ? then : previous.reconnectedAt });
+    };
     window.addEventListener('online', connectionChanged);
     window.addEventListener('offline', connectionChanged);
     return () => {
@@ -318,9 +320,11 @@ export function SingerWorkspace({
     };
     const timer = setInterval(refresh, tab === 'playing' ? 5_000 : tab === 'queue' ? 10_000 : 15_000);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
     };
   }, [room, joined, tab]);
 
@@ -332,11 +336,6 @@ export function SingerWorkspace({
       const oldest = requestNames.current.keys().next().value;
       if (oldest === undefined) break;
       requestNames.current.delete(oldest);
-    }
-    if (view.snapshot?.sources) {
-      const available = chooseBrowseSources(view.snapshot.sources);
-      setSources(old => old.join() === available.join() ? old : available);
-      saveValue(sourceKey, JSON.stringify(available));
     }
   }
 
@@ -462,7 +461,7 @@ export function SingerWorkspace({
   function songRow(song: Song, browseSong?: BrowseSong) {
     const source = song.source;
     const label = source ? SINGER_SOURCE_LABELS[source] : SINGER_SOURCE_LABELS.local;
-    const select = () => openSheet({ kind: 'song', song, browseSong });
+    const select = () => openSheet({ kind: 'song', song, browseSong, roomNumber: room?.number, hostEpoch: snapshot?.hostEpoch });
     return <li className="singer-result-row" key={label + ':' + (song.recordingId || song.id)}>
       <button type="button" className="singer-song-link" onClick={select}>
         <SongArtwork source={source} />
@@ -524,11 +523,17 @@ export function SingerWorkspace({
 
   const manualLan = lanLink(roomInput);
   const listener = (view: GuestView) => { if (room) updateRoom(room.number, view); };
-  const availableSources: SourceId[] = joined ? snapshot?.sources ?? [] : sources;
+  // When the network returns, wait for the current host to reconfirm paid access.
+  const catalogOnline = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
+  const availableSources: SourceId[] = joined
+    ? (snapshot?.sources ?? []).filter(source => canShowRoomCatalogSource(source, guest, catalogOnline))
+    : sources;
   const activeFilter = sourceFilter !== 'all' && availableSources.includes(sourceFilter) ? sourceFilter : 'all';
-  const liveSongs = guest?.songs.filter(song =>
-    (!snapshot?.sources || !song.source || snapshot.sources.includes(song.source)) &&
-    (activeFilter === 'all' || song.source === activeFilter)) ?? [];
+  useEffect(() => {
+    if (sourceFilter !== activeFilter) setSourceFilter(activeFilter);
+  }, [sourceFilter, activeFilter]);
+  const roomSongs = guest?.songs.filter(song => canShowRoomCatalogSource(song.source, guest, catalogOnline)) ?? [];
+  const liveSongs = activeFilter === 'all' ? roomSongs : roomSongs.filter(song => song.source === activeFilter);
   const stage = snapshot?.stage;
   const rotation = stage?.queue ?? [];
   const playing = stage?.nowPlaying;
@@ -550,21 +555,27 @@ export function SingerWorkspace({
   const applause = useSingerApplause(roomLive ? stage?.applause : undefined, snapshot?.serverNowMs);
   const visibleBrowseSources = sources.filter(source => activeFilter === 'all' || source === activeFilter);
   const visibleBrowsePages = visibleBrowseSources.map(source => browse.pages[source]);
-  const mixedBrowseSongs = mixBrowseSongs(visibleBrowsePages.map(page => page?.items ?? []));
+  const publicSongs = visibleBrowsePages.flatMap(page => page?.items ?? []);
   const queryReady = query.trim().length >= 2;
   const browseComplete = visibleBrowsePages.length > 0 && visibleBrowsePages.every(page => page?.status === 'ready');
-  const resultCount = joined ? liveSongs.length : mixedBrowseSongs.length;
+  const resultCount = joined ? liveSongs.length : publicSongs.length;
   const searchStatus = resultCount
     ? resultCount + (resultCount === 1 ? ' result' : ' results')
     : joined
       ? guest?.searching ? 'Searching the room…' : 'No matching songs in this room.'
       : !queryReady || !visibleBrowseSources.length ? ''
       : browseComplete ? 'No matching songs.' : visibleBrowsePages.some(page => !page) ? 'Searching…' : '';
-  const sheetSong = sheet?.kind === 'song' && !sheet.browseSong && joined
-    ? guest?.songs.find(song => song.id === sheet.song.id ||
+  const revokedSongSheet = sheet?.kind === 'song' && isSubscribedCatalogSource(sheet.song.source) &&
+    (sheet.roomNumber !== room?.number || sheet.hostEpoch !== snapshot?.hostEpoch ||
+      !canShowRoomCatalogSource(sheet.song.source, guest, catalogOnline));
+  useLayoutEffect(() => {
+    if (revokedSongSheet) navigate({ ...route, sheet: null }, true);
+  }, [revokedSongSheet, route, navigate]);
+  const sheetSong = sheet?.kind === 'song' && !sheet.browseSong && joined && !revokedSongSheet
+    ? roomSongs.find(song => song.id === sheet.song.id ||
       (sheet.song.recordingId && sheet.song.recordingId === song.recordingId && sheet.song.source === song.source))
     : undefined;
-  const sheetCanQueue = !!sheetSong && (!sheetSong.source || !snapshot?.sources || snapshot.sources.includes(sheetSong.source));
+  const sheetCanQueue = !!sheetSong;
   const canAdjustRequest = !kiosk && roomLive && !!snapshot?.requestAdjustments && sheetCanQueue &&
     supportsSingerRequestAdjustments(sheetSong?.source);
   const lastUpdated = guest?.lastUpdatedAt ? new Date(guest.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
@@ -690,8 +701,8 @@ export function SingerWorkspace({
           {guest.nextOffset !== null && <button type="button" disabled={!roomLive || guest.busy || guest.searching} onClick={() => void room.client.more(listener)}>Load More Songs</button>}
         </> : <>
           {sources.length === 0 && <p>Choose a catalog in <button type="button" onClick={() => changeTab('profile')}>Account</button>.</p>}
-          {queryReady && mixedBrowseSongs.length > 0 && <ul className="singer-result-list">
-            {mixedBrowseSongs.map(song => songRow(song, song))}
+          {queryReady && publicSongs.length > 0 && <ul className="singer-result-list">
+            {publicSongs.map(song => songRow(song, song))}
           </ul>}
           {queryReady && visibleBrowseSources.map(source => {
             const page = browse.pages[source];
@@ -852,7 +863,7 @@ export function SingerWorkspace({
         changeTab(next, next === 'library' && (tab === 'library' || !scrollOffsets.current.get('library')))} />
     </footer>}
 
-    {sheet && sheet.kind !== 'profile' && <SingerSheet title={sheet.kind === 'song' ? sheet.song.title : sheet.kind === 'join' ? 'Join Room'
+    {sheet && sheet.kind !== 'profile' && !revokedSongSheet && <SingerSheet title={sheet.kind === 'song' ? sheet.song.title : sheet.kind === 'join' ? 'Join Room'
       : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving} fitContent={sheet.kind === 'song'}

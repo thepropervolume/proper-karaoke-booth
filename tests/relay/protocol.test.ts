@@ -90,6 +90,30 @@ test('guest pitch and tempo are validated on request and negotiated only for new
   assert.throws(() => parseGuestSnapshot({ ...snapshot, requestAdjustments: 'true' }));
 });
 
+test('paid catalog availability is a bounded optional subset negotiated by guests', () => {
+  const capable = { ...snapshot, sources: ['local', 'partytyme'], subscribedSources: ['partytyme'] };
+  assert.deepEqual(parseGuestSnapshot(projectGuestResponse('snapshot', 200, capable)?.body).subscribedSources, ['partytyme']);
+  const legacy = projectGuestResponse('snapshot', 200, capable, true, true, true, true, true, false);
+  assert.equal(parseGuestSnapshot(legacy?.body).subscribedSources, undefined);
+  assert.deepEqual(parseGuestSnapshot(legacy?.body).sources, ['local', 'partytyme']);
+  for (const subscribedSources of [['local'], ['karafun'], ['partytyme', 'partytyme'], 'partytyme']) {
+    assert.equal(projectGuestResponse('snapshot', 200, { ...capable, subscribedSources }), null);
+    assert.throws(() => parseGuestSnapshot({ ...capable, subscribedSources }));
+  }
+});
+
+test('co-host replacement search preserves verified source tags and supports legacy replies', () => {
+  const show = { showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, revision: 3, liveQueue: true, volume: 1,
+    singers: [], upcoming: [], pending: [], playback: null };
+  const legacy = { role: 'session', show, songs: [song] };
+  assert.deepEqual(projectGuestResponse('cohost', 200, legacy)?.body, legacy);
+  const capable = { ...legacy, show: { ...show, subscribedSources: ['partytyme'] },
+    songs: [{ ...song, source: 'partytyme', privateFile: 'not guest data' }] };
+  assert.deepEqual(projectGuestResponse('cohost', 200, capable)?.body,
+    { ...capable, songs: [{ ...song, source: 'partytyme' }] });
+  assert.equal(projectGuestResponse('cohost', 200, { ...capable, show: { ...show, subscribedSources: ['local'] } }), null);
+});
+
 test('response projection strips private fields at every approved nesting level', () => {
   const privateFields = { token: 'private-owner-key', path: '/private/music.mp4', notes: 'private host notes' };
   assert.deepEqual(projectGuestResponse('admission', 200, { showId: command.showId, hostEpoch: command.hostEpoch, revision: 3, ...privateFields }),

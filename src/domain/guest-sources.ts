@@ -4,6 +4,19 @@ import { isLocalRecordingKey, isRecordingKey, type LocalRecordingKey, type Recor
 export const GUEST_CATALOG_HEADER = 'x-tpv-guest-catalog';
 export const GUEST_CATALOG_WITH_SOURCES = 'sources';
 export const GUEST_ROTATION_HEADER = 'x-tpv-guest-rotation';
+export const GUEST_SUBSCRIBED_CATALOG_HEADER = 'x-tpv-guest-subscribed-catalog';
+
+export const SUBSCRIBED_CATALOG_SOURCES = ['karafun', 'partytyme'] as const;
+export type SubscribedCatalogSource = typeof SUBSCRIBED_CATALOG_SOURCES[number];
+
+export function isSubscribedCatalogSource(value: unknown): value is SubscribedCatalogSource {
+  return value === 'karafun' || value === 'partytyme';
+}
+
+export function isSubscribedCatalogSourceList(value: unknown, sources: unknown): value is SubscribedCatalogSource[] {
+  return Array.isArray(value) && value.length <= SUBSCRIBED_CATALOG_SOURCES.length && new Set(value).size === value.length &&
+    Array.isArray(sources) && [...value].every(source => isSubscribedCatalogSource(source) && sources.includes(source));
+}
 
 export function isGuestSource(value: unknown): value is SourceId {
   return typeof value === 'string' && (SOURCE_IDS as readonly string[]).includes(value);

@@ -153,6 +153,11 @@ test('mobile catalog is bounded read-only search and never an arbitrary URL prox
   const response = await call('/v1/mobile/catalog', { query: 'Oasis' }, { origin });
   assert.equal(response.status, 200); assert.equal((await response.json()).items[0].title, 'Oasis');
   assert.equal(response.headers.get('cache-control'), 'no-store');
+  for (const source of ['karafun', 'partytyme']) {
+    const legacy = await call('/v1/mobile/catalog', { query: 'Oasis', source }, { origin });
+    assert.equal(legacy.status, 200);
+    assert.deepEqual(await legacy.json(), { items: [], nextCursor: null });
+  }
 }, false, true));
 
 async function fixture(run: (call: (path: string, value?: unknown, options?: { token?: string; origin?: string; host?: string; headers?: Record<string,string>; method?: string }) => Promise<Response>) => Promise<void>, trustProxy = false, mobileEnabled = false, screenOrigin?: string, mobileAccounts?: MobileAccounts) {

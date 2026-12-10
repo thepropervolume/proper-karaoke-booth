@@ -1,4 +1,5 @@
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, type RemoteQueue } from './remote-queue';
@@ -74,8 +75,9 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           result = authority.resume(payload.resumeSecret); break;
         case '/api/v1/snapshot': {
           if (!exact(payload, []) || !bearer) throw new Error();
-          const { requestAdjustments, ...snapshot } = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, ...snapshot } = authority.snapshot(bearer);
           result = { ...snapshot,
+            ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
           break;

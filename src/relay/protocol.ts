@@ -1,6 +1,6 @@
 /** Bounded relay DTOs. File paths and provider credentials never travel on this wire. */
 import { isCoHostAccountKey, isRoomEmailAction, parseCoHostCommand, projectCoHostReply } from '../domain/cohost';
-import { isGuestRecordingId, isGuestSource, isGuestSourceList } from '../domain/guest-sources';
+import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatalogSourceList } from '../domain/guest-sources';
 import { MAX_PHOTO_BODY_BYTES, MAX_PHOTO_DATA_URL, validPhotoDataUrl } from '../domain/photo';
 import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers';
 import { projectGuestStage } from '../domain/guest-stage';
@@ -182,7 +182,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
-  includeSongOffers = true, includeMetadata = true, includeAdjustments = true): GuestResponse | null {
+  includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -225,6 +225,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.applauseEnabled !== undefined && typeof input.applauseEnabled !== 'boolean') ||
             (input.photoEnabled !== undefined && typeof input.photoEnabled !== 'boolean') ||
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
+            (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
             (input.points !== undefined && !integer(input.points))) return null;
         const requests: Record<string, unknown>[] = [], ids = new Set<string>();
@@ -248,6 +249,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(input.applauseEnabled === undefined ? {} : { applauseEnabled: input.applauseEnabled }),
           ...(input.photoEnabled === undefined ? {} : { photoEnabled: input.photoEnabled }),
           ...(includeSources && input.sources !== undefined ? { sources: input.sources } : {}),
+          ...(includeSources && includeSubscribedSources && input.subscribedSources !== undefined ? { subscribedSources: input.subscribedSources } : {}),
           ...(input.applauseCredits === undefined ? {} : { applauseCredits: input.applauseCredits }),
           ...(input.points === undefined ? {} : { points: input.points }) }; break;
       }

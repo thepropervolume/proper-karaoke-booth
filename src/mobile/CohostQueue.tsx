@@ -3,7 +3,7 @@ import { IonButton, IonIcon, IonReorder, IonReorderGroup, type ReorderEndCustomE
 import { createOutline, ellipsisHorizontal, personOutline, reorderThreeOutline } from 'ionicons/icons';
 import { MAX_QUEUE_PERFORMERS, samePartners } from '../domain/performers';
 import { SINGER_SOURCE_LABELS } from './browse-catalog';
-import type { CohostAction, CohostQueueEntry, CohostSinger, CohostSnapshot, CohostSong } from './cohost-connection';
+import { canSelectCohostReplacement, type CohostAction, type CohostQueueEntry, type CohostSinger, type CohostSnapshot, type CohostSong } from './cohost-connection';
 import { SingerSheet } from './SingerSheet';
 import { SongArtwork } from './SingerSongArtwork';
 import './cohost-queue.css';
@@ -11,6 +11,7 @@ import './cohost-queue.css';
 type Props = {
   snapshot: CohostSnapshot;
   disabled: boolean;
+  live: boolean;
   dispatch: (action: CohostAction) => Promise<boolean>;
   searchSongs: (query: string, signal: AbortSignal) => Promise<readonly CohostSong[]>;
 };
@@ -18,7 +19,7 @@ type Props = {
 type Editor = { kind: 'request'; initial: CohostQueueEntry } | { kind: 'singer'; initial: CohostSinger };
 type Move = Extract<CohostAction, { type: 'move-request' }>;
 
-export function CohostQueue({ snapshot, disabled, dispatch, searchSongs }: Props) {
+export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }: Props) {
   const { queue, singers } = snapshot;
   const [editor, setEditor] = useState<Editor | null>(null);
   const [moveError, setMoveError] = useState('');
@@ -97,24 +98,27 @@ export function CohostQueue({ snapshot, disabled, dispatch, searchSongs }: Props
     {/* Keep the open sheet mounted if an acknowledged snapshot removes its row. */}
     {editor?.kind === 'request' && <QueueEditor key={editor.initial.id} request={request ?? editor.initial}
       requestPresent={!!request} movable={movable} singers={singers} disabled={disabled}
+      live={live} subscribedSources={snapshot.subscribedSources}
       dismiss={() => setEditor(null)} dispatch={dispatch} searchSongs={searchSongs} />}
     {editor?.kind === 'singer' && <SingerNameEditor key={editor.initial.id} singer={singer ?? editor.initial}
       singerPresent={!!singer} disabled={disabled} dismiss={() => setEditor(null)} dispatch={dispatch} />}
   </>;
 }
 
-function QueueEditor({ request, requestPresent, movable, singers, disabled, dispatch, searchSongs, dismiss }: {
+function QueueEditor({ request, requestPresent, movable, singers, disabled, live, subscribedSources, dispatch, searchSongs, dismiss }: {
   request: CohostQueueEntry;
   requestPresent: boolean;
   movable: readonly CohostQueueEntry[];
   singers: readonly CohostSinger[];
   disabled: boolean;
+  live: boolean;
+  subscribedSources: CohostSnapshot['subscribedSources'];
   dispatch: Props['dispatch'];
   searchSongs: Props['searchSongs'];
   dismiss: () => void;
 }) {
   const [original] = useState(request);
-  const [song, setSong] = useState(request.song);
+  const [replacement, setReplacement] = useState<CohostSong | null>(null);
   const [partners, setPartners] = useState<readonly string[]>(request.partnerIds);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<readonly CohostSong[] | null>(null);
@@ -127,6 +131,10 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, disp
   const [error, setError] = useState('');
   const inFlight = useRef(false);
   const searchController = useRef<AbortController | null>(null);
+  const searchSupported = subscribedSources !== undefined;
+  const visibleResults = results?.filter(result => canSelectCohostReplacement(result, subscribedSources, live));
+  const replacementRevoked = !!replacement && !canSelectCohostReplacement(replacement, subscribedSources, live);
+  const song = replacement && !replacementRevoked ? replacement : original.song;
   const locked = !requestPresent || disabled || saving;
   const changed = song.id !== original.song.id || !samePartners(partners, original.partnerIds);
   const stale = request.song.id !== original.song.id || request.leadSingerId !== original.leadSingerId ||
@@ -139,6 +147,12 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, disp
   const next = index >= 0 ? movable[index + 1] : undefined;
 
   useEffect(() => () => searchController.current?.abort(), []);
+
+  useEffect(() => {
+    if (!replacementRevoked) return;
+    setReplacement(null);
+    setMessage('The replacement is unavailable. The original song is selected.');
+  }, [replacementRevoked]);
 
   async function send(action: CohostAction, failure: string, close: boolean) {
     if (locked || inFlight.current) return;
@@ -179,7 +193,7 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, disp
 
   async function search() {
     const value = query.trim();
-    if (locked || value.length < 2) return;
+    if (locked || !searchSupported || value.length < 2) return;
     resetSearch();
     const controller = new AbortController();
     searchController.current = controller;
@@ -217,13 +231,14 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, disp
       {stale && <p role="status">The host updated this turn. Reopen it to continue editing.</p>}
       {editable && <>
         <div className="cohost-editor-actions">
-          <button type="button" disabled={locked} aria-expanded={swapping} onClick={() => {
+          <button type="button" disabled={locked || !searchSupported} aria-expanded={searchSupported && swapping} onClick={() => {
             if (swapping) resetSearch();
             setSwapping(!swapping);
-          }}>{swapping ? 'Hide song search' : 'Swap song'}</button>
-          {song.id !== original.song.id && <button type="button" disabled={locked} onClick={() => setSong(original.song)}>Keep original song</button>}
+          }}>{searchSupported && swapping ? 'Hide song search' : 'Swap song'}</button>
+          {song.id !== original.song.id && <button type="button" disabled={locked} onClick={() => setReplacement(null)}>Keep original song</button>}
         </div>
-        {swapping && <div className="cohost-search">
+        {!searchSupported && <p className="mobile-quiet">Update the desktop host to search for replacement songs.</p>}
+        {searchSupported && swapping && <div className="cohost-search">
           <label>Search host library
             <input type="search" value={query} maxLength={200} disabled={locked} enterKeyHint="search"
               onChange={event => { setQuery(event.currentTarget.value); resetSearch(); }}
@@ -236,12 +251,12 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, disp
           </button>
           {searching && <p role="status">Searching the host library…</p>}
           {searchError && <p role="alert">{searchError}</p>}
-          {results && (results.length ? <fieldset>
+          {visibleResults && (visibleResults.length ? <fieldset>
             <legend>Replacement song</legend>
             <div className="cohost-choices">
-              {results.map(result => <label key={result.id} className="cohost-choice">
+              {visibleResults.map(result => <label key={result.id} className="cohost-choice">
                 <input type="radio" name="cohost-replacement-song" value={result.id} checked={song.id === result.id}
-                  disabled={locked} onChange={() => setSong(result)} />
+                  disabled={locked} onChange={() => setReplacement(result)} />
                 <SongArtwork source={result.source} />
                 <span className="singer-copy">
                   <strong>{result.title}</strong>
