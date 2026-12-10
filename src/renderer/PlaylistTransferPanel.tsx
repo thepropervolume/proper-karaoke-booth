@@ -15,11 +15,12 @@ const matchLabel: Record<PlaylistMatchStatus, string> = {
   unidentified: 'No recording identity', duplicate: 'Duplicate entry',
 };
 
-export function PlaylistTransferPanel({ bridge, busy, selected, singers, onImported }: {
+export function PlaylistTransferPanel({ bridge, busy, selected, singers, leadingAction, onImported }: {
   bridge: TransferBridge;
   busy: boolean;
   selected?: string;
   singers: readonly Singer[];
+  leadingAction?: React.ReactNode;
   onImported(id: string): Promise<void>;
 }) {
   const [running, setRunning] = useState(false);
@@ -112,8 +113,9 @@ export function PlaylistTransferPanel({ bridge, busy, selected, singers, onImpor
   const pages = Math.ceil((preview?.songs.length ?? 0) / 30);
   const songSelectionValid = matches > 0 || (!preview?.songs.length && destination === 'singer');
   const destinationValid = destination === 'kj' || (choices.some(item => item.id === singer) && !!name.trim());
-  return <section className="playlist-transfer" aria-label="Playlist transfer">
+  return <section className="playlist-transfer" aria-label="Playlist actions">
     <div className="settings-inline-help">
+      {leadingAction}
       <button type="button" disabled={busy || running} onClick={() => void openPreview()}>Import Playlist…</button>
       <button type="button" disabled={busy || running || !selected || cleanup} onClick={() => void exporting(false)}>Export Playlist…</button>
       {cleanup && <button type="button" disabled={running} onClick={() => void exporting(true)}>Retry export cleanup</button>}

@@ -232,23 +232,35 @@ export class SingerQueueBoard {
       return;
     }
     this.title.textContent = 'Singer queue';
-    this.status.textContent = this.intermission ? 'Between songs' : `${view.upcomingCount} upcoming ${view.upcomingCount === 1 ? 'turn' : 'turns'}`;
+    const empty = !view.now && !view.next && view.upcomingCount === 0 && !view.upcoming.length;
+    this.status.textContent = empty ? '' : this.intermission ? 'Between songs' :
+      view.upcomingCount ? `${view.upcomingCount} upcoming ${view.upcomingCount === 1 ? 'turn' : 'turns'}` : '';
+    if (empty) {
+      const message = element('section', 'sq-ready');
+      message.append(element('h2', 'sq-ready-title', 'Ready for the next singer'));
+      message.append(element('p', 'sq-ready-hint', 'Ask the host to join the queue.'));
+      this.content.replaceChildren(message);
+      return;
+    }
+
     const layout = element('div', 'sq-layout');
-    const spotlights = element('div', 'sq-spotlights');
-    spotlights.append(this.nowCard(view), this.nextCard(view));
-    const list = element('section', 'sq-rotation');
-    list.append(this.listHead('Coming up', 'Planned rotation · order may change', pageText));
+    if (view.now || view.next) {
+      const spotlights = element('div', 'sq-spotlights');
+      if (view.now) spotlights.append(this.nowCard(view.now, view));
+      if (view.next) spotlights.append(this.nextCard(view.next, view));
+      layout.append(spotlights);
+    }
     const visible = view.upcoming.slice(start, start + limit);
     if (visible.length) {
+      const list = element('section', 'sq-rotation');
+      list.append(this.listHead('Coming up', 'Planned rotation · order may change', pageText));
       const rows = element('ol', 'sq-rows');
       rows.setAttribute('aria-label', 'Upcoming turns');
       rows.style.gridTemplateRows = `repeat(${Math.min(limit / 2, Math.ceil(visible.length / 2))}, minmax(0, 1fr))`;
       rows.append(...visible.map(turn => rotationRow(turn, view)));
       list.append(rows);
-    } else {
-      list.append(element('p', 'sq-empty-list', view.upcomingCount ? 'No other turns waiting' : 'No upcoming turns'));
+      layout.append(list);
     }
-    layout.append(spotlights, list);
     this.content.replaceChildren(layout);
     this.fitSpotlights();
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => this.fitSpotlights());
@@ -272,29 +284,20 @@ export class SingerQueueBoard {
     return labels;
   }
 
-  private nowCard(view: SingerQueueDisplayState): HTMLElement {
+  private nowCard(turn: NonNullable<SingerQueueDisplayState['now']>, view: SingerQueueDisplayState): HTMLElement {
     const card = element('section', 'sq-card sq-current');
-    if (view.now) {
-      card.classList.toggle('sq-duet', view.now.singers.length > 1);
-      card.append(element('h2', 'sq-card-title', view.now.status === 'paused' ? 'Paused' : 'Now singing'));
-      appendTurn(card, view.now, view);
-    } else {
-      card.append(element('h2', 'sq-card-title', 'Between songs'), element('p', 'sq-name', 'The stage is ready'));
-      card.append(element('p', 'sq-subtitle', view.roomQrUrl ? 'Scan to join the queue.' : 'Ask the host to join the queue.'));
-    }
+    card.classList.toggle('sq-duet', turn.singers.length > 1);
+    card.append(element('h2', 'sq-card-title', turn.status === 'paused' ? 'Paused' : 'Now singing'));
+    appendTurn(card, turn, view);
     return card;
   }
 
-  private nextCard(view: SingerQueueDisplayState): HTMLElement {
-    const ready = view.next?.status === 'ready';
+  private nextCard(turn: NonNullable<SingerQueueDisplayState['next']>, view: SingerQueueDisplayState): HTMLElement {
+    const ready = turn.status === 'ready';
     const card = element('section', ready ? 'sq-card sq-next' : 'sq-card sq-next sq-not-ready');
-    card.append(element('h2', 'sq-card-title', ready ? 'Next up' : view.next ? 'Preparing next turn' : 'Next turn'));
-    if (view.next) {
-      card.classList.toggle('sq-duet', view.next.singers.length > 1);
-      appendTurn(card, view.next, view);
-    } else {
-      card.append(element('p', 'sq-subtitle', view.upcomingCount ? 'Waiting for the next ready turn.' : 'No next turn yet.'));
-    }
+    card.classList.toggle('sq-duet', turn.singers.length > 1);
+    card.append(element('h2', 'sq-card-title', ready ? 'Next up' : 'Preparing next turn'));
+    appendTurn(card, turn, view);
     return card;
   }
 
