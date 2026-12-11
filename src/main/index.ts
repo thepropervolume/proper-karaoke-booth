@@ -1042,7 +1042,7 @@ async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
       const clearBaseline = () => { if (activeDownloadBaselines.get(version.id) === baseline) activeDownloadBaselines.delete(version.id); };
       void youtubeDownloads.wait().then(result => {
         clearBaseline();
-        if (result?.phase === 'failed') eventLog?.record('error', 'Video Downloads', 'Could not prepare "' + version.title + '".');
+        if (result?.phase === 'failed') eventLog?.record('error', 'Video Downloads', 'Could not prepare "' + version.title + '". ' + result.message);
       }, clearBaseline);
       return job;
     } catch (error) { if (activeDownloadBaselines.get(version.id) === baseline) activeDownloadBaselines.delete(version.id); throw error; }

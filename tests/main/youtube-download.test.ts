@@ -28,6 +28,7 @@ test('downloads exact recording with fixed shell-free arguments and commits perm
   const run: YouTubeDownloadRunner = async (exe, args, options) => {
     called++; assert.equal(exe, executable); assert.equal(args.at(-1), 'https://www.youtube.com/watch?v=M7lc1UVf-VE');
     for (const flag of ['--ignore-config', '--no-plugin-dirs', '--no-playlist', '--no-simulate', '--no-overwrites']) assert.ok(args.includes(flag));
+    assert.equal(args.includes('--no-warnings'), false, 'The worker needs warnings to identify HTTP 429.');
     assert.match(args[args.indexOf('--format') + 1], /vcodec\^=avc1/); assert.match(args[args.indexOf('--format') + 1], /acodec\^=mp4a/);
     assert.equal(args[args.indexOf('--output') + 1], 'video.%(ext)s');
     await fakeRun(exe, args, options);
@@ -150,6 +151,27 @@ test('a retained temporary folder stays reviewable after relaunch without accept
   await symlink(replacement, stage, process.platform === 'win32' ? 'junction' : 'dir');
   await reopened.view(id, async path => { assert.equal(path, dirname(stage)); return ''; });
   assert.deepEqual(await readFile(join(stage + '-moved', 'video.mp4.part')), movie);
+}));
+
+test('download failures report YouTube refusals without exposing worker diagnostics', async () => fixture(async root => {
+  for (const [warning, detail, expected] of [
+    ['WARNING: [youtube] Unable to download webpage: HTTP Error ', '429\nERROR: [youtube] Sign in to confirm you’re not a bot', /YouTube is temporarily limiting downloads/],
+    ['', "ERROR: [youtube] Sign in to confirm you're not a bot", /YouTube requires verification/],
+    ['', 'ERROR: [youtube] Sign in to confirm you\uFFFDre not a bot', /YouTube requires verification/],
+    ['', 'ERROR: Unexpected worker failure', /yt-dlp could not download this video/],
+  ] as const) {
+    const script = `process.stderr.write(${JSON.stringify(warning)}); setTimeout(() => {
+      process.stderr.write(${JSON.stringify(detail + ' private-worker-output\n' + 'x'.repeat(9000))}, () => { process.exitCode = 1; });
+    }, 30);`;
+    const job = new YouTubeDownloads(root, executable, () => assert.fail('A refused download must not publish media'), {
+      run: (_executable, _args, options) => runYouTubeDownload(executable, ['-e', script], options),
+    });
+    job.start(input);
+    const result = await job.wait();
+    assert.equal(result?.phase, 'failed');
+    assert.match(result.message, expected);
+    assert.doesNotMatch(JSON.stringify(result), /private-worker-output|Sign in to confirm|x{50}/);
+  }
 }));
 
 test('an empty staging directory from a failed worker needs no manual file review', async () => fixture(async root => {
