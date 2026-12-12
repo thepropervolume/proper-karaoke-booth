@@ -141,7 +141,8 @@ import { VideoDurationCache } from './video-duration-cache';
 import { resolveYtDlpExecutable, type YtDlpLaunch } from './youtube-tools';
 import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './managed-media-tools';
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
-import { isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
+import { DEFAULT_YOUTUBE_COOKIES_FILENAME, isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
+import { youtubeCookieDefaultAvailable } from './youtube-cookies';
 import { youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
 import { LocalShowPresence } from './local-show-presence';
@@ -1032,7 +1033,12 @@ async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
         if (savedVersion) eventLog?.record('success', 'Video Downloads', 'Saved "' + savedVersion.title + '" by "' + savedVersion.artist + '".');
         // The current Version and queued request IDs stay unchanged.
         try { broadcast(); } catch { /* A committed download must not be reported as failed by a view. */ }
-      }, { nodeExecutable, onCleanupReview: review => downloadCleanupReviews().record(review) });
+      }, {
+        nodeExecutable,
+        cookies: () => settings.ytDlpCookiesEnabled ? { profileDirectory: app.getPath('userData'), selectedFile: settings.ytDlpCookiesFile } : undefined,
+        onCookieCleanupFailure: () => eventLog?.record('warning', 'Video Downloads', 'KaraBooth could not clear a private temporary YouTube cookie file.'),
+        onCleanupReview: review => downloadCleanupReviews().record(review),
+      });
       youtubeDownloadConfig = config;
     }
     activeDownloadBaselines.set(version.id, baseline);
@@ -3228,7 +3234,8 @@ else {
   if (existsSync(configurationFile)) {
     const imported = readConfiguration(configurationFile);
     const merged = mergeConfiguration(state, imported, id => store.media(id));
-    settings = writeSettings(settingsPath, { ...imported.preferences, bannerEnabled: imported.preferences.bannerOnLaunch && imported.preferences.bannerEnabled });
+    settings = writeSettings(settingsPath, { ...imported.preferences, ytDlpCookiesFile: settings.ytDlpCookiesFile,
+      ytDlpCookiesEnabled: settings.ytDlpCookiesEnabled, bannerEnabled: imported.preferences.bannerOnLaunch && imported.preferences.bannerEnabled });
     shortcuts = writeShortcuts(shortcutsPath, imported.shortcuts);
     shortcutError = '';
     store.saveImportedMedia(merged.state, merged.media);
@@ -3958,6 +3965,22 @@ else {
     return sharedCatalog.status(requested, requested === catalogConfigFile());
   });
   ipcMain.handle('host:get-settings', event => { guardHost(event.sender.id); return { settings, path: settingsPath, created: settingsCreated, systemPrefersDark: nativeTheme.shouldUseDarkColors }; });
+  ipcMain.handle('host:youtube-cookies-default-status', async event => {
+    guardHost(event.sender.id);
+    if (event.senderFrame !== event.sender.mainFrame || shuttingDown) throw new Error('Operation unavailable');
+    const profile = app.getPath('userData');
+    return { path: join(profile, DEFAULT_YOUTUBE_COOKIES_FILENAME), available: await youtubeCookieDefaultAvailable(profile) };
+  });
+  ipcMain.handle('host:choose-youtube-cookies-file', async event => {
+    guardHost(event.sender.id);
+    if (!host || event.senderFrame !== event.sender.mainFrame || shuttingDown) return null;
+    const selected = await dialog.showOpenDialog(host, {
+      title: 'Choose YouTube cookies file', properties: ['openFile'],
+      defaultPath: settings.ytDlpCookiesFile || join(app.getPath('userData'), DEFAULT_YOUTUBE_COOKIES_FILENAME),
+      filters: [{ name: 'Cookie text files', extensions: ['txt'] }],
+    });
+    return selected.canceled || shuttingDown ? null : selected.filePaths[0] ?? null;
+  });
   ipcMain.handle('host:media-tool-status', async (event, channel: unknown) => {
     guardHost(event.sender.id);
     if (!isYtDlpChannel(channel)) throw new Error('Invalid yt-dlp release channel.');

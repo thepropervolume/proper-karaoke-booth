@@ -997,6 +997,8 @@ components:
         pauseIntervalSeconds: {type: integer, minimum: 0, maximum: 300}
         karaokeNerdsCacheDirectory: {$ref: '#/components/schemas/LocalPath'}
         ytDlpExecutable: {$ref: '#/components/schemas/LocalPath'}
+        ytDlpCookiesEnabled: {type: boolean}
+        ytDlpCookiesFile: {$ref: '#/components/schemas/LocalPath'}
         sharedCatalogEnabled: {type: boolean}
         sharedCatalogConfigFile: {$ref: '#/components/schemas/LocalPath'}
         ratingProfileConfigFile: {$ref: '#/components/schemas/LocalPath'}
@@ -1023,7 +1025,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [sharedCatalogConfigFile, ratingProfileConfigFile, khostBridgeConfigFile, lyricBackdropFile, karaokeNerdsCacheDirectory, ytDlpExecutable, providerCatalogProfiles.karafun, providerCatalogProfiles.partytyme, providerCatalogProfiles.sunfly, providerCatalogProfiles.stingray]
+            enum: [sharedCatalogConfigFile, ratingProfileConfigFile, khostBridgeConfigFile, lyricBackdropFile, karaokeNerdsCacheDirectory, ytDlpExecutable, ytDlpCookiesFile, providerCatalogProfiles.karafun, providerCatalogProfiles.partytyme, providerCatalogProfiles.sunfly, providerCatalogProfiles.stingray]
     Bindings:
       type: array
       maxItems: 16

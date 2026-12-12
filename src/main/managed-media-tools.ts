@@ -12,17 +12,17 @@ type Release = { repository: string; version: string; assets: Record<'win32' | '
 /** Official release tags and SHA2-256SUMS. Advance pins in code review. */
 const releases: Record<YtDlpChannel, Release> = {
   stable: {
-    repository: 'yt-dlp', version: '2026.11.23', assets: {
-      win32: { name: 'yt-dlp.exe', bytes: 23627865, sha256: '622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c' },
-      darwin: { name: 'yt-dlp_macos', bytes: 37478576, sha256: '57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb' },
-      linux: { name: 'yt-dlp_linux', bytes: 41184064, sha256: '249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d' },
+    repository: 'yt-dlp', version: '2026.12.06', assets: {
+      win32: { name: 'yt-dlp.exe', bytes: 23634477, sha256: 'ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5' },
+      darwin: { name: 'yt-dlp_macos', bytes: 37491008, sha256: '4cc85940e10e5d7f8705d1461dba87fda6d9f703fc3ea3de978349c4492c1417' },
+      linux: { name: 'yt-dlp_linux', bytes: 41146552, sha256: 'babeaad74de6d6457ea026b3934fff8de57e0d65a353d93895957af07c427046' },
     },
   },
   nightly: {
-    repository: 'yt-dlp-nightly-builds', version: '2026.11.24.232653', assets: {
-      win32: { name: 'yt-dlp.exe', bytes: 23628044, sha256: '8c794d80c1be71cc70108cd3e02de6288b92c8c64e961edde96ba3fed4b6f8b0' },
-      darwin: { name: 'yt-dlp_macos', bytes: 37479936, sha256: '8cefde1eda9c98113207544b5bf76632aead31b27369885e44513796925d3ddd' },
-      linux: { name: 'yt-dlp_linux', bytes: 41184416, sha256: '4796c133d800d279ccc2bc6e8408bc202fc7b4f04dfa49ce2f7a9152ad17b42a' },
+    repository: 'yt-dlp-nightly-builds', version: '2026.12.10.232943', assets: {
+      win32: { name: 'yt-dlp.exe', bytes: 23677239, sha256: '9f845120b34be612645ae913c76e641d3f14712a6169bb4411029ca222dae8ad' },
+      darwin: { name: 'yt-dlp_macos', bytes: 37503488, sha256: '448b5df0a29ca45b07b951492fb644fc410e5d92ae4dea413cff84a1a4a98ca1' },
+      linux: { name: 'yt-dlp_linux', bytes: 41186680, sha256: '5568a8775108cd91eb6f17a192c60a21672bfe38d3a4244cb7c57e685676846d' },
     },
   },
 };

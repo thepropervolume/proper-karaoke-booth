@@ -15,12 +15,16 @@ test('configuration retains preferences and local metadata and merges identical 
   try {
     const version: Version = { id: 'one', title: 'Edited title', artist: 'Artist', rating: 'unrated', djCode: 'TPV' };
     const source = { id: version.id, path: join(directory, 'song.mp4'), fingerprint: 'a'.repeat(64) };
-    const bundle = makeConfiguration({ ...DEFAULT_SETTINGS, hostZoom: 120 }, DEFAULT_SHORTCUTS, [version], () => source);
+    const privateCookiePath = join(directory, 'private-cookie-export.txt');
+    const bundle = makeConfiguration({ ...DEFAULT_SETTINGS, hostZoom: 120,
+      ytDlpCookiesFile: privateCookiePath, ytDlpCookiesEnabled: false }, DEFAULT_SHORTCUTS, [version], () => source);
     const file = join(directory, 'backup.json');
     saveConfiguration(file, bundle);
     assert.throws(() => saveConfiguration(file, bundle), /already exists|EEXIST/i);
     const imported = readConfiguration(file);
     assert.equal(imported.preferences.hostZoom, 120);
+    assert.equal(imported.preferences.ytDlpCookiesFile, '');
+    assert.equal(imported.preferences.ytDlpCookiesEnabled, DEFAULT_SETTINGS.ytDlpCookiesEnabled);
     assert.equal(imported.localRecordings[0].media.path, source.path);
     const first = mergeConfiguration(createInitialState('show', 'host'), imported, () => undefined);
     const second = mergeConfiguration(first.state, imported, () => first.media[0]);

@@ -41,6 +41,8 @@ test('settings writes validate authority and patch only the requested setting un
     assert.equal((await post(d, { action: 'set', key: 'hostZoom', value: 120 }, { path: '/v1/settings?includePrivatePaths=true' })).status, 400);
     assert.equal((await post(d, { action: 'set', key: 'providerCatalogProfiles.karafun', value: '/private/example.json' })).status, 501);
     assert.equal((await post(d, { action: 'set', key: 'ytDlpExecutable', value: '/private/example' })).status, 501);
+    assert.equal((await post(d, { action: 'set', key: 'ytDlpCookiesFile', value: '/private/account-export.txt' })).status, 501);
+    assert.equal((await post(d, { action: 'toggle', key: 'ytDlpCookiesEnabled' })).status, 501);
     assert.equal((await post(d, { action: 'toggle', key: 'localQueueControlEnabled' })).status, 501);
     assert.equal((await post(d, { action: 'toggle', key: 'boothName' })).status, 400);
     assert.equal(attempted, 0);

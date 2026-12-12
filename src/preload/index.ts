@@ -209,6 +209,8 @@ contextBridge.exposeInMainWorld('tpv', {
   restartTrack: () => ipcRenderer.invoke('host:restart-track'),
   saveSettings: (settings: unknown) => ipcRenderer.invoke('host:save-settings', settings),
   mediaToolStatus: (channel: unknown) => ipcRenderer.invoke('host:media-tool-status', channel),
+  youtubeCookiesDefaultStatus: () => ipcRenderer.invoke('host:youtube-cookies-default-status'),
+  chooseYouTubeCookiesFile: () => ipcRenderer.invoke('host:choose-youtube-cookies-file'),
   prepareMediaDownloader: (channel: unknown) => ipcRenderer.invoke('host:prepare-media-downloader', channel),
   installFfmpeg: () => ipcRenderer.invoke('host:install-ffmpeg'),
   desktopUpdateStatus: () => ipcRenderer.invoke('host:desktop-update-status') as Promise<import('../domain/desktop-update-preference').DesktopUpdateStatus>,

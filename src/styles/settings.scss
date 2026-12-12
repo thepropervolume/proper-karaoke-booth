@@ -85,6 +85,7 @@
   .settings-control-help > select { width: auto; min-width: 0; }
   .settings-control-help button:not(.help-button) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
   .settings-field { display: grid; gap: .35rem; min-width: 0; }
+  .settings-cookie-source { overflow-wrap: anywhere; }
   .settings-field > input { min-width: 0; }
   .settings-subheading h3 { margin: 0; font-size: 1.1rem; }
   .settings-singer-intermission {

@@ -24,6 +24,7 @@ import { LiveQueuePreferenceActions } from './LiveQueuePreferenceActions';
 import { Tooltip } from './Tooltip';
 import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
+import { YouTubeCookieSettings } from './YouTubeCookieSettings';
 import { CacheUsageSettings } from './CacheUsageSettings';
 import { DesktopUpdateSettings } from './DesktopUpdateSettings';
 import { DropboxCloudSettings } from './DropboxCloudSettings';
@@ -201,7 +202,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
           </> }
     ] },
     { id: 'library', title: 'Library & Sources', topics: [
-        { title: 'Caching & Filesystem', keywords: 'video downloads directory cache folder disk usage space video count ffmpeg yt-dlp executable brands artists automatic caching', controls: <>
+        { title: 'Caching & Filesystem', keywords: 'video downloads directory cache folder disk usage space video count ffmpeg yt-dlp executable youtube cookies cookies.txt sign in account brands artists automatic caching', controls: <>
           <CacheUsageSettings readUsage={window.tpv.youtubeDownloads.cacheUsage} />
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.retainRemoteMedia}
               onChange={event => setDraft({ ...draft, retainRemoteMedia: event.target.checked })} /> Keep downloaded tracks between sessions</label>
@@ -211,6 +212,9 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <SettingsHelp label="Cache folder help" text="Without a custom folder, Karaoke Nerds and YouTube use The Proper Volume Karaoke in Videos. Commercial services use account-specific folders inside the app profile. Setting a folder applies to new downloads; existing files stay where they are." />
             <MediaToolSettings channel={draft.ytDlpChannel} customExecutable={draft.ytDlpExecutable} changeChannel={ytDlpChannel => setDraft(current => ({ ...current, ytDlpChannel }))} />
             <label>Custom yt-dlp executable<input type="text" value={draft.ytDlpExecutable} onChange={event => setDraft({ ...draft, ytDlpExecutable: event.target.value })} placeholder="Leave blank to use the managed build" /></label>
+            <YouTubeCookieSettings enabled={draft.ytDlpCookiesEnabled} file={draft.ytDlpCookiesFile}
+              onEnabled={ytDlpCookiesEnabled => setDraft(current => ({ ...current, ytDlpCookiesEnabled }))}
+              onFile={ytDlpCookiesFile => setDraft(current => ({ ...current, ytDlpCookiesFile }))} />
             <div className="settings-inline-help">
               <label className="settings-check" data-settings-section="karaoke-nerds-cache"><input type="checkbox" checked={draft.karaokeNerdsAutoCache} disabled={!draft.retainRemoteMedia} onChange={event => setDraft({ ...draft, karaokeNerdsAutoCache: event.target.checked })} /> Automatically cache selected Karaoke Nerds brands and artists</label>
               <SettingsHelp label="Automatic video caching help" text="Enable downloaded-track retention first. The batch begins after saving or launching. Queued songs take priority. View progress or stop the batch in Sources." />
