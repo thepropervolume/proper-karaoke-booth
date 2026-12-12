@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { YouTubeDownloads, YouTubeDownloadRunError, runYouTubeDownload, type DownloadedYouTubeAsset, type YouTubeDownloadRunner } from '../../src/main/youtube-download';
 import { DownloadCleanupReviews } from '../../src/main/download-cleanup-review';
+import { youtubeCookieDefaultAvailable } from '../../src/main/youtube-cookies';
 
 const input = { versionId: 'v1', videoId: 'M7lc1UVf-VE', title: 'Song', artist: 'Artist', brandSlug: 'TheProperVolume' };
 const movie = Buffer.concat([Buffer.from([0,0,0,24]), Buffer.from('ftypisom0000synthetic-test-video')]);
@@ -22,6 +23,99 @@ const fakeRun: YouTubeDownloadRunner = async (_exe, args, options) => {
   await writeFile(join(options.cwd, 'video.mp4'), movie);
 };
 const expectedFile = (root: string) => join(root, 'karaokenerds', 'Brands', 'TheProperVolume', 'Artist', 'Artist - Song.mp4');
+const cookieFixture = '# Netscape HTTP Cookie File\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\texample\tdummy-youtube-value\n.example.test\tTRUE\t/\tTRUE\t0\tprivate\tdummy-unrelated-value\n';
+
+test('default and selected YouTube cookies are scoped to YouTube and copied to a private disposable jar', async () => fixture(async root => {
+  const profileDirectory = join(root, 'profile');
+  await mkdir(profileDirectory);
+  const defaultFile = join(profileDirectory, 'cookies.txt'), selectedFile = join(root, 'selected-cookies.txt');
+  assert.equal(await youtubeCookieDefaultAvailable(profileDirectory), false);
+  await writeFile(defaultFile, cookieFixture);
+  const selectedContents = cookieFixture.replace('dummy-youtube-value', 'dummy-selected-value');
+  await writeFile(selectedFile, selectedContents);
+  assert.equal(await youtubeCookieDefaultAvailable(profileDirectory), true);
+  for (const [selection, expected] of [['', 'dummy-youtube-value'], [selectedFile, 'dummy-selected-value']]) {
+    const outputDirectory = join(root, selection ? 'selected-video' : 'default-video');
+    let privateFile = '';
+    const job = new YouTubeDownloads(outputDirectory, executable, () => {}, {
+      cookies: () => ({ profileDirectory, selectedFile: selection }),
+      run: async (exe, args, options) => {
+        const at = args.indexOf('--cookies'); assert.ok(at >= 0);
+        privateFile = args[at + 1];
+        assert.notEqual(privateFile, defaultFile);
+        assert.notEqual(privateFile, selectedFile);
+        assert.equal(dirname(dirname(privateFile)), profileDirectory);
+        assert.notEqual(dirname(privateFile), options.cwd);
+        const staged = await readFile(privateFile, 'utf8');
+        assert.ok(staged.includes(expected));
+        assert.match(staged, /#HttpOnly_\.youtube\.com/);
+        assert.doesNotMatch(staged, /example\.test|dummy-unrelated-value/);
+        await writeFile(privateFile, 'the downloader may replace its jar');
+        await fakeRun(exe, args, options);
+      },
+    });
+    job.start(input);
+    assert.equal((await job.wait())?.phase, 'completed');
+    await assert.rejects(lstat(privateFile), { code: 'ENOENT' });
+    await assert.rejects(lstat(dirname(privateFile)), { code: 'ENOENT' });
+  }
+  assert.equal(await readFile(defaultFile, 'utf8'), cookieFixture);
+  assert.equal(await readFile(selectedFile, 'utf8'), selectedContents);
+}));
+
+test('a missing default is anonymous, while an invalid selected jar fails without exposing its name', async () => fixture(async root => {
+  const profileDirectory = join(root, 'profile');
+  await mkdir(profileDirectory);
+  let selectedFile = '';
+  const run: YouTubeDownloadRunner = async (exe, args, options) => {
+    assert.equal(args.includes('--cookies'), false);
+    await fakeRun(exe, args, options);
+  };
+  const anonymous = new YouTubeDownloads(join(root, 'anonymous'), executable, () => {}, {
+    run, cookies: () => ({ profileDirectory, selectedFile }),
+  });
+  anonymous.start(input);
+  assert.equal((await anonymous.wait())?.phase, 'completed');
+
+  const invalid = new YouTubeDownloads(join(root, 'invalid'), executable, () => assert.fail('No unauthenticated fallback'), {
+    run: async () => assert.fail('An explicitly invalid jar must prevent the downloader from running'),
+    cookies: () => ({ profileDirectory, selectedFile }),
+  });
+  selectedFile = join(root, 'private-selected-file.txt');
+  invalid.start(input);
+  const missing = await invalid.wait();
+  assert.equal(missing?.phase, 'failed');
+  assert.match(missing.message, /could not read YouTube cookies/);
+  assert.doesNotMatch(JSON.stringify(missing), /private-selected-file/);
+  await writeFile(selectedFile, '# Netscape HTTP Cookie File\n.example.test\tTRUE\t/\tTRUE\t0\texample\tdummy-unrelated-value\n');
+  invalid.start(input);
+  const wrongDomain = await invalid.wait();
+  assert.equal(wrongDomain?.phase, 'failed');
+  assert.match(wrongDomain.message, /could not read YouTube cookies/);
+  assert.doesNotMatch(JSON.stringify(wrongDomain), /dummy-unrelated-value|private-selected-file/);
+}));
+
+test('cancelling an authenticated download also clears its working copy', async () => fixture(async root => {
+  const profileDirectory = join(root, 'profile');
+  await mkdir(profileDirectory);
+  await writeFile(join(profileDirectory, 'cookies.txt'), cookieFixture);
+  let active: (path: string) => void = () => {};
+  const started = new Promise<string>(resolve => { active = resolve; });
+  const job = new YouTubeDownloads(join(root, 'video'), executable, () => assert.fail('A cancelled download cannot publish'), {
+    cookies: () => ({ profileDirectory, selectedFile: '' }),
+    run: async (_exe, args, options) => {
+      active(args[args.indexOf('--cookies') + 1]);
+      await new Promise<void>(resolve => options.signal.addEventListener('abort', () => resolve(), { once: true }));
+      throw new YouTubeDownloadRunError(false);
+    },
+  });
+  const { id } = job.start(input);
+  const privateFile = await started;
+  assert.equal(job.cancel(id), true);
+  assert.equal((await job.wait())?.phase, 'cancelled');
+  await assert.rejects(lstat(privateFile), { code: 'ENOENT' });
+  assert.equal(await readFile(join(profileDirectory, 'cookies.txt'), 'utf8'), cookieFixture);
+}));
 
 test('downloads exact recording with fixed shell-free arguments and commits permanent hashed media', async () => fixture(async root => {
   let committed: DownloadedYouTubeAsset | undefined, called = 0;

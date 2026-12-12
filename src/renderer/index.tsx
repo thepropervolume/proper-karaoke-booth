@@ -134,6 +134,8 @@ declare global {
     tpvEventLogs?: EventLogsBridge;
     tpv: {
       mediaToolStatus: (channel: import('../domain/media-tools').YtDlpChannel) => Promise<import('../domain/media-tools').MediaToolStatus>;
+      youtubeCookiesDefaultStatus: () => Promise<{ path: string; available: boolean }>;
+      chooseYouTubeCookiesFile: () => Promise<string | null>;
       prepareMediaDownloader: (channel: import('../domain/media-tools').YtDlpChannel) => Promise<{ ok: boolean; error?: string }>;
       installFfmpeg: () => Promise<{ ok: boolean; error?: string }>;
       showAnalyticsDocumentation(): Promise<void>;

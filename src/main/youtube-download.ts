@@ -9,6 +9,7 @@ import { libraryDuration } from '../domain/library-result-fields';
 import { hashImportFile } from './import-hash';
 import { findFfmpegTool } from './media-tool-paths';
 import { managedYtDlpOptions, ytDlpEnvironment } from './youtube-tools';
+import { stageYouTubeCookies, YouTubeCookieError, type StagedYouTubeCookies, type YouTubeCookieSource } from './youtube-cookies';
 
 export type YouTubeDownloadInput = { versionId: string; videoId: string; title: string; artist: string; brandSlug?: string };
 export type DownloadedYouTubeAsset = { versionId: string; videoId: string; path: string; fingerprint: string; durationSeconds?: number };
@@ -20,7 +21,7 @@ export type YouTubeDownloadRunner = (executable: string, args: string[], options
 type YouTubeDownloadRefusal = 'rate-limited' | 'verification-required';
 const refusalMessage: Record<YouTubeDownloadRefusal, string> = {
   'rate-limited': 'YouTube is temporarily limiting downloads. Try again later, or use a saved recording or another source.',
-  'verification-required': 'YouTube requires verification before it will allow this download. Use a saved recording or another source.',
+  'verification-required': 'YouTube requires verification before it will allow this download. Check the YouTube cookie file in Preferences or use a saved recording or another source.',
 };
 export class YouTubeDownloadRunError extends Error {
   constructor(readonly cleanupSafe: boolean, readonly refusal?: YouTubeDownloadRefusal) { super('Download process failed.'); }
@@ -195,6 +196,7 @@ export class YouTubeDownloads {
   constructor(private readonly baseDirectory: string, private readonly executable: string,
     private readonly commit: (asset: DownloadedYouTubeAsset) => void,
     private readonly options: { run?: YouTubeDownloadRunner; timeoutMs?: number; nodeExecutable?: string;
+      cookies?(): YouTubeCookieSource | undefined; onCookieCleanupFailure?(): void;
       onCleanupReview?(review: DownloadCleanupReview): void } = {}) {
     if (!isAbsolute(baseDirectory) || !isAbsolute(executable)) throw new DownloadFailure('Choose absolute video-cache and yt-dlp paths.');
     if (options.timeoutMs !== undefined && (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 30 * 60 * 1000)) throw new DownloadFailure('Invalid download timeout.');
@@ -218,6 +220,7 @@ export class YouTubeDownloads {
   async shutdown(): Promise<void> { if (this.controller && this.progress) this.cancel(this.progress.id); await this.completion; }
   private async run(input: YouTubeDownloadInput, controller: AbortController): Promise<YouTubeDownloadProgress | null> {
     const progress = this.progress!; let stage: Directory | null = null, parents: Directory[] = [], cleanupSafe = true, timedOut = false;
+    let cookies: StagedYouTubeCookies | undefined;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, this.options.timeoutMs ?? 30 * 60 * 1000);
     const finalizeStage = async () => {
       const finished = stage;
@@ -270,7 +273,10 @@ export class YouTubeDownloads {
       let previousPercent: number | null = null, multipleSteps = false;
       const ffmpeg = await findFfmpegTool('ffmpeg');
       abortIfNeeded(controller.signal);
+      cookies = await stageYouTubeCookies(this.options.cookies?.());
+      abortIfNeeded(controller.signal);
       const args = ['--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--no-simulate', '--no-overwrites', '--no-write-info-json', '--no-write-thumbnail', '--no-write-subs', '--no-write-auto-subs',
+        ...(cookies ? ['--cookies', cookies.path] : []),
         ...managedYtDlpOptions(this.options.nodeExecutable), ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
         '--socket-timeout', '20', '--retries', '2', '--fragment-retries', '2', '--max-filesize', '2G', '--newline', '--quiet', '--progress', '--progress-delta', '0.5',
         '--print', 'before_dl:TPV_ID:%(id)s', '--print', 'before_dl:TPV_DURATION:%(id)s:%(duration)s', '--progress-template', 'download:TPV_PROGRESS:%(progress._percent_str)s',
@@ -321,9 +327,12 @@ export class YouTubeDownloads {
     } catch (error) {
       progress.phase = controller.signal.aborted && !timedOut ? 'cancelled' : 'failed';
       progress.message = timedOut ? 'Video download exceeded 30 minutes. Retry when the connection is available.' : controller.signal.aborted ? 'Video download cancelled.' :
-        error instanceof DownloadFailure ? error.message : 'Video download failed. Check the destination and available disk space, then retry.';
+        error instanceof DownloadFailure || error instanceof YouTubeCookieError ? error.message : 'Video download failed. Check the destination and available disk space, then retry.';
     } finally {
       clearTimeout(timeout);
+      await cookies?.cleanup().catch(() => {
+        try { this.options.onCookieCleanupFailure?.(); } catch { /* Finish the download even if its notice fails. */ }
+      });
       await finalizeStage();
       this.controller = null;
     }

@@ -4,7 +4,7 @@
 
 ## Media tool setup
 
-Open **Preferences → Library & Sources → Caching & Filesystem** to select **Stable** or **Nightly**. Booth downloads the selected build from yt-dlp's official releases on first use and stores it in the application's data folder. Choose **Prepare yt-dlp** to do this in advance. A previously configured **Custom yt-dlp executable** takes precedence. Clear that field to use the managed build. The current pins are Stable `2026.11.23` and Nightly `2026.11.24.232653`. New Booth versions can refresh the pins when YouTube changes.
+Open **Preferences → Library & Sources → Caching & Filesystem** to select **Stable** or **Nightly**. Booth downloads the selected build from yt-dlp's official releases on first use and stores it in the application's data folder. Choose **Prepare yt-dlp** to do this in advance. A previously configured **Custom yt-dlp executable** takes precedence. Clear that field to use the managed build. The current pins are Stable `2026.12.06` and Nightly `2026.12.10.232943`. New Booth versions can refresh the pins when YouTube changes.
 
 The managed builds are available on Windows x64, Linux x64, and both supported Mac architectures. Booth verifies exact release sizes and SHA-256 hashes before installation and checks a cached binary before reusing it. Electron's Node runtime supports the JavaScript components included by the upstream release. Tool-supplied configuration, plugins and remote JavaScript downloads stay disabled. If a first search outlasts the initial setup, prepare the tool in Preferences and search again.
 
@@ -27,6 +27,8 @@ The host workflow is described in [YouTube playback](youtube-streaming.md). Opti
 Reference: [yt-dlp upstream documentation](https://github.com/yt-dlp/yt-dlp#usage-and-options).
 
 ## Queue-Time Acquisition — Introduced in 0.3.0, Updated in 0.7.0
+
+**Use YouTube cookies for downloads** is in **Preferences → Library & Sources → Caching & Filesystem**. Place a Netscape-format `cookies.txt` from your own signed-in YouTube session in the folder shown by **Open App Data Folder**, or select an alternative with **Choose cookies.txt…**. **Use Default Location** returns to the app-data file. With no file at the default location, downloads use the anonymous connection. Uncheck the option to use anonymous downloads even if a file is present. Save preferences before retrying a download. Keep exported cookies private. Booth uses a temporary copy for downloads, and a configuration export omits the selected path.
 
 Adding a YouTube link saves metadata. Committing an approved request dispatches its video immediately to a serial download queue. Pending moderation waits for approval. Several singers choosing the same recording share its saved media. Reordering waiting requests updates pending download priority. Completed files remain on the host drive. After a prior natural completion or confirmed Skip, an already armed automatic show may start its staged turn once the gap and media readiness are satisfied. Stop, Pause, errors and output loss invalidate that pending start. Restart leaves playback stopped. The host can retry failures or cancel a waiting or active job from download progress. A failure keeps the singer request. Choose **Retry Download** in the notification to start another attempt. Click **Open Downloads Folder** to open the active download location. Accepted and staged requests with missing media are reconciled on restart. All library additions and request validation occur through the host authority before acquisition begins.
 

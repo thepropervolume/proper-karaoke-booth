@@ -101,6 +101,8 @@ const descriptions = {
   karaokeNerdsCacheDirectory: { description: 'Private directory used for downloaded karaoke videos.', reason: 'Choose the directory in desktop Preferences so its ownership can be checked.' },
   ytDlpExecutable: { description: 'Private path to a custom yt-dlp executable.', reason: 'Select the trusted executable on the desktop.' },
   ytDlpChannel: { description: 'Channel used by the managed yt-dlp installation.', choices: ['stable', 'nightly'] },
+  ytDlpCookiesEnabled: { description: 'Allow YouTube downloads to use a local cookies file.', reason: localPermission },
+  ytDlpCookiesFile: { description: 'Private YouTube cookies file path. An empty path uses cookies.txt in the app data folder.', reason: privateFile },
   providerCatalogEnabled: { description: 'Enable connected third-party catalog searches.' },
   showUnavailableSources: { description: 'Include results from sources that cannot currently be played.' },
   providerCatalogProfiles: { description: 'Private file locations for provider connection profiles.', reason: privateFile },

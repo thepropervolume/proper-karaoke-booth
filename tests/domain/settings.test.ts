@@ -68,6 +68,20 @@ test('settings have validated defaults and reject malformed or misspelled values
   assert.throws(() => parseSettings({ audioOutputId: 'x'.repeat(1025) }));
 });
 
+test('YouTube cookies settings retain the default discovery and accept a selected private path', () => {
+  const defaults = parseSettings({});
+  assert.equal(defaults.ytDlpCookiesEnabled, true);
+  assert.equal(defaults.ytDlpCookiesFile, '');
+  for (const ytDlpCookiesFile of ['/private/cookies.txt', 'C:\\Private Folder\\cookies.txt']) {
+    const settings = parseSettings({ ytDlpCookiesEnabled: false, ytDlpCookiesFile });
+    assert.equal(settings.ytDlpCookiesFile, ytDlpCookiesFile);
+    assert.equal(settings.ytDlpCookiesEnabled, false);
+  }
+  for (const ytDlpCookiesFile of ['cookies.txt', 'fake\ncookies.txt', null, 42])
+    assert.throws(() => parseSettings({ ytDlpCookiesFile }), /YouTube cookies file/);
+  assert.throws(() => parseSettings({ ytDlpCookiesEnabled: 'false' }), /YouTube cookies file/);
+});
+
 test('provider search settings migrate old files and keep secrets outside settings', () => {
   const settings = parseSettings({});
   assert.equal(settings.providerCatalogEnabled, true);
