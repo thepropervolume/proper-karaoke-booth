@@ -26,6 +26,7 @@ type Command = { requestId: string; sentAt: number; signature: string } & (
   { kind: 'room'; room: HomeAssistantRoomAction } | { kind: 'bumper'; action: BumperAction }
 );
 type Receipt = { sentAt: number; signature: string; error: CommandError | null };
+type ActiveCommand = { connection: Connection; command: Command; cancellation: AbortController };
 
 type HostSnapshot = {
   version: string;
@@ -38,7 +39,7 @@ type HostSnapshot = {
 type Host = {
   snapshot(): HostSnapshot;
   roomAction(action: HomeAssistantRoomAction): Promise<void> | void;
-  bumperAction(action: BumperAction): Promise<void> | void;
+  bumperAction(action: BumperAction, signal: AbortSignal): Promise<void> | void;
 };
 
 type Connection = {
@@ -106,7 +107,7 @@ export class HomeAssistantMqtt {
   private active?: Connection;
   private connection: HomeAssistantMqttStatus['connection'] = { state: 'disabled' };
   private readonly receipts = new Map<string, Receipt>();
-  private activeCommand?: Command;
+  private activeCommand?: ActiveCommand;
   private configurationGeneration = 0;
   private stopping?: Promise<void>;
 
@@ -160,12 +161,15 @@ export class HomeAssistantMqtt {
     const current: Connection = { settings, client, topic, ready: false, generation: 0, lastRefresh: 0, lastPublishedAt: 0 };
     this.active = current;
     client.on('error', error => this.connectionFailed(current, error));
-    client.on('close', () => {
+    const disconnected = () => {
       current.generation++;
       current.ready = false;
       clearInterval(current.timer);
+      this.cancelPendingBumper(current);
       if (this.active === current && this.connection.state === 'connected') this.connection = { state: 'connecting' };
-    });
+    };
+    client.on('close', disconnected);
+    client.on('disconnect', disconnected);
     client.on('connect', () => {
       void this.onConnect(current).catch(() => this.connectionFailed(current));
     });
@@ -207,6 +211,7 @@ export class HomeAssistantMqtt {
     if (!current) return this.stopping ?? Promise.resolve();
     current.ready = false;
     clearInterval(current.timer);
+    this.cancelPendingBumper(current);
     this.stopping = this.disconnect(current).finally(() => { this.stopping = undefined; });
     return this.stopping;
   }
@@ -296,6 +301,16 @@ export class HomeAssistantMqtt {
     });
   }
 
+  private cancelPendingBumper(connection: Connection): void {
+    const active = this.activeCommand;
+    if (active?.connection !== connection || active.command.kind !== 'bumper') return;
+    const { requestId, sentAt, signature } = active.command;
+    this.activeCommand = undefined;
+    // A reconnect may redeliver a QoS 1 request. A revoked start must stay revoked.
+    this.receipts.set(requestId, { sentAt, signature, error: 'unavailable' });
+    active.cancellation.abort();
+  }
+
   private async apply(current: Connection, key: string, command: Command): Promise<void> {
     const { requestId, sentAt, kind } = command;
     const generation = current.generation;
@@ -319,22 +334,23 @@ export class HomeAssistantMqtt {
       reply(prior.signature === command.signature ? prior.error : 'invalid-request');
       return;
     }
-    if (this.activeCommand?.requestId === requestId && this.activeCommand.signature === command.signature) return;
+    if (this.activeCommand?.command.requestId === requestId && this.activeCommand.command.signature === command.signature) return;
     if (this.activeCommand || this.receipts.size >= MAX_RECEIPTS) {
       reply('busy');
       return;
     }
-    this.activeCommand = command;
+    const active = { connection: current, command, cancellation: new AbortController() };
+    this.activeCommand = active;
     let error: CommandError | null = null;
     try {
       if (command.kind === 'room') await this.host.roomAction(command.room);
-      else await this.host.bumperAction(command.action);
+      else await this.host.bumperAction(command.action, active.cancellation.signal);
     } catch (failure) {
       error = failure instanceof ControlError && (failure.code === 'busy' || failure.code === 'invalid-request')
         ? failure.code : 'unavailable';
-    } finally {
-      this.activeCommand = undefined;
     }
+    if (this.activeCommand !== active) return;
+    this.activeCommand = undefined;
     this.receipts.set(requestId, { sentAt, signature: command.signature, error });
     reply(error);
     this.publishStatus(current);

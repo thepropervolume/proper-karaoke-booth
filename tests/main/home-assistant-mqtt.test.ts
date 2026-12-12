@@ -70,6 +70,11 @@ async function loopbackBroker() {
   return {
     port: address.port,
     retained,
+    disconnect(deviceId: string) {
+      const connection = [...clients].find(([, subscriptions]) => subscriptions.has(topic(deviceId, 'request/status')));
+      assert.ok(connection);
+      connection[0].destroy();
+    },
     async close() {
       for (const socket of clients.keys()) socket.destroy();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -89,7 +94,7 @@ const digest = (key: string, fields: unknown[]) => createHmac('sha256', key).upd
 const topic = (deviceId: string, suffix: string) => `karabooth/v1/${deviceId}/${suffix}`;
 const payload = (packet: IPublishPacket) => JSON.parse(packet.payload.toString());
 
-function desktop(brokerPort: number, displayName: string) {
+function desktop(brokerPort: number, displayName: string, beforeBumper?: (signal: AbortSignal) => Promise<void>) {
   const deviceId = randomUUID();
   const controlKey = randomBytes(32).toString('base64url');
   const calls: HomeAssistantRoomAction[] = [];
@@ -112,9 +117,10 @@ function desktop(brokerPort: number, displayName: string) {
       bumper,
     }),
     roomAction: action => { calls.push(action); },
-    bumperAction: action => {
+    bumperAction: async (action, signal) => {
       bumperCalls.push(action);
-      setBumper(action === 'on' ? 'playing' : 'stopped');
+      await beforeBumper?.(signal);
+      if (!signal.aborted) setBumper(action === 'on' ? 'playing' : 'stopped');
     },
   });
   function setBumper(state: typeof bumper.state) {
@@ -304,3 +310,70 @@ test('desktop MQTT authorizes Bumper Music separately and publishes observed sta
   await waitFor(() => messages('room/reply').length === 1, 'Live Queue should retain its separate control');
   assert.deepEqual(host.bumperCalls, ['on', 'off']);
 });
+
+for (const revoke of ['permission', 'disconnect'] as const) {
+  test(`desktop MQTT cancels a pending bumper on ${revoke} without letting it affect a new command`, { timeout: 12_000 }, async t => {
+    const broker = await loopbackBroker();
+    const actions: { signal: AbortSignal; finish(): void }[] = [];
+    const host = desktop(broker.port, 'Front Booth', signal =>
+      new Promise<void>(finish => { actions.push({ signal, finish }); }));
+    const observer = connect({ protocol: 'mqtt', hostname: '127.0.0.1', port: broker.port, protocolVersion: 5, reconnectPeriod: 0 });
+    t.after(async () => {
+      await Promise.all([host.publisher.stop(), observer.endAsync(true)]);
+      for (const action of actions) action.finish();
+      await broker.close();
+    });
+    const received: IPublishPacket[] = [];
+    observer.on('message', (_topic, _body, packet) => received.push(packet));
+    await new Promise<void>((resolve, reject) => {
+      observer.once('connect', () => resolve());
+      observer.once('error', reject);
+    });
+    await observer.subscribeAsync(['status', 'bumper/reply'].map(host.topic), { qos: 1 });
+    const statusPacket = () => received.filter(packet => packet.topic === host.topic('status') && packet.payload.length).at(-1);
+    const status = () => {
+      const packet = statusPacket();
+      return packet && payload(packet).bumper;
+    };
+    const replies = () => received.filter(packet => packet.topic === host.topic('bumper/reply')).map(payload);
+    const send = (command: object) => observer.publishAsync(host.topic('bumper/command'), JSON.stringify(command), { qos: 1 });
+    const on = () => {
+      const requestId = randomUUID(), sentAt = Math.floor(Date.now() / 1_000);
+      return { request_id: requestId, sent_at: sentAt, action: 'on',
+        signature: digest(host.controlKey, [host.deviceId, requestId, sentAt, 'bumper', 'on']) };
+    };
+    const enabled = { ...host.settings, allowBumperControl: true };
+    await host.publisher.configure(enabled);
+    await waitFor(() => !!status()?.available, 'Bumper control did not become available');
+    const first = on();
+    await send(first);
+    await waitFor(() => actions.length === 1, 'First command should wait for the player');
+
+    if (revoke === 'permission') await host.publisher.configure(host.settings);
+    else broker.disconnect(host.deviceId);
+    await waitFor(() => actions[0].signal.aborted, 'Lost control must cancel the pending command');
+    const previous = statusPacket();
+    await host.publisher.configure(enabled);
+    await waitFor(() => statusPacket() !== previous && !!status()?.available, 'Bumper control did not reconnect');
+    assert.equal(status()?.state, 'stopped');
+    const next = on();
+    await send(next);
+    await waitFor(() => actions.length === 2, 'New command should be accepted while cancelled preparation unwinds');
+
+    actions[0].finish();
+    await send(first);
+    await waitFor(() => replies().length === 1, 'Retry of revoked command should receive a rejection');
+    assert.equal(replies()[0].request_id, first.request_id);
+    assert.equal(replies()[0].error, 'unavailable');
+    await send(next);
+    actions[1].finish();
+    await waitFor(() => replies().some(reply => reply.request_id === next.request_id && reply.accepted) &&
+      status()?.state === 'playing', 'New command should finish normally');
+    assert.deepEqual(host.bumperCalls, ['on', 'on']);
+
+    await host.publisher.configure(host.settings);
+    await waitFor(() => status()?.available === false, 'Bumper control should be revoked again');
+    assert.equal(status()?.state, 'playing');
+    assert.equal(actions[1].signal.aborted, false);
+  });
+}

@@ -1133,13 +1133,15 @@ async function startManualBumper(id: string, signal?: AbortSignal): Promise<void
   if (!controller || manualBumperBlocked()) throw new Error('Bumper music is unavailable while a song or the YouTube player is active.');
   return youtubeAudioGate.startBumper(async () => {
     const generation = ++manualBumperGeneration;
-    await ensureSingerDisplayReady(false);
+    await ensureSingerDisplayReady(false, signal);
     const canStart = () => !signal?.aborted && generation === manualBumperGeneration && !manualBumperBlocked();
     if (!canStart()) throw new Error('Bumper music could not start.');
     bumperError = '';
     await controller.setOutputAvailable(true);
     if (!canStart()) throw new Error('Bumper music could not start.');
-    const cancel = () => { void controller.stop().catch(() => {}); };
+    const cancel = () => {
+      if (generation === manualBumperGeneration && controller.getState().status !== 'playing') void controller.stop().catch(() => {});
+    };
     signal?.addEventListener('abort', cancel, { once: true });
     try {
       if (!await controller.start(id, true)) throw new Error('Bumper music could not start.');
@@ -1181,6 +1183,7 @@ async function applyLiveBumper(action: 'on' | 'off' | 'toggle', signal?: AbortSi
     try { await startManualBumper(status.trackId, signal); }
     catch { throw new ControlError('adapter-failed', 'Bumper music could not start. Check audio playback in KaraBooth.'); }
   }
+  signal?.throwIfAborted();
   return liveBumperStatus();
 }
 
@@ -1971,7 +1974,7 @@ const homeAssistantMqtt = new HomeAssistantMqtt({
       bumper: liveBumperStatus(),
     };
   },
-  bumperAction: async action => { await applyLiveBumper(action); },
+  bumperAction: async (action, signal) => { await applyLiveBumper(action, signal); },
   roomAction: action => {
     const client = activeRoomClient();
     const room = client.status();
@@ -1986,6 +1989,7 @@ const homeAssistantMqtt = new HomeAssistantMqtt({
 async function reconcileHomeAssistant(): Promise<void> {
   homeAssistantSettingsError = undefined;
   try {
+    await homeAssistantMqtt.stop();
     const connection = await homeAssistantSettings.getConnection();
     if (!shuttingDown) await homeAssistantMqtt.configure(connection);
   } catch {
@@ -2311,11 +2315,13 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
   if (automatic && !hidden) window.showInactive();
   if (!hidden && settings.singerDisplayFullscreen) fullscreen.set(true);
 }
-async function ensureSingerDisplayReady(showVisible = true): Promise<void> {
+async function ensureSingerDisplayReady(showVisible = true, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   await createDisplay(true, !showVisible);
   const window = display;
   const deadline = performance.now() + 8000;
   for (;;) {
+    signal?.throwIfAborted();
     if (shuttingDown) throw new Error('The application is closing.');
     if (!window || display !== window || window.isDestroyed()) throw new Error('The singer display closed before it was ready. Press Play to reopen it.');
     if (displayReady) return;
