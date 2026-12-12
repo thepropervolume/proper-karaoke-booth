@@ -3,9 +3,10 @@ import { flushSync } from 'react-dom';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
 import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
   ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, personOutline, pulseOutline,
-  optionsOutline, searchOutline, serverOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
+  optionsOutline, refreshOutline, searchOutline, serverOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
+import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { GuestNowPlaying } from '../domain/guest-stage';
 import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
@@ -202,6 +203,9 @@ export function SingerWorkspace({
   const searchBox = useRef<HTMLInputElement>(null);
   const searchStatusRef = useRef<HTMLParagraphElement>(null);
   const [query, setQuery] = useState('');
+  const [browsingHost, setBrowsingHost] = useState(false);
+  const normalizedQuery = normalizeGuestCatalogQuery(query);
+  const queryReady = normalizedQuery.length >= 2;
   const [{ online, reconnectedAt }, setNetwork] = useState(() => ({ online: navigator.onLine, reconnectedAt: 0 }));
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [sources, setSources] = useState(loadSources);
@@ -256,7 +260,7 @@ export function SingerWorkspace({
   });
   const history = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : account?.email);
   const connectName = name ?? (store.profile.displayName || account?.name || '');
-  const browse = useBrowseResults(sources, query.trim(), !joined);
+  const browse = useBrowseResults(sources, normalizedQuery, !joined);
 
   useEffect(() => {
     if (!accountDashboardRequest || accountDashboardRequest === dashboardSeen.current) return;
@@ -311,8 +315,8 @@ export function SingerWorkspace({
   }, [account?.email, joined, kiosk, lastRoom]);
 
   useEffect(() => {
-    if (!room || !singerId || !query.trim()) return;
-    void room.client.search(query.trim(), view => updateRoom(room.number, view));
+    if (!room || !singerId || !queryReady) return;
+    void room.client.search(normalizedQuery, view => updateRoom(room.number, view));
   // Different room identities must start a fresh search; ordinary queue revisions are handled by the singer client.
   }, [room, singerId]);
   useEffect(() => {
@@ -344,6 +348,7 @@ export function SingerWorkspace({
   function closeRoom(message = '') {
     ++connection.current;
     requestNames.current.clear();
+    setBrowsingHost(false);
     setRoom(null);
     setGuest(null);
     setConnecting(false);
@@ -442,9 +447,11 @@ export function SingerWorkspace({
   function search(value: string) {
     if (value === query) return;
     setQuery(value);
+    setBrowsingHost(false);
     scrollOffsets.current.set('library', 0);
     if (tab === 'library') workspace.current?.scrollTo(0, 0);
-    if (room && snapshot) void room.client.search(value.trim(), view => updateRoom(room.number, view));
+    const text = normalizeGuestCatalogQuery(value);
+    if (room && snapshot) void room.client.search(text.length >= 2 ? text : '', view => updateRoom(room.number, view));
   }
 
   function setSource(source: BrowseSource, enabled: boolean) {
@@ -535,7 +542,11 @@ export function SingerWorkspace({
     if (sourceFilter !== activeFilter) setSourceFilter(activeFilter);
   }, [sourceFilter, activeFilter]);
   const roomSongs = guest?.songs.filter(song => canShowRoomCatalogSource(song.source, guest, catalogOnline)) ?? [];
-  const liveSongs = activeFilter === 'all' ? roomSongs : roomSongs.filter(song => song.source === activeFilter);
+  const roomSearchActive = joined && (queryReady || browsingHost);
+  const roomSearchPending = roomSearchActive && (guest?.searching ||
+    (guest?.catalogQuery ?? '') !== (queryReady ? normalizedQuery : ''));
+  const liveSongs = !roomSearchActive || roomSearchPending ? [] :
+    browsingHost || activeFilter === 'all' ? roomSongs : roomSongs.filter(song => song.source === activeFilter);
   const stage = snapshot?.stage;
   const rotation = stage?.queue ?? [];
   const playing = stage?.nowPlaying;
@@ -558,13 +569,14 @@ export function SingerWorkspace({
   const visibleBrowseSources = sources.filter(source => activeFilter === 'all' || source === activeFilter);
   const visibleBrowsePages = visibleBrowseSources.map(source => browse.pages[source]);
   const publicSongs = visibleBrowsePages.flatMap(page => page?.items ?? []);
-  const queryReady = query.trim().length >= 2;
   const browseComplete = visibleBrowsePages.length > 0 && visibleBrowsePages.every(page => page?.status === 'ready');
-  const resultCount = joined ? liveSongs.length : publicSongs.length;
+  const resultCount = joined ? liveSongs.length : queryReady ? publicSongs.length : 0;
   const searchStatus = resultCount
     ? resultCount + (resultCount === 1 ? ' result' : ' results')
     : joined
-      ? guest?.searching ? 'Searching the room…' : 'No matching songs in this room.'
+      ? !roomSearchActive ? '' : roomSearchPending ? (browsingHost ? 'Loading the host library…' : 'Searching the room…')
+        : browsingHost ? (guest?.nextOffset != null ? '' : 'The host has no saved songs to browse.')
+        : 'No matching songs in this room.'
       : !queryReady || !visibleBrowseSources.length ? ''
       : browseComplete ? 'No matching songs.' : visibleBrowsePages.some(page => !page) ? 'Searching…' : '';
   const revokedSongSheet = sheet?.kind === 'song' && isSubscribedCatalogSource(sheet.song.source) &&
@@ -650,15 +662,21 @@ export function SingerWorkspace({
           </div>
         </div>
         <SingerNotificationInvitation controller={notifications} />
-        {joined && room && guest ? <>
-          <h2 className="singer-subheading">Room Options</h2>
+        {joined && room && guest ? <section className="singer-room-options" aria-labelledby="singer-room-options-heading">
+          <h2 className="singer-subheading" id="singer-room-options-heading">Room Options</h2>
           {!kiosk && <SingerInviteActions slug={room.slug} name={label} />}
-          <div className="singer-inline-actions">
-            {roomLive && <button disabled={guest.busy} type="button" onClick={() => void room.client.refresh(listener)}>Refresh</button>}
-            <button type="button" onClick={() => closeRoom('You left this room. Your playlists and catalog choices are saved.')}>Leave Room</button>
-          </div>
-          <SingerRoomActions client={room.client} view={guest} listen={listener} />
-        </> : !kiosk && <>
+          <SingerRoomActions client={room.client} view={guest} listen={listener} openPhoto={() => openSheet({ kind: 'cast-photo' })} />
+          <IonList className="singer-settings-list" aria-label="Room connection">
+            {roomLive && <IonItem className="singer-settings-row" button lines="none" detail={false}
+              disabled={guest.busy} onClick={() => void room.client.refresh(listener)}>
+              <IonIcon icon={refreshOutline} slot="start" aria-hidden="true" /><IonLabel>Refresh</IonLabel>
+            </IonItem>}
+            <IonItem className="singer-settings-row singer-settings-danger" button lines="none" detail={false}
+              onClick={() => closeRoom('You left this room. Your playlists and catalog choices are saved.')}>
+              <IonIcon icon={logOutOutline} slot="start" aria-hidden="true" /><IonLabel>Leave Room</IonLabel>
+            </IonItem>
+          </IonList>
+        </section> : !kiosk && <>
           {(returnRoom ? nearby.some(found => found.slug !== returnRoom) : nearby.length > 1) && <section>
             <h2 className="singer-subheading">More Nearby Rooms</h2>
             {(returnRoom ? nearby.filter(found => found.slug !== returnRoom) : nearby.slice(1)).map(found => <ListLink key={found.instance} icon={wifiOutline} title={found.name}
@@ -693,13 +711,17 @@ export function SingerWorkspace({
         <p className="singer-search-scope mobile-quiet">{joined ? 'Room catalog · ' + label : 'Public catalogs · Browse and save songs'}</p>
         <SingerNotificationInvitation controller={notifications} />
         {!joined && !online && <p role="status">You’re offline. Your saved playlists are still available.</p>}
-        {availableSources.length > 1 && <div className="singer-source-chips" role="group" aria-label="Filter by source">
+        {joined && !queryReady && <IonButton type="button" className="singer-ion-action" fill="outline" shape="round" onClick={() => {
+          search('');
+          setBrowsingHost(!browsingHost);
+        }}>{browsingHost ? 'Stop Browsing' : 'Browse Host Library'}</IonButton>}
+        {queryReady && availableSources.length > 1 && <div className="singer-source-chips" role="group" aria-label="Filter by source">
           <button type="button" aria-pressed={activeFilter === 'all'} onClick={() => setSourceFilter('all')}>All</button>
           {availableSources.map(source => <button type="button" key={source} aria-pressed={activeFilter === source}
             onClick={() => setSourceFilter(source)}>{SINGER_SOURCE_LABELS[source]}</button>)}
         </div>}
         <p className="singer-result-count" ref={searchStatusRef} tabIndex={-1} role="status" aria-atomic="true">{searchStatus}</p>
-        {joined && room && guest ? <>
+        {joined ? room && guest && roomSearchActive && !roomSearchPending && <>
           {liveSongs.length > 0 && <ul className="singer-result-list">{liveSongs.map(song => songRow(song))}</ul>}
           {guest.nextOffset !== null && <button type="button" disabled={!roomLive || guest.busy || guest.searching} onClick={() => void room.client.more(listener)}>Load More Songs</button>}
         </> : <>
@@ -719,7 +741,7 @@ export function SingerWorkspace({
           })}
         </>}
         {!kiosk && ((!queryReady && !joined && recentSearches.length > 0) || (!resultCount && queryReady &&
-          (joined ? roomLive && !guest?.searching : browseComplete))) && <div className="singer-search-help">
+          (joined ? roomLive && !roomSearchPending : browseComplete))) && <div className="singer-search-help">
           {recentSearches.some(item => item !== query.trim()) && <>
             <h2 className="singer-subheading" id="singer-recent-searches-title">Recent Searches</h2>
             <ul className="singer-result-list singer-recent-searches" aria-labelledby="singer-recent-searches-title">

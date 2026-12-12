@@ -620,8 +620,6 @@ a { color: var(--accent); }
 .singer-sources legend { font-size: 1.05rem; font-weight: 700; }
 .singer-sources label { display: flex; align-items: center; gap: .55rem; min-block-size: 44px; }
 .singer-sources input { inline-size: 1.2rem; block-size: 1.2rem; }
-.singer-room-actions { margin-block-start: 1rem; }
-.singer-room-actions details { margin-block: .65rem; }
 
 @media (hover: hover) {
   button:not(:disabled):hover { border-color: var(--accent); }
@@ -837,10 +835,18 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   color: #fff;
 }
 .singer-room-hero > .singer-badge { align-self: start; margin-block-end: auto; }
-.singer-room-connected { min-block-size: 12rem; }
+.singer-room-connected {
+  gap: .65rem;
+  min-block-size: auto;
+  padding: .875rem;
+  background-position: 50% 26%;
+}
 .singer-room-hero h2 { margin-block-end: .3rem; font-size: 1.875rem; font-weight: 900; line-height: 1.07; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .singer-room-hero p { margin: 0 0 .75rem; color: #e0eaf4; font-size: 1rem; }
 .singer-room-hero > div { inline-size: 100%; }
+.singer-room-options { display: grid; gap: .75rem; margin-block-start: 1.2rem; }
+.singer-room-options > .singer-subheading,
+.singer-room-options > .singer-settings-list { margin: 0; }
 .singer-room-code { display: flex; align-items: stretch; gap: .55rem; }
 .singer-room-code input:not([type]) { flex: 1; inline-size: 0; min-block-size: 52px; margin: 0; font-size: 1.0625rem; }
 .singer-room-code .singer-ion-action { flex: none; }

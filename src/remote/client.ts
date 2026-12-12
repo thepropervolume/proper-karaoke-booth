@@ -37,7 +37,7 @@ export type GuestTransport = {
 
 export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs: Song[]; nextOffset: number | null; busy: boolean;
   songOffers?: SongOfferBoard | null;
-  message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean;
+  message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean; catalogQuery?: string;
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null };
 type CatalogPage = Awaited<ReturnType<GuestTransport['catalog']>>;
 const SONGS_PER_PAGE = 50;
@@ -241,7 +241,7 @@ export class SingerClient {
     this.catalogQuery = normalized;
     this.catalogDepth = 1;
     this.catalogRevision = null;
-    this.emit(listener, { songs: [], nextOffset: null, searching: true, message: '' });
+    this.emit(listener, { catalogQuery: normalized, songs: [], nextOffset: null, searching: true, message: '' });
     await new Promise(resolve => setTimeout(resolve, 250));
     if (!valid()) return;
     if (!this.session || !this.view.snapshot) { this.emit(listener, { searching: false }); return; }
