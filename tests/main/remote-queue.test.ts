@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { applyCommand, createInitialState, type ShowState } from '../../src/domain';
+import { applyCommand, createInitialState, type Command, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
-import { JoinRevisionConflict, RemoteQueue, SINGER_CONNECTION_TIMEOUT_MS } from '../../src/main/remote-queue';
+import { JoinRevisionConflict, RemoteQueue, RemoteSingerNameConflict, SINGER_CONNECTION_TIMEOUT_MS } from '../../src/main/remote-queue';
 
 const secret = () => randomBytes(32).toString('base64url');
 function setup(preferences = DEFAULT_SETTINGS) {
@@ -88,6 +88,109 @@ test('host guest enumeration is bounded, show-scoped and releases capacity when 
     assert.equal(service.listGuests().length, 200);
     insert.run('legacy-overflow', 'overflow-guest', 'show-00001', 'overflow-hash', 2000, 'overflow-join', 'Overflow', 0, 0);
     assert.throws(() => service.listGuests(), /recovery/);
+  } finally { s.db.close(); }
+});
+
+test('matching names on the same device keep the singer after restart while a different device replaces it', () => {
+  const s = setup();
+  try {
+    const original = s.service(), invitation = original.createInvitation(60_000);
+    const deviceProof = secret(), resumeSecret = secret();
+    const guest = original.join(invitation, 'join-first-device', resumeSecret, 'Ａlex　Singer', 0, '', { deviceProof });
+    const replaceShow = (state: ShowState) => s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(state));
+    const state = s.read();
+    state.requests.push(
+      { id: 'older-request', singerId: guest.singerId, versionId: 'version-clean', status: 'completed', round: 1, order: 1 },
+      { id: 'pending-request', singerId: guest.singerId, versionId: 'version-clean', status: 'pending', round: null, order: null },
+    );
+    replaceShow(state);
+    original.snapshot(guest.session);
+
+    const reopened = s.service(), reopenedInvite = reopened.createInvitation(60_000);
+    const sameDevice = reopened.join(reopenedInvite, 'join-same-device', secret(), 'alex  singer', s.read().revision, '', { deviceProof });
+    assert.equal(sameDevice.singerId, guest.singerId);
+    assert.deepEqual(reopened.snapshot(sameDevice.session).requests.map(request => request.id), ['older-request', 'pending-request']);
+    assert.equal(s.read().singers.length, 1);
+    assert.throws(() => reopened.resume(resumeSecret), /denied/i);
+
+    const otherDevice = reopened.join(reopenedInvite, 'join-other-device', secret(), 'ALEX Singer', s.read().revision, '', { deviceProof: secret() });
+    assert.notEqual(otherDevice.singerId, guest.singerId);
+    const updated = s.read();
+    assert.deepEqual(updated.singers.filter(singer => !singer.archived).map(singer => singer.id), [otherDevice.singerId]);
+    assert.equal(updated.singers.find(singer => singer.id === guest.singerId)?.remoteReplaced, true);
+    assert.deepEqual(updated.requests.map(request => [request.id, request.status]), [['older-request', 'completed'], ['pending-request', 'removed']]);
+    assert.deepEqual(reopened.snapshot(otherDevice.session).requests, []);
+    assert.throws(() => reopened.snapshot(sameDevice.session), /denied/i);
+    const proofs = s.db.prepare('SELECT device_hash, account_hash FROM remote_singer_identities').all();
+    assert.equal(proofs.length, 1);
+    assert.equal(JSON.stringify(proofs).includes(deviceProof), false);
+    assert.equal(JSON.stringify(updated).includes(deviceProof), false);
+  } finally { s.db.close(); }
+});
+
+test('an existing account and a host-created singer each reserve their name', () => {
+  const s = setup();
+  try {
+    const service = s.service(), invitation = service.createInvitation(60_000);
+    const deviceProof = secret(), old = service.join(invitation, 'join-to-account', secret(), 'Beej', 0, '', { deviceProof });
+    const accountKey = 'a'.repeat(64), otherAccount = 'b'.repeat(64);
+    service.bindVerifiedAccount(old.session, '', accountKey);
+    const before = s.read();
+    assert.equal(before.singers[0].accountLinked, true);
+    assert.throws(() => service.bindVerifiedAccount(old.session, '', otherAccount), /denied/i);
+    assert.throws(() => service.join(invitation, 'join-pretender', secret(), ' BEEJ ', before.revision, '', { deviceProof }),
+      { code: 'NAME_TAKEN' });
+    assert.throws(() => service.join(invitation, 'join-other-account', secret(), 'Beej', before.revision, '', { accountKey: otherAccount }),
+      { code: 'NAME_TAKEN' });
+    const owner = service.join(invitation, 'join-real-account', secret(), ' BEEJ ', before.revision, '', { accountKey, deviceProof: secret() });
+    assert.equal(owner.singerId, old.singerId);
+    assert.throws(() => service.snapshot(old.session), /denied/i);
+    const snapshot = service.snapshot(owner.session);
+    assert.equal(JSON.stringify(snapshot).includes(accountKey), false);
+    assert.equal(JSON.stringify(s.db.prepare('SELECT account_hash FROM remote_singer_identities').get()).includes(accountKey), false);
+
+    const withHost = s.read();
+    withHost.singers.push({ id: 'host-only-singer', name: 'Club Host' });
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(withHost));
+    assert.throws(() => service.join(invitation, 'join-host-name', secret(), ' CLUB HOST ', withHost.revision, '', { accountKey }),
+      { code: 'NAME_TAKEN' });
+    assert.deepEqual(s.read(), withHost);
+  } finally { s.db.close(); }
+});
+
+test('a legacy guest can be replaced only after the current performance and rolls back if registration fails', () => {
+  const s = setup();
+  try {
+    const service = s.service(), invitation = service.createInvitation(60_000);
+    const guest = service.join(invitation, 'join-legacy-guest', secret(), 'Singer', 0);
+    const apply = (command: Command, role: 'host' | 'engine' = 'host') => {
+      const current = s.read();
+      const result = applyCommand(current, { commandId: randomUUID(), showId: current.showId, hostEpoch: current.hostEpoch,
+        expectedRevision: current.revision, actor: { role, id: 'test-host' }, command }, DEFAULT_SETTINGS, 1000);
+      assert.equal(result.outcome.ok, true);
+      s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(result.state));
+    };
+    apply({ type: 'request', requestId: 'version-onstage', singerId: guest.singerId, versionId: 'version-clean' });
+    apply({ type: 'stage' });
+    apply({ type: 'start', generationId: 'active-generation' });
+    const active = s.read(), tryJoin = () => service.join(invitation, 'join-replacement', secret(), 'singer', s.read().revision);
+    assert.throws(tryJoin, (error: unknown) => error instanceof RemoteSingerNameConflict && error.code === 'SINGER_PERFORMING');
+    assert.deepEqual(s.read(), active);
+    assert.equal(service.snapshot(guest.session).singerId, guest.singerId);
+    apply({ type: 'complete', generationId: 'active-generation' }, 'engine');
+    const duplicate = service.join(invitation, 'join-legacy-duplicate', secret(), 'Temporary Name', s.read().revision);
+    apply({ type: 'renameSinger', singerId: duplicate.singerId, name: 'SINGER' });
+    const finished = s.read();
+    s.db.exec("CREATE TRIGGER reject_guest BEFORE INSERT ON remote_guests BEGIN SELECT RAISE(ABORT, 'Registration failed'); END");
+    assert.throws(tryJoin, /Registration failed/);
+    assert.deepEqual(s.read(), finished);
+    assert.equal(service.snapshot(guest.session).singerId, guest.singerId);
+    s.db.exec('DROP TRIGGER reject_guest');
+    assert.notEqual(tryJoin().singerId, guest.singerId);
+    assert.throws(() => service.snapshot(guest.session), /denied/i);
+    assert.throws(() => service.snapshot(duplicate.session), /denied/i);
+    assert.equal(s.read().singers.filter(singer => singer.remoteReplaced).length, 2);
+    assert.equal(s.read().requests[0].status, 'completed');
   } finally { s.db.close(); }
 });
 

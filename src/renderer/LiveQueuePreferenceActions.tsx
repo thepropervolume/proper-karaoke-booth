@@ -21,7 +21,7 @@ export function LiveQueuePreferenceActions({ bridge }: { bridge: InternetSession
 
   const active = (status?.state === 'online' || status?.state === 'reconnecting') && status.admissionsOpen !== false;
   const busy = working || status?.state === 'starting' || status?.state === 'stopping';
-  const requiresCode = status?.state === 'stopped' && !status.slug && !status.suggestedSlug;
+  const requiresCode = status?.state === 'stopped' && !status.suggestedSlug;
   const toggle = async () => {
     if (busy || !bridge.toggle) return;
     setWorking(true);

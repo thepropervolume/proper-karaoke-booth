@@ -4,7 +4,7 @@ import type { SubscribedCatalogSource } from '../domain/guest-sources';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { applyCommand, isVersionAllowed, orderedFuture, visibleVersions, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
+import { applyCommand, isVersionAllowed, orderedFuture, visibleVersions, type Command, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
 import { normalizeMissingRequest } from '../domain/missing-request';
 import type { Settings, SourceId } from '../domain/settings';
 import { compileSongBlacklist } from '../domain/song-blacklist';
@@ -20,8 +20,11 @@ import type { Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
 import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
+import { isCoHostAccountKey } from '../domain/cohost';
+import { cleanRemoteSingerName, remoteSingerNameKey, type RemoteSingerIdentity } from '../domain/remote-singer-identity';
 
 type Guest = { id: string; singerId: string; showId: string };
+type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | null };
 type Receipt = { fingerprint: string; outcome: string };
 type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
@@ -65,6 +68,13 @@ export class JoinRevisionConflict extends Error {
   constructor() { super('The show changed before registration.'); this.name = 'JoinRevisionConflict'; }
 }
 
+export class RemoteSingerNameConflict extends Error {
+  constructor(readonly code: 'NAME_TAKEN' | 'SINGER_PERFORMING') {
+    super(code === 'NAME_TAKEN' ? 'That name belongs to another singer.' : 'A singer with that name is performing.');
+    this.name = 'RemoteSingerNameConflict';
+  }
+}
+
 /** The client must generate its resume secret with a cryptographic RNG and keep it private. */
 export class RemoteQueue {
   private readonly runId = randomUUID();
@@ -81,9 +91,11 @@ export class RemoteQueue {
     private readonly stageTelemetry?: RemoteStageTelemetry, private readonly localRecordingFor?: RemoteQueueLocalRecording) {
     db.exec(`CREATE TABLE IF NOT EXISTS remote_invitations (token_hash TEXT PRIMARY KEY, show_id TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS remote_guests (id TEXT PRIMARY KEY, singer_id TEXT NOT NULL, show_id TEXT NOT NULL, resume_hash TEXT NOT NULL UNIQUE, resume_expires INTEGER NOT NULL, join_id TEXT NOT NULL UNIQUE, join_name TEXT NOT NULL, join_revision INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS remote_guests_show_singer ON remote_guests (show_id, singer_id);
       CREATE TABLE IF NOT EXISTS remote_invitation_scopes (token_hash TEXT PRIMARY KEY, scope_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS remote_guest_scopes (guest_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS remote_sessions (token_hash TEXT PRIMARY KEY, guest_id TEXT NOT NULL, run_id TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS remote_singer_identities (show_id TEXT NOT NULL, singer_id TEXT NOT NULL, device_hash TEXT, account_hash TEXT, PRIMARY KEY (show_id, singer_id));
       CREATE TABLE IF NOT EXISTS remote_receipts (guest_id TEXT NOT NULL, command_id TEXT NOT NULL, fingerprint TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY (guest_id, command_id));
       CREATE TABLE IF NOT EXISTS missing_song_requests (id TEXT PRIMARY KEY, singer TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS remote_missing_song_owners (request_id TEXT PRIMARY KEY, guest_id TEXT NOT NULL, singer_id TEXT NOT NULL, show_id TEXT NOT NULL);
@@ -191,37 +203,115 @@ export class RemoteQueue {
     if (!invite || invite.revoked || invite.expires <= this.now() || invite.showId !== state.showId || this.invitationScope(digest(invitation)) !== scope) throw denied();
     return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision };
   }
+  private singerIdentity(showId: string, singerId: string): SingerIdentityHashes | undefined {
+    return this.db.prepare('SELECT device_hash AS deviceHash, account_hash AS accountHash FROM remote_singer_identities WHERE show_id = ? AND singer_id = ?')
+      .get(showId, singerId) as SingerIdentityHashes | undefined;
+  }
+  private updateSingerIdentity(showId: string, singerId: string, identity: SingerIdentityHashes): void {
+    this.db.prepare(`INSERT INTO remote_singer_identities (show_id, singer_id, device_hash, account_hash) VALUES (?, ?, ?, ?)
+      ON CONFLICT (show_id, singer_id) DO UPDATE SET
+      device_hash = COALESCE(excluded.device_hash, device_hash), account_hash = COALESCE(excluded.account_hash, account_hash)`)
+      .run(showId, singerId, identity.deviceHash, identity.accountHash);
+  }
+  private revokeSingerSessions(showId: string, singerIds: readonly string[]): void {
+    const ids = JSON.stringify(singerIds);
+    this.db.prepare('UPDATE remote_guests SET revoked = 1 WHERE show_id = ? AND revoked = 0 AND singer_id IN (SELECT value FROM json_each(?))').run(showId, ids);
+    this.db.prepare(`UPDATE remote_sessions SET revoked = 1 WHERE revoked = 0 AND guest_id IN (
+      SELECT id FROM remote_guests WHERE show_id = ? AND singer_id IN (SELECT value FROM json_each(?)))`).run(showId, ids);
+  }
+  private applyRegistration(state: ShowState, commandId: string, command: Command): ShowState {
+    const applied = applyCommand(state, { commandId, showId: state.showId, hostEpoch: state.hostEpoch,
+      expectedRevision: state.revision, actor: { role: 'host', id: 'remote-registration' }, command }, this.settings(), this.now());
+    if (!applied.outcome.ok) throw new Error(applied.outcome.code);
+    return applied.state;
+  }
+  private activeNameMatches(state: ShowState, name: string, identity: SingerIdentityHashes) {
+    const key = remoteSingerNameKey(name);
+    const remoteGuest = this.db.prepare('SELECT 1 FROM remote_guests WHERE show_id = ? AND singer_id = ? LIMIT 1');
+    const matches = state.singers.filter(singer => !singer.archived && remoteSingerNameKey(singer.name) === key)
+      .map(singer => ({ singer, proof: this.singerIdentity(state.showId, singer.id),
+        joinedRemotely: !!remoteGuest.get(state.showId, singer.id) }));
+    const retained = matches.find(({ singer, proof }) => proof?.accountHash
+      ? proof.accountHash === identity.accountHash
+      : !singer.accountLinked && !!identity.deviceHash && proof?.deviceHash === identity.deviceHash);
+    const retiring = matches.filter(match => match !== retained);
+    if (retiring.some(({ singer, proof, joinedRemotely }) => !joinedRemotely || singer.accountLinked || proof?.accountHash))
+      throw new RemoteSingerNameConflict('NAME_TAKEN');
+    return { retained: retained?.singer, retiring: retiring.map(match => match.singer.id) };
+  }
+  private retireRemoteSingers(original: ShowState, retiring: readonly string[], registrationId: string): ShowState {
+    const ids = new Set(retiring);
+    const occupied = (request: SongRequest) => performerIds(request).some(id => ids.has(id));
+    if (original.requests.some(request => request.status === 'playing' && occupied(request)))
+      throw new RemoteSingerNameConflict('SINGER_PERFORMING');
+    let state = original;
+    for (const request of original.requests.filter(request => ['pending', 'accepted', 'staged'].includes(request.status) && occupied(request))) {
+      state = this.applyRegistration(state, `${registrationId}-remove-${state.revision}`, { type: 'removeRequest', requestId: request.id });
+    }
+    for (const singerId of retiring) {
+      state = this.applyRegistration(state, `${registrationId}-retire-${state.revision}`, { type: 'removeSinger', singerId });
+      state.singers.find(singer => singer.id === singerId)!.remoteReplaced = true;
+    }
+    for (const offer of state.songOffers ?? []) {
+      if ((offer.status === 'offered' || offer.status === 'open') && (ids.has(offer.requesterId) || ids.has(offer.targetId)))
+        offer.status = 'closed';
+    }
+    this.db.prepare('DELETE FROM remote_singer_identities WHERE show_id = ? AND singer_id IN (SELECT value FROM json_each(?))')
+      .run(state.showId, JSON.stringify(retiring));
+    return state;
+  }
   /** A repeat join with the same join ID and resume secret recovers a lost join response. */
-  join(invitation: unknown, joinId: unknown, resumeSecret: unknown, name: unknown, expectedRevision: unknown, scope = ''): { session: string; singerId: string } {
-    if (!validSecret(invitation) || !validId(joinId) || !validSecret(resumeSecret) || typeof name !== 'string' || !name.trim() || name.trim().length > 100 || !Number.isSafeInteger(expectedRevision) || (expectedRevision as number) < 0) throw denied();
+  join(invitation: unknown, joinId: unknown, resumeSecret: unknown, name: unknown, expectedRevision: unknown, scope = '',
+    identity?: RemoteSingerIdentity): { session: string; singerId: string } {
+    if (!validSecret(invitation) || !validId(joinId) || !validSecret(resumeSecret) || typeof name !== 'string' ||
+        /[\x00-\x1f\x7f\ufffd]/u.test(name) || !Number.isSafeInteger(expectedRevision) || (expectedRevision as number) < 0) throw denied();
+    const displayName = cleanRemoteSingerName(name);
+    if (!displayName || displayName.length > 100 ||
+        identity?.deviceProof !== undefined && !validSecret(identity.deviceProof) ||
+        identity?.accountKey !== undefined && !isCoHostAccountKey(identity.accountKey)) throw denied();
+    const proof = {
+      deviceHash: identity?.deviceProof ? digest('remote-singer-device:' + identity.deviceProof) : null,
+      accountHash: identity?.accountKey ? digest('remote-singer-account:' + identity.accountKey) : null,
+    };
     let committed: ShowState | undefined;
+    let superseded: string[] = [];
     const result = this.transaction(() => {
-      const state = this.state(), hash = digest(resumeSecret);
+      let state = this.state();
+      const hash = digest(resumeSecret);
       const prior = this.db.prepare('SELECT id, singer_id AS singerId, show_id AS showId, resume_hash AS resumeHash, resume_expires AS resumeExpires, join_name AS joinName, join_revision AS joinRevision, revoked FROM remote_guests WHERE join_id = ?').get(joinId) as { id: string; singerId: string; showId: string; resumeHash: string; resumeExpires: number; joinName: string; joinRevision: number; revoked: number } | undefined;
       if (prior) {
-        if (prior.revoked || prior.resumeExpires <= this.now() || prior.resumeHash !== hash || prior.joinName !== name.trim() || prior.joinRevision !== expectedRevision || prior.showId !== state.showId || !state.singers.some(s => s.id === prior.singerId && !s.archived) || this.guestScope(prior.id) !== scope) throw denied();
+        if (prior.revoked || prior.resumeExpires <= this.now() || prior.resumeHash !== hash || cleanRemoteSingerName(prior.joinName) !== displayName || prior.joinRevision !== expectedRevision || prior.showId !== state.showId || !state.singers.some(s => s.id === prior.singerId && !s.archived) || this.guestScope(prior.id) !== scope) throw denied();
         return { session: this.issueSession(prior.id), singerId: prior.singerId };
       }
       const invite = this.db.prepare('SELECT show_id AS showId, expires, revoked FROM remote_invitations WHERE token_hash = ?').get(digest(invitation)) as { showId: string; expires: number; revoked: number } | undefined;
       if (!invite || invite.revoked || invite.expires <= this.now() || invite.showId !== state.showId || this.invitationScope(digest(invitation)) !== scope) throw denied();
+      if (expectedRevision !== state.revision) throw new JoinRevisionConflict();
+      const { retained, retiring } = this.activeNameMatches(state, displayName, proof);
+      const guestId = randomUUID(), registrationId = `remote-join-${guestId}`;
+      superseded = retained ? [...retiring, retained.id] : retiring;
+      if (retiring.length) state = this.retireRemoteSingers(state, retiring, registrationId);
+      if (superseded.length) this.revokeSingerSessions(state.showId, superseded);
       const archivedIds = JSON.stringify(state.singers.filter(singer => singer.archived).map(singer => singer.id));
       const count = this.db.prepare("SELECT COUNT(*) AS count FROM remote_guests WHERE show_id = ? AND revoked = 0 AND resume_expires > ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ? AND singer_id NOT IN (SELECT value FROM json_each(?))").get(state.showId, this.now(), scope, archivedIds) as { count: number };
       if (count.count >= MAX_ROOM_GUESTS) throw new Error('Guest limit reached.');
-      const guestId = randomUUID(), singerId = randomUUID();
+      const singerId = retained?.id ?? randomUUID();
       // The invite authorizes only this tightly scoped internal registration operation.
-      const applied = applyCommand(state, { commandId: `remote-join-${guestId}`, showId: state.showId, hostEpoch: state.hostEpoch,
-        expectedRevision: expectedRevision as number, actor: { role: 'host', id: 'remote-registration' }, command: { type: 'addSinger', singer: { id: singerId, name: name.trim() } } }, this.settings(), this.now());
-      if (!applied.outcome.ok) {
-        if (applied.outcome.code === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
-        throw new Error(applied.outcome.code);
+      if (!retained) {
+        state = this.applyRegistration(state, registrationId, { type: 'addSinger',
+          singer: { id: singerId, name: displayName, ...(proof.accountHash ? { accountLinked: true } : {}) } });
+      } else if (proof.accountHash && !retained.accountLinked) {
+        state.singers.find(singer => singer.id === singerId)!.accountLinked = true;
+        state.revision++;
       }
-      this.save(applied.state);
-      this.db.prepare('INSERT INTO remote_guests (id, singer_id, show_id, resume_hash, resume_expires, join_id, join_name, join_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(guestId, singerId, state.showId, hash, this.now() + 24 * 3600000, joinId, name.trim(), expectedRevision as number);
+      if (proof.deviceHash || proof.accountHash) this.updateSingerIdentity(state.showId, singerId, proof);
+      this.save(state);
+      this.db.prepare('INSERT INTO remote_guests (id, singer_id, show_id, resume_hash, resume_expires, join_id, join_name, join_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(guestId, singerId, state.showId, hash, this.now() + 24 * 3600000, joinId, displayName, expectedRevision as number);
       if (scope) this.db.prepare('INSERT INTO remote_guest_scopes (guest_id, scope_id) VALUES (?, ?)').run(guestId, scope);
       const session = this.issueSession(guestId);
-      committed = applied.state;
+      committed = state;
       return { session, singerId };
     });
+    for (const singerId of superseded) this.recentGuests.delete(singerId);
     if (committed) this.onCommitted(committed);
     return result;
   }
@@ -241,6 +331,24 @@ export class RemoteQueue {
     return row;
   }
   coHostSinger(token: string, scope: string): string { return this.authenticate(token, scope).singerId; }
+  /** Only the authenticated relay supplies this account key. A room token alone cannot assert it. */
+  bindVerifiedAccount(token: string, scope: string, accountKey: string): void {
+    if (!isCoHostAccountKey(accountKey)) throw denied();
+    const accountHash = digest('remote-singer-account:' + accountKey);
+    const changed = this.transaction(() => {
+      const guest = this.authenticate(token, scope), state = this.state();
+      const singer = state.singers.find(item => item.id === guest.singerId)!;
+      const identity = this.singerIdentity(guest.showId, guest.singerId);
+      if (identity?.accountHash ? identity.accountHash !== accountHash : singer.accountLinked) throw denied();
+      if (singer.accountLinked) return;
+      this.updateSingerIdentity(guest.showId, guest.singerId, { deviceHash: null, accountHash });
+      singer.accountLinked = true;
+      state.revision++;
+      this.save(state);
+      return state;
+    });
+    if (changed) this.onCommitted(changed);
+  }
   /** Host-only bounded list. Guest access expires with the private resume credential. */
   listGuests(scope = ''): { singerId: string; name: string }[] {
     this.requireAuthority();

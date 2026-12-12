@@ -408,7 +408,7 @@ export function SingerWorkspace({
         requestNames.current.clear();
         setRoom(target);
       }
-      await target.client.join(value, view => updateRoom(number, view));
+      await target.client.join(value, view => updateRoom(number, view), { accountToken: accountSession?.token, sharedDevice: !!kiosk });
       if (connection.current !== number) return;
       if (target.client.state().joined) {
         setRoomName(label);

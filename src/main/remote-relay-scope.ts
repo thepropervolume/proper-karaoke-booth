@@ -1,6 +1,8 @@
 /** Host-owned, separate relay room on the same show authority. No network is opened here. */
 import type { RemoteQueue } from './remote-queue';
 import { RoomCoHosts, type CoHostAuthority, type PermanentCoHosts } from './cohost-access';
+import { isCoHostAccountKey } from '../domain/cohost';
+import type { RemoteSingerIdentity } from '../domain/remote-singer-identity';
 
 export class RemoteRelayScope {
   private readonly scope: string;
@@ -35,10 +37,16 @@ export class RemoteRelayScope {
     coHost: (token: string, input: Record<string, unknown>) => {
       this.requireActive();
       if (!this.coHosts || !this.coHost) return Promise.resolve({ role: 'guest' } as const);
+      if (isCoHostAccountKey(input.accountKey)) this.queue.bindVerifiedAccount(token, this.scope, input.accountKey);
       return this.coHosts.invoke(token, input, this.coHost.operate);
     },
     admissionInfo: (invitation: unknown) => { this.requireActive(); return this.queue.admissionInfo(invitation, this.scope); },
-    join: (invitation: unknown, id: unknown, secret: unknown, name: unknown, revision: unknown) => { this.requireActive(); const result = this.queue.join(invitation, id, secret, name, revision, this.scope); this.changed(this.notify.guests); return result; },
+    join: (invitation: unknown, id: unknown, secret: unknown, name: unknown, revision: unknown, _scope?: string, identity?: RemoteSingerIdentity) => {
+      this.requireActive();
+      const result = this.queue.join(invitation, id, secret, name, revision, this.scope, identity);
+      this.changed(this.notify.guests);
+      return result;
+    },
     resume: (secret: unknown) => { this.requireActive(); return this.queue.resume(secret, this.scope); },
     snapshot: (session: unknown) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope), songOffersEnabled: true }; },
     catalog: (session: unknown, offset = 0, limit = 50, query = '') => { this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope); },

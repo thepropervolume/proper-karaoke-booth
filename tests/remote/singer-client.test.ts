@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { JoinRevisionConflict, SingerClient, takeInvitation, type GuestSnapshot, type GuestTransport, type GuestView } from '../../src/remote/client';
+import { JoinIdentityRejected, JoinRevisionConflict, SingerClient, takeInvitation, type GuestJoinIdentity, type GuestSnapshot, type GuestTransport, type GuestView } from '../../src/remote/client';
 import { httpsGuestTransport } from '../../src/remote/transport';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
 
@@ -14,6 +14,84 @@ function fake(): GuestTransport {
     submit: async () => ({ ok: true, revision: 5 }), withdraw: async () => ({ ok: true, revision: 5 }), submitMissing: async () => ({ ok: true, revision: 4 }), outcome: async () => null };
 }
 const listen = () => {};
+
+test('the same browser keeps a private proof for the same show and normalized name', async () => {
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value)
+  } });
+  const transport = fake();
+  let showId = 'show-123', identity: GuestJoinIdentity | undefined;
+  transport.admission = async () => ({ showId, hostEpoch: 'epoch-123', revision: 4, singerIdentity: true });
+  transport.join = async (_invitation, _joinId, _resumeSecret, _name, _revision, proof) => {
+    identity = proof;
+    return { session: 'private-session', singerId: 'singer-123' };
+  };
+  async function join(name: string, options?: Parameters<SingerClient['join']>[2]) {
+    const client = new SingerClient(transport, 'invite', secrets());
+    await client.join(name, listen, options);
+    assert.equal(client.state().joined, true);
+    assert.doesNotMatch(JSON.stringify(client.state()), /private-session|secret-/);
+    return identity;
+  }
+  try {
+    const first = (await join('  Sam Lee  '))?.deviceProof ?? '';
+    assert.match(first, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal((await join('Ｓａｍ     LEE'))?.deviceProof, first);
+    assert.notEqual((await join('Alex Lee'))?.deviceProof, first);
+    showId = 'show-456';
+    assert.notEqual((await join('Sam Lee'))?.deviceProof, first);
+    assert.equal(values.size, 1);
+    assert.doesNotMatch(JSON.stringify([...values]), /Sam Lee|show-123|show-456/);
+    showId = 'show-123';
+    values.clear();
+    assert.notEqual((await join('Sam Lee'))?.deviceProof, first);
+    const guest = await join('Sam Lee');
+    assert.deepEqual(await join('Sam Lee', { accountToken: 'A'.repeat(43) }), { deviceProof: guest?.deviceProof, accountToken: 'A'.repeat(43) });
+    assert.deepEqual(await join('Sam Lee', { accountToken: 'A'.repeat(43), sharedDevice: true }), {});
+  } finally {
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('a name conflict preserves no pending session and lets the singer choose another name', async () => {
+  const transport = fake(), names: string[] = [];
+  transport.admission = async () => ({ showId: 'show-123', hostEpoch: 'epoch-123', revision: 4, singerIdentity: true });
+  transport.join = async (_invite, _id, _secret, name) => {
+    names.push(name);
+    if (name === 'Sam') throw new JoinIdentityRejected('NAME_TAKEN');
+    return { session: 'private-session', singerId: 'singer-123' };
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen, { sharedDevice: true });
+  assert.equal(client.state().joinUncertain, false);
+  assert.match(client.state().message, /Choose a different name/);
+  await client.join('Morgan', listen, { sharedDevice: true });
+  assert.deepEqual(names, ['Sam', 'Morgan']);
+  assert.equal(client.state().joined, true);
+});
+
+test('LAN sends the negotiated device proof in a join header without sending an account token', async () => {
+  const received: { url: string; headers: Headers; body: string }[] = [];
+  const deviceProof = 'B'.repeat(43), accountToken = 'A'.repeat(43);
+  const transport = httpsGuestTransport('https://example.test', async (url, init) => {
+    received.push({ url: String(url), headers: new Headers(init?.headers), body: String(init?.body) });
+    const payload = String(url).endsWith('/admission')
+      ? { showId: 'show-123', hostEpoch: 'epoch-123', revision: 4, singerIdentity: true }
+      : { session: 'C'.repeat(43), singerId: 'singer-123' };
+    return Response.json(payload);
+  });
+  assert.equal((await transport.admission('invite')).singerIdentity, true);
+  await transport.join('invite', 'join-id', 'resume-secret', 'Sam', 4, { deviceProof, accountToken });
+  assert.equal(received[0].headers.get('x-tpv-singer-identity'), '1');
+  assert.equal(received[0].headers.get('x-tpv-singer-device'), null);
+  assert.equal(received[1].headers.get('x-tpv-singer-identity'), '1');
+  assert.equal(received[1].headers.get('x-tpv-singer-device'), deviceProof);
+  assert.ok(received.every(entry => !entry.headers.has('x-tpv-cohost-account') && !entry.url.includes(deviceProof) && !entry.body.includes(deviceProof)));
+});
 
 test('a held guest sees how to return and does not submit a timed availability call', async () => {
   const transport = fake();

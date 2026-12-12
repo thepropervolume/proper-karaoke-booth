@@ -33,13 +33,14 @@ const testCoHosts = process.env.TPV_QA_COHOST === 'yes';
 const publicOrigin = 'https://queue.thepropervolume.com', ownerToken = randomBytes(32).toString('base64url');
 const managed = process.env.TPV_QA_AUTOMATIC_ROOM === 'yes';
 const slug = `qa-${randomBytes(5).toString('hex')}`;
+const hostHandle = managed && !testCoHosts ? `${slug}-host` : slug;
 const temporary = await mkdtemp(join(tmpdir(), 'tpv-internet-qa-'));
 const profile = join(temporary, 'profile'); await mkdir(profile);
 const canonicalProfile = await realpath(profile);
 const video = join(temporary, 'Artist - Internet Sample.mp4'); await copyFile(fixture, video);
 if (!managed) await writeFile(join(profile, 'remote-queue-connection.json'), JSON.stringify({ baseUrl: publicOrigin, ownerToken }), { mode: 0o600 });
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, desktopUpdateMode: 'off', sharedCatalogEnabled: false,
-  hostHandle: slug, hostSetupPending: false,
+  hostHandle, hostSetupPending: false,
   sourceVisibility: { local: true, karaokenerds: false, youtube: false, karafun: false, partytyme: false, sunfly: false, stingray: false },
   providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false, autoBumper: false, bumperOnLaunch: false,
   autoAdvance: false, autoStartQueued: false, mobileRoomDiscovery: false, masterVolume: 0 }));
@@ -246,9 +247,13 @@ try {
     await host.getByRole('heading', { name: 'Manage Co-Hosts', exact: true }).waitFor();
     await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
   } else if (managed) {
-    await roomToggle.click();
-    await waitForHostCondition(host, () => document.querySelector('.room-toggle')?.getAttribute('aria-pressed') === 'true');
+    // Managed relay access reserves one name. Check the handle suggestion
+    // before using that reservation for the custom code.
     await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
+    const address = host.getByLabel('Session address');
+    await waitForHostCondition(address, (input, expected) => input.value === expected, hostHandle);
+    await address.fill(slug);
+    await host.getByRole('button', { name: 'Start Session', exact: true }).click();
   } else {
     await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
     await host.getByLabel('Session address').fill(slug);
@@ -551,13 +556,31 @@ try {
   if (managed) {
     app = await electron.launch({ executablePath, args: [bootstrap, `--user-data-dir=${canonicalProfile}`, '--mute-audio'], cwd: repo, env, timeout: 30000 });
     host = await waitForHostWindow(app);
+    const restored = await host.evaluate(() => window.tpv.internetSessions.status());
+    assert.equal(restored.state, 'stopped', 'remembering a room code must not reopen the room');
+    assert.equal(restored.suggestedSlug, slug);
+    assert.equal(relayStore.lookup(slug)?.active, false);
+    await host.getByRole('button', { name: 'Live Queue', exact: true }).click();
+    const address = host.getByLabel('Session address');
+    await waitForHostCondition(address, (input, expected) => input.value === expected, slug);
+    const occupiedSlug = `${slug}-occupied`, otherOwner = randomUUID();
+    const occupied = relayStore.open(otherOwner, { slug: occupiedSlug, openId: randomUUID() });
+    try {
+      await address.fill(occupiedSlug);
+      await host.getByRole('button', { name: 'Start Session', exact: true }).click();
+      await host.getByText('That session name is already in use. Choose another name.', { exact: true }).waitFor();
+      assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).suggestedSlug, slug);
+      const saved = JSON.parse(await readFile(join(profile, 'settings.json'), 'utf8'));
+      assert.equal(saved.hostHandle, hostHandle);
+      assert.equal(saved.liveQueueRoomCode, slug);
+    } finally { relayStore.close(otherOwner, occupied); }
     const relaunchedToggle = host.getByRole('button', { name: 'Toggle Live Queue', exact: true });
     await relaunchedToggle.click();
     await waitForHostCondition(host, () => document.querySelector('.room-toggle')?.getAttribute('aria-pressed') === 'true');
     assert.equal((await host.evaluate(() => window.tpv.internetSessions.status())).joinUrl, link);
     await app.close(); app = undefined;
     assert.equal(relayStore.lookup(slug)?.active, false, 'relaunched application must also close its room');
-    console.log('PASS: managed device provisioning and room code reuse across app restart.');
+    console.log('PASS: managed device provisioning, successful room code reuse across app restart, and recovery after a conflicting code.');
   }
   console.log('PASS: desktop room lifecycle, share QR and clipboard, singer requests, mobile applause, both visual cues, credits and points. Synthetic video was muted and the relay ran on loopback.');
   }

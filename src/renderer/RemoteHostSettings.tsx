@@ -44,7 +44,7 @@ export function RemoteHostSettings({ bridge, room, onManageLiveQueue, onManageCo
     }
   }
   const link = mobileCoHostRoomLink(status);
-  const roomCode = status?.slug || status?.suggestedSlug || '';
+  const roomCode = status?.suggestedSlug ?? '';
   const canStart = status?.state === 'stopped' && status.available && !!status.coHosts && !validateSessionSlug(roomCode);
   const connecting = status?.state === 'starting' || status?.state === 'reconnecting' || status?.state === 'stopping';
 

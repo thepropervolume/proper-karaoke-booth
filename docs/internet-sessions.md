@@ -4,13 +4,13 @@ KaraBooth uses an outbound HTTPS connection to [the queue service](https://queue
 
 ## Host a session
 
-1. Select the satellite-dish icon in the toolbar. The saved host handle is the room code. To edit the code for this show, open **Live Queue** and use **Session address**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
+1. Select the satellite-dish icon in the toolbar. KaraBooth uses the last room code that opened successfully, or your host handle on first use. To change the code, open **Live Queue**, edit **Session address** and select **Start Session**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
 2. Wait for the toolbar icon to glow green. Continue your show on this computer.
 3. Singers can scan the QR in the lower-left corner of the singer display. Click the sidebar QR to open its destination in your browser. Right-click it to copy the URL or QR image, hide it, or stop Live Queue. To restore a hidden QR, choose **View → Live Queue → Show QR Code Only**. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
 4. Review joined singers in the workspace. **Remove Access** revokes a current singer session. End the session if its public link has spread beyond the intended group.
 5. Choose **End Session** when finished. This closes internet guest access and keeps your library and show history.
 
-KaraBooth obtains private, temporary relay access automatically. It keeps the generated device key in its app profile and uses that key to reopen an existing code on the same device. Older relays can open rooms with temporary access that lasts for the current app process. Installations with an existing administrator-provisioned profile continue to use it.
+KaraBooth remembers the room code on this computer. After relaunching, turn on Live Queue when you are ready to admit singers. KaraBooth obtains private, temporary relay access automatically. It keeps the generated device key in its app profile and uses that key to reopen an existing code on the same device. Older relays can open rooms with temporary access that lasts for the current app process. Installations with an existing administrator-provisioned profile continue to use it.
 
 **Ctrl+Alt+R** on Windows or Linux and **Cmd+Option+R** on macOS toggle the same room as the toolbar. Enable the local API to use `karabooth-cli room status`, `room start [CODE]`, `room stop`, or `room toggle`. Read status to confirm a requested transition. When the relay cannot confirm a room opened, choose **End Session** to resolve the previous attempt before retrying.
 
@@ -32,6 +32,12 @@ The **Playback** tab appears first in the native singer app and in the mobile we
 Session names reserve a temporary room, not a permanent account address. A configured host owner can hold up to four names during the lease window; reuse a prior name rather than making a new one for every restart. End revokes guest access but does not immediately release ownership of the name. The current relay lease is at most 12 hours. A temporary connection loss keeps the same room and singer credentials so guests can reconnect and recover their original request receipts. Ending, replacing or restarting the host session fences its old generation; guests then need to join again. An interrupted request can have an uncertain outcome, so the singer client checks its original receipt rather than silently sending a second performance request. An ended or replaced generation cannot route to another show that later chooses the same name.
 
 The relay handles only a fixed, bounded set of singer operations. There is no arbitrary URL proxy or inbound host listener. The booth keeps the single local show database authority. Local songs and the running show remain available during an internet outage; internet singers cannot make new changes while the booth is disconnected. Physical phone, venue-network, non-root platform and long-show checks remain part of release verification. This is an experimental remote flow, not a paid-provider login or a full user-account system.
+
+## Singer names
+
+Remote singer names are unique within a show. Capitalization, extra spaces and equivalent Unicode spellings are treated as the same name. When a singer rejoins from the same browser or app with the same name, KaraBooth keeps their queue entries, song history and playlists. A verified account can rejoin its named seat from another device.
+
+An anonymous join from a different device replaces the earlier anonymous seat and clears its future requests. Completed performances and saved playlists stay with the previous singer. A new join cannot take a host-created or account-linked name. If the previous singer is on stage, wait for their performance to finish or enter a different name. A browser that clears its saved site data is treated as a new device.
 
 ## Developer verification
 

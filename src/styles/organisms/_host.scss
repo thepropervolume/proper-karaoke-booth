@@ -278,9 +278,14 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .singer-roster__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .singer-roster + .singer-roster { margin-top: 20px; }
 .singer-roster h4 { margin-block: 12px 6px; }
-.singer-roster__name { display: inline-flex; align-items: center; gap: 6px; }
-.singer-roster__account { color: var(--accent); display: inline-flex; }
-.singer-roster__account svg { width: 16px; height: 16px; }
+.singer-roster__row.track-row { grid-template-columns: minmax(0, 1fr) auto; }
+.singer-roster__row[data-account-linked] {
+  background: var(--panel-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.singer-roster__name { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; overflow-wrap: anywhere; }
+.singer-roster__account { gap: 4px; }
+.singer-roster__account svg { width: 14px; height: 14px; }
 .settings-dialog.singer-account-dialog { width: min(28rem, calc(100vw - 2rem)); }
 .singer-account-dialog dt { color: var(--muted); font-size: .875rem; }
 .singer-account-dialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; }

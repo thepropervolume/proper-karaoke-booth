@@ -16,7 +16,9 @@ export function InternetSessionPanel({ bridge }: { bridge: InternetSessionBridge
     const update = (value: InternetSessionStatus) => {
       if (!alive) return;
       received = true; setStatus(value);
-      if (!editedRef.current) setSlug(value.slug ?? value.suggestedSlug);
+      if (value.state === 'online') editedRef.current = false;
+      if (value.state !== 'stopped' && value.slug) setSlug(value.slug);
+      else if (!editedRef.current) setSlug(value.suggestedSlug);
     };
     const unsubscribe = bridge.subscribe(update);
     void bridge.status().then(value => { if (!received) update(value); }).catch(() => { if (alive) setMessage('Internet session status is unavailable.'); });
@@ -48,7 +50,7 @@ export function InternetSessionPanel({ bridge }: { bridge: InternetSessionBridge
     <label>Session address<input value={slug} onChange={event => { editedRef.current = true; setSlug(event.target.value); }}
       disabled={!canStart || busy} maxLength={48} autoCapitalize="none" autoComplete="off" spellCheck={false}
       aria-describedby="internet-session-address-help" /></label>
-    <p id="internet-session-address-help">Choose a room code to share, such as proper-volume. Singers can enter it on queue.thepropervolume.com.</p>
+    <p id="internet-session-address-help">Singers can enter this code on queue.thepropervolume.com. KaraBooth remembers the code after the room opens.</p>
     {canStart && <button type="button" disabled={busy} onClick={start}>Start Session</button>}
     {shareable && <>
       <p>Anyone with this link can join. Share it with the people you want in your show.</p>

@@ -1,16 +1,19 @@
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
-import { parseGuestOutcome } from './guest-response';
-import { JoinRevisionConflict, type GuestTransport } from './client';
+import { parseGuestAdmission, parseGuestJoinConflict, parseGuestOutcome } from './guest-response';
+import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
+import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 
 /** Same-origin HTTPS only. This adapter exposes no host operations. */
 export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetch): GuestTransport {
   const base = new URL(origin);
   if (base.protocol !== 'https:' || base.origin !== origin) throw new Error('Singer access requires an HTTPS origin.');
-  async function post<T>(path: string, body: unknown, session?: string): Promise<T> {
+  async function post<T>(path: string, body: unknown, session?: string, identity?: GuestJoinIdentity): Promise<T> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (session) headers.Authorization = `Bearer ${session}`;
+    if (path === '/api/v1/admission' || identity) headers[REMOTE_SINGER_IDENTITY_HEADER] = '1';
+    if (identity?.deviceProof) headers[REMOTE_SINGER_DEVICE_HEADER] = identity.deviceProof;
     if (path === '/api/v1/snapshot') {
       headers[SONG_OFFERS_HEADER] = '1';
       headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
@@ -20,16 +23,18 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
       mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin' });
     if (!response.ok) {
       if (path === '/api/v1/join' && response.status === 409) {
-        const body: unknown = await response.json().catch(() => null);
-        if (body && typeof body === 'object' && 'error' in body && body.error === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
+        const conflict = parseGuestJoinConflict(await response.json().catch(() => null));
+        if (conflict === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
+        if (identity && conflict) throw new JoinIdentityRejected(conflict);
       }
       throw new Error('Connection or authorization failed.');
     }
     return await response.json() as T;
   }
   return {
-    admission: invitation => post('/api/v1/admission', { invitation }),
-    join: (invitation, joinId, resumeSecret, name, expectedRevision) => post('/api/v1/join', { invitation, joinId, resumeSecret, name, expectedRevision }),
+    admission: async invitation => parseGuestAdmission(await post('/api/v1/admission', { invitation })),
+    join: (invitation, joinId, resumeSecret, name, expectedRevision, identity) =>
+      post('/api/v1/join', { invitation, joinId, resumeSecret, name, expectedRevision }, undefined, identity),
     resume: resumeSecret => post('/api/v1/resume', { resumeSecret }),
     snapshot: session => post('/api/v1/snapshot', {}, session),
     catalog: (session, offset, limit, query) => post('/api/v1/catalog', { offset, limit, ...(query ? { query } : {}) }, session),

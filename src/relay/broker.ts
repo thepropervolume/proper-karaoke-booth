@@ -13,7 +13,7 @@ type Options = { now?: () => number; pollTimeoutMs?: number; rpcTimeoutMs?: numb
   setTimer?: (callback: () => void, delay: number) => Timer; clearTimer?: (timer: Timer) => void };
 type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Rpc = { envelope: RpcEnvelope; delivered: boolean; resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
-type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean;
+type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
   coHostMode?: 'open' | 'closed'; queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
   sessions: { id: string; lastHostPollAt: string; expiresAt: string }[]; truncated: boolean };
@@ -256,7 +256,7 @@ export class RelayBroker {
   async invoke(identity: RoomIdentity, input: GuestRequest, signal?: AbortSignal): Promise<GuestResponse> {
     this.running();
     const deadline = this.now() + this.rpcTimeout;
-    const request = input && parseGuestRequest(input.operation, input.payload, input.session);
+    const request = input && parseGuestRequest(input.operation, input.payload, input.session, true);
     if (!request) throw new RelayError(400, 'invalid-request');
     const lease = await this.gate(identity, () => this.store.assertActive(undefined, identity), deadline, signal, 'request-uncertain', 'request-cancelled');
     const remaining = deadline - this.now();
@@ -274,6 +274,12 @@ export class RelayBroker {
     if (request.operation === 'photo') {
       const photos = [...this.rooms.values()].flatMap(item => [...item.pending.values()].filter(rpc => rpc.envelope.operation === 'photo'));
       if (photos.length >= 32 || [...room.pending.values()].some(rpc => rpc.envelope.operation === 'photo')) throw new RelayError(503, 'photo-capacity');
+    }
+    if (request.operation === 'join' && !room.singerIdentityEnabled) {
+      // A new guest can reach an older host or a room that changed during admission.
+      delete request.payload.singerIdentity;
+      delete request.payload.accountKey;
+      delete request.payload.deviceProof;
     }
     const requestId = randomUUID();
     const envelope: RpcEnvelope = { requestId, operation: request.operation, payload: request.payload,
@@ -332,6 +338,8 @@ export class RelayBroker {
         room!.pending.delete(entry.id); entry.rpc.cleanup(); this.outstanding--;
         if (entry.operation === 'snapshot' && entry.projected.status === 200)
           room!.songOffersEnabled = entry.projected.body?.songOffersEnabled === true;
+        if (entry.operation === 'admission' && entry.projected.status === 200)
+          room!.singerIdentityEnabled = entry.projected.body?.singerIdentity === true;
       }
       this.remember(entry.key, { operation: entry.operation, hash: entry.hash, expiresAt: this.now() + 60_000 });
     }

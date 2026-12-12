@@ -29,6 +29,20 @@ test('v3 settings gain Brand beside DJ Code once and keep the other choices', ()
   assert.throws(() => parseSettings({ ...old, libraryResultFields: ['title', 'custom:brand'] }), /Invalid library result fields/);
 });
 
+test('the saved Live Queue code survives reopening preferences and keeps the original host handle', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-room-code-'));
+  const path = join(directory, 'settings.json');
+  try {
+    writeFileSync(path, JSON.stringify({ hostHandle: 'my-karaoke' }));
+    const legacy = readSettings(path);
+    assert.equal(legacy.liveQueueRoomCode, '');
+    const saved = writeSettings(path, { ...legacy, liveQueueRoomCode: 'friday-karaoke' });
+    assert.throws(() => writeSettings(path, { ...saved, liveQueueRoomCode: 'https://example.test' }), /Invalid saved Live Queue room code/);
+    assert.equal(readSettings(path).liveQueueRoomCode, 'friday-karaoke');
+    assert.equal(readSettings(path).hostHandle, 'my-karaoke');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('custom library columns persist while older settings get defaults', () => {
   const directory = mkdtempSync(join(tmpdir(), 'tpv-library-columns-'));
   const path = join(directory, 'settings.json');

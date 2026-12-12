@@ -1170,7 +1170,7 @@ function App() {
     const remote = window.tpv.internetSessions;
     try {
       const status = await remote.status();
-      if (status.state === 'stopped' && !status.suggestedSlug && !status.slug) {
+      if (status.state === 'stopped' && !status.suggestedSlug) {
         navigateWorkspace('remote');
         setNotice('Choose a room code, then select Start Session.');
         return;
@@ -1284,7 +1284,7 @@ function App() {
         <DisplayToolbar bridge={window.tpv.queueDisplay} singerHint={shortcutHint('Singer Display', 'singerDisplay')}
           toggleSinger={() => run(() => window.tpv.toggleDisplay())} toggleQueue={() => run(() => window.tpv.queueDisplay.command('toggle'))} />
         <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Live Queue', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
-        <BumperToolbar volume={settings.bumperVolume} trackId={settings.autoBumperTrackId} includeBuiltIn={settings.includeBuiltInBumpers}
+        <BumperToolbar volume={settings.bumperVolume} muted={settings.bumperMuted} trackId={settings.autoBumperTrackId} includeBuiltIn={settings.includeBuiltInBumpers}
           onError={message => setNotice(message, 'error')} />
         <Tooltip text={shortcutHint('Preferences', 'preferences')}><button className="icon-button" aria-label="Preferences" onClick={() => openPreferences()} disabled={!settingsPath || accentSaving}><Icon name="settings" /></button></Tooltip>
       </div>
@@ -1418,7 +1418,7 @@ function App() {
             onChange={changeCoHost} />
           <p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>
           {([true, false] as const).map(active => {
-            const singers = state.singers.filter(singer => active ===
+            const singers = state.singers.filter(singer => !singer.remoteReplaced && active ===
               (!singer.archived && (connectedSingers.has(singer.id) || recentlySang.has(singer.id))));
             return <section className="singer-roster" key={active ? 'active' : 'inactive'} aria-label={active ? 'Active singers' : 'Inactive singers'}>
               <h4>{active ? 'Active Singers' : 'Inactive Singers'}</h4>

@@ -19,6 +19,7 @@ import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
 import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
+import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
 import type { LocalShowPresence } from './local-presence';
 
@@ -362,6 +363,24 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       }
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
+      const singerIdentity = request.headers[REMOTE_SINGER_IDENTITY_HEADER] === '1';
+      if (parsed.operation === 'join' && singerIdentity) {
+        parsed.payload.singerIdentity = true;
+        const deviceProof = request.headers[REMOTE_SINGER_DEVICE_HEADER];
+        if (deviceProof !== undefined) {
+          if (headerCount(request, REMOTE_SINGER_DEVICE_HEADER) !== 1 || !isRelaySecret(deviceProof))
+            throw new HttpError(400, 'INVALID_GUEST_REQUEST');
+          parsed.payload.deviceProof = deviceProof;
+        }
+        const proof = request.headers['x-tpv-cohost-account'];
+        if (proof !== undefined) {
+          if (headerCount(request, 'x-tpv-cohost-account') !== 1 || !isRelaySecret(proof))
+            throw new HttpError(401, 'UNAUTHORIZED');
+          const accountKey = options.mobileEnabled ? await options.mobileAccounts?.coHostAccountKey(proof) : undefined;
+          if (!accountKey) throw new HttpError(401, 'UNAUTHORIZED');
+          parsed.payload.accountKey = accountKey;
+        }
+      }
       if (controller.signal.aborted) return;
       const result = await options.broker.invoke({ roomId: guest[1], generation: guest[2] }, parsed, controller.signal);
       // Earlier native apps strictly validate the fields they negotiated.
@@ -371,10 +390,14 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeMetadata = request.headers[GUEST_SONG_METADATA_HEADER] === '1';
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
       const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
-      if (result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
-          (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata ||
-            parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources))) {
-        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata, includeAdjustments, includeSubscribedSources);
+      const legacyIdentity = !singerIdentity &&
+        (parsed.operation === 'admission' && result.status === 200 || parsed.operation === 'join' && result.status === 409);
+      const legacyRoomData = result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
+        (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata ||
+          parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources));
+      if (legacyIdentity || legacyRoomData) {
+        const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
+          includeAdjustments, includeSubscribedSources, singerIdentity);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

@@ -73,7 +73,7 @@ export function parseRoomIdentity(input: unknown): RoomIdentity | null {
 }
 
 /** Mirrors the desktop guest API, with admission scoped by the public relay room. */
-export function parseGuestRequest(op: unknown, input: unknown, session?: unknown): GuestRequest | null {
+export function parseGuestRequest(op: unknown, input: unknown, session?: unknown, trustedJoinIdentity = false): GuestRequest | null {
   try {
     if (!operation(op) || !record(input) || !boundedJson(input, op === 'photo' ? MAX_PHOTO_BODY_BYTES : MAX_GUEST_BODY_BYTES,
       op === 'photo' ? MAX_PHOTO_DATA_URL : 65_536)) return null;
@@ -105,10 +105,22 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
       case 'snapshot':
         if (!exact(input, [])) return null;
         payload = {}; break;
-      case 'join':
-        if (!exact(input, ['joinId', 'resumeSecret', 'name', 'expectedRevision']) || !domainId(input.joinId) ||
+      case 'join': {
+        const fields = ['joinId', 'resumeSecret', 'name', 'expectedRevision'];
+        const singerIdentity = trustedJoinIdentity && input.singerIdentity === true;
+        const hasDevice = singerIdentity && Object.hasOwn(input, 'deviceProof');
+        const hasAccount = singerIdentity && Object.hasOwn(input, 'accountKey');
+        if (singerIdentity) fields.push('singerIdentity');
+        if (hasDevice) fields.push('deviceProof');
+        if (hasAccount) fields.push('accountKey');
+        if (!exact(input, fields) || hasDevice && !isRelaySecret(input.deviceProof) ||
+            hasAccount && !isCoHostAccountKey(input.accountKey) || !domainId(input.joinId) ||
             !isRelaySecret(input.resumeSecret) || !text(input.name, 100) || !integer(input.expectedRevision)) return null;
-        payload = { joinId: input.joinId, resumeSecret: input.resumeSecret, name: input.name, expectedRevision: input.expectedRevision }; break;
+        payload = { joinId: input.joinId, resumeSecret: input.resumeSecret, name: input.name, expectedRevision: input.expectedRevision,
+          ...(singerIdentity ? { singerIdentity: true } : {}),
+          ...(hasDevice ? { deviceProof: input.deviceProof } : {}), ...(hasAccount ? { accountKey: input.accountKey } : {}) };
+        break;
+      }
       case 'resume':
         if (!exact(input, ['resumeSecret']) || !isRelaySecret(input.resumeSecret)) return null;
         payload = { resumeSecret: input.resumeSecret }; break;
@@ -182,12 +194,17 @@ function outcome(input: unknown): Record<string, unknown> | null {
 
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
-  includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true): GuestResponse | null {
+  includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
+  includeSingerIdentity = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
-    if (status === 409) return op === 'join' && record(input) && input.error === 'REVISION_CONFLICT'
-      ? { status: 409, body: { error: 'REVISION_CONFLICT' } } : null;
+    if (status === 409) {
+      if (op !== 'join' || !record(input)) return null;
+      if (input.error === 'REVISION_CONFLICT' || input.error === 'NAME_TAKEN' || input.error === 'SINGER_PERFORMING')
+        return { status: 409, body: { error: includeSingerIdentity ? input.error : 'REVISION_CONFLICT' } };
+      return null;
+    }
     if (status !== 200) return null;
     if (op === 'outcome' && input === null) return { status: 200, body: null };
     if (!record(input)) return null;
@@ -202,7 +219,9 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         break;
       case 'admission':
         if (!domainId(input.showId) || !domainId(input.hostEpoch) || !integer(input.revision)) return null;
-        body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision }; break;
+        body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision,
+          ...(includeSingerIdentity && input.singerIdentity === true ? { singerIdentity: true } : {}) };
+        break;
       case 'join':
       case 'resume':
         if (!isRelaySecret(input.session) || !domainId(input.singerId)) return null;
