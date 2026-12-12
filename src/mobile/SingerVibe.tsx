@@ -1,5 +1,6 @@
-import { IonIcon } from '@ionic/react';
-import { colorPaletteOutline, chevronForwardOutline } from 'ionicons/icons';
+import { IonRadio, IonRadioGroup } from '@ionic/react';
+import { colorPaletteOutline } from 'ionicons/icons';
+import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 
 const colors = [
   { key: 'blue', label: 'Blue' },
@@ -23,19 +24,13 @@ export function saveSingerVibe(vibe: SingerVibe): void {
 }
 
 export function SingerVibeSetting({ value, onChange }: { value: SingerVibe; onChange: (value: SingerVibe) => void }) {
-  return <details className="singer-vibe-setting">
-    <summary>
-      <IonIcon icon={colorPaletteOutline} aria-hidden="true" /> Vibe
-      <span>{colors.find(color => color.key === value)?.label}</span>
-      <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
-    </summary>
-    <fieldset aria-label="Vibe color">
-      {colors.map(color => <label key={color.key} data-color={color.key}>
-        <input type="radio" name="singer-vibe" checked={value === color.key} onChange={() => onChange(color.key)} />
-        <span aria-hidden="true" className="singer-vibe-swatch" />
-        {color.label}
-      </label>)}
-    </fieldset>
-    <p>Accent color on this device.</p>
-  </details>;
+  return <SingerSettingsDisclosure title="Theme" icon={colorPaletteOutline} value={colors.find(color => color.key === value)?.label}>
+    <IonRadioGroup className="singer-theme-colors" aria-label="Theme color" value={value}
+      onIonChange={event => onChange(event.detail.value)}>
+      {colors.map(color => <IonRadio key={color.key} value={color.key} data-color={color.key} justify="space-between">
+        <span className="singer-theme-label"><span aria-hidden="true" className="singer-theme-swatch" />{color.label}</span>
+      </IonRadio>)}
+    </IonRadioGroup>
+    <p className="mobile-quiet">Accent color on this device.</p>
+  </SingerSettingsDisclosure>;
 }
