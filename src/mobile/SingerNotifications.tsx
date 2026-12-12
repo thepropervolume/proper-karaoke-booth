@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { IonIcon } from '@ionic/react';
+import { IonIcon, IonSelect, IonSelectOption, IonToggle } from '@ionic/react';
 import { notificationsOutline } from 'ionicons/icons';
 import type { GuestSnapshot } from '../remote/client';
 import type { DiscoveredRoom } from './discovery';
@@ -204,14 +204,16 @@ export function SingerNotificationSettings({ controller }: { controller: Control
       <button type="button" onClick={() => setOption('enabled', false)}>Turn Off Device Alerts</button> :
       permission !== 'checking' && permission !== 'denied' && <button type="button" className="mobile-primary" disabled={prompting}
         onClick={() => void enable()}>{prompting ? 'Checking…' : 'Enable Device Alerts'}</button>}
-    <fieldset>
-      <label htmlFor="singer-turn-alert">Remind me before my turn</label>
-      <select id="singer-turn-alert" value={preferences.turn}
-        onChange={event => setOption('turn', Number(event.currentTarget.value) as SingerNoticePreferences['turn'])}>
-        <option value={0}>Off</option><option value={1}>1 song away</option><option value={2}>2 songs away</option><option value={3}>3 songs away</option>
-      </select>
-      <label><input type="checkbox" checked={preferences.ready} onChange={event => setOption('ready', event.currentTarget.checked)} /> A song request becomes available</label>
-      <label><input type="checkbox" checked={preferences.nearby} onChange={event => setOption('nearby', event.currentTarget.checked)} /> A karaoke room appears on my Wi-Fi</label>
-    </fieldset>
+    <IonSelect interface="action-sheet" label="Remind me before my turn" labelPlacement="stacked" value={preferences.turn}
+      onIonChange={event => setOption('turn', event.detail.value)}>
+      <IonSelectOption value={0}>Off</IonSelectOption>
+      <IonSelectOption value={1}>1 song away</IonSelectOption>
+      <IonSelectOption value={2}>2 songs away</IonSelectOption>
+      <IonSelectOption value={3}>3 songs away</IonSelectOption>
+    </IonSelect>
+    <IonToggle className="singer-settings-toggle" checked={preferences.ready}
+      onIonChange={event => setOption('ready', event.detail.checked)}>A song request becomes available</IonToggle>
+    <IonToggle className="singer-settings-toggle" checked={preferences.nearby}
+      onIonChange={event => setOption('nearby', event.detail.checked)}>A karaoke room appears on my Wi-Fi</IonToggle>
   </div>;
 }

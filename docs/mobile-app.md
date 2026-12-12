@@ -10,9 +10,9 @@ Enter your email address and choose **Continue**. If KaraBooth recognizes the ad
 
 Use **Show password** to check what you typed. If sign-in fails, KaraBooth keeps your email, clears the password, restores masking, and shows the error in red.
 
-Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Booth Support** in Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. Use **Singer Name** to change the name this device offers when joining a room.
+Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Help & Support** at the bottom of Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. The **Singer Name** row shows the name this device offers when joining a room. Tap the row to change it.
 
-The dark interface starts with Pink. Use **Account → Vibe** to choose Blue, Purple, or Pink. The choice is saved on this device.
+The dark interface starts with Pink. Use **Account → Theme** to choose Blue, Purple, or Pink. The choice is saved on this device.
 
 ## Discover a room
 
@@ -24,11 +24,13 @@ The dark interface starts with Pink. Use **Account → Vibe** to choose Blue, Pu
 
 When the account service supports deletion, sign in and open **Account → Manage Account → Delete Booth Account**. Review the account email, type **DELETE**, and confirm. Booth removes its profile and ends its sign-in sessions. Manage the separate The Proper Volume website account on the website. Device playlists and show records are managed on the device where they were saved.
 
-The same flow will be available from the browser account-deletion page after the matching mobile web app and relay are deployed. Choose **Booth Support** in Account for help.
+The same flow will be available from the browser account-deletion page after the matching mobile web app and relay are deployed. Choose **Help & Support** in Account for help.
 
 ## Search and Playlists
 
 Open **Search** and enter at least two characters of a song title or artist. Outside a room, search uses Karaoke Nerds. In a room, search uses the desktop host’s enabled sources. Party Tyme Karaoke requires a signed-in host with a verified Premium account. KaraFun guest search stays hidden until the host can verify an active subscription. Open a result for details such as duration, key, tempo, dates, and catalog numbers. Where offered, **Load More Songs** continues through the catalog.
+
+Tap a row under **Recent Searches** to run it again with your current room or browse sources.
 
 Internet rooms need an updated relay and desktop host to share the subscription check with mobile. Co-hosts on older desktop versions can keep managing the queue and playback. Searching for a replacement track requires an updated host.
 
