@@ -133,8 +133,31 @@ test('Windows PATH repair invokes the same native entry point as setup', async (
 });
 
 test('unpackaged and temporary AppImage installs are rejected before touching the user profile', () => fixture(async home => {
-  const base = { platform: 'linux' as const, executable: join(home, 'app'), resources: join(home, 'resources'), home, shell: '/bin/bash' };
+  const base = { platform: 'linux' as const, executable: join(home, 'app'), resources: join(home, 'resources'), home, shell: '/bin/bash', appVersion: '0.10.40' };
   await assert.rejects(installControlCli({ ...base, packaged: false }), /packaged version/);
   await assert.rejects(installControlCli({ ...base, packaged: true, appImage: '/tmp/test.AppImage' }), /AppImage/);
   await assert.rejects(lstat(join(home, '.local')), (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+}));
+
+test('PATH installation uses the real launcher version contract instead of CLI help copy', () => fixture(async home => {
+  const executable = join(home, 'proper-karaoke-booth.exe'), launcher = join(home, 'karabooth-cli.exe');
+  const resources = join(home, 'resources'), control = join(resources, 'control');
+  await mkdir(control, { recursive: true });
+  for (const file of [executable, launcher, join(control, 'cli.cjs')]) await writeFile(file, '');
+  const options = { platform: 'win32' as const, packaged: true, executable, resources, home, shell: '', appVersion: '0.10.40' };
+  const commands: string[][] = [];
+  let stdout = 'Usage: karabooth-cli <resource> <command>';
+  const execute = async (file: string, args: string[]) => {
+    assert.equal(file, launcher);
+    commands.push(args);
+    return { stdout };
+  };
+  await assert.rejects(installControlCli(options, execute), /could not run its bundled CLI/);
+  assert.deepEqual(commands.splice(0), [['--version', '--json']]);
+  stdout = JSON.stringify({ version: '0.10.39', commit: 'source', buildDate: '2026-12-09T15:00:00.000Z' });
+  await assert.rejects(installControlCli(options, execute), /does not match this version/);
+  assert.deepEqual(commands.splice(0), [['--version', '--json']]);
+  stdout = JSON.stringify({ version: '0.10.40', commit: 'source', buildDate: '2026-12-09T15:00:00.000Z' });
+  assert.equal((await installControlCli(options, execute)).ok, true);
+  assert.deepEqual(commands, [['--version', '--json'], ['--register-windows-path']]);
 }));

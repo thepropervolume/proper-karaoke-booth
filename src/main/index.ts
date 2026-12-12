@@ -1,5 +1,5 @@
 import { partnerIds, performerIds, validAdditionalSingers } from '../domain/performers';
-import { libraryDate } from '../domain/library-result-fields';
+import { libraryDate, libraryDuration } from '../domain/library-result-fields';
 import { MobileRoomBeacon } from './mobile-room-beacon';
 import { TrackAdjustments, TrackAdjustmentDefaults } from './track-adjustments';
 // Application composition root: the host owns durable state; renderers ask for
@@ -26,7 +26,7 @@ import { Store, type StoredMedia, mediaPathKey } from './store';
 import { readSettings, writeSettings } from './settings';
 import { nextAccentColor, type Settings } from '../domain/settings';
 import { SettingsUpdateQueue } from './settings-update-queue';
-import { installControlCli } from './cli-installer';
+import { bundledCliLauncher, installControlCli } from './cli-installer';
 import { applySettingsPatch } from './settings-patch';
 import { saveWithDiscoveryRevision } from './source-settings';
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, type Shortcuts } from '../domain/shortcuts';
@@ -41,9 +41,10 @@ import { EventLog } from './event-log';
 import { EventLogWindow } from './event-log-window';
 import { makeConfiguration, mergeConfiguration, readConfiguration, saveConfiguration } from './booth-configuration';
 import { openDocumentationWindow } from './documentation-window';
+import { QUEUE_DISPLAY_ACTIONS, type QueueDisplayAction, type QueueDisplayStatus } from '../shared/singer-queue-display';
 import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
-import type { ControlOperation } from '../control/operations';
+import type { ImmediateControlOperation } from '../control/operations';
 import { ControlError } from '../control/protocol';
 import { readControlHomeAssistant } from '../control/home-assistant';
 import { HomeAssistantMqtt } from './home-assistant-mqtt';
@@ -53,7 +54,8 @@ import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
-import { sourceIsVisible } from '../domain/source-visibility';
+import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
+import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { LocalControlUiStatus } from '../renderer/LocalControlSettings';
 import { parseLaunchIntent, sessionLaunchFile, sessionSavePath } from './launch-intent';
 import { loadLogo, saveLogo } from './logo';
@@ -70,8 +72,8 @@ import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
-import { karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
+import { mobileCoHostRoomLink } from '../remote/internet-session-control';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
 import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
@@ -82,7 +84,7 @@ import { projectHostControllerShow } from '../domain/remote-host-controller';
 import { fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
 import { inspectMediaLocation, MediaReview } from './media-review';
 import { startPolicyError } from './playback-policy';
-import { openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
+import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
 import { DropboxCloud } from './dropbox-cloud';
 import { dropboxAppKey } from './dropbox-authorization';
@@ -135,10 +137,12 @@ import { DesktopBulkCache } from './karaokenerds-desktop-cache';
 import { DownloadCleanupReviews } from './download-cleanup-review';
 import { cacheUsage, trashKaraokeNerdsCache } from './media-cache-inventory';
 import { inspectYtDlpVideo } from './karaokenerds-ytdlp';
+import { VideoDurationCache } from './video-duration-cache';
 import { resolveYtDlpExecutable, type YtDlpLaunch } from './youtube-tools';
 import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './managed-media-tools';
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
-import { isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
+import { DEFAULT_YOUTUBE_COOKIES_FILENAME, isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
+import { youtubeCookieDefaultAvailable } from './youtube-cookies';
 import { youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
 import { LocalShowPresence } from './local-show-presence';
@@ -218,12 +222,21 @@ function pruneDropboxMedia(): void {
 }
 
 let communityBrowser: LocalCommunityBrowser | null = null;
+let videoDurations: VideoDurationCache | undefined;
 let sharedCatalog: SharedCatalogConnection | null = null;
 const confirmedCommunityRecordings = new ConfirmedCommunityRecordings();
 function communityRecordingScope(): string {
   const config = catalogConfigFile();
   return JSON.stringify([sourceVisibilityRevision, settings.sharedCatalogEnabled, config, existsSync(config)]);
 }
+function withKnownVideoDurations(tracks: LocalCatalogTrack[]): LocalCatalogTrack[] {
+  return tracks.map(track => {
+    if (track.durationSeconds !== undefined || !track.youtubeId) return track;
+    const durationSeconds = videoDurations?.duration(track.youtubeId);
+    return durationSeconds === undefined ? track : { ...track, durationSeconds };
+  });
+}
+
 async function filteredCatalogResult(result: LocalCatalogResult, signal?: AbortSignal): Promise<LocalCatalogResult> {
   if (result.status !== 'ready') return result;
   const blacklist = compileSongBlacklist(settings);
@@ -250,7 +263,7 @@ async function filteredCatalogResult(result: LocalCatalogResult, signal?: AbortS
     signal?.throwIfAborted();
     if (shuttingDown || scope !== communityRecordingScope()) return { status: 'unavailable', tracks: [], limited: false, lastSuccess: null };
   }
-  return { ...result, tracks };
+  return { ...result, tracks: withKnownVideoDurations(tracks) };
 }
 function catalogConfigFile(): string { return settings.sharedCatalogConfigFile || join(app.getPath('userData'), 'catalog-connection.json'); }
 async function searchKaraokeNerds(query: unknown, cursor?: unknown, signal?: AbortSignal, browse?: CatalogBrowseFilter): Promise<LocalCatalogResult> {
@@ -385,13 +398,11 @@ const guestProviderCatalog: RemoteCatalogProviders = {
   localMetadata: id => libraryMediaMetadata.cachedFor(id, () => store.media(id)),
   sources: () => {
     const { sourceVisibility } = settings;
-    const party = partyTymeAccount.status();
     return [
       ...(sourceVisibility.local ? ['local' as const] : []),
       ...(sourceVisibility.dropbox && dropboxCloud?.hasSelection() ? ['dropbox' as const] : []),
       ...(sourceVisibility.karaokenerds ? ['karaokenerds' as const] : []),
-      ...(sourceVisibility.karafun && karaFunAccount.status().state === 'connected' ? ['karafun' as const] : []),
-      ...(sourceVisibility.partytyme && party.state === 'connected' && party.premium ? ['partytyme' as const] : []),
+      ...(sourceVisibility.partytyme && partyTymeAccount.guestPremiumAvailable() ? ['partytyme' as const] : []),
       ...(sourceVisibility.youtube ? ['youtube' as const] : []),
     ];
   },
@@ -402,18 +413,11 @@ const guestProviderCatalog: RemoteCatalogProviders = {
           [settings.youtubeSearchEnabled, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]]),
   async search(source, query, signal): Promise<RemoteCatalogTrack[]> {
     signal.throwIfAborted();
-    if (source === 'karafun') {
-      const rows = await karaFunAccount.search(query, signal);
-      return rows.map(song => {
-        const recording = { provider: 'karafun', catalog: song.catalog, songId: song.songId } as const;
-        return { title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
-          source: recording, metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.karafun, durationSeconds: song.durationSeconds,
-            bpm: song.bpm, musicalKey: song.musicalKey, dateAdded: song.dateAdded, releaseDate: song.releaseDate,
-            isDuet: song.isDuet, explicit: song.explicit, catalogNumber: karaFunCatalogNumber(recording),
-            trackNumber: song.catalog === 'catalog' ? song.songId : undefined }) };
-      });
-    }
+    // KaraFun validates sign-in and authorizes individual recordings. Neither
+    // confirms an active paid account for advertising its catalog to guests.
+    if (source === 'karafun') return [];
     if (source === 'partytyme') {
+      if (!settings.sourceVisibility.partytyme || !partyTymeAccount.guestPremiumAvailable()) return [];
       const rows = await partyTymeAccount.search(query, signal);
       return rows.map(song => ({ title: song.title, artist: song.artist, rating: 'unrated',
         metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.partytyme, durationSeconds: song.durationSeconds, explicit: song.explicit }),
@@ -637,6 +641,11 @@ let metadataRead: { id: string; controller: AbortController } | null = null;
 const mediaReview = new MediaReview();
 const libraryMediaReview = new MediaReview();
 let verifiedPlayback: { generation: string; id: string; path: string; fingerprint: string; identity: MediaIdentity } | null = null;
+let durationPlaybackGeneration: string | undefined;
+let refreshedPlaybackFile: { generation: string; query: string } | null = null;
+function playbackFileQuery(generation: string): string {
+  return refreshedPlaybackFile?.generation === generation ? refreshedPlaybackFile.query : '';
+}
 let reportedMediaError = '';
 let youtubeDownloads: YouTubeDownloads | null = null;
 let youtubeDownloadConfig = '';
@@ -658,6 +667,16 @@ function timelineState() {
   playbackTimeline.sync(state.playback?.generationId ?? null, state.playback ? store.position(state.playback.generationId) : 0);
   return playbackTimeline.snapshot();
 }
+function rememberVerifiedVideoDuration(generation: string, duration: number): void {
+  if (!videoDurations || durationPlaybackGeneration === generation || verifiedPlayback?.generation !== generation ||
+      libraryDuration(duration) === undefined) return;
+  durationPlaybackGeneration = generation;
+  const media = verifiedPlayback;
+  const source = state.versions.find(version => version.id === media.id)?.source;
+  if (source?.provider === 'youtube' && sameStoredMedia(media, store.media(media.id)) &&
+      cachedVideoIdentityMatches(media.path, media.identity)) videoDurations.remember(source.videoId, duration);
+}
+
 function publishTimeline(): void {
   const value = timelineState();
   if (value.seeking || state.playback?.status !== 'playing') {
@@ -845,8 +864,10 @@ const desktopBulkCache = new DesktopBulkCache({
   async readDate(videoId, signal) {
     const { executable, nodeExecutable } = await resolveMediaDownloader(settings.ytDlpExecutable, settings.ytDlpChannel);
     signal.throwIfAborted();
-    return (await inspectYtDlpVideo(executable, `https://www.youtube.com/watch?v=${videoId}`,
-      { signal, timeoutMs: 12000, nodeExecutable })).uploadDate;
+    const metadata = await inspectYtDlpVideo(executable, `https://www.youtube.com/watch?v=${videoId}`,
+      { signal, timeoutMs: 12000, nodeExecutable });
+    if (!signal.aborted) videoDurations?.remember(metadata.youtubeId, metadata.durationSeconds);
+    return metadata.uploadDate;
   },
   async acquire(track, signal) {
     signal.throwIfAborted();
@@ -1007,11 +1028,17 @@ async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
             expected.retry && !cachedVideoIdentityMatches(expected.retry.media.path, expected.retry.identity))
           throw new Error('The saved video link or source changed during the download. Review the song before retrying.');
         store.save(state, [{ id: asset.versionId, path: asset.path, fingerprint: asset.fingerprint }]);
+        videoDurations?.remember(asset.videoId, asset.durationSeconds);
         const savedVersion = state.versions.find(item => item.id === asset.versionId);
         if (savedVersion) eventLog?.record('success', 'Video Downloads', 'Saved "' + savedVersion.title + '" by "' + savedVersion.artist + '".');
         // The current Version and queued request IDs stay unchanged.
         try { broadcast(); } catch { /* A committed download must not be reported as failed by a view. */ }
-      }, { nodeExecutable, onCleanupReview: review => downloadCleanupReviews().record(review) });
+      }, {
+        nodeExecutable,
+        cookies: () => settings.ytDlpCookiesEnabled ? { profileDirectory: app.getPath('userData'), selectedFile: settings.ytDlpCookiesFile } : undefined,
+        onCookieCleanupFailure: () => eventLog?.record('warning', 'Video Downloads', 'KaraBooth could not clear a private temporary YouTube cookie file.'),
+        onCleanupReview: review => downloadCleanupReviews().record(review),
+      });
       youtubeDownloadConfig = config;
     }
     activeDownloadBaselines.set(version.id, baseline);
@@ -1021,7 +1048,7 @@ async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
       const clearBaseline = () => { if (activeDownloadBaselines.get(version.id) === baseline) activeDownloadBaselines.delete(version.id); };
       void youtubeDownloads.wait().then(result => {
         clearBaseline();
-        if (result?.phase === 'failed') eventLog?.record('error', 'Video Downloads', 'Could not prepare "' + version.title + '".');
+        if (result?.phase === 'failed') eventLog?.record('error', 'Video Downloads', 'Could not prepare "' + version.title + '". ' + result.message);
       }, clearBaseline);
       return job;
     } catch (error) { if (activeDownloadBaselines.get(version.id) === baseline) activeDownloadBaselines.delete(version.id); throw error; }
@@ -1101,13 +1128,82 @@ function senderIsDisplay(id: number): boolean { return !!display && !display.isD
 // A method name in preload is not authorization: check the actual sender again
 // at the service boundary, including calls from the singer renderer.
 function guardHost(id: number): void { if (!senderIsHost(id)) throw new Error('Operation unavailable'); }
+let manualBumperGeneration = 0;
+function manualBumperBlocked(): boolean {
+  return shuttingDown || !!state.playback || playbackTransition || youtubeAudioGate.playbackBlocked();
+}
+
+async function startManualBumper(id: string, signal?: AbortSignal): Promise<void> {
+  const controller = bumper;
+  signal?.throwIfAborted();
+  if (!controller || manualBumperBlocked()) throw new Error('Bumper music is unavailable while a song or the YouTube player is active.');
+  return youtubeAudioGate.startBumper(async () => {
+    const generation = ++manualBumperGeneration;
+    await ensureSingerDisplayReady(false, signal);
+    const canStart = () => !signal?.aborted && generation === manualBumperGeneration && !manualBumperBlocked();
+    if (!canStart()) throw new Error('Bumper music could not start.');
+    bumperError = '';
+    await controller.setOutputAvailable(true);
+    if (!canStart()) throw new Error('Bumper music could not start.');
+    const cancel = () => {
+      if (generation === manualBumperGeneration && controller.getState().status !== 'playing') void controller.stop().catch(() => {});
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      if (!await controller.start(id, true)) throw new Error('Bumper music could not start.');
+    } finally { signal?.removeEventListener('abort', cancel); }
+    publishBumper();
+  });
+}
+
+async function stopManualBumper(): Promise<void> {
+  manualBumperGeneration++;
+  automaticBumper.cancel();
+  await bumper?.stop();
+  publishBumper();
+}
+
+function liveBumperStatus() {
+  const tracks = playableBumpers();
+  const configured = tracks.find(track => track.id === settings.autoBumperTrackId);
+  const current = bumper?.getState();
+  const track = current?.trackId ? tracks.find(item => item.id === current.trackId) : configured;
+  const status = current?.status ?? 'stopped';
+  return { state: status, available: !!bumper && (!!configured || status !== 'stopped'),
+    canStart: !!bumper && !!configured && !manualBumperBlocked() && !youtubeAudioGate.bumperStartPending(),
+    trackId: current?.trackId ?? track?.id ?? null, trackName: track?.name ?? null };
+}
+
+async function applyLiveBumper(action: 'on' | 'off' | 'toggle', signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (shuttingDown) throw new ControlError('busy', 'KaraBooth is closing.');
+  const status = liveBumperStatus();
+  const pending = youtubeAudioGate.bumperStartPending();
+  if (action === 'off' || (action === 'toggle' && (pending || status.state !== 'stopped'))) {
+    try { await stopManualBumper(); }
+    catch { throw new ControlError('adapter-failed', 'Bumper music could not stop. Check audio playback in KaraBooth.'); }
+  } else if (status.state === 'stopped') {
+    if (!status.available || !status.trackId) throw new ControlError('unsupported', 'Choose a bumper track in Preferences before using this command.');
+    if (pending) throw new ControlError('busy', 'Bumper music is starting. Run karabooth-cli bumper status to check it.');
+    if (!status.canStart) throw new ControlError('busy', 'Wait for playback or the video preview to finish before starting bumper music.');
+    try { await startManualBumper(status.trackId, signal); }
+    catch { throw new ControlError('adapter-failed', 'Bumper music could not start. Check audio playback in KaraBooth.'); }
+  }
+  signal?.throwIfAborted();
+  return liveBumperStatus();
+}
+
 function bumperInfo() {
   return { tracks: [...builtInBumpers.map(({ id, name }) => ({ id, name, builtIn: true })), ...(bumperCatalog?.list() ?? []).map(track => ({ ...track, builtIn: false }))],
     status: bumper?.getState() ?? { status: 'stopped', trackId: null, generation: null },
     outputReady: !!bumper && bumper.isOutputAvailable() && displayReady,
-    karaokeActive: !!state.playback || playbackTransition, error: bumperError };
+    karaokeActive: !!state.playback || playbackTransition, canStart: !!bumper && !state.playback && !playbackTransition && !youtubeAudioGate.playbackBlocked(), error: bumperError };
 }
-function publishBumper(): void { if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:bumper-state', bumperInfo()); }
+function publishBumper(): void {
+  if (shuttingDown) return;
+  if (host && !host.isDestroyed()) host.webContents.send('host:bumper-state', bumperInfo());
+  if (homeAssistantMqtt.running()) homeAssistantMqtt.bumperChanged(liveBumperStatus());
+}
 let availabilityTimer: NodeJS.Timeout | undefined;
 function refreshAvailabilityDeadline(): void {
   if (availabilityTimer) clearTimeout(availabilityTimer);
@@ -1198,9 +1294,9 @@ function publishDisplay(): void {
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
       stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })) },
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
-    src: `tpv-media://play/${encodeURIComponent(playback.generationId)}`,
+    src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.masterVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.bumperVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1235,7 +1331,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   if (result.outcome.ok && command.type === 'release') autoStageSuspended = true;
   if (result.outcome.ok && command.type === 'playNow') autoStageSuspended = false;
   if (result.outcome.ok && command.type === 'setPolicy') youtubeSearch.cancel();
-  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; activeKaraFun = null; activePartyTyme = null; outputRecovery = null; }
+  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activePartyTyme = null; outputRecovery = null; }
   if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) bumper?.karaokeEnded();
   if (result.outcome.ok && previousGeneration && (command.type === 'complete' || command.type === 'skip')) { automaticBumper.arm(previousGeneration); showAdvance.arm(); }
   if (result.outcome.ok && ['request','accept','editRequest','moveRequest','promoteRequest','removeRequest','rejectRequest','setPolicy'].includes(command.type)) syncQueuedDownloads();
@@ -1389,6 +1485,15 @@ async function checkForStartupUpdate(window: BrowserWindow): Promise<void> {
 let upgradeInProgress = false;
 const desktopUpgradeBusy = () => restoreBusy() || configurationBusy || !!restorePending || !!internetQueue?.needsShutdownWait() ||
   remoteHost.needsShutdownWait() || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait();
+function prepareControlQuit(signal: AbortSignal): () => void {
+  signal.throwIfAborted();
+  if (!settings.localControlEnabled || shuttingDown) throw new ControlError('disabled', 'Local control is disabled.');
+  if (upgradeInProgress || desktopUpgradeBusy()) throw new ControlError('busy', 'End active shows, rooms and imports before closing KaraBooth from the CLI.');
+  return () => {
+    if (settings.localControlEnabled && !shuttingDown && !upgradeInProgress && !desktopUpgradeBusy()) app.quit();
+  };
+}
+
 async function upgradeDesktopNow(): Promise<void> {
   if (!desktopUpdates || upgradeInProgress || shuttingDown) return;
   if (desktopUpgradeBusy()) throw new Error('End active shows, rooms and imports before upgrading KaraBooth.');
@@ -1504,15 +1609,8 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
     return;
   }
   if (typeof action === 'object' && action.type === 'queueDisplay') {
-    if (action.action === 'open' || action.action === 'move') {
-      const result = action.action === 'open' ? queueDisplay.open() : queueDisplay.move();
-      void result.catch(error => queueDisplayNotice(error instanceof Error ? error.message : 'Could not open the Queue Display.'));
-    } else if (action.action === 'toggleFullscreen') queueDisplay.toggleFullscreen();
-    else {
-      const direction = action.action === 'previousPage' ? -1 : 1;
-      if (!queueDisplay.page(direction) && intermissionQueueVisible() && displayReady && display && !display.isDestroyed())
-        display.webContents.send('display:queue-page', direction);
-    }
+    void applyQueueDisplayAction(action.action).catch(error =>
+      queueDisplayNotice(error instanceof Error ? error.message : 'Could not open the Queue Display.'));
     return;
   }
   if (action === 'resetVisiblePanels' || typeof action === 'object') {
@@ -1535,15 +1633,35 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
 const workspaceMenuContextKeys = Object.keys(INITIAL_WORKSPACE_MENU_CONTEXT) as (keyof WorkspaceMenuContext)[];
 let workspaceMenuContext = INITIAL_WORKSPACE_MENU_CONTEXT;
 let lastMenuSignature = '';
+function queueDisplayStatus(): QueueDisplayStatus {
+  return { visible: queueDisplay.visible(), canMove: queueDisplay.canMove(), fullscreen: queueDisplay.isFullscreen(),
+    canPage: queueDisplay.visible() || displayReady && !!state && intermissionQueueVisible(),
+    singerVisible: !!display && !display.isDestroyed() && display.isVisible() };
+}
+async function applyQueueDisplayAction(action: QueueDisplayAction): Promise<void> {
+  switch (action) {
+    case 'open': return queueDisplay.open();
+    case 'close': queueDisplay.dismiss(); return;
+    case 'toggle': return applyQueueDisplayAction(queueDisplay.visible() ? 'close' : 'open');
+    case 'move': return queueDisplay.move();
+    case 'toggleFullscreen': queueDisplay.toggleFullscreen(); return;
+    case 'previousPage':
+    case 'nextPage': {
+      const direction = action === 'previousPage' ? -1 : 1;
+      if (!queueDisplay.page(direction) && intermissionQueueVisible() && displayReady && display && !display.isDestroyed())
+        display.webContents.send('display:queue-page', direction);
+    }
+  }
+}
 function refreshApplicationMenu(): void {
-  const singerDisplayVisible = !!display && !display.isDestroyed() && display.isVisible();
+  const queueDisplayContext = queueDisplayStatus();
+  const singerDisplayVisible = queueDisplayContext.singerVisible;
   const liveQueue = currentLiveQueueMenu();
-  const queueDisplayContext = { visible: queueDisplay.visible(), canMove: queueDisplay.canMove(),
-    canPage: queueDisplay.visible() || displayReady && !!state && intermissionQueueVisible() };
   const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext, settings.autoApprove, eventLogWindow.visible()]);
   if (signature === lastMenuSignature) return;
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform, workspaceMenuContext, singerDisplayVisible, liveQueue, queueDisplayContext, eventLogWindow.visible())));
   lastMenuSignature = signature;
+  if (host && !host.isDestroyed()) host.webContents.send('host:queue-display-status', queueDisplayContext);
 }
 function publishSettings(): void {
   refreshApplicationMenu();
@@ -1708,6 +1826,7 @@ function coHostShow(): CoHostShow {
   return {
     showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision,
     liveQueue: internetQueue?.status().admissionsOpen !== false, volume: settings.masterVolume,
+    subscribedSources: guestProviderCatalog.sources().filter(isSubscribedCatalogSource),
     singers: state.singers.filter(singer => !singer.archived).slice(0, 512).map(singer => ({
       id: singer.id, name: coHostText(singer.name, 100, 'Singer'),
     })),
@@ -1726,10 +1845,14 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
     (!('generation' in command) || state.playback?.generationId === command.generation);
   const result = (ok: boolean) => ({ role, show: coHostShow(), outcome: ok ? 'applied' as const : 'unavailable' as const });
   if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
-  const savedLibrary = () => visibleVersions(state, settings).filter(version =>
-    sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
-    (version.source?.provider !== 'karafun' || karaFunAccount.status().state === 'connected') &&
-    (version.source?.provider !== 'partytyme' || partyTymeAccount.status().state === 'connected'));
+  const savedLibrary = () => {
+    const sources = guestProviderCatalog.sources();
+    return visibleVersions(state, settings).filter(version => {
+      const provider = sourceForVersion(version);
+      return sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
+        (provider !== 'karafun' && provider !== 'partytyme' || sources.includes(provider));
+    });
+  };
   switch (command.action) {
     case 'play': {
       if (state.playback?.status === 'playing') return result(true);
@@ -1773,10 +1896,11 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
     case 'rename': return result(perform({ type: 'renameSinger', singerId: command.singerId, name: command.name }).ok);
     case 'edit': {
       const existing = state.requests.find(request => request.id === command.requestId);
-      if (existing?.versionId !== command.versionId && !savedLibrary().some(version => version.id === command.versionId)) return result(false);
+      const canSelect = () => existing?.versionId === command.versionId || savedLibrary().some(version => version.id === command.versionId);
+      if (!canSelect()) return result(false);
       const error = await localQueueMediaError(command.versionId);
       if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
-      if (error) return result(false);
+      if (error || !canSelect()) return result(false);
       const [singerId, ...additionalSingerIds] = command.singerIds;
       return result(perform({ type: 'editRequest', requestId: command.requestId, versionId: command.versionId,
         singerId: singerId ?? null, additionalSingerIds }).ok);
@@ -1785,6 +1909,7 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
       const query = normalizeGuestCatalogQuery(command.query);
       const songs = query ? savedLibrary().filter(version => matchesCatalogQuery(version, query)).slice(0, 50).map(version => ({
         id: version.id, title: coHostText(version.title, 500, 'Unknown song'), artist: coHostText(version.artist, 500),
+        source: sourceForVersion(version),
       })) : [];
       return { ...result(true), songs };
     }
@@ -1852,8 +1977,10 @@ const homeAssistantMqtt = new HomeAssistantMqtt({
       room: internetQueue ? projectControlRoom(internetQueue.status()) : null,
       queue: { queued, pending: view.requests.length - queued, truncated: view.truncated },
       playback: state.playback?.status ?? 'idle',
+      bumper: liveBumperStatus(),
     };
   },
+  bumperAction: async (action, signal) => { await applyLiveBumper(action, signal); },
   roomAction: action => {
     const client = activeRoomClient();
     const room = client.status();
@@ -1868,6 +1995,7 @@ const homeAssistantMqtt = new HomeAssistantMqtt({
 async function reconcileHomeAssistant(): Promise<void> {
   homeAssistantSettingsError = undefined;
   try {
+    await homeAssistantMqtt.stop();
     const connection = await homeAssistantSettings.getConnection();
     if (!shuttingDown) await homeAssistantMqtt.configure(connection);
   } catch {
@@ -1896,7 +2024,7 @@ function saveHostShortcuts(value: unknown): Shortcuts {
   return shortcuts;
 }
 
-async function localControlOperation(command: Exclude<ControlOperation, { operation: 'update.install' }>, signal: AbortSignal): Promise<unknown> {
+async function localControlOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   if (shuttingDown || !settings.localControlEnabled) throw new ControlError('disabled', 'Local control is disabled.');
   switch (command.operation) {
@@ -1926,6 +2054,11 @@ async function localControlOperation(command: Exclude<ControlOperation, { operat
       if (playbackTransition || !displayReady || !state.playback) return { ok: false, error: 'The player is not ready to seek.' };
       timelineState();
       return playbackTimeline.seek({ generation: state.playback.generationId, position: command.position });
+    case 'bumper.status':
+      return liveBumperStatus();
+    case 'bumper.on': return applyLiveBumper('on', signal);
+    case 'bumper.off': return applyLiveBumper('off', signal);
+    case 'bumper.toggle': return applyLiveBumper('toggle', signal);
     case 'tempo.status':
       return trackAdjustments.snapshot();
     case 'tempo.set':
@@ -1997,6 +2130,7 @@ async function reconcileLocalControl(): Promise<void> {
     getState: signal => { available(signal); return state; },
     applyOperation: localControlOperation,
     prepareDesktopUpgrade: prepareControlDesktopUpgrade,
+    prepareQuit: prepareControlQuit,
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
     getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
     getHomeAssistant: (profileDirectory, includeToken, signal) => {
@@ -2141,7 +2275,7 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     () => { if (window.isDestroyed()) throw new Error('Singer display closed.'); return window.isFullScreen(); },
     () => { if (!shuttingDown && host && !host.isDestroyed() && !window.isDestroyed())
       void dialog.showMessageBox(host, { type: 'warning', message: 'Could not change singer display fullscreen',
-        detail: 'The singer display is still open. Try the fullscreen button again or use the window controls.' }); });
+        detail: 'The singer display is still open. Try again from the Window menu or use the window controls.' }); });
   displayFullscreen = fullscreen;
   // Escape takes precedence over singer shortcuts only during fullscreen or a pending transition.
   window.webContents.on('before-input-event', (event, input) => {
@@ -2187,11 +2321,13 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
   if (automatic && !hidden) window.showInactive();
   if (!hidden && settings.singerDisplayFullscreen) fullscreen.set(true);
 }
-async function ensureSingerDisplayReady(showVisible = true): Promise<void> {
+async function ensureSingerDisplayReady(showVisible = true, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   await createDisplay(true, !showVisible);
   const window = display;
   const deadline = performance.now() + 8000;
   for (;;) {
+    signal?.throwIfAborted();
     if (shuttingDown) throw new Error('The application is closing.');
     if (!window || display !== window || window.isDestroyed()) throw new Error('The singer display closed before it was ready. Press Play to reopen it.');
     if (displayReady) return;
@@ -2496,6 +2632,24 @@ function fileProblem(versionId: string | undefined, error: string): TransportRes
   return { ok: false, error, ...(mediaRecovery ? { mediaRecovery } : {}) };
 }
 
+function saveRevisedLocalFile(version: Version, media: StoredMedia, checked: { fingerprint: string; identity: MediaIdentity }): StoredMedia | undefined {
+  if (extname(media.path).toLowerCase() !== '.mp4' ||
+      !state.versions.some(item => item.id === version.id && !item.source && !item.removedFromLibrary) ||
+      !cachedVideoIdentityMatches(media.path, checked.identity)) return;
+  const dropbox = media.dropbox ? { size: checked.identity.size, mtimeMs: Math.trunc(checked.identity.mtimeMs) } : undefined;
+  const next: ShowState = { ...state, revision: state.revision + 1,
+    versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' } : item) };
+  if (!store.refreshSavedMedia(next, media, checked.fingerprint, dropbox)) return;
+  installShowState(next);
+  const active = state.playback;
+  if (active && state.requests.some(request => request.id === active.requestId && request.versionId === version.id)) {
+    verifiedPlayback = null;
+    refreshedPlaybackFile = { generation: active.generationId, query: `?revision=${randomUUID()}` };
+  }
+  eventLog?.record('info', 'Library', `Updated the saved video for “${version.title}”.`);
+  return { ...media, fingerprint: checked.fingerprint, ...(dropbox ? { dropbox } : {}) };
+}
+
 function playbackBlocker(command: PlaybackCommand): TransportResult | null {
   if (youtubeAudioGate.playbackBlocked()) return { ok: false, error: 'Close the YouTube player before starting or resuming karaoke.' };
   if (youtubeAudioGate.bumperStartPending()) return { ok: false, error: 'Wait for bumper music to finish starting before starting karaoke.' };
@@ -2587,6 +2741,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     const wasIntermission = intermissionQueueVisible();
     playbackTransition = true; publishBumper();
     if (wasIntermission) publishDisplay();
+    let revisedFile = false;
     try {
       const { requestId, versionId } = playbackSelection(command);
       let media = versionId && playbackMedia(versionId);
@@ -2603,12 +2758,13 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
       }
       if (!media) return fileProblem(versionId, 'The song has no playable file linked.');
-      const nativeVersion = state.versions.find(version => version.id === versionId)?.source?.provider === 'karafun';
+      const version = state.versions.find(version => version.id === versionId);
+      const nativeVersion = version?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
       const pinned = command.type === 'resume' && activeKaraFun && activeKaraFun.generation === state.playback?.generationId &&
         activeKaraFun.versionId === versionId ? activeKaraFun.media : undefined;
       const nativeMedia = nativeVersion ? await karaFunHost.authorizeStart(versionId!, pinned) : null;
-      const partyVersion = state.versions.find(version=>version.id===versionId)?.source?.provider === 'partytyme';
+      const partyVersion = version?.source?.provider === 'partytyme';
       const partyRevision = partyTymeAccount.revision();
       const partyMedia = partyVersion ? await partyTymeHost.authorizeStart(versionId!) : null;
       if (!current()) return { ok: false, error: 'Playback was cancelled.' };
@@ -2619,15 +2775,33 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
             verifiedPlayback.id === media.id && verifiedPlayback.path === media.path && verifiedPlayback.fingerprint === media.fingerprint &&
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
         else {
-          const checked = media.dropbox && !media.fingerprint
-            ? await fingerprintDropboxPlayback(media.path, media.dropbox, check.signal)
-            : await fingerprintPlaybackMedia(media.path, check.signal);
+          const path = media.path;
+          let indexedDropbox = !!media.dropbox && !media.fingerprint;
+          const checked = indexedDropbox && media.dropbox
+            ? await fingerprintDropboxPlayback(path, media.dropbox, check.signal).catch(error => {
+              if (!(error instanceof DropboxMediaChanged) || !version || version.source) throw error;
+              indexedDropbox = false;
+              return fingerprintPlaybackMedia(path, check.signal);
+            })
+            : await fingerprintPlaybackMedia(path, check.signal);
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-          if (media.dropbox && !media.fingerprint) {
+          if (indexedDropbox) {
             if (!cachedVideoIdentityMatches(media.path, checked.identity) || !store.bindDropboxFingerprint(media, checked.fingerprint))
               return fileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
             media = { ...media, fingerprint: checked.fingerprint };
-          } else if (checked.fingerprint !== media.fingerprint) return fileProblem(versionId, 'The saved song file has changed since it was added.');
+          } else if (checked.fingerprint !== media.fingerprint) {
+            if (!version || version.source) return fileProblem(versionId, 'The saved song file has changed since it was added.');
+            const completeVideo = await hasMp4MediaBoxes(media.path, checked.identity);
+            if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+            if (!completeVideo) return fileProblem(versionId, 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.');
+            const refreshed = saveRevisedLocalFile(version, media, checked);
+            if (!refreshed) return fileProblem(versionId, 'The video changed while preparing it. Wait for the update to finish and try again.');
+            media = refreshed;
+            revisedFile = true;
+            if (!isVersionAllowed(state, version.id, settings)) {
+              return { ok: false, error: 'The newer video is saved. Review its content rating before playing it in this show.' };
+            }
+          }
           sourceIdentity = checked.identity;
         }
       } catch (error) {
@@ -2673,7 +2847,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       const previousParty = activePartyTyme;
       const generation = command.type === 'resume' ? state.playback!.generationId : command.generationId;
       const previousVerification = verifiedPlayback;
-      if (media.dropbox || source?.provider === 'dropbox') verifiedPlayback = { ...media, generation, identity: sourceIdentity };
+      if (media.dropbox || source?.provider === 'dropbox' || revisedFile) verifiedPlayback = { ...media, generation, identity: sourceIdentity };
       if(partyMedia)activePartyTyme={generation,versionId:versionId!,media:partyMedia,revision:partyRevision};
       else if (command.type === 'playNow') activePartyTyme = null;
       if (nativeMedia) activeKaraFun = { generation,
@@ -2684,7 +2858,13 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       finally {
         if (!result?.ok) { activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification; }
       }
-      if (result.ok && state.playback) { verifiedPlayback = { ...media, generation: state.playback.generationId, identity: sourceIdentity }; reportedMediaError = ''; outputRecovery = null; }
+      if (result.ok && state.playback) {
+        verifiedPlayback = { ...media, generation: state.playback.generationId, identity: sourceIdentity }; reportedMediaError = ''; outputRecovery = null;
+        if (revisedFile) {
+          revisedFile = false;
+          if (host && !host.isDestroyed()) host.webContents.send('host:show-notice', `Using the newer video for “${version?.title ?? 'this song'}”.`, 'info');
+        }
+      }
       if (!result.ok && !state.playback) bumper?.karaokeEnded();
       return result.ok ? { ok: true } : { ok: false, error: result.message };
     } catch (error) {
@@ -2692,8 +2872,13 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (error instanceof PlaybackPreparationPending) return { ok: false, preparing: true, error: error.message };
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     } finally {
-      playbackTransition = false; pruneDropboxMedia(); publishBumper();
-      if (intermissionQueueVisible()) publishDisplay();
+      playbackTransition = false;
+      pruneDropboxMedia();
+      if (revisedFile) broadcast();
+      else {
+        publishBumper();
+        if (intermissionQueueVisible()) publishDisplay();
+      }
     }
   }
   const result = perform(command);
@@ -2831,8 +3016,11 @@ async function serveMedia(request: Request): Promise<Response> {
     } catch { return new Response(null, { status: 404 }); } finally { await file?.close().catch(() => {}); }
   }
   const playback = state.playback;
-  if (request.method !== 'GET' || url.hostname !== 'play' || !playback || url.pathname !== `/${encodeURIComponent(playback.generationId)}`) return new Response(null, { status: 404 });
+  if (request.method !== 'GET' || url.hostname !== 'play' || !playback || url.pathname !== `/${encodeURIComponent(playback.generationId)}` ||
+      url.search !== playbackFileQuery(playback.generationId)) return new Response(null, { status: 404 });
   const song = state.requests.find(r => r.id === playback.requestId);
+  if (song && playback.status === 'paused' && state.policy.ageRestricted && !isVersionAllowed(state, song.versionId, settings))
+    return new Response(null, { status: 404 });
   if (state.versions.find(version => version.id === song?.versionId)?.source?.provider === 'karafun') return new Response(null, { status: 404 });
   const partySource = state.versions.find(version=>version.id===song?.versionId)?.source?.provider === 'partytyme';
   const partyAuthorized = () => !partySource || !!activePartyTyme && activePartyTyme.generation===playback.generationId && activePartyTyme.versionId===song?.versionId && activePartyTyme.revision===partyTymeAccount.revision() && activePartyTyme.media.accountScope===partyTymeAccount.accountScope() && partyTymeAccount.status().state==='connected';
@@ -2840,7 +3028,8 @@ async function serveMedia(request: Request): Promise<Response> {
   const media = song && playbackMedia(song.versionId);
   if (!media) return new Response(null, { status: 404 });
   const currentMediaMatches = () => {
-    if (shuttingDown || state.playback?.generationId !== playback.generationId || !partyAuthorized()) return false;
+    if (shuttingDown || state.playback?.generationId !== playback.generationId ||
+        url.search !== playbackFileQuery(playback.generationId) || !partyAuthorized()) return false;
     const currentRequest = state.requests.find(item => item.id === state.playback?.requestId);
     const currentMedia = currentRequest?.versionId === media.id && playbackMedia(media.id);
     return !!currentMedia && currentMedia.id === media.id && currentMedia.path === media.path && currentMedia.fingerprint === media.fingerprint;
@@ -2894,8 +3083,9 @@ async function serveMedia(request: Request): Promise<Response> {
       try { pauseForOutputLoss(); } catch { /* A faulted authority already requires a restart. */ }
       if (reportedMediaError !== playback.generationId && host && !host.isDestroyed()) {
         reportedMediaError = playback.generationId;
-        host.webContents.send('host:show-notice', 'Playback paused because the saved song file changed or became unavailable.', 'error',
-          recoveryForMedia(media.id));
+        const localFile = recoveryForMedia(media.id)?.kind === 'relink' && existsSync(media.path);
+        if (localFile) host.webContents.send('host:show-notice', 'Playback paused while the saved video was changing. Press Play to check the updated video.', 'info');
+        else host.webContents.send('host:show-notice', 'Playback paused because the saved song file changed or became unavailable.', 'error', recoveryForMedia(media.id));
       }
       return new Response(null, { status: 409 });
     }
@@ -3023,6 +3213,8 @@ else {
   const localData = process.platform === 'win32' ? process.env.LOCALAPPDATA : process.env.XDG_DATA_HOME || join(app.getPath('home'), '.local', 'share');
   communityBrowser = new LocalCommunityBrowser(join(localData || app.getPath('userData'), 'ProperKaraokeBooth', 'karaokenerds', 'community.sqlite'));
   sharedCatalog = new SharedCatalogConnection(join(app.getPath('userData'), 'shared-catalog-cache', 'queries.json'));
+  try { videoDurations = new VideoDurationCache(join(app.getPath('userData'), 'video-durations.sqlite')); }
+  catch { /* Optional search metadata must not hinder startup. */ }
   logoData = await loadLogo(logoPath);
   if (shuttingDown) return;
   const openingStore = await Store.openForHost(join(app.getPath('userData'), 'show.sqlite'));
@@ -3042,7 +3234,8 @@ else {
   if (existsSync(configurationFile)) {
     const imported = readConfiguration(configurationFile);
     const merged = mergeConfiguration(state, imported, id => store.media(id));
-    settings = writeSettings(settingsPath, { ...imported.preferences, bannerEnabled: imported.preferences.bannerOnLaunch && imported.preferences.bannerEnabled });
+    settings = writeSettings(settingsPath, { ...imported.preferences, ytDlpCookiesFile: settings.ytDlpCookiesFile,
+      ytDlpCookiesEnabled: settings.ytDlpCookiesEnabled, bannerEnabled: imported.preferences.bannerOnLaunch && imported.preferences.bannerEnabled });
     shortcuts = writeShortcuts(shortcutsPath, imported.shortcuts);
     shortcutError = '';
     store.saveImportedMedia(merged.state, merged.media);
@@ -3206,7 +3399,7 @@ else {
     bumperOutput = new BumperDisplayOutput(request => {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);
-    }, () => settings.masterVolume, () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
+    }, () => settings.bumperVolume, () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
     bumper = new BumperController(bumperOutput, playableBumpers, publishBumper);
   } catch (error) { bumper = null; bumperOutput = null; bumperError = error instanceof Error ? error.message : String(error); }
   const profile = app.getPath('userData');
@@ -3463,6 +3656,11 @@ else {
     return commitCatalogRequest({ singerId: input.singerId, additionalSingerIds: input.additionalSingerIds, requestId: input.requestId, track: { youtubeId: song.videoId, title: song.title, artist: song.artist || '' } }, 'youtube');
   });
   ipcMain.handle('host:get-state', event => { guardHost(event.sender.id); refreshAvailabilityDeadline(); return state; });
+  ipcMain.handle('host:connected-singers', event => {
+    guardHost(event.sender.id);
+    const singerIds = shuttingDown ? [] : remoteAuthority?.connectedSingerIds() ?? [];
+    return { showId: state.showId, singerIds };
+  });
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
   ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });
   ipcMain.handle('host:youtube-download-status', event => { guardHost(event.sender.id); return downloadStatus(); });
@@ -3575,7 +3773,8 @@ else {
         if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable MP4.' };
         if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
         const replacing = checked.fingerprint !== original.fingerprint;
-        if (replacing) {
+        const samePath = mediaPathKey(path) === mediaPathKey(original.path);
+        if (replacing && !samePath) {
           if (store.byFingerprint(checked.fingerprint)) return { ok: false, error: 'This file is already in the library. Choose the original, or use the existing version.' };
           const confirmed = await dialog.showMessageBox(window, { type: 'warning',
             message: 'The selected file differs from the original recording.',
@@ -3585,6 +3784,14 @@ else {
         }
         if (!await mediaIdentityMatches(path, checked.identity) || !current() || check.signal.aborted)
           return { ok: false, error: 'The song or selected file changed while relinking. Try again after it stops or finishes syncing.' };
+        if (replacing && samePath) {
+          const completeVideo = await hasMp4MediaBoxes(path, checked.identity);
+          if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
+          if (!completeVideo) return { ok: false, error: 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.' };
+          if (!saveRevisedLocalFile(version, original, checked)) return { ok: false, error: 'The original link changed. Select the file again.' };
+          try { broadcast(); } catch { /* The updated video was saved. */ }
+          return { ok: true, notice: `The newer video for “${version.title}” will be used.` };
+        }
         if (replacing) {
           const next = { ...state, revision: state.revision + 1,
             versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const } : item) };
@@ -3617,19 +3824,22 @@ else {
   let cliInstallInProgress = false;
   ipcMain.handle('host:install-control-cli', async event => {
     guardHost(event.sender.id);
-    if (shuttingDown || cliInstallInProgress) throw new Error('CLI installation is unavailable right now.');
+    if (shuttingDown || cliInstallInProgress) return { ok: false, message: 'CLI installation is unavailable right now.' };
     cliInstallInProgress = true;
     try {
       let shellName = process.env.SHELL ?? '';
       if (!shellName && process.platform !== 'win32') { try { shellName = userInfo().shell ?? ''; } catch { /* Show manual PATH instructions. */ } }
       return await installControlCli({ platform: process.platform, packaged: app.isPackaged, executable: app.getPath('exe'),
-        resources: process.resourcesPath, home: app.getPath('home'), shell: shellName, appImage: process.env.APPIMAGE });
+        resources: process.resourcesPath, home: app.getPath('home'), shell: shellName, appVersion: app.getVersion(), appImage: process.env.APPIMAGE });
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Could not install the CLI.' };
     } finally { cliInstallInProgress = false; }
   });
   ipcMain.handle('host:control-status', event => { guardHost(event.sender.id); return localControlStatus(); });
   ipcMain.handle('host:show-control-cli', event => {
     guardHost(event.sender.id);
-    const path = app.isPackaged ? process.platform === 'darwin' ? join(process.resourcesPath, 'control', 'tpv-karaoke') : join(dirname(app.getPath('exe')), process.platform === 'win32' ? 'tpv-karaoke.cmd' : 'tpv-karaoke') : join(app.getAppPath(), 'dist/control/cli.cjs');
+    const path = app.isPackaged ? bundledCliLauncher(process.platform, app.getPath('exe'), process.resourcesPath)
+      : join(app.getAppPath(), 'dist/control/cli.cjs');
     if (!existsSync(path)) throw new Error('Build or install the current CLI first.');
     shell.showItemInFolder(path);
   });
@@ -3643,10 +3853,21 @@ else {
     guardHost(event.sender.id);
     return saveHostShortcuts(value);
   });
+  ipcMain.handle('host:preference-action', async (event, action: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown) return;
+    switch (action) {
+      case 'importConfiguration': return transferConfiguration('import');
+      case 'exportConfiguration': return transferConfiguration('export');
+      case 'viewEventLogs': return eventLogWindow.open();
+      case 'copyLiveQueueQr': return applyLiveQueueAction('copyQr');
+      default: throw new Error('Invalid preference action.');
+    }
+  });
   ipcMain.handle('host:edit-shortcuts-file', async event => {
     guardHost(event.sender.id);
     const error = await shell.openPath(shortcutsPath);
-    if (error) throw new Error('Could not open keybindings.json in your default editor. Use Configuration Files to show it in the file manager.');
+    if (error) throw new Error('Could not open keybindings.json in your default editor. Use Advanced Settings → External Configuration to show it in the file manager.');
   });
   ipcMain.handle('host:get-missing-song-reviews', event => { guardHost(event.sender.id); return store.missingSongReviews(); });
   ipcMain.handle('host:set-missing-song-status', (event, id: unknown, expected: unknown, next: unknown) => {
@@ -3684,7 +3905,7 @@ else {
       return { status: 'ready', tracks: [], limited: false, lastSuccess: null };
     const result = communityBrowser.latest(settings.latestTrackDays, cursor as string | undefined);
     const blacklist = compileSongBlacklist(settings);
-    return result.status === 'ready' ? { ...result, tracks: result.tracks.filter(row => !blacklist.isBlocked(row)) } : result;
+    return result.status === 'ready' ? { ...result, tracks: withKnownVideoDurations(result.tracks.filter(row => !blacklist.isBlocked(row))) } : result;
   });
   ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(ACCOUNT_CATALOG_IDS); });
   ipcMain.handle('host:provider-catalog-search', (event, query: unknown, scope: unknown) => {
@@ -3744,6 +3965,22 @@ else {
     return sharedCatalog.status(requested, requested === catalogConfigFile());
   });
   ipcMain.handle('host:get-settings', event => { guardHost(event.sender.id); return { settings, path: settingsPath, created: settingsCreated, systemPrefersDark: nativeTheme.shouldUseDarkColors }; });
+  ipcMain.handle('host:youtube-cookies-default-status', async event => {
+    guardHost(event.sender.id);
+    if (event.senderFrame !== event.sender.mainFrame || shuttingDown) throw new Error('Operation unavailable');
+    const profile = app.getPath('userData');
+    return { path: join(profile, DEFAULT_YOUTUBE_COOKIES_FILENAME), available: await youtubeCookieDefaultAvailable(profile) };
+  });
+  ipcMain.handle('host:choose-youtube-cookies-file', async event => {
+    guardHost(event.sender.id);
+    if (!host || event.senderFrame !== event.sender.mainFrame || shuttingDown) return null;
+    const selected = await dialog.showOpenDialog(host, {
+      title: 'Choose YouTube cookies file', properties: ['openFile'],
+      defaultPath: settings.ytDlpCookiesFile || join(app.getPath('userData'), DEFAULT_YOUTUBE_COOKIES_FILENAME),
+      filters: [{ name: 'Cookie text files', extensions: ['txt'] }],
+    });
+    return selected.canceled || shuttingDown ? null : selected.filePaths[0] ?? null;
+  });
   ipcMain.handle('host:media-tool-status', async (event, channel: unknown) => {
     guardHost(event.sender.id);
     if (!isYtDlpChannel(channel)) throw new Error('Invalid yt-dlp release channel.');
@@ -3931,6 +4168,14 @@ else {
     guardHost(event.sender.id);
     await applyLiveQueueAction('openLink');
   });
+  ipcMain.handle('host:internet-cohost-link', async (event, action: unknown) => {
+    guardHost(event.sender.id);
+    if (action !== 'copy' && action !== 'open') throw new Error('Choose how to use the co-host link.');
+    const link = mobileCoHostRoomLink(activeRoomClient().status());
+    if (!link) throw new Error('Start Live Queue before using the co-host link.');
+    if (action === 'open') await shell.openExternal(link);
+    else clipboard.writeText(link);
+  });
   ipcMain.handle('host:internet-share-menu', (event, source: unknown) => {
     guardHost(event.sender.id);
     if (source !== 'mouse' && source !== 'keyboard') throw new Error('Invalid Live Queue menu source.');
@@ -4005,6 +4250,18 @@ else {
     if (!display || display.isDestroyed() || !displayFullscreen) throw new Error('Open the singer display first.');
     displayFullscreen.toggle();
   });
+  ipcMain.handle('host:toggle-display', async event => {
+    guardHost(event.sender.id);
+    // Keep the audio renderer alive when the presentation is temporarily hidden.
+    if (display && !display.isDestroyed() && display.isVisible()) display.hide();
+    else await createDisplay();
+  });
+  ipcMain.handle('host:queue-display-status', event => { guardHost(event.sender.id); return queueDisplayStatus(); });
+  ipcMain.handle('host:queue-display-command', async (event, action: unknown) => {
+    guardHost(event.sender.id);
+    if (!QUEUE_DISPLAY_ACTIONS.includes(action as QueueDisplayAction)) throw new Error('Invalid Queue Display action.');
+    await applyQueueDisplayAction(action as QueueDisplayAction);
+  });
   ipcMain.handle('host:open-display', async event => { guardHost(event.sender.id); await createDisplay(); });
   ipcMain.handle('host:play-pause', event => { guardHost(event.sender.id); return hostPlayPause(); });
   ipcMain.handle('host:play-song-now', (event, versionId: unknown) => {
@@ -4012,6 +4269,15 @@ else {
     return hostPlayLibrarySong(versionId);
   });
   ipcMain.handle('host:restart-track', event => { guardHost(event.sender.id); return restartCurrentTrack(); });
+  ipcMain.handle('host:set-bumper-volume', async (event, bumperVolume: unknown) => {
+    guardHost(event.sender.id);
+    return settingsUpdates.run(() => {
+      settings = writeSettings(settingsPath, applySettingsPatch(settings, { bumperVolume }));
+      publishSettings();
+      publishDisplay();
+      return settings.bumperVolume;
+    });
+  });
   ipcMain.handle('host:get-bumpers', event => { guardHost(event.sender.id); return bumperInfo(); });
   ipcMain.handle('host:add-bumpers', async event => {
     guardHost(event.sender.id);
@@ -4031,16 +4297,15 @@ else {
   });
   ipcMain.handle('host:start-bumper', async (event, id: unknown) => {
     guardHost(event.sender.id);
-    if (!bumper || typeof id !== 'string' || state.playback || playbackTransition) throw new Error('Bumper music is unavailable while a song or the YouTube player is active.');
-    await ensureSingerDisplayReady(false);
-    return youtubeAudioGate.startBumper(async () => {
-      bumperError = '';
-      await bumper!.setOutputAvailable(true);
-      if (!await bumper!.start(id, true)) throw new Error('Could not start bumper music.');
-      publishBumper(); return bumperInfo();
-    });
+    if (typeof id !== 'string') throw new Error('Choose a bumper track.');
+    await startManualBumper(id);
+    return bumperInfo();
   });
-  ipcMain.handle('host:stop-bumper', async event => { guardHost(event.sender.id); automaticBumper.cancel(); if (bumper) await bumper.stop(); publishBumper(); return bumperInfo(); });
+  ipcMain.handle('host:stop-bumper', async event => {
+    guardHost(event.sender.id);
+    await stopManualBumper();
+    return bumperInfo();
+  });
   ipcMain.handle('host:import', async (event, kind: unknown) => {
     guardHost(event.sender.id);
     if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'dropbox' && kind !== 'choose') throw new Error('Invalid import type.');
@@ -4146,6 +4411,7 @@ else {
     if (value.type === 'timeline') {
       if (typeof value.position === 'number' && typeof value.duration === 'number' && typeof value.seekable === 'boolean' &&
           playbackTimeline.report(state.playback.generationId, { position: value.position, duration: value.duration, seekable: value.seekable })) {
+        if (!restorePending) rememberVerifiedVideoDuration(state.playback.generationId, value.duration);
         if (state.playback.status === 'playing' && !restorePending) {
           const timeline = playbackTimeline.snapshot();
           localShowPresence?.observePlayback(state.playback.generationId, timeline.position);
@@ -4248,6 +4514,8 @@ function waitForImport(job: ImportJob): Promise<boolean> {
 // Fence new work before awaiting shutdown. Otherwise a late download, seek or
 // guest reply could still mutate the show after its database connection closes.
 app.on('before-quit', event => {
+  try { videoDurations?.close(); } catch { /* Optional cache does not block shutdown. */ }
+  videoDurations = undefined;
   startupSplash?.dismiss();
   startupSplash = null;
   const presenceShutdown = localShowPresence?.shutdown();

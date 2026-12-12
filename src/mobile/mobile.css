@@ -830,7 +830,8 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   border: 1px solid #34526c;
   border-radius: .68rem;
   background-color: #101724;
-  background-image: linear-gradient(0deg,#071725 0%,#09131bd8 26%,#09131b1a 84%), url('../../assets/branding/mobile/rooms-photo.webp');
+  background-image: linear-gradient(180deg,#090e1808 0%,#090e1824 32%,#090e18d9 78%,#090e18 100%),
+    url('../../assets/branding/mobile/rooms-stage-lights.webp');
   background-size: cover;
   background-position: 50% 44%;
   color: #fff;
@@ -964,6 +965,8 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-copy small { color: var(--muted); font-size: .875rem; font-weight: 400; line-height: 1.3; }
 .singer-result-row .singer-copy strong { font-size: 1.03125rem; }
 .singer-result-row .singer-copy small { font-size: .84375rem; }
+.singer-recent-searches .singer-result-row { padding: 0; }
+.singer-recent-searches .singer-song-link { min-block-size: 4rem; padding-block: .58rem; }
 .singer-list-icon {
   flex: none;
   display: inline-grid;
@@ -1186,59 +1189,74 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-playlist-hero strong { display: block; font-size: 1.875rem; font-weight: 500; line-height: 1.09; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .singer-playlist-hero small { color: #eeebfa; font-size: .9375rem; font-weight: 400; }
 .singer-full-action { inline-size: 100%; margin-block: .34rem; }
+.singer-account-main {
+  --account-gutter: clamp(.75rem, 4vw, 1rem);
+  padding-inline: max(var(--account-gutter), var(--singer-safe-left)) max(var(--account-gutter), var(--singer-safe-right));
+}
 .singer-account-view > .singer-ion-action { margin-block-start: .65rem; }
-.singer-account-preferences {
+.singer-settings-list {
+  --ion-item-background: var(--panel);
+  --ion-item-color: var(--text);
+  padding: 0;
+  overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: .75rem;
-  padding-inline: .8rem;
+  border-radius: .9rem;
 }
-.singer-account-preferences > details {
-  margin: 0;
-  border: 0;
-  border-block-end: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  padding-inline: .45rem;
+.singer-settings-list + .singer-settings-list { margin-block-start: .9rem; }
+.singer-settings-list > :not(:last-child) { border-block-end: 1px solid var(--line); }
+.singer-settings-row {
+  --background: var(--panel);
+  --background-activated: var(--panel-selected);
+  --background-focused: var(--panel-selected);
+  --background-hover: var(--panel-selected);
+  --color: var(--text);
+  --min-height: 50px;
+  --padding-start: .75rem;
+  --inner-padding-end: .75rem;
+  --detail-icon-color: var(--muted);
+  --detail-icon-opacity: 1;
+  --detail-icon-font-size: 1rem;
 }
-.singer-account-preferences > details:last-child { border-block-end: 0; }
-.singer-account-preferences > details > summary { min-block-size: 52px; }
-.singer-account-preferences > details > summary ion-icon { color: var(--accent); vertical-align: -.12em; }
-.singer-vibe-setting > summary {
+.singer-settings-row::part(native):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.singer-settings-row::part(detail-icon) { margin-inline-end: .375rem; }
+.singer-settings-row ion-label { margin-block: .65rem; font-size: 1rem; font-weight: 500; white-space: normal; }
+.singer-settings-row ion-label p { color: var(--muted); font-size: .875rem; white-space: normal; }
+.singer-settings-row ion-note {
+  max-inline-size: 52%;
+  margin: .45rem .35rem .45rem .65rem;
+  color: var(--muted);
+  font-size: 1rem;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.singer-settings-row ion-icon[slot='start'] { margin-inline-end: .65rem; color: var(--accent); font-size: 1.2rem; }
+.singer-settings-disclosure .ion-accordion-toggle-icon { margin-inline: 0; color: var(--muted); font-size: 1rem; }
+.singer-settings-disclosure ion-accordion:is(.accordion-expanding, .accordion-expanded) .ion-accordion-toggle-icon {
+  transform: rotate(90deg);
+}
+.singer-settings-content { padding: .2rem .75rem .7rem; }
+.singer-settings-content > :first-child { margin-block-start: 0; }
+.singer-settings-content > :last-child { margin-block-end: 0; }
+.singer-settings-toggle { inline-size: 100%; min-block-size: 44px; }
+.singer-settings-toggle::part(label) { white-space: normal; }
+.singer-theme-colors { display: block; }
+.singer-theme-colors ion-radio {
+  --color: var(--line-strong);
+  --color-checked: var(--accent);
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: .2rem;
+  color: var(--text);
+  font-size: .9375rem;
+}
+.singer-theme-colors ion-radio + ion-radio { border-block-start: 1px solid var(--line); }
+.singer-theme-label {
   display: flex;
   align-items: center;
-  gap: .65rem;
+  gap: .55rem;
 }
-.singer-vibe-setting > summary > span { margin-inline-start: auto; color: var(--muted); }
-.singer-vibe-setting[open] > summary > ion-icon:last-child { transform: rotate(90deg); }
-.singer-vibe-setting > fieldset {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
-  gap: .4rem;
-  margin: .3rem 0;
-  padding: 0;
-  border: 0;
-}
-.singer-vibe-setting label {
-  display: flex;
-  min-block-size: 48px;
-  align-items: center;
-  gap: .4rem;
-  padding: .45rem;
-  border: 1px solid var(--line-strong);
-  border-radius: .45rem;
-}
-.singer-vibe-setting label:has(:checked) { background: var(--panel-selected); border-color: var(--accent); }
-.singer-vibe-setting input[type='radio'] {
-  flex: none;
-  inline-size: 1rem;
-  block-size: 1rem;
-  min-block-size: 0;
-  margin: 0;
-  padding: 0;
-  accent-color: var(--accent);
-}
-.singer-vibe-swatch {
+.singer-theme-swatch {
   flex: none;
   inline-size: .75rem;
   block-size: .75rem;
@@ -1246,10 +1264,19 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   border-radius: 50%;
   background: #0eb7ff;
 }
-[data-color='purple'] > .singer-vibe-swatch { background: #601ce9; }
-[data-color='pink'] > .singer-vibe-swatch { background: #ed0d63; }
-.singer-vibe-setting > p { margin: .55rem 0 .75rem; color: var(--muted); font-size: .9375rem; }
-.singer-version-label { margin: 1.1rem 0 0; color: var(--muted); font-size: .875rem; }
+[data-color='purple'] .singer-theme-swatch { background: #601ce9; }
+[data-color='pink'] .singer-theme-swatch { background: #ed0d63; }
+.singer-settings-danger { --color: var(--danger); }
+.singer-account-footer { margin-block-start: .45rem; text-align: center; }
+.singer-account-footer a {
+  display: inline-grid;
+  align-items: center;
+  min-block-size: 44px;
+  color: var(--accent);
+  font-size: .9375rem;
+}
+.singer-version-label { margin: .15rem 0 0; color: var(--muted); font-size: .875rem; }
+.singer-version-label .mobile-version { display: inline; font-size: inherit; white-space: nowrap; }
 
 .singer-ion-action {
   --background: var(--accent);
@@ -1304,6 +1331,10 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   --max-height: calc(100% - env(safe-area-inset-top, 0px) - 1rem);
   --song-action-height: max(48px, 3.25rem);
 }
+/* Keep the sheet at rest as soon as it opens, even while iOS resizes the
+   WebView to dismiss the search keyboard. Ionic still handles drag and close. */
+.singer-song-sheet::part(content) { transform: none; opacity: 1; }
+.singer-song-sheet-scroll { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
 .singer-sheet-scroll { --background: var(--bg); --color: var(--text); }
 .singer-sheet-body { padding: 1.45rem max(1rem, env(safe-area-inset-right, 0px)) calc(1.25rem + env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
 .singer-sheet-full .singer-sheet-body { padding-block-start: max(1.45rem, env(safe-area-inset-top, 0px)); }

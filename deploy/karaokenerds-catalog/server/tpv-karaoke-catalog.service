@@ -52,4 +52,4 @@ TasksMax=64
 MemoryMax=512M
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target mysql.service

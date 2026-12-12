@@ -1,8 +1,86 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { RemoteHostSettingsBridge, RemoteHostSettingsStatus } from '../domain/remote-host-controller';
+import { mobileCoHostRoomLink, validateSessionSlug, type InternetSessionBridge, type InternetSessionStatus } from '../remote/internet-session-control';
 import { SettingsHelp } from './SettingsHelp';
+import './remote-host-settings.scss';
 
-export function RemoteHostSettings({ bridge }: { bridge: RemoteHostSettingsBridge }) {
+export function RemoteHostSettings({ bridge, room, onManageLiveQueue, onManageCoHosts }: {
+  bridge: RemoteHostSettingsBridge; room: InternetSessionBridge;
+  onManageLiveQueue(): void; onManageCoHosts(): void;
+}) {
+  const [status, setStatus] = useState<InternetSessionStatus | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const running = useRef(false);
+  useEffect(() => {
+    let active = true, received = false;
+    const update = (value: InternetSessionStatus) => {
+      if (!active) return;
+      received = true;
+      setStatus(value);
+      setStatusFailed(false);
+    };
+    const unsubscribe = room.subscribe(update);
+    void room.status().then(value => { if (!received) update(value); })
+      .catch(() => { if (active && !received) setStatusFailed(true); });
+    return () => { active = false; unsubscribe(); };
+  }, [room]);
+
+  async function run(action: () => Promise<void>, fallback: string, success = '') {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      await action();
+      if (success) setNotice({ text: success });
+    } catch (error) {
+      setNotice({ text: error instanceof Error && error.message
+        ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : fallback, error: true });
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+  const link = mobileCoHostRoomLink(status);
+  const roomCode = status?.slug || status?.suggestedSlug || '';
+  const canStart = status?.state === 'stopped' && status.available && !!status.coHosts && !validateSessionSlug(roomCode);
+  const connecting = status?.state === 'starting' || status?.state === 'reconnecting' || status?.state === 'stopping';
+
+  return <div className="settings-remote-host">
+    <p>Send the room link to your co-host. After they join as a singer, grant access in <strong>Manage Co-Hosts</strong>. Playback will appear on their phone.</p>
+    {link ? <>
+      <label>Room link<input type="url" readOnly value={link} onFocus={event => event.currentTarget.select()} /></label>
+      <div className="settings-inline-help">
+        <button type="button" className="primary" disabled={busy || !room.useCoHostLink}
+          onClick={() => void run(() => room.useCoHostLink!('copy'), 'Could not copy the room link.', 'Room link copied.')}>Copy Room Link</button>
+        <button type="button" disabled={busy || !room.useCoHostLink}
+          onClick={() => void run(() => room.useCoHostLink!('open'), 'Could not open the room link.')}>Open Room</button>
+        <button type="button" onClick={onManageCoHosts}>Manage Co-Hosts…</button>
+      </div>
+    </> : <>
+      <p className="muted" role="status">{statusFailed ? 'Could not read Live Queue status.' :
+        status?.state === 'online' && status.admissionsOpen === false ? 'Turn Live Queue back on to let a phone join.' :
+        status?.state === 'online' ? 'Co-host access is unavailable for this room.' :
+        connecting || status?.state === 'failed' ? status?.message :
+        status ? 'Start Live Queue to get a link for your phone.' : 'Checking Live Queue…'}</p>
+      <div className="settings-inline-help">
+        {canStart && <button type="button" className="primary" disabled={busy}
+          onClick={() => void run(() => room.start({ slug: roomCode }), 'Could not start Live Queue.')}>Start Live Queue</button>}
+        <button type="button" disabled={busy} onClick={onManageLiveQueue}>Go to Live Queue</button>
+        <button type="button" onClick={onManageCoHosts}>Manage Co-Hosts…</button>
+      </div>
+    </>}
+    {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+    <details className="settings-remote-host__advanced">
+      <summary>Advanced private-network controller</summary>
+      <div className="settings-remote-host__local"><PrivateNetworkControllerSettings bridge={bridge} /></div>
+    </details>
+  </div>;
+}
+
+function PrivateNetworkControllerSettings({ bridge }: { bridge: RemoteHostSettingsBridge }) {
   const [status, setStatus] = useState<RemoteHostSettingsStatus | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');

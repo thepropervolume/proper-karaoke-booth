@@ -1,5 +1,5 @@
 import { JoinRevisionConflict, type GuestTransport } from './client';
-import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER } from '../domain/guest-sources';
+import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
@@ -65,12 +65,13 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     return await bounded(async signal => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (session) headers.Authorization = `Bearer ${session}`;
-      if (operation === 'cohost' && accountToken && /^[A-Za-z0-9_-]{43}$/.test(accountToken)) headers['X-TPV-CoHost-Account'] = accountToken;
+      if ((operation === 'cohost' || operation === 'account-contact') && accountToken && /^[A-Za-z0-9_-]{43}$/.test(accountToken)) headers['X-TPV-CoHost-Account'] = accountToken;
       if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) {
         headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
         headers[GUEST_SONG_METADATA_HEADER] = '1';
       }
       if (operation === 'snapshot') {
+        if (options.catalogSources !== false) headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
         if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';
         headers[SONG_OFFERS_HEADER] = '1';
         headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
@@ -100,6 +101,10 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     join: (_invitation, joinId, resumeSecret, name, expectedRevision) => post('join', { joinId, resumeSecret, name, expectedRevision }, parseGuestJoin),
     resume: resumeSecret => post('resume', { resumeSecret }, parseGuestJoin),
     snapshot: session => post('snapshot', {}, parseGuestSnapshot, session),
+    roomEmail: (session, accountToken, action) => post('account-contact', { action }, value => {
+      if (!record(value) || typeof value.shared !== 'boolean') throw new Error('Email sharing is unavailable in this room.');
+      return value.shared;
+    }, session, accountToken),
     coHost: (session, accountToken, command) => post('cohost', command ? { command } : {}, value => {
       const reply = projectCoHostReply(value);
       if (!reply) throw new Error('Invalid co-host response.');

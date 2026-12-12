@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { YouTubeDownloads, YouTubeDownloadRunError, runYouTubeDownload, type DownloadedYouTubeAsset, type YouTubeDownloadRunner } from '../../src/main/youtube-download';
 import { DownloadCleanupReviews } from '../../src/main/download-cleanup-review';
+import { youtubeCookieDefaultAvailable } from '../../src/main/youtube-cookies';
 
 const input = { versionId: 'v1', videoId: 'M7lc1UVf-VE', title: 'Song', artist: 'Artist', brandSlug: 'TheProperVolume' };
 const movie = Buffer.concat([Buffer.from([0,0,0,24]), Buffer.from('ftypisom0000synthetic-test-video')]);
@@ -18,15 +19,110 @@ async function fixture(action: (root: string) => Promise<void>) {
 const fakeRun: YouTubeDownloadRunner = async (_exe, args, options) => {
   const id = new URL(args.at(-1)!).searchParams.get('v');
   options.onLine(`TPV_ID:${id}`); options.onLine('TPV_PROGRESS: 73.5%');
+  options.onLine('TPV_DURATION:' + id + ':275.25'); options.onLine('TPV_DURATION:someotherid:100');
   await writeFile(join(options.cwd, 'video.mp4'), movie);
 };
 const expectedFile = (root: string) => join(root, 'karaokenerds', 'Brands', 'TheProperVolume', 'Artist', 'Artist - Song.mp4');
+const cookieFixture = '# Netscape HTTP Cookie File\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\texample\tdummy-youtube-value\n.example.test\tTRUE\t/\tTRUE\t0\tprivate\tdummy-unrelated-value\n';
+
+test('default and selected YouTube cookies are scoped to YouTube and copied to a private disposable jar', async () => fixture(async root => {
+  const profileDirectory = join(root, 'profile');
+  await mkdir(profileDirectory);
+  const defaultFile = join(profileDirectory, 'cookies.txt'), selectedFile = join(root, 'selected-cookies.txt');
+  assert.equal(await youtubeCookieDefaultAvailable(profileDirectory), false);
+  await writeFile(defaultFile, cookieFixture);
+  const selectedContents = cookieFixture.replace('dummy-youtube-value', 'dummy-selected-value');
+  await writeFile(selectedFile, selectedContents);
+  assert.equal(await youtubeCookieDefaultAvailable(profileDirectory), true);
+  for (const [selection, expected] of [['', 'dummy-youtube-value'], [selectedFile, 'dummy-selected-value']]) {
+    const outputDirectory = join(root, selection ? 'selected-video' : 'default-video');
+    let privateFile = '';
+    const job = new YouTubeDownloads(outputDirectory, executable, () => {}, {
+      cookies: () => ({ profileDirectory, selectedFile: selection }),
+      run: async (exe, args, options) => {
+        const at = args.indexOf('--cookies'); assert.ok(at >= 0);
+        privateFile = args[at + 1];
+        assert.notEqual(privateFile, defaultFile);
+        assert.notEqual(privateFile, selectedFile);
+        assert.equal(dirname(dirname(privateFile)), profileDirectory);
+        assert.notEqual(dirname(privateFile), options.cwd);
+        const staged = await readFile(privateFile, 'utf8');
+        assert.ok(staged.includes(expected));
+        assert.match(staged, /#HttpOnly_\.youtube\.com/);
+        assert.doesNotMatch(staged, /example\.test|dummy-unrelated-value/);
+        await writeFile(privateFile, 'the downloader may replace its jar');
+        await fakeRun(exe, args, options);
+      },
+    });
+    job.start(input);
+    assert.equal((await job.wait())?.phase, 'completed');
+    await assert.rejects(lstat(privateFile), { code: 'ENOENT' });
+    await assert.rejects(lstat(dirname(privateFile)), { code: 'ENOENT' });
+  }
+  assert.equal(await readFile(defaultFile, 'utf8'), cookieFixture);
+  assert.equal(await readFile(selectedFile, 'utf8'), selectedContents);
+}));
+
+test('a missing default is anonymous, while an invalid selected jar fails without exposing its name', async () => fixture(async root => {
+  const profileDirectory = join(root, 'profile');
+  await mkdir(profileDirectory);
+  let selectedFile = '';
+  const run: YouTubeDownloadRunner = async (exe, args, options) => {
+    assert.equal(args.includes('--cookies'), false);
+    await fakeRun(exe, args, options);
+  };
+  const anonymous = new YouTubeDownloads(join(root, 'anonymous'), executable, () => {}, {
+    run, cookies: () => ({ profileDirectory, selectedFile }),
+  });
+  anonymous.start(input);
+  assert.equal((await anonymous.wait())?.phase, 'completed');
+
+  const invalid = new YouTubeDownloads(join(root, 'invalid'), executable, () => assert.fail('No unauthenticated fallback'), {
+    run: async () => assert.fail('An explicitly invalid jar must prevent the downloader from running'),
+    cookies: () => ({ profileDirectory, selectedFile }),
+  });
+  selectedFile = join(root, 'private-selected-file.txt');
+  invalid.start(input);
+  const missing = await invalid.wait();
+  assert.equal(missing?.phase, 'failed');
+  assert.match(missing.message, /could not read YouTube cookies/);
+  assert.doesNotMatch(JSON.stringify(missing), /private-selected-file/);
+  await writeFile(selectedFile, '# Netscape HTTP Cookie File\n.example.test\tTRUE\t/\tTRUE\t0\texample\tdummy-unrelated-value\n');
+  invalid.start(input);
+  const wrongDomain = await invalid.wait();
+  assert.equal(wrongDomain?.phase, 'failed');
+  assert.match(wrongDomain.message, /could not read YouTube cookies/);
+  assert.doesNotMatch(JSON.stringify(wrongDomain), /dummy-unrelated-value|private-selected-file/);
+}));
+
+test('cancelling an authenticated download also clears its working copy', async () => fixture(async root => {
+  const profileDirectory = join(root, 'profile');
+  await mkdir(profileDirectory);
+  await writeFile(join(profileDirectory, 'cookies.txt'), cookieFixture);
+  let active: (path: string) => void = () => {};
+  const started = new Promise<string>(resolve => { active = resolve; });
+  const job = new YouTubeDownloads(join(root, 'video'), executable, () => assert.fail('A cancelled download cannot publish'), {
+    cookies: () => ({ profileDirectory, selectedFile: '' }),
+    run: async (_exe, args, options) => {
+      active(args[args.indexOf('--cookies') + 1]);
+      await new Promise<void>(resolve => options.signal.addEventListener('abort', () => resolve(), { once: true }));
+      throw new YouTubeDownloadRunError(false);
+    },
+  });
+  const { id } = job.start(input);
+  const privateFile = await started;
+  assert.equal(job.cancel(id), true);
+  assert.equal((await job.wait())?.phase, 'cancelled');
+  await assert.rejects(lstat(privateFile), { code: 'ENOENT' });
+  assert.equal(await readFile(join(profileDirectory, 'cookies.txt'), 'utf8'), cookieFixture);
+}));
 
 test('downloads exact recording with fixed shell-free arguments and commits permanent hashed media', async () => fixture(async root => {
   let committed: DownloadedYouTubeAsset | undefined, called = 0;
   const run: YouTubeDownloadRunner = async (exe, args, options) => {
     called++; assert.equal(exe, executable); assert.equal(args.at(-1), 'https://www.youtube.com/watch?v=M7lc1UVf-VE');
     for (const flag of ['--ignore-config', '--no-plugin-dirs', '--no-playlist', '--no-simulate', '--no-overwrites']) assert.ok(args.includes(flag));
+    assert.equal(args.includes('--no-warnings'), false, 'The worker needs warnings to identify HTTP 429.');
     assert.match(args[args.indexOf('--format') + 1], /vcodec\^=avc1/); assert.match(args[args.indexOf('--format') + 1], /acodec\^=mp4a/);
     assert.equal(args[args.indexOf('--output') + 1], 'video.%(ext)s');
     await fakeRun(exe, args, options);
@@ -39,6 +135,7 @@ test('downloads exact recording with fixed shell-free arguments and commits perm
   job.start(input); const result = await job.wait();
   assert.equal(result?.phase, 'completed'); assert.equal(called, 1); assert.equal(committed?.path, expectedFile(root));
   assert.equal(committed?.fingerprint, createHash('sha256').update(movie).digest('hex'));
+  assert.equal(committed?.durationSeconds, 275.25);
   assert.deepEqual(await readFile(expectedFile(root)), movie);
   assert.equal(JSON.parse(await readFile(expectedFile(root) + '.tpv.json', 'utf8')).videoId, input.videoId);
   assert.equal((await readdir(dirname(expectedFile(root)))).some(name => name.startsWith('.tpv-youtube-')), false);
@@ -148,6 +245,27 @@ test('a retained temporary folder stays reviewable after relaunch without accept
   await symlink(replacement, stage, process.platform === 'win32' ? 'junction' : 'dir');
   await reopened.view(id, async path => { assert.equal(path, dirname(stage)); return ''; });
   assert.deepEqual(await readFile(join(stage + '-moved', 'video.mp4.part')), movie);
+}));
+
+test('download failures report YouTube refusals without exposing worker diagnostics', async () => fixture(async root => {
+  for (const [warning, detail, expected] of [
+    ['WARNING: [youtube] Unable to download webpage: HTTP Error ', '429\nERROR: [youtube] Sign in to confirm you’re not a bot', /YouTube is temporarily limiting downloads/],
+    ['', "ERROR: [youtube] Sign in to confirm you're not a bot", /YouTube requires verification/],
+    ['', 'ERROR: [youtube] Sign in to confirm you\uFFFDre not a bot', /YouTube requires verification/],
+    ['', 'ERROR: Unexpected worker failure', /yt-dlp could not download this video/],
+  ] as const) {
+    const script = `process.stderr.write(${JSON.stringify(warning)}); setTimeout(() => {
+      process.stderr.write(${JSON.stringify(detail + ' private-worker-output\n' + 'x'.repeat(9000))}, () => { process.exitCode = 1; });
+    }, 30);`;
+    const job = new YouTubeDownloads(root, executable, () => assert.fail('A refused download must not publish media'), {
+      run: (_executable, _args, options) => runYouTubeDownload(executable, ['-e', script], options),
+    });
+    job.start(input);
+    const result = await job.wait();
+    assert.equal(result?.phase, 'failed');
+    assert.match(result.message, expected);
+    assert.doesNotMatch(JSON.stringify(result), /private-worker-output|Sign in to confirm|x{50}/);
+  }
 }));
 
 test('an empty staging directory from a failed worker needs no manual file review', async () => fixture(async root => {

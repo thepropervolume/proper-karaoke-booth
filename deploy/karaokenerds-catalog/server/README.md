@@ -40,6 +40,29 @@ runtime directory as mode-0400 files, satisfying the application's owner-only
 private-file checks even on systems where credential mounts use mode 0440.
 Runtime copies are removed when the service stops.
 
+## Restore the catalog after database maintenance
+
+The read-only catalog requires MySQL. Enabling the catalog also makes it a weak
+startup dependency of MySQL, so it can restart when MySQL starts again. For an
+already-enabled catalog, run `systemctl add-wants mysql.service tpv-karaoke-catalog.service`
+to add the dependency without restarting either service. If the catalog is
+already stopped, start just `tpv-karaoke-catalog.service` and verify public
+desktop and mobile search.
+
+### Recover an unhealthy service automatically
+
+Install `watch-catalog.sh` as `/usr/local/libexec/tpv-karaoke-catalog-watchdog`
+owned by root and executable, and install the matching watchdog service and
+timer in `/etc/systemd/system/`. Run `systemctl daemon-reload` and
+`systemctl enable --now tpv-karaoke-catalog-watchdog.timer`. It checks the
+loopback catalog about once a minute. After two failures, it restarts only
+the enabled catalog and only while MySQL is active. Recovery attempts are at
+least ten minutes apart. The service journal records attempts and outcomes.
+
+Before intentionally stopping the catalog for maintenance, create
+`/run/tpv-karaoke-catalog-maintenance` and stop the watchdog timer and service. Remove
+the marker and start the timer when maintenance finishes.
+
 ## Prepare and provision
 
 1. Review these files, the service/operator bundle being deployed, and the existing

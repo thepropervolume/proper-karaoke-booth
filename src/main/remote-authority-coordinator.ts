@@ -37,6 +37,9 @@ export class RemoteAuthorityCoordinator {
     }, this.onApplause, this.onPhoto, this.remoteCatalog, this.stageTelemetry, this.localRecordingFor);
     return this.queue;
   }
+  connectedSingerIds(): string[] {
+    return !this.failed && this.queue ? this.queue.connectedSingerIds() : [];
+  }
   /** Failure callbacks must synchronously deny their transport before starting cleanup. */
   onFailure(callback: () => void): () => void {
     if (this.failed) { this.notify(callback); return () => {}; }

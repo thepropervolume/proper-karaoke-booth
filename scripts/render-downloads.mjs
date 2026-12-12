@@ -5,6 +5,7 @@ import { lstat, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PLANNING_NAMES, releaseAssetNames, releaseVersion } from './release-artifacts.mjs';
+import { readScreenshotGallery, renderScreenshotGallery } from './release-screenshots.mjs';
 
 const repository = 'https://github.com/thepropervolume/proper-karaoke-booth';
 // Reviewed highlights for releases whose published notes predate this renderer.
@@ -182,7 +183,7 @@ async function loadNotes(input, manifest, { earlierVersions, publicDirectory }) 
   return notes;
 }
 
-export async function renderDownloads(manifest, { versionPage = false, earlierVersions = [], archivedVersions = [], notes = new Map() } = {}) {
+export async function renderDownloads(manifest, { versionPage = false, earlierVersions = [], archivedVersions = [], notes = new Map(), gallery = null } = {}) {
   const version = releaseVersion(manifest.version);
   const assets = manifestRecords(manifest, version);
   assert.ok(!versionPage || (earlierVersions.length === 0 && archivedVersions.length === 0), 'Release history belongs on the latest downloads page.');
@@ -266,6 +267,7 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
       </ul>
     </details>
     ${changes}
+    ${renderScreenshotGallery(gallery)}
     ${history.length ? `<section class="card history"><h2>Earlier versions</h2><ul>${history.map(earlier => `<li><a href="./v${earlier}/">Version ${earlier}</a></li>`).join('')}</ul></section>` : ''}
     ${archived.length ? `<section class="card history"><h2>Archived release history</h2><p>Installers are retained for the five most recent versions.</p><ul>${archived.map(earlier => `<li><a href="./archive/v${earlier}/">Version ${earlier}</a></li>`).join('')}</ul></section>` : ''}
     <footer class="release-footer">
@@ -283,17 +285,22 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [input, output, ...flags] = process.argv.slice(2);
-  let versionPage = false, earlierVersions = [], archivedVersions = [], publicDirectory;
+  let versionPage = false, earlierVersions = [], archivedVersions = [], publicDirectory, screenshotsRoot;
   while (flags.length) {
     const flag = flags.shift();
     if (flag === '--version-page' && !versionPage) versionPage = true;
     else if (flag === '--history' && !earlierVersions.length && flags[0]) earlierVersions = flags.shift().split(',');
     else if (flag === '--archived' && !archivedVersions.length && flags[0]) archivedVersions = flags.shift().split(',');
     else if (flag === '--public-dir' && !publicDirectory && flags[0]) publicDirectory = flags.shift();
+    else if (flag === '--screenshots-root' && !screenshotsRoot && flags[0]) screenshotsRoot = flags.shift();
     else throw new Error('Invalid downloads page options.');
   }
-  assert.ok(input && output, 'Usage: node scripts/render-downloads.mjs <manifest> <output> [--version-page] [--public-dir PATH] [--history VERSIONS] [--archived VERSIONS]');
+  assert.ok(input && output, 'Usage: node scripts/render-downloads.mjs <manifest> <output> [--version-page] [--public-dir PATH] [--screenshots-root PATH] [--history VERSIONS] [--archived VERSIONS]');
   const manifest = JSON.parse(await readFile(input, 'utf8'));
   const notes = await loadNotes(input, manifest, { earlierVersions, publicDirectory });
-  await writeFile(output, await renderDownloads(manifest, { versionPage, earlierVersions, archivedVersions, notes }), 'utf8');
+  const version = releaseVersion(manifest.version);
+  const galleryRoot = screenshotsRoot ?? (publicDirectory && join(publicDirectory, 'screenshots'));
+  const gallery = galleryRoot ? await readScreenshotGallery(join(galleryRoot, version), 'booth', version,
+    { optional: true, sourceCommit: manifest.sourceCommit }) : null;
+  await writeFile(output, await renderDownloads(manifest, { versionPage, earlierVersions, archivedVersions, notes, gallery }), 'utf8');
 }

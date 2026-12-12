@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
+import { libraryDuration } from '../domain/library-result-fields';
 import { parseProducerCatalogNumber } from '../catalog/producer-track-code';
 
 const MAX_BODY = 1024 * 1024, MAX_CACHE_BYTES = 20 * 1024 * 1024, MAX_CACHE_ENTRIES = 100;
@@ -12,7 +13,7 @@ const text = (v: unknown, max: number): v is string => typeof v === 'string' && 
 const instant = (v: unknown): v is number | null => v === null || Number.isSafeInteger(v) && (v as number) >= 0;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export type SharedCatalogMetadata = { revision: string | null; lastSuccess: number | null; lastAttempt: number | null };
-export type SharedCatalogTrack = { artist: string; title: string; brandSlug: string; brandCode?: string; brandName?: string; catalogNumber?: string; dateAdded?: string; youtubeId: string; uploadDate: string | null; publicationDate?: string };
+export type SharedCatalogTrack = { artist: string; title: string; brandSlug: string; brandCode?: string; brandName?: string; catalogNumber?: string; dateAdded?: string; youtubeId: string; uploadDate: string | null; publicationDate?: string; durationSeconds?: number };
 export type SharedCatalogQuery = { query: string; artist?: string; brandSlug?: string; cursor?: string | null; limit?: number };
 type Page = SharedCatalogMetadata & { items: SharedCatalogTrack[]; nextCursor: string | null };
 type ServiceStatus = SharedCatalogMetadata & { recordCount: number; searchableCount: number };
@@ -45,8 +46,9 @@ function page(value: unknown, limit = 100): Page | null {
         (item.brandCode !== undefined && !text(item.brandCode, 200)) || (item.brandName !== undefined && !text(item.brandName, 200)) ||
         (item.dateAdded !== undefined && (!item.dateAdded || !date(item.dateAdded))) || typeof item.youtubeId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(item.youtubeId) || !date(item.uploadDate) || (item.publicationDate !== undefined && (!item.publicationDate || !date(item.publicationDate)))) return null;
     const catalogNumber = item.brandSlug ? parseProducerCatalogNumber(item.catalogNumber, item.brandCode) : undefined;
+    const durationSeconds = typeof item.durationSeconds === 'number' ? libraryDuration(item.durationSeconds) : undefined;
     items.push({ artist: item.artist, title: item.title, brandSlug: item.brandSlug, ...(item.brandCode !== undefined ? { brandCode: item.brandCode } : {}), youtubeId: item.youtubeId, uploadDate: item.uploadDate,
-      ...(item.brandName ? { brandName: item.brandName } : {}), ...(catalogNumber ? { catalogNumber } : {}), ...(item.dateAdded ? { dateAdded: item.dateAdded } : {}), ...(item.publicationDate ? { publicationDate: item.publicationDate } : {}) });
+      ...(durationSeconds === undefined ? {} : { durationSeconds }), ...(item.brandName ? { brandName: item.brandName } : {}), ...(catalogNumber ? { catalogNumber } : {}), ...(item.dateAdded ? { dateAdded: item.dateAdded } : {}), ...(item.publicationDate ? { publicationDate: item.publicationDate } : {}) });
   }
   return { ...meta, items, nextCursor: value.nextCursor };
 }

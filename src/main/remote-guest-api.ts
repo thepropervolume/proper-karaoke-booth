@@ -1,4 +1,5 @@
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, type RemoteQueue } from './remote-queue';
@@ -7,7 +8,10 @@ import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
   Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer'>> &
-  { coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply> };
+  {
+    coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply>;
+    accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
+  };
 const MAX_BODY = 8192, MAX_RESPONSE = 2 * 1024 * 1024;
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
 function exact(value: Record<string, unknown>, fields: string[]): boolean { return Object.keys(value).every(key => fields.includes(key)) && fields.every(key => key in value); }
@@ -71,8 +75,9 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           result = authority.resume(payload.resumeSecret); break;
         case '/api/v1/snapshot': {
           if (!exact(payload, []) || !bearer) throw new Error();
-          const { requestAdjustments, ...snapshot } = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, ...snapshot } = authority.snapshot(bearer);
           result = { ...snapshot,
+            ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
           break;

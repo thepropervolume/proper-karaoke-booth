@@ -15,6 +15,7 @@ import { productionDependencyNotices } from './production-notices.mjs';
 import { installerNames } from './release-artifacts.mjs';
 import { controlCliBuildMetadata, controlCliDefines, writeCliCompletions } from './control-cli-build.mjs';
 import { montereyAvailable, montereyElectron, montereyMinimum } from './mac-compatibility.mjs';
+import { boothAppStream, readScreenshotGallery } from './release-screenshots.mjs';
 
 const repo = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const requireFromRepo = createRequire(join(repo, 'package.json'));
@@ -107,6 +108,17 @@ try {
   if (!/^0\.\d+\.\d+$/.test(metadata.version)) throw new Error('Development packaging expects a 0.x.y version until official release approval.');
   const installedElectron = JSON.parse(await readFile(join(repo, 'node_modules/electron/package.json'), 'utf8')).version;
   const electronVersion = monterey ? montereyElectron : installedElectron;
+  const linuxPackageFiles = [];
+  if (platform === 'linux') {
+    const directory = join(repo, 'docs', 'screenshots');
+    const gallery = await readScreenshotGallery(directory, 'booth', metadata.version);
+    const metainfo = join(stage, configuration.appId + '.metainfo.xml');
+    await writeFile(metainfo, boothAppStream(gallery, configuration));
+    linuxPackageFiles.push(metainfo + '=/usr/share/metainfo/' + basename(metainfo));
+    for (const image of gallery.screenshots.filter(item => item.platform === 'desktop')) {
+      linuxPackageFiles.push(join(directory, image.file) + '=/usr/share/' + configuration.executableName + '/screenshots/' + image.file);
+    }
+  }
   await mkdir(join(stage, 'dist'), { recursive: true });
   await cp(join(repo, 'assets/backdrops'), join(stage, 'assets/backdrops'), { recursive: true, errorOnExist: true, force: false });
   await cp(join(repo, 'assets/audio/bumpers'), join(stage, 'assets/audio/bumpers'), { recursive: true, errorOnExist: true, force: false });
@@ -166,7 +178,9 @@ try {
       ...(developerId ? { identity: process.env.TPV_MAC_APPLICATION_IDENTITY, notarize: true } : {}),
       ...(monterey ? { target: ['dmg'], minimumSystemVersion: montereyMinimum } : {}),
     },
-    ...(platform === 'linux' ? { deb: { ...configuration.deb, fpm: [cliName, oldCliName].map(name => `${linuxSystemCli}=/usr/bin/${name}`) } } : {}),
+    ...(platform === 'linux' ? { deb: { ...configuration.deb, fpm: [
+      ...[cliName, oldCliName].map(name => `${linuxSystemCli}=/usr/bin/${name}`), ...linuxPackageFiles,
+    ] } } : {}),
     nsis: { ...configuration.nsis, installerIcon: join(stage, configuration.nsis.installerIcon),
       uninstallerIcon: join(stage, configuration.nsis.uninstallerIcon),
       installerHeader: join(stage, configuration.nsis.installerHeader),

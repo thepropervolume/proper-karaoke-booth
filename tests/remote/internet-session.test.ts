@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { JoinRevisionConflict, SingerClient } from '../../src/remote/client';
-import { INTERNET_QUEUE_ORIGIN, validSessionLink, validateSessionSlug } from '../../src/remote/internet-session-control';
+import { INTERNET_QUEUE_ORIGIN, mobileCoHostRoomLink, validSessionLink, validateSessionSlug, type InternetSessionStatus } from '../../src/remote/internet-session-control';
 import { InternetSessionEnded, internetGuestTransport, lookupInternetSingerRoom } from '../../src/remote/internet-transport';
 
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
@@ -16,6 +16,22 @@ test('session addresses and displayed links reject reserved routes and other ori
   assert.equal(validSessionLink(`${INTERNET_QUEUE_ORIGIN}/proper-volume`, 'proper-volume'), true);
   for (const value of ['https://evil.test/proper-volume', `${INTERNET_QUEUE_ORIGIN}/proper-volume?token=secret`, `${INTERNET_QUEUE_ORIGIN}/proper-volume#secret`, `${INTERNET_QUEUE_ORIGIN}/other`])
     assert.equal(validSessionLink(value, 'proper-volume'), false);
+});
+
+test('co-host setup links enter only the active authorized mobile room and carry no credentials', () => {
+  const status: InternetSessionStatus = {
+    available: true, state: 'online', suggestedSlug: 'proper-volume', slug: 'proper-volume',
+    joinUrl: INTERNET_QUEUE_ORIGIN + '/proper-volume', guests: [], message: '',
+    admissionsOpen: true, coHosts: { singers: [], permanent: [] },
+  };
+  assert.equal(mobileCoHostRoomLink(status), INTERNET_QUEUE_ORIGIN + '/app/?room=proper-volume');
+  assert.equal(mobileCoHostRoomLink(null), null);
+  const unavailable: Partial<InternetSessionStatus>[] = [
+    { available: false }, { state: 'reconnecting' }, { admissionsOpen: false }, { coHosts: undefined },
+    { slug: 'app' }, { joinUrl: null }, { joinUrl: 'https://example.test/proper-volume' },
+    { joinUrl: status.joinUrl + '?token=secret' }, { joinUrl: status.joinUrl + '#secret' },
+  ];
+  for (const patch of unavailable) assert.equal(mobileCoHostRoomLink({ ...status, ...patch }), null);
 });
 
 test('singer relay adapter uses fixed room generation and never sends host or invitation credentials', async () => {

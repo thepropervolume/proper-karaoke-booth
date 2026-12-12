@@ -4,11 +4,13 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../../src/domain/guest-sources';
 import { projectGuestResponse } from '../../src/relay/protocol';
 import { parseGuestCatalog, parseGuestSnapshot } from '../../src/remote/guest-response';
 import { dispatchInternetGuestCallAsync } from '../../src/main/internet-queue-client';
 import { guestCatalogSong, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from '../../src/main/remote-catalog';
 import { createGuestApiHandler } from '../../src/main/remote-guest-api';
+import type { RemoteStageTelemetry } from '../../src/main/remote-queue';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
 
@@ -21,27 +23,30 @@ const karaFun: RemoteCatalogTrack = { title: 'Wonderwall', artist: 'Oasis', rati
 const partyTyme: RemoteCatalogTrack = { title: 'Wonderwall', artist: 'Oasis', rating: 'unrated',
   source: { provider: 'partytyme', catalog: 'consumer', videoId: '123' } };
 
-function fixture(lookup?: RemoteCatalogProviders['search'], withYouTube = false, pageKaraokeNerds?: RemoteCatalogProviders['pageKaraokeNerds']) {
+function fixture(lookup?: RemoteCatalogProviders['search'], withYouTube = false, pageKaraokeNerds?: RemoteCatalogProviders['pageKaraokeNerds'],
+  stageTelemetry?: RemoteStageTelemetry) {
   const store = new Store<ShowState>(':memory:'), settings = structuredClone(DEFAULT_SETTINGS);
   const initial = createInitialState('show-room', 'host-epoch');
   initial.versions.push({ id: 'local-song', title: 'Wonderwall', artist: 'Oasis', rating: 'clean' });
   store.save(initial);
   const sourceGenerations = { karaokenerds: 0, karafun: 0, partytyme: 0, youtube: 0 };
+  const paid = { karafun: true, partytyme: true };
   let now = 1000;
   const remote = new RemoteCatalog({
     sources: () => (['local', 'karaokenerds', 'karafun', 'partytyme', 'youtube'] as const)
-      .filter(source => settings.sourceVisibility[source] && (source !== 'youtube' || withYouTube)),
+      .filter(source => settings.sourceVisibility[source] && (source !== 'youtube' || withYouTube) &&
+        (source !== 'karafun' && source !== 'partytyme' || paid[source])),
     generation: source => String(sourceGenerations[source]),
     search: lookup ?? (async source => source === 'karaokenerds' ? [karaokeNerds] : source === 'karafun' ? [karaFun] : [partyTyme]),
     pageKaraokeNerds,
   }, () => now);
-  const queue = store.openRemoteQueue(() => settings, () => {}, () => now, undefined, undefined, undefined, remote);
+  const queue = store.openRemoteQueue(() => settings, () => {}, () => now, undefined, undefined, undefined, remote, stageTelemetry);
   const join = (name: string) => queue.join(queue.createInvitation(30000), randomUUID(), resumeSecret(), name, store.load()!.revision);
   const request = (session: string, versionId: string) => {
     const { showId, hostEpoch, revision } = queue.snapshot(session);
     return { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision, versionId };
   };
-  return { queue, store, settings, sourceGenerations, join, request, advance: (ms: number) => { now += ms; } };
+  return { queue, store, settings, sourceGenerations, paid, join, request, advance: (ms: number) => { now += ms; } };
 }
 
 test('authenticated room search returns private-library and exact public identities and rejects another guest’s selections', async () => {
@@ -88,6 +93,48 @@ test('host imports project catalog codes and supported detail fields without exp
     durationSeconds: 220, bpm: 157, musicalKey: 'G major', dateAdded: '2026-07-03', releaseDate: '2026-07-01', explicit: false,
   });
   assert.ok(!JSON.stringify(song).includes('/private/'));
+});
+
+test('losing the paid entitlement hides catalog rows and rejects new requests without hiding a committed performance', async () => {
+  const f = fixture(undefined, false, undefined, () => ({
+    timeline: { generation: 'fixture-generation', position: 12, duration: 180, seekable: true, seeking: false },
+    preparingVersionIds: new Set(),
+  }));
+  try {
+    const guest = f.join('Singer');
+    const state = f.store.load()!;
+    f.store.save({ ...state, versions: [...state.versions, {
+      ...partyTyme, id: 'saved-party-tyme', source: { provider: 'partytyme', catalog: 'consumer', videoId: '124' },
+    }] });
+    const eligible = f.queue.snapshot(guest.session);
+    assert.deepEqual(eligible.subscribedSources, ['karafun', 'partytyme']);
+    assert.ok(eligible.catalog.some(song => song.id === 'saved-party-tyme'));
+    const search = await f.queue.searchCatalog(guest.session, 0, 50, 'Wonderwall');
+    const cached = search.items.find(song => song.recordingId === 'partytyme:consumer:123')!;
+    assert.ok(cached);
+    assert.equal(f.queue.submit(guest.session, f.request(guest.session, 'saved-party-tyme')).ok, true);
+    const committed = f.store.load()!;
+    const performance = committed.requests[0];
+    performance.status = 'playing';
+    committed.playback = { requestId: performance.id, generationId: 'fixture-generation', status: 'playing' };
+    f.store.save(committed);
+
+    f.paid.partytyme = false;
+    f.paid.karafun = false;
+    const restricted = f.queue.snapshot(guest.session);
+    assert.deepEqual(restricted.subscribedSources, []);
+    assert.deepEqual(restricted.sources, ['local', 'karaokenerds']);
+    assert.ok(restricted.catalog.every(song => song.source !== 'partytyme' && song.source !== 'karafun'));
+    assert.equal(restricted.stage?.nowPlaying?.title, 'Wonderwall');
+    assert.deepEqual(restricted.requests, [{ id: performance.id, versionId: 'saved-party-tyme', status: 'playing',
+      title: 'Wonderwall', artist: 'Oasis' }]);
+    assert.deepEqual((await f.queue.searchCatalog(guest.session, 0, 50, 'Wonderwall')).items.map(song => song.source), ['local', 'karaokenerds']);
+    assert.equal(f.queue.catalogItem(guest.session, 'saved-party-tyme'), null);
+    for (const versionId of ['saved-party-tyme', cached.id]) {
+      assert.equal(f.queue.submit(guest.session, f.request(guest.session, versionId)).ok, false);
+    }
+    assert.equal(f.store.load()!.requests.length, 1);
+  } finally { f.store.close(); }
 });
 
 test('account generation, host flags, show policy and singer limits are enforced at request time', async () => {
@@ -165,6 +212,13 @@ test('the direct room HTTP handler uses external search and rejects a missing gu
     assert.equal(response.status, 200);
     const result = parseGuestCatalog(await response.json(), 0, 50);
     assert.deepEqual(result.items.map(song => song.source), ['local', 'karaokenerds']);
+    const snapshot = (negotiated: boolean) => fetch(`http://127.0.0.1:${address.port}/api/v1/snapshot`, {
+      method: 'POST', body: '{}',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guest.session}`,
+        ...(negotiated ? { [GUEST_SUBSCRIBED_CATALOG_HEADER]: '1' } : {}) },
+    }).then(response => response.json());
+    assert.equal(Object.hasOwn(await snapshot(false), 'subscribedSources'), false);
+    assert.deepEqual((await snapshot(true)).subscribedSources, ['karafun', 'partytyme']);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     f.store.close();

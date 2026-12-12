@@ -2,6 +2,7 @@ import { waitForHostWindow } from './wait-for-host-window.mjs';
 // Verify the actual packaged application, using only a new disposable profile.
 // Run after packaging: node scripts/packaged-app-smoke.mjs <executable>
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,6 +41,27 @@ try {
   let host = await waitForHostWindow(app);
   await host.waitForFunction(() => !!window.tpv);
   assert.equal(await host.evaluate(() => window.tpv.getAppVersion()), metadata.version);
+  if (process.platform === 'win32' && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
+    const cli = join(dirname(executablePath), 'karabooth-cli.exe');
+    const setup = host.getByRole('dialog', { name: 'Set up KaraBooth' });
+    if (await setup.isVisible()) {
+      await setup.getByLabel('DJ or brand name').fill('KaraBooth CLI Rehearsal');
+      await setup.getByLabel('Host handle').fill('booth-cli-rehearsal');
+      await setup.getByRole('button', { name: 'Continue' }).click();
+      await setup.waitFor({ state: 'hidden' });
+    }
+    await host.getByRole('button', { name: 'Preferences', exact: true }).click();
+    const preferences = host.getByRole('dialog', { name: 'Preferences' });
+    await preferences.getByRole('searchbox', { name: 'Search preferences' }).fill('Local API and CLI');
+    const section = preferences.locator('details').filter({ hasText: 'Local API and CLI' }).last();
+    if (await section.getAttribute('open') === null) await section.locator('summary').click();
+    try {
+      await preferences.getByRole('button', { name: 'Install CLI to PATH', exact: true }).click();
+      await preferences.getByRole('status').filter({ hasText: 'CLI registered in your user PATH.' }).waitFor();
+      assert.equal(JSON.parse(execFileSync(cli, ['--version', '--json'], { encoding: 'utf8', windowsHide: true })).version, metadata.version);
+    } finally { execFileSync(cli, ['--unregister-windows-path'], { windowsHide: true }); }
+    await host.keyboard.press('Escape');
+  }
   await host.getByLabel('Application version').waitFor();
   assert.equal(await host.getByLabel('Application version').innerText(), `v${metadata.version}`);
   const initial = await host.evaluate(() => window.tpv.getState());

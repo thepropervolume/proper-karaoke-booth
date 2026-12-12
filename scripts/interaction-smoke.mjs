@@ -108,9 +108,10 @@ try {
   await host.getByText('Library & Sources', { exact: true }).click();
   const templates = host.getByLabel('Filename and folder templates, one per line');
   await templates.fill('${DJ Code} - ${Artist} - ${Track Name}');
-  await host.locator('summary').filter({ hasText: /^Audio & Display$/ }).click();
+  await host.locator('summary').filter({ hasText: /^Displays$/ }).click();
   await host.getByLabel('Show the next singers').check();
   await host.getByRole('button', { name: 'Choose Logo…' }).click();
+  await host.locator('summary').filter({ hasText: /^Audio$/ }).click();
   await host.getByLabel('Pause Interval (seconds)').fill('2');
   const outputPicker = host.getByRole('combobox', { name: 'Output Device' });
   await outputPicker.waitFor();
@@ -208,7 +209,7 @@ try {
   await display.getByText('Coming up: QA Singer').waitFor();
   await display.waitForFunction(() => { const logo = document.querySelector('#idle-logo'); return logo && !logo.hidden && logo.complete && logo.naturalWidth > 0; });
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
-  await host.getByText('Audio & Display', { exact: true }).click();
+  await host.getByText('Audio', { exact: true }).click();
   const bumperPanel = host.getByRole('region', { name: 'Bumper music' });
   await bumperPanel.getByRole('button', { name: 'Add audio (0/5)' }).click();
   await bumperPanel.getByRole('button', { name: 'Add audio (1/5)' }).waitFor();
@@ -220,11 +221,11 @@ try {
   // Change only the disposable imported file; the exact original remains in matchingFixture.
   await writeFile(copiedFixture, 'changed synthetic file');
   await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
-  await host.getByText('The song file has changed since import. Relink the original file before playing.', { exact: true }).waitFor();
-  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Changed source must not start.');
+  await host.getByText('The updated file is not a complete MP4. Wait for the export or sync to finish and try again.', { exact: true }).waitFor();
+  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'An incomplete replacement must not start.');
   await rm(copiedFixture);
   await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
-  await host.getByText('The source file is unavailable. Right-click the song in Song Library and choose Relink File.', { exact: true }).waitFor();
+  await host.getByText('The saved song file could not be found.', { exact: true }).waitFor();
   await songRow.click({ button: 'right' });
   await host.getByRole('menuitem', { name: 'Relink File…' }).click();
   await host.getByText(/does not match the original recording/).waitFor();

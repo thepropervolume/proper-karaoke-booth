@@ -97,3 +97,28 @@ test('the permanent grant targets the current account and an old command cannot 
   hosts.promote('guest-one', 'permanent');
   assert.deepEqual(new PermanentCoHosts(path).list().map(grant => grant.key), [accountKey, secondAccountKey]);
 });
+
+test('contact sharing uses the current room account and never changes the guest projection', async t => {
+  const { room } = setup(t);
+  const hosts = room();
+  const email = 'singer@example.test';
+  const share = { action: 'share', accountKey, email };
+  assert.throws(() => hosts.accountContact('guest-one', share), /unavailable/);
+  await hosts.invoke('guest-one', { accountKey }, read);
+  assert.deepEqual(hosts.accountContact('guest-one', { action: 'read', accountKey }), { shared: false });
+  assert.deepEqual(hosts.accountContact('guest-one', share), { shared: true });
+  assert.equal(hosts.list()[0].email, email);
+  assert.throws(() => hosts.accountContact('guest-two', { action: 'read', accountKey }), /unavailable/);
+  assert.deepEqual(await hosts.invoke('guest-one', { accountKey }, read), { role: 'guest' });
+  assert.equal(room().list()[0].email, undefined);
+  hosts.accountContact('guest-one', { action: 'clear', accountKey });
+  assert.equal(hosts.list()[0].email, undefined);
+  hosts.accountContact('guest-one', share);
+  await hosts.invoke('guest-one', { accountKey: secondAccountKey }, read);
+  assert.equal(hosts.list()[0].email, undefined);
+  assert.throws(() => hosts.accountContact('guest-one', share), /unavailable/);
+  await hosts.invoke('guest-one', { accountKey }, read);
+  hosts.accountContact('guest-one', share);
+  await hosts.invoke('guest-one', {}, read);
+  assert.equal(hosts.list()[0].email, undefined);
+});

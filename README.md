@@ -25,31 +25,47 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-The Midnight Sessions demo uses fictional songs, singers, and catalog results.
+KaraBooth 0.10.43 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-Search Filesystem, Karaoke Nerds, Party Tyme, and KaraFun together while managing the singer rotation.
+![KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.](docs/screenshots/screenshot-booth-desktop-host-2acce0b7fff5.png)
 
-![Dark host workspace with one result list showing Filesystem, Karaoke Nerds, Party Tyme, and KaraFun, alongside a singer preview and live rotation](docs/screenshots/host-workspace.png)
+### Singer Display
 
-### Singer display
+![KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.](docs/screenshots/screenshot-booth-desktop-singer-aa26472f1e0d.png)
 
-An imported demo track with all-caps lyrics, the scrolling show banner, and a QR code that opens the public website. [The Proper Volume](https://thepropervolume.com/)
+### Queue Display settings · light mode
 
-![Singer display showing all-caps demo lyrics, the current and upcoming singers, a QR code in the lower left, and a banner along the bottom](docs/screenshots/singer-display.png)
+![KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.](docs/screenshots/screenshot-booth-desktop-preferences-3d98c5e0efcb.png)
 
-### Preferences · light mode
+### Independent bumper volume
 
-Search Preferences to find the remote queueing controls and choose where the QR code goes.
+![KaraBooth host toolbar with the Bumper Music volume control open.](docs/screenshots/screenshot-booth-desktop-bumper-d5702766cc55.png)
 
-![Light-mode Preferences showing the Remote Queueing section and the custom QR destination set to thepropervolume.com](docs/screenshots/workspace-preferences.png)
+### YouTube download settings
 
-### Mobile singer companion
+Choose a local cookie file or use the app data folder. This example uses a synthetic file.
 
-| Song search | Live queue |
+![KaraBooth Preferences showing the YouTube cookie-file controls with a synthetic file selected.](docs/screenshots/screenshot-booth-desktop-youtube-cookies-05bd56f7f31c.png)
+
+### Singer companion on mobile web
+
+<img src="docs/screenshots/screenshot-booth-mobile-web-search-497455883c65.png" width="240" alt="KaraBooth singer web search on a phone-sized browser with five sample results.">
+
+### Mobile companion on Android
+
+| Song search | Song details | Playlists |
+| --- | --- | --- |
+| <img src="docs/screenshots/screenshot-booth-android-search-eab88efeb245.png" width="240" alt="KaraBooth Android Search with fictional matches for Midnight"> | <img src="docs/screenshots/screenshot-booth-android-song-details-06f40401ce63.png" width="240" alt="KaraBooth Android song details with actions for a sample karaoke track"> | <img src="docs/screenshots/screenshot-booth-android-playlists-584324442a37.png" width="240" alt="KaraBooth Android Playlists with fictional saved songs"> |
+
+### Mobile companion on iPhone and iPad
+
+Welcome screens from KaraBooth 0.10.39 running on iPhone 17 Pro Max and iPad Pro 13-inch simulators.
+
+| iPhone | iPad |
 | --- | --- |
-| <img src="docs/screenshots/mobile-search.png" width="320" alt="Mobile song search with catalog filters, results, and a Now Playing bar"> | <img src="docs/screenshots/mobile-queue.png" width="320" alt="Mobile queue with the current performance, upcoming singers, and the guest’s request"> |
+| <img src="docs/screenshots/screenshot-booth-ios-iphone-welcome-20e184e6d5ab.png" width="240" alt="KaraBooth Welcome on iPhone 17 Pro Max (Simulator), with guest and sign-in options."> | <img src="docs/screenshots/screenshot-booth-ios-ipad-welcome-1a6b9bb7de07.png" width="240" alt="KaraBooth Welcome on iPad Pro 13-inch (Simulator), with guest and sign-in options."> |
 
 ## Documentation
 

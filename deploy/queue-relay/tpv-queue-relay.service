@@ -61,4 +61,5 @@ TasksMax=64
 MemoryMax=512M
 
 [Install]
-WantedBy=multi-user.target
+# Start the relay when a package upgrade stops and then starts MySQL.
+WantedBy=multi-user.target mysql.service

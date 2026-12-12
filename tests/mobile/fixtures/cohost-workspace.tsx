@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { IonApp, setupIonicReact } from '@ionic/react';
 import '@ionic/react/css/core.css';
 import { MobileApp } from '../../../src/mobile/MobileApp';
+import type { SubscribedCatalogSource } from '../../../src/domain/guest-sources';
 import type {
   CohostAction, CohostConnection, CohostRoomIdentity, CohostSnapshot, CohostSong, CohostState,
 } from '../../../src/mobile/cohost-connection';
@@ -15,9 +16,13 @@ const songs: readonly CohostSong[] = [
   { id: 'first-song', title: 'First Song', artist: 'The Practice Band', source: 'local' },
   { id: 'second-song', title: 'Second Song', artist: 'The Practice Band', source: 'local' },
   { id: 'replacement-song', title: 'Replacement Song', artist: 'Another Practice Band', source: 'local' },
+  { id: 'karafun-replacement', title: 'KaraFun Replacement', artist: 'Another Practice Band', source: 'karafun' },
+  { id: 'partytyme-replacement', title: 'Party Tyme Replacement', artist: 'Another Practice Band', source: 'partytyme' },
+  { id: 'unknown-replacement', title: 'Unknown Replacement', artist: 'Another Practice Band' },
 ];
 let snapshot: CohostSnapshot = {
   revision: 10, volume: .8, canPlayNext: true, liveQueueEnabled: false,
+  subscribedSources: ['karafun'],
   playback: {
     requestId: 'playing-request', title: 'On the Stage', artist: 'The Practice Band',
     source: 'karafun', singers: ['Marin'], status: 'playing', positionSeconds: 30, durationSeconds: 180,
@@ -45,6 +50,11 @@ function restartPerformance(requestId: string) {
     ...snapshot, revision: snapshot.revision + 1,
     playback: { ...snapshot.playback, requestId, positionSeconds: 0 },
   };
+  publish('ready');
+}
+
+function setSubscribedSources(subscribedSources?: SubscribedCatalogSource[]) {
+  snapshot = { ...snapshot, subscribedSources };
   publish('ready');
 }
 
@@ -133,6 +143,7 @@ const connection: CohostConnection = {
 export type CohostFixture = {
   publish: typeof publish;
   restartPerformance: typeof restartPerformance;
+  setSubscribedSources: typeof setSubscribedSources;
   readonly revision: number;
   commands: readonly Command[];
   rooms: readonly CohostRoomIdentity[];
@@ -142,7 +153,7 @@ declare global {
   interface Window { cohostFixture: CohostFixture }
 }
 window.cohostFixture = {
-  publish, restartPerformance, get revision() { return snapshot.revision; }, commands, rooms, platform: Capacitor.getPlatform(),
+  publish, restartPerformance, setSubscribedSources, get revision() { return snapshot.revision; }, commands, rooms, platform: Capacitor.getPlatform(),
 };
 setupIonicReact({ animated: false });
 createRoot(document.getElementById('root')!).render(<IonApp>

@@ -14,6 +14,16 @@ Starting in 0.10.14, the packaged desktop app reads the signed update feed for i
 
 Before release, add reviewed notes at `docs/release-notes/vVERSION.md`. The workflow includes that text as `RELEASE_NOTES.md` in the verified release; if the file is absent it uses an explicit no-notes message.
 
+### Release screenshots
+
+1. Capture the version being released. Build the desktop app, have FFmpeg on PATH and run `node --import tsx scripts/capture-release-screenshots.mts` from the repository root. The capture opens a disposable, muted show and writes PNGs to `release/screenshots/`. Review the host, singer display and Day-mode Preferences at full size. Use the native iOS and Android candidate builds for store screenshots. Keep the original device-sized files for their respective stores.
+2. Curate the public images in `docs/screenshots/` and update the README gallery. Use `screenshot-booth-<screen>-<first 12 SHA-256 characters>.png` or `.jpg` and update `screenshots.json` with the version, captured source commit, platforms, themes, dimensions, byte counts, checksums and plain-text descriptions. Keep private song libraries, singer identities, device paths and room invitation codes out of the images. Attach relevant screenshots to the PR.
+3. Record the capture inputs as `captureTree`. Compute it from the same commit used to build the screenshots with `node --input-type=module -e "import { screenshotSourceTree } from './scripts/release-screenshots.mjs'; console.log(screenshotSourceTree('.'))"`. The release checks that app inputs match this digest and that the gallery and README match the release version. This permits a later screenshot-only commit without changing what was captured.
+4. The regular release publishes the gallery to `/booth/screenshots/VERSION/` after the installers exist. The hosted version page and latest page display the screenshots. GitHub release sync embeds the verified images. The Debian package includes the desktop images and AppStream metadata pointing software centers to the versioned HTTPS originals.
+5. Share the verified gallery with the [official site](https://thepropervolume.com/) showcase and update the editable Apple and Google store listings for the matching mobile build. Store submission and rollout follow the respective store process.
+
+To update gallery content for the current hosted version, use **Refresh screenshots for an existing Booth release** with the published source SHA from its `release-manifest.json`. It updates the gallery and existing GitHub release body. The restricted Linode gallery commands must be installed before using either publication workflow.
+
 CI uses `BOOTH_RELEASE_SSH_KEY` and the pinned `BOOTH_RELEASE_KNOWN_HOST`. The key is for restricted uploads and publication, not for download access. GitHub Actions does not need to store the mobile artifacts. See the [server runbook](../deploy/booth-downloads/README.md) for operation and recovery.
 
 ## What the downloads contain

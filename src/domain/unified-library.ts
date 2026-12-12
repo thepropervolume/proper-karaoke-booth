@@ -1,12 +1,12 @@
 import { visibleVersions, type ShowState, type Version } from './index';
 import type { CatalogRequestTrack } from './catalog-request';
 import { libraryView, type LibraryFilter, type LibrarySort } from './library-view';
-import { libraryDate } from './library-result-fields';
+import { libraryDate, libraryDuration } from './library-result-fields';
 import { parseProducerCatalogNumber } from '../catalog/producer-track-code';
 
-export type LibraryCatalogTrack = { youtubeId: string | null; title: string; artist: string; brand?: string | null; brandSlug?: string; brandCode?: string; brandName?: string; catalogNumber?: string; dateAdded?: string };
+export type LibraryCatalogTrack = { youtubeId: string | null; title: string; artist: string; brand?: string | null; brandSlug?: string; brandCode?: string; brandName?: string; catalogNumber?: string; dateAdded?: string; durationSeconds?: number };
 /** A catalog-only row is a selection, never a persisted show version. */
-export type LibrarySearchVersion = Version & { catalogTrack?: CatalogRequestTrack; catalogBrandCode?: string; catalogBrandName?: string; catalogNumber?: string; dateAdded?: string };
+export type LibrarySearchVersion = Version & { catalogTrack?: CatalogRequestTrack; catalogBrandCode?: string; catalogBrandName?: string; catalogNumber?: string; dateAdded?: string; durationSeconds?: number | null };
 const validText = (value: unknown, required = false): value is string => typeof value === 'string' && value.length <= 500 &&
   (!required || !!value.trim()) && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
 
@@ -23,6 +23,7 @@ export function unifiedLibrary(state: ShowState, query: string, filenames: Reado
   };
   // Sort once after merging, so newest-first does not reverse local rows twice.
   const catalogMetadata = new Map(matches.map(track => [track.youtubeId, {
+    durationSeconds: libraryDuration(track.durationSeconds),
     dateAdded: libraryDate(track.dateAdded),
     catalogNumber: track.brandSlug ? parseProducerCatalogNumber(track.catalogNumber, track.brandCode) : undefined,
     catalogBrandCode: typeof track.brandCode === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(track.brandCode) ? track.brandCode : undefined,

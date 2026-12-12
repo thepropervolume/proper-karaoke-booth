@@ -1,8 +1,12 @@
+import { isGuestSource, isSubscribedCatalogSourceList, SUBSCRIBED_CATALOG_SOURCES, type SubscribedCatalogSource } from './guest-sources';
+import type { SourceId } from './settings';
+
 export type CoHostScope = 'session' | 'permanent';
-export type CoHostSong = { id: string; title: string; artist: string };
+export type CoHostSong = { id: string; title: string; artist: string; source?: SourceId };
 export type CoHostTurn = CoHostSong & { versionId: string; singerIds: string[] };
 export type CoHostShow = {
   showId: string; hostEpoch: string; revision: number; liveQueue: boolean; volume: number;
+  subscribedSources?: SubscribedCatalogSource[];
   singers: { id: string; name: string }[];
   upcoming: CoHostTurn[]; pending: CoHostTurn[];
   playback: (CoHostTurn & { generation: string; status: 'playing' | 'paused'; position: number; duration: number | null;
@@ -25,9 +29,13 @@ type Action =
   | { action: 'live-queue'; enabled: boolean };
 export type CoHostCommand = Action & { id: string; showId: string; hostEpoch: string; revision: number };
 export type CoHostAccess = {
-  singers: { singerId: string; canMakePermanent: boolean; scope?: CoHostScope }[];
+  singers: { singerId: string; canMakePermanent: boolean; email?: string; scope?: CoHostScope }[];
   permanent: { key: string; name: string }[];
 };
+export type RoomEmailAction = 'read' | 'share' | 'clear';
+export function isRoomEmailAction(value: unknown): value is RoomEmailAction {
+  return value === 'read' || value === 'share' || value === 'clear';
+}
 export type CoHostChange = { singerId: string; action: 'promote' | 'permanent' | 'revoke' } |
   { key: string; action: 'remove-permanent' };
 
@@ -75,8 +83,10 @@ export function parseCoHostCommand(v: unknown): CoHostCommand | null {
 }
 
 function song(v: unknown): CoHostSong | null {
-  return record(v) && id(v.id) && safe(v.title, 500) && safe(v.artist, 500, true)
-    ? { id: v.id, title: v.title, artist: v.artist } : null;
+  if (!record(v) || !id(v.id) || !safe(v.title, 500) || !safe(v.artist, 500, true)) return null;
+  const source = v.source;
+  if (source !== undefined && !isGuestSource(source)) return null;
+  return { id: v.id, title: v.title, artist: v.artist, ...(source !== undefined ? { source } : {}) };
 }
 function turn(v: unknown): CoHostTurn | null {
   const item = song(v);
@@ -94,6 +104,8 @@ function list<T>(v: unknown, max: number, parse: (value: unknown) => T | null): 
 }
 function show(v: unknown): CoHostShow | null {
   if (!record(v) || !id(v.showId) || !id(v.hostEpoch) || !revision(v.revision) || typeof v.liveQueue !== 'boolean' || !gain(v.volume)) return null;
+  const subscribedSources = v.subscribedSources;
+  if (subscribedSources !== undefined && !isSubscribedCatalogSourceList(subscribedSources, SUBSCRIBED_CATALOG_SOURCES)) return null;
   const active = list(v.singers, 1024, x => record(x) && id(x.id) && safe(x.name, 100) ? { id: x.id, name: x.name } : null);
   const upcoming = list(v.upcoming, 1024, turn), pending = list(v.pending, 1024, turn);
   if (!active || !upcoming || !pending) return null;
@@ -107,7 +119,8 @@ function show(v: unknown): CoHostShow | null {
     if (!stems) return null;
     playback = { ...t, generation: p.generation, status: p.status, position: p.position, duration: p.duration, stems };
   }
-  return { showId: v.showId, hostEpoch: v.hostEpoch, revision: v.revision, liveQueue: v.liveQueue, volume: v.volume, singers: active, upcoming, pending, playback };
+  return { showId: v.showId, hostEpoch: v.hostEpoch, revision: v.revision, liveQueue: v.liveQueue, volume: v.volume, singers: active, upcoming, pending, playback,
+    ...(subscribedSources !== undefined ? { subscribedSources } : {}) };
 }
 export function projectCoHostReply(v: unknown): CoHostReply | null {
   if (!record(v)) return null;

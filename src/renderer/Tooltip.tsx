@@ -2,9 +2,10 @@ import React, { cloneElement, useEffect, useId, useLayoutEffect, useRef, useStat
 import { createPortal } from 'react-dom';
 
 /** Instant, keyboard-accessible help. Include shortcut hints in text when applicable. */
-export function Tooltip({ text, children, placement = 'below' }: {
+export function Tooltip({ text, children, placement = 'below', hoverOnly = false }: {
   text: string;
   placement?: 'above' | 'below';
+  hoverOnly?: boolean;
   children: React.ReactElement<{ 'aria-describedby'?: string; disabled?: boolean }>;
 }) {
   const id = useId();
@@ -14,7 +15,7 @@ export function Tooltip({ text, children, placement = 'below' }: {
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [position, setPosition] = useState({ left: 8, top: 8, ready: false });
-  const open = !!text && (hovered || focused) && !dismissed;
+  const open = !!text && (hovered || (!hoverOnly && focused)) && !dismissed;
   useLayoutEffect(() => {
     if (!open) return;
     const update = () => {

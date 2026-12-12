@@ -19,9 +19,9 @@ test('inspects one canonical video without downloading or claiming publication d
     assert.ok(args.includes('--ignore-config')); assert.ok(args.includes('--no-plugin-dirs')); assert.ok(args.includes('--no-playlist'));
     assert.ok(args.includes('--skip-download')); assert.ok(args.includes('--dump-single-json'));
     assert.equal(args.at(-1), `https://www.youtube.com/watch?v=${id}`);
-    return { stdout: JSON.stringify({ id, upload_date: '20260521', release_date: '20230230' }) };
+    return { stdout: JSON.stringify({ id, upload_date: '20260521', release_date: '20230230', duration: 189.25 }) };
   };
-  assert.deepEqual(await inspectYtDlpVideo(executable, url, { run }), { youtubeId: id, uploadDate: '2026-05-21', releaseDate: null, provenance: 'yt-dlp' });
+  assert.deepEqual(await inspectYtDlpVideo(executable, url, { run }), { youtubeId: id, uploadDate: '2026-05-21', releaseDate: null, durationSeconds: 189.25, provenance: 'yt-dlp' });
   assert.equal(calls, 1);
   await assert.rejects(inspectYtDlpVideo(executable, 'https://youtube.com.evil.example/watch?v=abcDEF_123-', { run }), /Invalid/);
   await assert.rejects(inspectYtDlpVideo(executable, url, { run: async () => ({ stdout: JSON.stringify({ id: 'other' }) }) }), /inspection failed/);

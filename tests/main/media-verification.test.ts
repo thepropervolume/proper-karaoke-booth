@@ -112,6 +112,21 @@ test('retiring a cache detaches only the expected record and preserves the show 
   } finally { store.close(); }
 });
 
+test('a same-path refresh preserves the recording and updates its Dropbox source snapshot', () => {
+  const store = new Store<{ revision: number }>(':memory:');
+  try {
+    const original = { id: 'one', path: '/imports/song.mp4', fingerprint: 'a'.repeat(64), dropbox: { size: 10, mtimeMs: 20 } };
+    const existing = { id: 'two', path: '/imports/other.mp4', fingerprint: 'b'.repeat(64) };
+    store.save({ revision: 1 }, [original, existing]);
+    const dropbox = { size: 30, mtimeMs: 40 };
+    assert.equal(store.refreshSavedMedia({ revision: 2 }, original, existing.fingerprint, dropbox), true);
+    assert.deepEqual(store.media(original.id), { ...original, fingerprint: existing.fingerprint, dropbox });
+    assert.deepEqual(store.media(existing.id), existing);
+    assert.equal(store.refreshSavedMedia({ revision: 3 }, original, original.fingerprint, original.dropbox), false);
+    assert.deepEqual(store.load(), { revision: 2 });
+  } finally { store.close(); }
+});
+
 test('confirmed replacement checks duplicate and stale records without changing either file on disk', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'tpv-replace-tested-'));
   const store = new Store<{ revision: number }>(':memory:');

@@ -3,6 +3,7 @@ import { IonButton } from '@ionic/react';
 import { deleteBoothAccount, supportsBoothAccountDeletion, type SignedInAccount } from './account';
 import { MobileHttpError } from './api';
 import { SingerSheet } from './SingerSheet';
+import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 
 export function SingerAccountDeletion({ session, onFinished }: {
   session: SignedInAccount;
@@ -47,14 +48,13 @@ export function SingerAccountDeletion({ session, onFinished }: {
 
   if (!available) return null;
   return <>
-    <details>
-      <summary>Manage Account</summary>
+    <SingerSettingsDisclosure title="Manage Account">
       <IonButton type="button" className="singer-ion-action" color="danger" fill="clear" shape="round" onClick={() => {
         setConfirmation('');
         setError('');
         setOpen(true);
       }}>Delete Booth Account</IonButton>
-    </details>
+    </SingerSettingsDisclosure>
     {open && <SingerSheet title="Delete Booth Account" busy={working} dismiss={() => setOpen(false)}>
       <form onSubmit={event => { event.preventDefault(); void remove(); }}>
         <p>Permanently delete the Booth account for <strong>{session.account.email}</strong>, including its profile and sign-in sessions. Manage your website account separately. Playlists and show records are stored locally on the devices that created them.</p>

@@ -10,12 +10,15 @@ import { waitForHostCondition } from './wait-for-host-condition.mjs';
 import { waitForHostWindow } from './wait-for-host-window.mjs';
 
 const repo = await realpath(resolve(process.argv[2] ?? '.')), parent = await realpath(tmpdir());
+const screenshot = process.argv[3] ? resolve(process.argv[3]) : null;
+const { version } = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
 const require = createRequire(join(repo, 'package.json')), { _electron: electron } = require('playwright-core');
 const root = await mkdtemp(join(parent, 'tpv-media-settings-qa-')), profile = join(root, 'profile'); await mkdir(profile);
 const videoCache = join(root, 'video-cache');
 const nerdsCache = join(videoCache, 'karaokenerds');
 await mkdir(nerdsCache, { recursive: true });
-await writeFile(join(profile, 'settings.json'), JSON.stringify({ karaokeNerdsCacheDirectory: videoCache, bumperOnLaunch: false, sharedCatalogEnabled: false,
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ karaokeNerdsCacheDirectory: videoCache, bumperOnLaunch: false,
+  autoStartQueued: false, autoBumper: false, sharedCatalogEnabled: false,
   providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false, desktopUpdateMode: 'off' }));
 const blue = join(root, 'QA Artist - Original.mp4'), red = join(root, 'Replacement.mp4');
 const relinked = join(root, 'Relinked.mp4'), moved = join(root, 'Moved Again.mp4');
@@ -31,6 +34,7 @@ try {
   const bootstrap = join(root, 'bootstrap.cjs');
   await writeFile(bootstrap, `const {app,dialog}=require('electron');const fs=require('node:fs');
 app.setPath('userData',process.env.TPV_QA_PROFILE);app.setAppPath(process.env.TPV_QA_REPO);
+app.getVersion=()=>process.env.TPV_QA_VERSION;
 if(fs.realpathSync(app.getPath('userData'))!==fs.realpathSync(process.env.TPV_QA_PROFILE))throw Error('Unsafe profile');
 globalThis.fetch=async()=>{throw Error('External requests disabled in media integrity rehearsal');};
 dialog.showOpenDialog=async(_window,options)=>{
@@ -39,7 +43,7 @@ dialog.showOpenDialog=async(_window,options)=>{
 };
 dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});
 require(process.env.TPV_QA_ENTRY);`);
-  const env = { ...process.env, TPV_QA_PROFILE: profile, TPV_QA_REPO: repo, TPV_QA_FILE: blue, TPV_QA_ENTRY: join(repo, 'dist/main/index.cjs'),
+  const env = { ...process.env, TPV_QA_PROFILE: profile, TPV_QA_REPO: repo, TPV_QA_FILE: blue, TPV_QA_VERSION: version, TPV_QA_ENTRY: join(repo, 'dist/main/index.cjs'),
     APPDATA: join(root, 'appdata'), LOCALAPPDATA: join(root, 'localappdata'), XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data') };
   delete env.ELECTRON_RUN_AS_NODE;
   const launch = async () => {
@@ -69,10 +73,10 @@ require(process.env.TPV_QA_ENTRY);`);
     const result = await window.tpv.playPause(); if (!result.ok) throw Error(result.error);
   }, library.versions[0].id);
   const generation = (await host.evaluate(() => window.tpv.getState())).playback.generationId;
-  const fetchMedia = headers => app.evaluate(async ({ net }, input) => {
+  const fetchMedia = (headers, url = `tpv-media://play/${encodeURIComponent(generation)}`) => app.evaluate(async ({ net }, input) => {
     const response = await net.fetch(input.url, { headers: input.headers });
     return { status: response.status, contentRange: response.headers.get('content-range'), bytes: Buffer.from(await response.arrayBuffer()).toString('base64') };
-  }, { url: `tpv-media://play/${encodeURIComponent(generation)}`, headers });
+  }, { url, headers });
   const range = await fetchMedia({ Range: 'bytes=7-29' });
   assert.equal(range.status, 206); assert.equal(range.contentRange, `bytes 7-29/${original.length}`);
   assert.deepEqual(Buffer.from(range.bytes, 'base64'), original.subarray(7, 30));
@@ -88,13 +92,29 @@ require(process.env.TPV_QA_ENTRY);`);
   assert.equal((await fetchMedia({})).status, 409);
   let notices = host.locator('.host-notices');
   let blockedRelink = notices.getByRole('button', { name: 'Relink File…', exact: true });
-  await blockedRelink.waitFor();
-  assert.equal(await blockedRelink.count(), 1, 'One recovery notice per generation.');
-  assert.ok(await blockedRelink.isDisabled());
-  await notices.getByText('QA Artist - Original.mp4', { exact: true }).waitFor();
+  await notices.getByText('Playback paused while the saved video was changing. Press Play to check the updated video.', { exact: true }).waitFor();
+  assert.equal(await blockedRelink.count(), 0, 'An in-place revision does not require a file picker.');
 
-  // Restoration and an explicit reopen/resume recover the original turn.
-  await writeFile(blue, original);
+  const replacementHash = digest(await readFile(red));
+  const resumed = await host.evaluate(() => window.tpv.playPause());
+  assert.equal(resumed.ok, true, resumed.error);
+  await notices.getByText('Using the newer video for “Original”.', { exact: true }).waitFor();
+  const revisedDisplay = app.windows().find(page => page.url().includes('/display/index.html'));
+  assert.ok(revisedDisplay);
+  await waitForHostCondition(revisedDisplay, () => {
+    const player = document.querySelector('video');
+    return !!player && player.src.includes('?revision=') && player.readyState >= 2 && player.error === null;
+  });
+  const revisedUrl = await revisedDisplay.locator('#video').evaluate(video => video.src);
+  if (screenshot) { await mkdir(dirname(screenshot), { recursive: true }); await host.screenshot({ path: screenshot }); }
+  assert.equal((await fetchMedia({})).status, 404, 'The retired playback URL cannot serve revised bytes.');
+  assert.equal(digest(Buffer.from((await fetchMedia({}, revisedUrl)).bytes, 'base64')), replacementHash);
+  state = await host.evaluate(() => window.tpv.getState());
+  assert.equal(state.playback.generationId, generation);
+  assert.equal(state.requests[0].versionId, library.versions[0].id);
+  assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
+
+  // Restoration and an explicit reopen/resume use the new saved bytes.
   await app.close(); app = undefined;
   host = await launch();
   notices = host.locator('.host-notices');
@@ -103,20 +123,34 @@ require(process.env.TPV_QA_ENTRY);`);
   assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
     .filter(window => window.webContents.getURL().includes('/display/')).every(window => !window.isVisible())));
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
-  const display = app.windows().find(page => page !== host); assert.ok(display);
+  const display = app.windows().find(page => page.url().includes('/display/index.html')); assert.ok(display);
   await waitForHostCondition(display, () => { const player = document.querySelector('video'); return !!player && player.readyState >= 2 && player.error === null; });
   assert.equal((await fetchMedia({})).status, 200);
-  assert.equal(digest(Buffer.from((await fetchMedia({})).bytes, 'base64')), originalHash);
+  assert.equal(digest(Buffer.from((await fetchMedia({})).bytes, 'base64')), replacementHash);
   state = await host.evaluate(() => window.tpv.getState()); assert.equal(state.playback.generationId, generation); assert.equal(state.usedGenerationIds.length, 1);
   await host.evaluate(() => window.tpv.command({ type: 'stop' }));
 
-  // A changed queued file needs one click to reach the chooser even with no
-  // song selected in the library. Selecting the original preserves its turn.
+  await writeFile(blue, original);
+  const staged = await host.evaluate(() => window.tpv.playPause());
+  assert.equal(staged.ok, true, staged.error);
+  state = await host.evaluate(() => window.tpv.getState());
+  assert.equal(state.playback.requestId, 'integrity-request');
+  assert.equal(state.versions[0].id, library.versions[0].id);
+  assert.notEqual(state.playback.generationId, generation);
+  assert.equal(await app.evaluate(() => !!globalThis.__tpvQaRelinkPath), false);
+  await host.evaluate(() => window.tpv.command({ type: 'stop' }));
+
+  // A missing file still needs a real replacement path. The same recording
+  // at a different path can be relinked without using a new queue entry.
   await copyFile(blue, relinked);
-  await copyFile(red, blue);
+  await writeFile(blue, 'incomplete MP4 export');
   const play = host.getByRole('button', { name: 'Play/Pause', exact: true });
   await play.click();
-  await notices.getByRole('alert').filter({ hasText: 'The saved song file has changed' }).waitFor();
+  await notices.getByRole('alert').filter({ hasText: 'The updated file is not a complete MP4' }).waitFor();
+  assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
+  await rm(blue);
+  await play.click();
+  await notices.getByRole('alert').filter({ hasText: 'The saved song file could not be found.' }).waitFor();
   await notices.getByText('QA Artist - Original.mp4', { exact: true }).waitFor();
   await app.evaluate((_electron, path) => { globalThis.__tpvQaRelinkPath = path; }, relinked);
   await blockedRelink.click();
@@ -153,7 +187,7 @@ require(process.env.TPV_QA_ENTRY);`);
     }));
   });
   await notices.getByRole('button', { name: 'Open Downloads Folder', exact: true }).click();
-  await notices.getByRole('button', { name: 'Open Cache Directory', exact: true }).click();
+  await notices.getByRole('button', { name: 'Show Files', exact: true }).click();
   assert.deepEqual(await app.evaluate(() => globalThis.__tpvQaFolders), [videoCache, nerdsCache]);
   await notices.getByRole('button', { name: 'Run in Background', exact: true }).click();
   await notices.getByText('Karaoke Nerds Cache', { exact: true }).waitFor({ state: 'hidden' });
@@ -161,7 +195,7 @@ require(process.env.TPV_QA_ENTRY);`);
   await host.getByRole('button', { name: 'Sources', exact: true }).click();
   await host.getByRole('button', { name: 'Show Cache Progress', exact: true }).click();
   await notices.getByText(/^4 of 8 checked/).waitFor();
-  console.log('Verified named file recovery, direct relinking without autoplay, both folder actions, and hiding and restoring cache progress.');
+  console.log('Verified same-path video refresh on Resume, exact revised bytes after restart, incomplete-file rejection, named missing-file recovery, and cache actions.');
 } finally {
   if (app) await app.close().catch(() => {});
   const actual = await realpath(root);

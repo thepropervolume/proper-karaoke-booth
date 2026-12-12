@@ -1,18 +1,42 @@
 import { RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CollectionsAction, CollectionsSnapshot } from '../domain/collections';
-import type { Singer, Version } from '../domain/index';
+import type { Singer } from '../domain/index';
+import { playlistTracks, type PlaylistAvailability, type PlaylistTrack } from '../domain/playlist-tracks';
 import { historyView } from '../domain/history-view';
+import { sourceIsVisible } from '../domain/source-visibility';
 import type { HistoryExportResult } from '../main/history-export';
 import { PlaylistTransferPanel } from './PlaylistTransferPanel';
 import { ImportedPlaylists } from './ImportedPlaylists';
 import { ShowReportsPanel } from './ShowReportsPanel';
 import { DiscoverPanel } from './DiscoverPanel';
+import { Tooltip } from './Tooltip';
+import { Icon } from './Icon';
 
 export type CollectionView = 'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
+export type CollectionSingerTarget = { view: 'playlists' | 'history'; singerId: string };
+const collectionViews = [
+  ['playlists', 'Singer Playlists', 'Browse and manage playlists saved for individual singers.'],
+  ['latest', 'Latest Tracks', 'Browse recently added tracks from available sources.'],
+  ['imported', 'Imported', 'Organize songs imported from folders and files.'],
+  ['kj', 'KJ Picks', 'Curate tracks you recommend for the show.'],
+  ['discover', 'Discover', 'Browse songs by genre, style, and mood.'],
+  ['artists', 'Artists', 'Browse your saved songs by artist.'],
+  ['history', 'History', 'See completed and skipped performances.'],
+  ['reports', 'Show Reports', 'Review show totals and individual show summaries.'],
+] as const;
+
+const playlistTrackStatus: Record<Exclude<PlaylistTrack['status'], 'available'>, string> = {
+  removed: 'Removed from the library',
+  'missing-file': 'Source file missing',
+  'missing-recording': 'Recording no longer in the library',
+  'source-unavailable': 'Source unavailable',
+  hidden: 'Hidden by library or show settings',
+};
 
 type Props = {
   view: CollectionView;
+  singerTarget?: CollectionSingerTarget;
   setView(view: CollectionView): void;
   data: CollectionsSnapshot;
   latest: readonly { song: SongResult; date: string }[];
@@ -22,7 +46,7 @@ type Props = {
   loadMoreLatest?: () => void;
   findLatestTrack(song: SongResult): void;
   singers: Singer[];
-  versions: Version[];
+  playlistAvailability: PlaylistAvailability;
   selectedVersionId: string;
   busy: boolean;
   mutate: (action: CollectionsAction) => Promise<boolean>;
@@ -32,7 +56,9 @@ type Props = {
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ view, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
+export function CollectionsPanel({ view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, playlistAvailability, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
+  const versions = playlistAvailability.availableVersions;
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     onLatestVisibility(view === 'latest');
     return () => onLatestVisibility(false);
@@ -48,21 +74,44 @@ export function CollectionsPanel({ view, setView, data, latest, latestLoading, l
   }, [latest]);
   const [playlistId, setPlaylistId] = useState('');
   const [playlistSearch, setPlaylistSearch] = useState('');
+  const [playlistSinger, setPlaylistSinger] = useState(singerTarget?.view === 'playlists' ? singerTarget.singerId : '');
   const [ownerId, setOwnerId] = useState('');
   const [name, setName] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createSaving, setCreateSaving] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [createMessage, setCreateMessage] = useState('');
+  const createPanelId = useId();
+  const createButton = useRef<HTMLButtonElement>(null);
+  const playlistHeading = useRef<HTMLHeadingElement>(null);
+  const pendingPlaylistFocus = useRef('');
+  const eligibleSingers = singers.filter(singer => !singer.archived);
+  const owner = eligibleSingers.find(singer => singer.id === ownerId);
   const [artist, setArtist] = useState('');
-  const [historySinger, setHistorySinger] = useState('');
+  const [historySinger, setHistorySinger] = useState(singerTarget?.view === 'history' ? singerTarget.singerId : '');
   const [historySearch, setHistorySearch] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [exportCleanup, setExportCleanup] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
   const currentPlaylistId = view === 'kj' ? 'kj-picks' : playlistId;
-  const playlist = data.playlists.find(p => p.id === currentPlaylistId);
-  const songs = data.items.filter(i => i.playlistId === currentPlaylistId).map(i => versions.find(v => v.id === i.versionId)).filter((v): v is Version => !!v);
-  const playlists = data.playlists.filter(p => p.singerId !== null).map(p => ({ playlist: p,
+  useEffect(() => { if (singerTarget) heading.current?.focus(); }, [singerTarget]);
+  const playlist = data.playlists.find(p => p.id === currentPlaylistId && (view === 'kj' || !playlistSinger || p.singerId === playlistSinger));
+  useEffect(() => {
+    if (view !== 'playlists' || !playlist || playlist.id !== pendingPlaylistFocus.current) return;
+    pendingPlaylistFocus.current = '';
+    playlistHeading.current?.focus({ preventScroll: true });
+    playlistHeading.current?.scrollIntoView({ block: 'start' });
+  }, [playlist, view]);
+  const tracks = playlist && (view === 'playlists' || view === 'kj')
+    ? playlistTracks(data.items.filter(item => item.playlistId === playlist.id), data.history, playlistAvailability) : [];
+  const canAddSelected = versions.some(version => version.id === selectedVersionId &&
+    !playlistAvailability.missingMedia.has(version.id) && sourceIsVisible(version, playlistAvailability.sourceVisibility));
+  const searchTerm = playlistSearch.trim().toLocaleLowerCase();
+  const matchesPlaylist = (name: string, singer: string) => `${name} ${singer}`.toLocaleLowerCase().includes(searchTerm);
+  const playlists = data.playlists.filter(p => p.singerId !== null && (!playlistSinger || p.singerId === playlistSinger)).map(p => ({ playlist: p,
     singer: singers.find(s => s.id === p.singerId)?.name ?? 'Unknown singer',
     count: data.items.filter(item => item.playlistId === p.id).length,
-  })).filter(({ playlist: item, singer }) => `${item.name} ${singer}`.toLocaleLowerCase().includes(playlistSearch.trim().toLocaleLowerCase()))
+  })).filter(({ playlist: item, singer }) => matchesPlaylist(item.name, singer))
     .sort((a, b) => a.playlist.name.localeCompare(b.playlist.name) || a.singer.localeCompare(b.singer));
   const artists = [...new Set(versions.map(v => v.artist.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const history = useMemo(() => view === 'history' ? historyView(data.history, historySearch, historySinger) : [], [view, data.history, historySearch, historySinger]);
@@ -100,17 +149,46 @@ export function CollectionsPanel({ view, setView, data, latest, latestLoading, l
     catch { setExportMessage('Could not complete history export cleanup. Please try again.'); }
     finally { setExportBusy(false); }
   };
+  const closeCreate = () => {
+    setCreateOpen(false);
+    createButton.current?.focus();
+  };
+  const toggleCreate = () => {
+    if (createOpen) { closeCreate(); return; }
+    setOwnerId(eligibleSingers.find(singer => singer.id === playlistSinger)?.id ?? '');
+    setName('');
+    setCreateError('');
+    setCreateMessage('');
+    setCreateOpen(true);
+  };
   const make = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!name.trim() || !ownerId) return;
+    const playlistName = name.trim();
+    if (busy || createSaving || !owner || !playlistName) return;
+    setCreateSaving(true);
+    setCreateError('');
     const id = crypto.randomUUID();
-    if (await mutate({ type: 'create', id, name: name.trim(), singerId: ownerId })) { setPlaylistId(id); setName(''); }
+    try {
+      if (!await mutate({ type: 'create', id, name: playlistName, singerId: owner.id })) {
+        setCreateError('Could not create the playlist. Try again.');
+        return;
+      }
+      pendingPlaylistFocus.current = id;
+      setPlaylistId(id);
+      if (playlistSinger) setPlaylistSinger(owner.id);
+      if (!matchesPlaylist(playlistName, owner.name)) setPlaylistSearch('');
+      setCreateOpen(false);
+      setCreateMessage('Playlist created.');
+    } finally {
+      setCreateSaving(false);
+    }
   };
   return <section aria-label="Library collections">
-    <h2>Collections</h2>
+    <h2 ref={heading} tabIndex={-1}>Collections</h2>
     <nav className="collections-nav" aria-label="Collection views">
-      {([['playlists', 'Singer Playlists'], ['latest', 'Latest Tracks'], ['imported', 'Imported'], ['kj', 'KJ Picks'], ['discover', 'Discover'], ['artists', 'Artists'], ['history', 'History'], ['reports', 'Show Reports']] as const).map(([id, label]) =>
-        <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+      {collectionViews.map(([id, label, hint]) => <Tooltip key={id} text={hint}>
+        <button type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
+      </Tooltip>)}
     </nav>
     {view === 'latest' && <section aria-label="Latest Tracks">
       {latestLoading && <p role="status">Checking recent tracks…</p>}
@@ -127,30 +205,86 @@ export function CollectionsPanel({ view, setView, data, latest, latestLoading, l
     </section>}
     {view === 'imported' && <ImportedPlaylists data={data.imported} versions={versions} busy={busy} mutate={mutate} selectVersion={selectVersion} />}
     {(view === 'playlists' || view === 'kj') && <>
-      <PlaylistTransferPanel bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} onImported={async id => {
+      <PlaylistTransferPanel bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} leadingAction={view === 'playlists' &&
+        <button type="button" className="primary new-playlist-button" ref={createButton}
+          aria-expanded={createOpen} aria-controls={createPanelId} disabled={!eligibleSingers.length || createSaving} onClick={toggleCreate}>
+          <span aria-hidden="true">+</span> New Playlist
+        </button>} onImported={async id => {
         await refreshCollections();
         setView(id === 'kj-picks' ? 'kj' : 'playlists');
         setPlaylistId(id);
         setPlaylistSearch('');
+        setPlaylistSinger('');
       }} />
-      {view === 'playlists' && <details><summary>Create a playlist</summary><form className="inline-form" onSubmit={make}>
-        <label>Singer<select value={ownerId} onChange={e => setOwnerId(e.target.value)}><option value="">Choose a singer</option>{singers.filter(s => !s.archived).map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
-        <label>New playlist name<input value={name} onChange={e => setName(e.target.value)} maxLength={100} /></label>
-        <button type="submit" disabled={busy || !ownerId || !name.trim()}>Create playlist</button>
-      </form></details>}
+      {view === 'playlists' && <>
+        {!eligibleSingers.length && <p className="muted">Add a singer before creating a playlist.</p>}
+        {createMessage && <p role="status">{createMessage}</p>}
+        <div id={createPanelId} hidden={!createOpen}>
+          {createOpen && <form className="playlist-create" aria-label="New playlist" onSubmit={make}
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || createSaving) return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeCreate();
+            }}>
+            <div className="playlist-create__fields">
+              <label>Singer<select required autoFocus={!owner} value={owner?.id ?? ''} disabled={createSaving}
+                onChange={event => setOwnerId(event.target.value)}>
+                <option value="">Choose a singer</option>
+                {eligibleSingers.map(singer => <option value={singer.id} key={singer.id}>{singer.name}</option>)}
+              </select></label>
+              <label>Playlist name<input required autoFocus={!!owner} value={name} disabled={createSaving}
+                onChange={event => setName(event.target.value)} maxLength={100} /></label>
+            </div>
+            {createError && <p role="alert">{createError}</p>}
+            <div className="playlist-create__actions">
+              <button className="primary" type="submit" disabled={busy || createSaving || !owner || !name.trim()}>
+                {createSaving ? 'Creating…' : 'Create playlist'}
+              </button>
+              <button type="button" disabled={createSaving} onClick={closeCreate}>Cancel</button>
+            </div>
+          </form>}
+        </div>
+      </>}
       {view === 'playlists' ? <div className="playlist-browser">
+        <label>Filter by singer<select value={playlistSinger} onChange={event => { setPlaylistSinger(event.target.value); setPlaylistId(''); }}>
+          <option value="">All singers</option>{singers.map(singer => <option value={singer.id} key={singer.id}>{singer.name}</option>)}
+        </select></label>
         <label>Find a playlist<input type="search" value={playlistSearch} onChange={e => setPlaylistSearch(e.target.value)} placeholder="Playlist or singer" /></label>
-        <div className="playlist-browser__list" aria-label="Singer playlists">{playlists.map(({ playlist: item, singer, count }) =>
-          <button type="button" className="playlist-browser__item" key={item.id} aria-pressed={playlistId === item.id} onClick={() => setPlaylistId(item.id)}>
-            <strong>{item.name}</strong><small>{singer} · {count} {count === 1 ? 'song' : 'songs'}</small>
-          </button>)}</div>
-        {!playlists.length && <p className="empty">{playlistSearch.trim() ? 'No playlists match.' : 'No singer playlists yet.'}</p>}
-        {playlist && <h3>{playlist.name}</h3>}
+        {playlists.length > 0 && <ul className="playlist-browser__list" aria-label="Singer playlists">{playlists.map(({ playlist: item, singer, count }) =>
+          <li key={item.id}>
+            <button type="button" className="playlist-browser__item" aria-pressed={playlistId === item.id} onClick={() => {
+              if (playlistId === item.id) {
+                playlistHeading.current?.focus({ preventScroll: true });
+                playlistHeading.current?.scrollIntoView({ block: 'start' });
+                return;
+              }
+              pendingPlaylistFocus.current = item.id;
+              setPlaylistId(item.id);
+            }}>
+              <Icon name="playlist" />
+              <span className="playlist-browser__title"><strong>{item.name}</strong><small>{singer}</small></span>
+              <small className="playlist-browser__count">{count} {count === 1 ? 'song' : 'songs'}</small>
+            </button>
+          </li>)}</ul>}
+        {!playlists.length && <p className="empty">{playlistSearch.trim() ? 'No playlists match.' : playlistSinger ? 'No playlists for this singer yet.' : 'No singer playlists yet.'}</p>}
+        {playlist && <h3 ref={playlistHeading} tabIndex={-1}>{playlist.name}</h3>}
       </div> : <h3>KJ Picks</h3>}
       <p className="muted">Select a song in the library to add it here.</p>
-      <button disabled={busy || !playlist || !selectedVersionId || !versions.some(v => v.id === selectedVersionId)} onClick={() => void mutate({ type: 'add', playlistId: currentPlaylistId, versionId: selectedVersionId })}>Add selected song</button>
-      {songs.map(song => <div className="track-row" key={song.id}><div><strong>{song.title}</strong><small>{song.artist || 'Unknown artist'}</small></div><div><button onClick={() => selectVersion(song.id)}>Select</button> <button disabled={busy} onClick={() => void mutate({ type: 'remove', playlistId: currentPlaylistId, versionId: song.id })} aria-label={`Remove ${song.title} from ${playlist?.name ?? 'playlist'}`}>Remove</button></div></div>)}
-      {playlist && !songs.length && <p className="empty">This playlist has no available songs.</p>}
+      <button disabled={busy || !playlist || !canAddSelected} onClick={() => void mutate({ type: 'add', playlistId: currentPlaylistId, versionId: selectedVersionId })}>Add selected song</button>
+      {tracks.map((track, index) => <div className="track-row playlist-track" data-status={track.status} key={track.id}>
+        <div>
+          <strong>{track.title || 'Unavailable track'}</strong>
+          {track.title && <small>{track.artist || 'Unknown artist'}</small>}
+          {track.status !== 'available' && <small>{playlistTrackStatus[track.status]}</small>}
+        </div>
+        <div>
+          <button type="button" disabled={track.status !== 'available'} onClick={() => selectVersion(track.id)}>Select</button>
+          <button type="button" disabled={busy} onClick={() => void mutate({ type: 'remove', playlistId: currentPlaylistId, versionId: track.id })}
+            aria-label={`Remove ${track.title || `saved track ${index + 1}`} from ${playlist?.name ?? 'playlist'}`}>Remove</button>
+        </div>
+      </div>)}
+      {playlist && !tracks.length && <p className="empty">This playlist is empty.</p>}
     </>}
     {view === 'artists' && <><label>Artist<select value={artist} onChange={e => setArtist(e.target.value)}><option value="">Choose an artist</option>{artists.map(a => <option value={a} key={a}>{a}</option>)}</select></label>
       {versions.filter(v => artist && v.artist.trim() === artist).map(song => <div className="track-row" key={song.id}><strong>{song.title}</strong><button onClick={() => selectVersion(song.id)}>Select</button></div>)}

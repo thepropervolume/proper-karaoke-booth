@@ -64,7 +64,7 @@ try {
   })));
   let host = await launch();
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
-  await host.locator('summary').filter({ hasText: /^Audio & Display$/ }).click();
+  await host.locator('summary').filter({ hasText: /^Audio$/ }).click();
   const applauseVolume = host.getByRole('slider', { name: 'Applause Volume' });
   assert.equal(await applauseVolume.inputValue(), '75');
   await applauseVolume.fill('65');

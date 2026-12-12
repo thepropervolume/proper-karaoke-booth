@@ -4,6 +4,8 @@ import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSe
 import { parseProviderCredentials, validProviderCredentials, type ProviderCredentials, type ProviderCredentialStore, type ProviderReauthenticationStore } from './provider-credentials';
 export const PARTY_TYME_SITE = 'https://www.partytymestreaming.com';
 export const PARTY_TYME_API = 'https://api-ott.partytymestreaming.com';
+const GUEST_PREMIUM_PROOF_MS = 2 * 60_000;
+const GUEST_PREMIUM_RETRY_MS = 30_000;
 type ObjectValue = Record<string, unknown>;
 const object = (v: unknown): v is ObjectValue => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown, max = 500): v is string => typeof v === 'string' && !!v.trim() && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
@@ -122,12 +124,16 @@ export class PartyTymeAccount {
     private pending: Promise<PartyTymeStatus> | null = null;
     private controller: AbortController | null = null;
     private listeners = new Set<(status: PartyTymeStatus) => void>();
+    private guestPremiumUntil = 0;
+    private guestPremiumCheckAt = 0;
+    private guestPremiumRefresh: Promise<void> | null = null;
     constructor(private readonly deps: {
         fetch?: typeof fetch;
         vault?: KaraFunSessionStore;
         credentials?: ProviderCredentialStore;
         reauthentication?: ProviderReauthenticationStore;
         timeoutMs?: number;
+        clock?: () => number;
     } = {}) {
     }
     status(): PartyTymeStatus {
@@ -138,6 +144,34 @@ export class PartyTymeAccount {
     }
     accountScope(): string | null {
         return this.live && this.current.state === 'connected' ? this.scope : null;
+    }
+    /** A connected session alone cannot establish a current paid plan for guests. */
+    guestPremiumAvailable(): boolean {
+        if (!this.accountScope()) return false;
+        const now = this.now();
+        if (now >= this.guestPremiumCheckAt && !this.guestPremiumRefresh) {
+            const revision = this.revision();
+            const refresh = this.guarded((record, signal) => this.validate(record, signal), AbortSignal.timeout(6000)).then(premium => {
+                if (revision !== this.revision()) return;
+                this.recordGuestPremium(premium);
+                if (premium !== this.current.premium) this.publish({ premium });
+            }, () => {
+                if (revision === this.revision()) this.guestPremiumCheckAt = this.now() + GUEST_PREMIUM_RETRY_MS;
+            }).finally(() => {
+                if (this.guestPremiumRefresh === refresh) this.guestPremiumRefresh = null;
+            });
+            this.guestPremiumRefresh = refresh;
+        }
+        return this.current.premium && now < this.guestPremiumUntil;
+    }
+    private now(): number {
+        return this.deps.clock?.() ?? performance.now();
+    }
+    private recordGuestPremium(premium: boolean): void {
+        const proofEnd = this.now() + GUEST_PREMIUM_PROOF_MS;
+        this.guestPremiumUntil = premium ? proofEnd : 0;
+        // Refresh before the current proof expires so an ordinary renewal does not flicker in guest search.
+        this.guestPremiumCheckAt = premium ? proofEnd - GUEST_PREMIUM_RETRY_MS : proofEnd;
     }
     subscribe(callback: (status: PartyTymeStatus) => void): () => void {
         this.listeners.add(callback);
@@ -235,6 +269,8 @@ export class PartyTymeAccount {
     private useSession(record: PartyTymeMaterial, scope: string, premium: boolean, remembered: boolean, retrySavedSignIn = remembered): void {
         this.live = record;
         this.scope = scope;
+        this.guestPremiumRefresh = null;
+        this.recordGuestPremium(premium);
         this.publish({ state: 'connected', premium, persistence: remembered ? 'os-protected' : 'memory-only', retrySavedSignIn, reauthenticationRequired: false });
     }
     private start(work: (signal: AbortSignal, current: () => boolean) => Promise<void>, reconnect: boolean): Promise<PartyTymeStatus> {
@@ -423,13 +459,18 @@ export class PartyTymeAccount {
     requestMedia(videoId: string, signal?: AbortSignal): Promise<PartyTymeAuthorization> {
         if (!partyTymeId(videoId))
             throw new PartyTymeError('invalid-response');
+        const revision = this.revision();
         return this.guarded(async (record, combined) => {
             const premium = await this.validate(record, combined);
+            if (revision !== this.revision() || record !== this.live)
+                throw new PartyTymeError('expired');
             if (!premium) {
+                this.recordGuestPremium(false);
                 if (this.current.premium)
                     this.publish({ premium: false });
                 throw new PartyTymeError('not-entitled');
             }
+            if (this.current.premium) this.recordGuestPremium(true);
             const result = await this.api('search', { id: videoId, object_type: 'video' }, record, combined);
             const song = Array.isArray(result.objects) && result.objects.find(item => object(item) && item.id === videoId && item.type === 'video');
             if (!object(song) || song.drm !== 'false' && song.drm !== false)

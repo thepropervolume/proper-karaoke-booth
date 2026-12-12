@@ -1,6 +1,8 @@
 """Mirror verified TPV download pages into the matching GitHub Releases tab."""
 import argparse
 import concurrent.futures
+import hashlib
+from html import escape
 import json
 import os
 import re
@@ -19,6 +21,8 @@ FILE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}"
 START = "<!-- tpv-hosted-downloads:start -->"
 END = "<!-- tpv-hosted-downloads:end -->"
 ARCHIVED = "The original installers have been retired from the download site."
+GALLERY_START = "<!-- tpv-screenshots:start -->"
+GALLERY_END = "<!-- tpv-screenshots:end -->"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -26,7 +30,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(url, method="GET", headers=None, payload=None, missing=False):
+def request(url, method="GET", headers=None, payload=None, missing=False, maximum=2_000_000):
     data = None if payload is None else json.dumps(payload).encode()
     headers = {"User-Agent": "TPV GitHub release index", "Accept-Encoding": "identity", **(headers or {})}
     if data is not None:
@@ -34,8 +38,8 @@ def request(url, method="GET", headers=None, payload=None, missing=False):
     for attempt in range(3):
         try:
             with build_opener(NoRedirect()).open(Request(url, data=data, headers=headers, method=method), timeout=20) as response:
-                result = response.read(2_000_001)
-                if len(result) > 2_000_000:
+                result = response.read(maximum + 1)
+                if len(result) > maximum:
                     raise ValueError(f"Response exceeded its size bound: {url}")
                 return result, response.headers
         except HTTPError as error:
@@ -206,6 +210,76 @@ def release_body(previous, notes, block):
     return re.sub(re.escape(START) + r".*?" + re.escape(END), lambda _: block, previous, flags=re.S)
 
 
+def load_gallery(product, version, commit):
+    root = f"{SITE}/{product}/screenshots/{version}/"
+    raw, _ = request(root + "screenshots.json", missing=True, maximum=64 * 1024)
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    if (data.get("schemaVersion"), data.get("product"), data.get("version"), data.get("sourceCommit")) != (1, product, version, commit):
+        raise ValueError("Screenshot gallery release identity differs from the hosted manifest.")
+    rows = data.get("screenshots")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 24:
+        raise ValueError("Invalid screenshot count.")
+    images = {}
+    for row in rows:
+        name = row.get("file", "")
+        size = row.get("bytes")
+        text = (row.get("caption", row.get("alt")), row.get("alt"))
+        if (not re.fullmatch(rf"screenshot-{product}-[a-z0-9]+(?:-[a-z0-9]+)*\.(?:jpg|png)", name)
+                or len(name) > 100 or name in images or type(size) is not int or not 1 <= size <= 8 * 1024 * 1024
+                or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", row.get("platform", ""))
+                or not re.fullmatch(r"[a-f0-9]{64}", row.get("sha256", ""))
+                or any(not isinstance(value, str) or not value or len(value) > 240
+                       or any(ord(character) < 32 for character in value) for value in text)):
+            raise ValueError("Invalid screenshot metadata.")
+        images[name] = row
+    if sum(image["bytes"] for image in images.values()) > 64 * 1024 * 1024:
+        raise ValueError("Screenshot gallery exceeds the total size bound.")
+    lines = [GALLERY_START, "## Screenshots"]
+    for name, row in images.items():
+        url = root + name
+        content, headers = request(url, maximum=row["bytes"])
+        if len(content) != row["bytes"] or hashlib.sha256(content).hexdigest() != row["sha256"]:
+            raise ValueError(f"Screenshot checksum mismatch for {name}.")
+        mime = "image/png" if name.endswith(".png") else "image/jpeg"
+        if headers.get("Content-Type", "").split(";")[0].strip() != mime:
+            raise ValueError(f"Unexpected screenshot content type for {name}.")
+        label = row.get("caption", row["alt"])
+        width = 240 if row["platform"].split("-", 1)[0] in {"android", "ios", "mobile"} else 720
+        lines.extend(["", f'<p><a href="{url}"><img src="{url}" alt="{escape(row["alt"], quote=True)}" width="{width}"></a><br>{escape(label)}</p>'])
+    return "\n".join([*lines, GALLERY_END])
+
+
+def with_gallery(body, screenshot_block):
+    if screenshot_block is None:
+        return body
+    if GALLERY_START not in body and GALLERY_END not in body:
+        return (body.rstrip() + "\n\n" + screenshot_block).lstrip()
+    if body.count(GALLERY_START) != 1 or body.count(GALLERY_END) != 1 or body.index(GALLERY_END) < body.index(GALLERY_START):
+        raise ValueError("Malformed managed screenshot section in a GitHub release.")
+    return re.sub(re.escape(GALLERY_START) + r".*?" + re.escape(GALLERY_END), lambda _: screenshot_block, body, flags=re.S)
+
+
+def sync_gallery(product, apply, version, commit, token):
+    manifest = json_request(f"{SITE}/{product}/v{version}/release-manifest.json")
+    if manifest.get("sourceCommit") != commit or manifest.get("version") != version:
+        raise ValueError("Hosted manifest differs from the requested screenshot release.")
+    api = GitHub(product, token)
+    tag = f"v{version}"
+    existing = api.get(f"releases/tags/{tag}")
+    if existing.get("draft") or existing.get("immutable") or api.tag_commit(tag) != commit:
+        raise ValueError("An existing mutable release with the exact source tag is required.")
+    gallery = load_gallery(product, version, commit)
+    if gallery is None:
+        raise ValueError("The verified hosted screenshot gallery is missing.")
+    body = with_gallery(existing.get("body") or "", gallery)
+    if body != existing.get("body"):
+        print(f"Update screenshots for {product} {tag}.", flush=True)
+        if apply:
+            api.write("PATCH", f"releases/{existing['id']}", {"body": body})
+
+
 class GitHub:
     def __init__(self, product, token):
         self.root = f"https://api.github.com/repos/{OWNER}/proper-karaoke-{product}/"
@@ -287,6 +361,8 @@ def sync(product, apply, expected_version, expected_commit, token):
             existing = releases.get(tag)
             block = download_block(entries[version], archived, links)
             body = release_body(existing.get("body") if existing else None, notes, block)
+            if not archived:
+                body = with_gallery(body, load_gallery(product, version, commit))
             target = api.tag_commit(tag)
             if (target and target != commit) or (existing and not target):
                 raise ValueError(f"Existing {tag} does not point to the verified source commit.")
@@ -323,8 +399,9 @@ def main():
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--expected-version")
     parser.add_argument("--expected-commit")
+    parser.add_argument("--screenshots-only", action="store_true")
     args = parser.parse_args()
-    if args.expected_version or args.expected_commit:
+    if args.expected_version or args.expected_commit or args.screenshots_only:
         if not re.fullmatch(VERSION, args.expected_version or "") or not re.fullmatch(COMMIT, args.expected_commit or ""):
             parser.error("Provide both the expected release version and its full commit SHA.")
     token = os.environ.get("GITHUB_TOKEN")
@@ -333,7 +410,8 @@ def main():
     matched_repository = f"{OWNER}/proper-karaoke-{args.product}"
     if os.environ.get("GITHUB_REPOSITORY", matched_repository) != matched_repository:
         parser.error("The GitHub workflow repository does not match the requested product.")
-    sync(args.product, args.apply, args.expected_version, args.expected_commit, token)
+    action = sync_gallery if args.screenshots_only else sync
+    action(args.product, args.apply, args.expected_version, args.expected_commit, token)
 
 
 if __name__ == "__main__":

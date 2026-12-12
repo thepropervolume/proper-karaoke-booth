@@ -5,7 +5,10 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { applyCommand, createInitialState, type ShowState } from '../../src/domain';
+import { applyCommand, createInitialState, visibleVersions, type ShowState } from '../../src/domain';
+import { playlistTracks } from '../../src/domain/playlist-tracks';
+import { DEFAULT_SOURCE_VISIBILITY } from '../../src/domain/settings';
+import { compileSongBlacklist } from '../../src/domain/song-blacklist';
 import { IMPORTED_OTHER_ID, KJ_PICKS_ID, type ImportedPlaylistsSnapshot } from '../../src/domain/collections';
 import { Store } from '../../src/main/store';
 import { ImportJob } from '../../src/main/import-job';
@@ -87,8 +90,20 @@ test('picker imports use the selected root across descendants, one-off files use
     await store.backup(saved);
     await restoreShowSnapshotToNewFile(saved, restored);
     const restoredStore = await Store.openForHost(restored);
-    try { assert.deepEqual(restoredStore.collections.snapshot().imported, snapshot.imported); }
-    finally { restoredStore.close(); }
+    try {
+      const restoredSnapshot = restoredStore.collections.snapshot();
+      assert.deepEqual(restoredSnapshot.imported, snapshot.imported);
+      const restoredShow = restoredStore.load()!;
+      const availableVersions = visibleVersions(restoredShow);
+      assert.ok(availableVersions.some(version => version.id === 'First.mp4-reimport'));
+      assert.deepEqual(playlistTracks(restoredSnapshot.items, restoredSnapshot.history, {
+        show: restoredShow, availableVersions, missingMedia: new Set(), sourceVisibility: DEFAULT_SOURCE_VISIBILITY,
+        blacklist: compileSongBlacklist({ artistBlacklist: [], songBlacklist: [] }),
+      }), [{ id: 'First.mp4', status: 'removed', title: 'First.mp4', artist: 'QA' }]);
+      restoredStore.collections.mutate({ type: 'remove', playlistId: KJ_PICKS_ID, versionId: 'First.mp4' }, [], availableVersions);
+      assert.deepEqual(restoredStore.collections.snapshot().items, []);
+      assert.deepEqual(store.collections.snapshot().items, restoredSnapshot.items);
+    } finally { restoredStore.close(); }
   } finally { store.close(); }
 }));
 

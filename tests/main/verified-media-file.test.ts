@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fingerprintMedia } from '../../src/main/media-verification';
-import { openVerifiedMediaFile, VerifiedMediaFileError } from '../../src/main/verified-media-file';
+import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from '../../src/main/verified-media-file';
 
 async function fixture(work: (directory: string, path: string, bytes: Buffer) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), 'tpv-verified-range-')), path = join(directory, 'song.mp4'), bytes = Buffer.from('original verified recording bytes');
@@ -18,6 +18,17 @@ test('unchanged media range streams from the verified handle and closes it', asy
   for await (const chunk of file.createReadStream({ start: 4, end: 12, autoClose: true })) chunks.push(chunk);
   assert.deepEqual(Buffer.concat(chunks), bytes.subarray(4, 13));
   await assert.rejects(file.stat(), /closed|bad file/i);
+}));
+
+test('same-path MP4 replacements need complete metadata and media boxes', async () => fixture(async (_directory, path) => {
+  const moov = Buffer.from([0, 0, 0, 9, 109, 111, 111, 118, 0]);
+  const mdat = Buffer.from([0, 0, 0, 1, 109, 100, 97, 116, 0, 0, 0, 0, 0, 0, 0, 17, 0]);
+  for (const [bytes, expected] of [[Buffer.concat([moov, mdat]), true], [moov, false],
+    [Buffer.concat([moov, mdat.subarray(0, 16)]), false]] as const) {
+    await writeFile(path, bytes);
+    const { identity } = await fingerprintMedia(path);
+    assert.equal(await hasMp4MediaBoxes(path, identity), expected);
+  }
 }));
 
 test('changed, replaced and missing source paths cannot supply a verified range', async () => fixture(async (directory, path) => {

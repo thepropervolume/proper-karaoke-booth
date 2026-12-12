@@ -122,6 +122,7 @@ export class SharedCatalogConnection {
     if (result.status !== 'ready') return {status:result.status,tracks:[],limited:false,lastSuccess:null};
     return {status:'ready',tracks:result.items.map(item => ({id:item.youtubeId,artist:item.artist,title:item.title,
       brand:item.brandSlug || item.brandCode || null,...(item.brandSlug ? {brandSlug:item.brandSlug} : {}),youtubeId:item.youtubeId,
+      ...(item.durationSeconds === undefined ? {} : {durationSeconds:item.durationSeconds}),
       ...(item.brandCode ? {brandCode:item.brandCode} : {}), ...(item.brandName ? {brandName:item.brandName} : {}),
       ...(item.dateAdded ? {dateAdded:item.dateAdded} : {}), ...(item.catalogNumber ? {catalogNumber:item.catalogNumber} : {}),
       ...(item.publicationDate ? {uploadDate:item.publicationDate} : item.uploadDate ? {uploadDate:item.uploadDate} : {})})),

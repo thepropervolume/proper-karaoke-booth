@@ -23,6 +23,7 @@ export type InternetSessionBridge = {
   stop(): Promise<void>;
   copyLink(): Promise<void>;
   openShareLink?(): Promise<void>;
+  useCoHostLink?(action: 'open' | 'copy'): Promise<void>;
   openShareMenu?(source: 'mouse' | 'keyboard'): Promise<void>;
   revokeGuest(singerId: string): Promise<void>;
   changeCoHost?(input: import('../domain/cohost').CoHostChange): Promise<void>;
@@ -41,4 +42,11 @@ export function validateSessionSlug(value: unknown): string | null {
 
 export function validSessionLink(value: unknown, slug: string | null): value is string {
   return typeof value === 'string' && typeof slug === 'string' && !validateSessionSlug(slug) && value === `${INTERNET_QUEUE_ORIGIN}/${slug}`;
+}
+
+/** Enter the mobile workspace even before the first singer receives co-host access. */
+export function mobileCoHostRoomLink(status: InternetSessionStatus | null): string | null {
+  if (status?.state !== 'online' || !status.available || status.admissionsOpen === false ||
+      !status.coHosts || !validSessionLink(status.joinUrl, status.slug)) return null;
+  return INTERNET_QUEUE_ORIGIN + '/app/?room=' + status.slug;
 }

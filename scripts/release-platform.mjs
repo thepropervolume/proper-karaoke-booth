@@ -4,6 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { sha256, stagePlatform, verifyPlatform } from './release-artifacts.mjs';
+import config from '../electron-builder.config.mjs';
+import { boothAppStream, readScreenshotGallery } from './release-screenshots.mjs';
 import { CLI_COMPLETION_FILES, controlCliBuildMetadata, controlCliDefines } from './control-cli-build.mjs';
 import bumperTracks from '../assets/audio/bumpers/tracks.json' with { type: 'json' };
 
@@ -105,6 +107,14 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
         'The Debian package must require native ALSA and exclude unversioned substitutes.');
       run('dpkg-deb', ['--extract', deb, join(check, 'deb')]);
       const debRoot = join(check, 'deb');
+      const gallery = await readScreenshotGallery(join(repo, 'docs', 'screenshots'), 'booth', version);
+      const metainfo = join(debRoot, 'usr/share/metainfo', config.appId + '.metainfo.xml');
+      assert.equal(await readFile(metainfo, 'utf8'), boothAppStream(gallery, config));
+      assert.ok((await lstat(join(debRoot, 'usr/share/applications', config.executableName + '.desktop'))).isFile());
+      run('appstreamcli', ['validate', '--no-net', metainfo]);
+      for (const image of gallery.screenshots.filter(item => item.platform === 'desktop')) {
+        assert.equal(await sha256(join(debRoot, 'usr/share', config.executableName, 'screenshots', image.file)), image.sha256);
+      }
       assert.ok((await lstat(join(debRoot, 'opt/proper-karaoke-booth/chrome-sandbox'))).isFile(),
         'Chromium needs a space-free installed sandbox path.');
       const launcher = await readFile(join(debRoot, 'usr/share/applications/proper-karaoke-booth.desktop'), 'utf8');

@@ -94,3 +94,39 @@ test('a lost co-host command keeps the last view read-only and never retries the
     Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+test('co-host replacement search rejects legacy hosts and requires the current subscription for tagged paid results', async () => {
+  const page = roomDocument();
+  let snapshot = show;
+  let searches = 0;
+  const connection = createRoomCohostConnection({
+    async coHost(_account, command) {
+      if (!command) return { role: 'session', show: snapshot };
+      assert.equal(command.action, 'search');
+      searches++;
+      return { role: 'session', show: snapshot, outcome: 'applied', songs: [
+        { id: 'local-test', title: 'Local track', artist: 'Example', source: 'local' },
+        { id: 'karafun-test', title: 'KaraFun track', artist: 'Example', source: 'karafun' },
+        { id: 'partytyme-test', title: 'Party Tyme track', artist: 'Example', source: 'partytyme' },
+        { id: 'untagged-test', title: 'Unknown source', artist: 'Example' },
+      ] };
+    },
+  });
+  const stop = connection.subscribe(() => {});
+  const search = async () => (await connection.searchSongs('track', new AbortController().signal)).map(song => song.id);
+  try {
+    await nextTurn();
+    await assert.rejects(search, /Update the desktop host/);
+    assert.equal(searches, 0);
+    snapshot = { ...show, subscribedSources: ['karafun'] };
+    page.dispatchEvent(new Event('visibilitychange'));
+    await nextTurn();
+    assert.deepEqual(await search(), ['local-test', 'karafun-test']);
+    // A command reply can announce revocation before the next regular poll.
+    snapshot = { ...show, subscribedSources: ['partytyme'] };
+    assert.deepEqual(await search(), ['local-test', 'partytyme-test']);
+  } finally {
+    stop();
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+});

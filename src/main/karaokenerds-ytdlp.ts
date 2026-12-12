@@ -1,4 +1,5 @@
 /** Host-only yt-dlp adapter. Never invoke a shell or expose yt-dlp output to renderers. */
+import { libraryDuration } from '../domain/library-result-fields';
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rmdir, unlink, link } from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +32,7 @@ function dateField(value: unknown): string | null {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === formatted ? formatted : null;
 }
 
-export type YtDlpMetadata = { youtubeId: string; uploadDate: string | null; releaseDate: string | null; provenance: 'yt-dlp' };
+export type YtDlpMetadata = { youtubeId: string; uploadDate: string | null; releaseDate: string | null; durationSeconds: number | null; provenance: 'yt-dlp' };
 /** yt-dlp's upload/release fields are not treated as confirmed publication dates. */
 export async function inspectYtDlpVideo(executable: string, watchUrl: string,
   options: { signal?: AbortSignal; timeoutMs?: number; run?: YtDlpRunner; nodeExecutable?: string } = {}): Promise<YtDlpMetadata> {
@@ -45,7 +46,8 @@ export async function inspectYtDlpVideo(executable: string, watchUrl: string,
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
     const record = value as Record<string, unknown>;
     if (record.id !== id || record._type === 'playlist' || record._type === 'multi_video') throw new Error();
-    return { youtubeId: id, uploadDate: dateField(record.upload_date), releaseDate: dateField(record.release_date), provenance: 'yt-dlp' };
+    return { youtubeId: id, uploadDate: dateField(record.upload_date), releaseDate: dateField(record.release_date),
+      durationSeconds: typeof record.duration === 'number' ? libraryDuration(record.duration) ?? null : null, provenance: 'yt-dlp' };
   } catch { throw new Error(options.signal?.aborted ? 'Video inspection cancelled.' : 'Video inspection failed.'); }
 }
 

@@ -28,6 +28,15 @@ test('KHost companion profile location is owner-private in default CLI and API s
   const explicit=controlSettings(value,true);assert.equal(explicit.settings.khostBridgeConfigFile,value.khostBridgeConfigFile);
   explicit.settings.khostBridgeConfigFile='';assert.equal(value.khostBridgeConfigFile,'C:\\private\\khost-connection.json');
 });
+test('default control settings hide the selected YouTube cookies file',()=>{
+  const settings={...DEFAULT_SETTINGS,ytDlpCookiesFile:'/private/account-export.txt',ytDlpCookiesEnabled:false};
+  const normal=controlSettings(settings);
+  assert.equal(normal.settings.ytDlpCookiesFile,'');
+  assert.equal(normal.settings.ytDlpCookiesEnabled,false);
+  assert.ok(normal.redactedFields.includes('ytDlpCookiesFile'));
+  assert.doesNotMatch(JSON.stringify(normal),/account-export/);
+  assert.equal(controlSettings(settings,true).settings.ytDlpCookiesFile,settings.ytDlpCookiesFile);
+});
 test('adapter output redacts credential fields and bounds depth, cycles and bytes',()=>{
   const text=controlJson({state:{showId:'qa',token:'never-return',password:'never-return',apiKey:'never-return'},revision:3});
   assert.doesNotMatch(text,/never-return/);assert.equal(JSON.parse(text).revision,3);

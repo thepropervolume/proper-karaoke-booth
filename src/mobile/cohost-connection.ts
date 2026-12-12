@@ -1,4 +1,5 @@
 import type { SourceId } from '../domain/settings';
+import { isSubscribedCatalogSource, type SubscribedCatalogSource } from '../domain/guest-sources';
 
 export type CohostRoomIdentity = Readonly<{ id: string; slug: string; generation: string }>;
 
@@ -36,7 +37,14 @@ export type CohostSnapshot = Readonly<{
   liveQueueEnabled: boolean;
   queue: readonly CohostQueueEntry[];
   singers: readonly CohostSinger[];
+  subscribedSources?: readonly SubscribedCatalogSource[];
 }>;
+
+/** A legacy untagged result could be a paid recording. Keep it out of the replacement picker. */
+export function canSelectCohostReplacement(song: CohostSong, sources: CohostSnapshot['subscribedSources'], live: boolean): boolean {
+  return !!song.source && sources !== undefined &&
+    (!isSubscribedCatalogSource(song.source) || live && sources.includes(song.source));
+}
 
 export type CohostAction =
   | { type: 'play' }

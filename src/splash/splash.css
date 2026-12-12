@@ -30,6 +30,9 @@ main {
   border-image: linear-gradient(90deg, #F68713 0 50%, #ED0D63 50% 100%) 1;
 }
 
+[data-fading] main { opacity: 0; transition: opacity 240ms ease-out; }
+@media (prefers-reduced-motion: reduce) { [data-fading] main { transition: none; } }
+
 p, h1 { margin: 0; }
 h1, .eyebrow, .purpose, .credit { overflow-wrap: anywhere; }
 .identity {
@@ -84,9 +87,8 @@ h1 { font-size: 2.25rem; line-height: 1.1; font-weight: 800; letter-spacing: -0.
 .license-help:not([data-dismissed]):is(:hover, :focus-within) .license-tooltip { visibility: visible; }
 .status { color: var(--secondary); font-size: 0.875rem; line-height: 1.5; }
 .status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 8px 1px 0; border-radius: 50%; background: #ED0D63; }
-.waiting, .ready, .quit { display: none; }
-:is([data-startup-state="waiting"], [data-startup-state="ready"]) .preparing { display: none; }
-[data-startup-state="waiting"] :is(.waiting, .quit) { display: inline-flex; }
+.ready, .quit { display: none; }
+[data-startup-state="ready"] .preparing { display: none; }
 [data-startup-state="ready"] .ready { display: inline; }
 
 footer {

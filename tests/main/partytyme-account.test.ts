@@ -12,10 +12,12 @@ const url = 'https://cdnapisec.kaltura.com/p/513551/sp/51355100/playManifest/ent
 const script = `playerSources.progressive = [{ url: '${url}', mimetype: 'video/mp4' }];`;
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 function fixture(options: {
-    premium?: boolean;
+    premium?: boolean | (() => boolean);
     expired?: () => boolean;
+    configurationGate?: () => Promise<void> | undefined;
     searchGate?: () => Promise<void>;
     searchResponse?: (query: string) => unknown;
+    clock?: () => number;
 } = {}) {
     const calls: {
         url: string;
@@ -31,8 +33,11 @@ function fixture(options: {
         if (location === PARTY_TYME_API + '/authenticate')
             return json({ auth_token: token });
         assert.equal(params.get('auth_token'), token);
-        if (location === PARTY_TYME_API + '/getconfiguration')
-            return options.expired?.() ? json({ objects: [] }) : json({ objects: [{ type: 'user', user_permission: options.premium === false ? 'UR' : 'UR,PR' }] });
+        if (location === PARTY_TYME_API + '/getconfiguration') {
+            const premium = typeof options.premium === 'function' ? options.premium() : options.premium !== false;
+            await options.configurationGate?.();
+            return options.expired?.() ? json({ objects: [] }) : json({ objects: [{ type: 'user', user_permission: premium ? 'UR,PR' : 'UR' }] });
+        }
         if (location === PARTY_TYME_API + '/search') {
             await options.searchGate?.();
             return json(options.searchResponse?.(params.get('key') ?? '') ?? { objects: [video] });
@@ -41,8 +46,53 @@ function fixture(options: {
             return new Response(script);
         throw Error('Unexpected test request');
     };
-    return { account: new PartyTymeAccount({ fetch: fetcher }), fetcher, calls };
+    return { account: new PartyTymeAccount({ fetch: fetcher, clock: options.clock }), fetcher, calls };
 }
+test('guest catalog requires fresh Premium confirmation and rechecks an older connected session once', async () => {
+    let now = 1000, premium = true;
+    const { account, calls } = fixture({ clock: () => now, premium: () => premium });
+    assert.equal(account.guestPremiumAvailable(), false);
+    await account.connect({ username: 'demo', password: 'secret' });
+    assert.equal(account.guestPremiumAvailable(), true);
+    assert.equal(calls.filter(call => call.url.endsWith('/getconfiguration')).length, 1);
+
+    now += 120_000;
+    premium = false;
+    assert.equal(account.guestPremiumAvailable(), false, 'expired proof is unavailable during renewal');
+    assert.equal(account.guestPremiumAvailable(), false);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(account.status().state, 'connected', 'a free account remains signed in for the host');
+    assert.equal(account.status().premium, false);
+    assert.equal(calls.filter(call => call.url.endsWith('/getconfiguration')).length, 2);
+    assert.equal(account.guestPremiumAvailable(), false);
+
+    premium = true;
+    now += 120_000;
+    assert.equal(account.guestPremiumAvailable(), false);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(account.guestPremiumAvailable(), true, 'a verified upgrade enables the guest catalog');
+    await account.disconnect();
+    assert.equal(account.guestPremiumAvailable(), false);
+});
+test('a delayed negative playback entitlement cannot revoke a replacement account', async () => {
+    let premium = true, gate: Promise<void> | undefined, release!: () => void;
+    const { account, calls } = fixture({ premium: () => premium, configurationGate: () => gate });
+    await account.connect({ username: 'first', password: 'secret' });
+    const oldScope = account.accountScope();
+    premium = false;
+    gate = new Promise<void>(resolve => { release = resolve; });
+    const stale = account.requestMedia('34962');
+    assert.equal(calls.filter(call => call.url.endsWith('/getconfiguration')).length, 2);
+    premium = true;
+    gate = undefined;
+    await account.connect({ username: 'second', password: 'secret' });
+    assert.notEqual(account.accountScope(), oldScope);
+    release();
+    await assert.rejects(stale, (error: unknown) => error instanceof PartyTymeError && error.code === 'expired');
+    assert.equal(account.status().premium, true);
+    assert.equal(account.guestPremiumAvailable(), true);
+    account.close();
+});
 test('an empty artist-and-title search retries once using the longest word and filters unrelated recordings', async () => {
     const f = fixture({ searchResponse: key => ({ objects: key === 'wonderwall' ? [video, { ...video, id: '39854', short_description: 'Made Popular By The Mike Flowers Pops' }, video] : [] }) });
     await f.account.connect({ username: 'user', password: 'secret' });

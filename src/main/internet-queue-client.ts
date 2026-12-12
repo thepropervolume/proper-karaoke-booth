@@ -21,7 +21,7 @@ export type InternetGuestReply = { requestId: string; status: 200 | 400 | 409; b
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const OWNER = /^[A-Za-z0-9._~-]{32,256}$/;
-const OPERATIONS = new Set(['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost']);
+const OPERATIONS = new Set(['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact']);
 const MAX_PAYLOAD = 8192, MAX_REPLY = 2 * 1024 * 1024, MAX_POLL = 512 * 1024;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -89,6 +89,14 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
 
 /** Catalog lookup, applause and photos can wait for an external authority. */
 export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, call: InternetGuestCall, invitation: () => string): Promise<InternetGuestReply> {
+  if (call.operation === 'account-contact') {
+    try {
+      const request = parseGuestRequest('account-contact', call.payload, call.session);
+      if (!UUID.test(call.requestId) || !request?.session || !authority.accountContact) throw new Error();
+      const body = authority.accountContact(request.session, request.payload);
+      return { requestId: call.requestId, status: 200, body };
+    } catch { return { requestId: call.requestId, status: 400, body: { error: 'Request could not be completed.' } }; }
+  }
   if (call.operation === 'cohost') {
     try {
       const request = parseGuestRequest('cohost', call.payload, call.session);
@@ -489,7 +497,8 @@ export class InternetQueueClient {
         if (this.state === 'reconnecting') { this.state = 'online'; this.message = 'Session online. Singers can reconnect and check their saved requests.'; this.changed(); }
         for (const call of batch) {
           if (!this.live(controller, epoch) || !this.scope || this.state !== 'online') return;
-          const response = this.admissionEnabled || call.operation === 'cohost' || call.operation === 'resume'
+          const canWithdrawContact = call.operation === 'account-contact' && record(call.payload) && call.payload.action !== 'share';
+          const response = this.admissionEnabled || call.operation === 'cohost' || call.operation === 'resume' || canWithdrawContact
             ? dispatchInternetGuestCallAsync(this.scope.authority, call, () => this.privateInvitation())
             : Promise.resolve({ requestId: call.requestId, status: 400 as const, body: { error: 'Live Queue is off.' } });
           // Independent catalog lookups should share the same relay deadline,

@@ -4,8 +4,8 @@ import { SettingsHelp } from './SettingsHelp';
 
 type MqttDraft = Omit<HomeAssistantMqttSettings, 'brokerPort'> & { brokerPort: string; password: string; removePassword: boolean };
 
-function draftFromSettings({ enabled, brokerHost, brokerPort, useTls, username, displayName, allowControl }: HomeAssistantMqttSettings): MqttDraft {
-  return { enabled, brokerHost, brokerPort: String(brokerPort), useTls, username, displayName, allowControl, password: '', removePassword: false };
+function draftFromSettings({ enabled, brokerHost, brokerPort, useTls, username, displayName, allowControl, allowBumperControl }: HomeAssistantMqttSettings): MqttDraft {
+  return { enabled, brokerHost, brokerPort: String(brokerPort), useTls, username, displayName, allowControl, allowBumperControl, password: '', removePassword: false };
 }
 
 function connectionUsesSavedPassword(draft: MqttDraft, saved: HomeAssistantMqttStatus['settings']): boolean {
@@ -146,12 +146,16 @@ export function HomeAssistantSettings({ active }: { active: boolean }) {
     <div className="settings-control-help">
       <label className="settings-check"><input type="checkbox" checked={draft.allowControl} disabled={busy || !draft.enabled}
         onChange={event => change({ allowControl: event.currentTarget.checked })} /> Allow Home Assistant to start and stop Live Queue</label>
-      <SettingsHelp label="Live Queue control help" text="Save with control enabled, then copy the control key to the KaraBooth integration options in Home Assistant. Status and discovery work without a control key." />
+    </div>
+    <div className="settings-control-help">
+      <label className="settings-check"><input type="checkbox" checked={draft.allowBumperControl} disabled={busy || !draft.enabled}
+        onChange={event => change({ allowBumperControl: event.currentTarget.checked })} /> Allow Home Assistant to control Bumper Music</label>
+      <SettingsHelp label="Home Assistant controls help" text="Save with control enabled, then copy the control key to the KaraBooth integration options in Home Assistant. Bumper Music controls actual playback." />
     </div>
     <div className="settings-inline-help">
       <button type="button" disabled={busy || !pending} onClick={() => void save()}>{busy ? 'Saving…' : 'Save Home Assistant Settings'}</button>
       <SettingsHelp label="Saving Home Assistant help" text="This button saves the Home Assistant settings and applies them immediately." />
-      {saved.enabled && saved.allowControl && draft.enabled && draft.allowControl &&
+      {saved.enabled && (saved.allowControl || saved.allowBumperControl) && draft.enabled && (draft.allowControl || draft.allowBumperControl) &&
         <button type="button" disabled={busy} onClick={() => void copyControlKey()}>Copy Control Key</button>}
     </div>
     <p role="status" className="home-assistant-settings__status" data-state={statusUnavailable ? 'error' : status.connection.state}>

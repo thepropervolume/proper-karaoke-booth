@@ -1,3 +1,4 @@
+import type { QueueDisplayAction } from '../shared/singer-queue-display';
 import type { MenuItemConstructorOptions } from 'electron';
 import type { AppAction } from '../domain/app-action';
 import { APPEARANCE_FONTS } from '../domain/appearance-font';
@@ -17,7 +18,7 @@ const INITIAL_LIVE_QUEUE_MENU_CONTEXT: LiveQueueMenuContext = {
   available: false, active: false, busy: false, shareable: false, showQr: true,
 };
 
-export type QueueDisplayAction = 'open' | 'move' | 'toggleFullscreen' | 'previousPage' | 'nextPage';
+export type { QueueDisplayAction } from '../shared/singer-queue-display';
 export type QueueDisplayMenuContext = { visible: boolean; canMove: boolean; canPage?: boolean };
 const INITIAL_QUEUE_DISPLAY_MENU_CONTEXT: QueueDisplayMenuContext = { visible: false, canMove: false };
 

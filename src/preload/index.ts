@@ -108,6 +108,7 @@ contextBridge.exposeInMainWorld('tpv', {
     importSubscriptions: () => ipcRenderer.invoke('host:youtube-subscriptions-import'),
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
+  getConnectedSingers: () => ipcRenderer.invoke('host:connected-singers'),
   showReports: {
     page: (period: unknown, page: number) => ipcRenderer.invoke('host:show-report-page', period, page),
     tracks: (id: string, page: number) => ipcRenderer.invoke('host:show-report-tracks', id, page),
@@ -208,6 +209,8 @@ contextBridge.exposeInMainWorld('tpv', {
   restartTrack: () => ipcRenderer.invoke('host:restart-track'),
   saveSettings: (settings: unknown) => ipcRenderer.invoke('host:save-settings', settings),
   mediaToolStatus: (channel: unknown) => ipcRenderer.invoke('host:media-tool-status', channel),
+  youtubeCookiesDefaultStatus: () => ipcRenderer.invoke('host:youtube-cookies-default-status'),
+  chooseYouTubeCookiesFile: () => ipcRenderer.invoke('host:choose-youtube-cookies-file'),
   prepareMediaDownloader: (channel: unknown) => ipcRenderer.invoke('host:prepare-media-downloader', channel),
   installFfmpeg: () => ipcRenderer.invoke('host:install-ffmpeg'),
   desktopUpdateStatus: () => ipcRenderer.invoke('host:desktop-update-status') as Promise<import('../domain/desktop-update-preference').DesktopUpdateStatus>,
@@ -221,6 +224,7 @@ contextBridge.exposeInMainWorld('tpv', {
     return () => ipcRenderer.removeListener('host:desktop-update-state', listener);
   },
   cycleAccentColor: () => ipcRenderer.invoke('host:cycle-accent-color'),
+  runPreferenceAction: (action: import('../domain/app-action').PreferenceAction) => ipcRenderer.invoke('host:preference-action', action),
   revealConfigFile: (kind: 'settings' | 'shortcuts' | 'log') => ipcRenderer.invoke('host:reveal-config-file', kind),
   chooseDisplayLogo: () => ipcRenderer.invoke('host:choose-display-logo'),
   chooseLyricBackdrop: () => ipcRenderer.invoke('host:choose-lyric-backdrop'),
@@ -257,11 +261,13 @@ contextBridge.exposeInMainWorld('tpv', {
     stop:()=>ipcRenderer.invoke('host:internet-stop'),
     copyLink:()=>ipcRenderer.invoke('host:internet-copy'),
     openShareLink: () => ipcRenderer.invoke('host:internet-open-share'),
+    useCoHostLink: (action: 'open' | 'copy') => ipcRenderer.invoke('host:internet-cohost-link', action),
     openShareMenu: (source: 'mouse' | 'keyboard') => ipcRenderer.invoke('host:internet-share-menu', source),
     revokeGuest:(id:string)=>ipcRenderer.invoke('host:internet-revoke',id),
     changeCoHost:(input:unknown)=>ipcRenderer.invoke('host:internet-cohost',input),
     subscribe:(callback:(value:unknown)=>void)=>{const listener=(_event:unknown,value:unknown)=>callback(value);ipcRenderer.on('host:internet-state',listener);return()=>ipcRenderer.removeListener('host:internet-state',listener);},
   },
+  setBumperVolume: (volume: number) => ipcRenderer.invoke('host:set-bumper-volume', volume),
   getBumpers: () => ipcRenderer.invoke('host:get-bumpers'),
   addBumpers: () => ipcRenderer.invoke('host:add-bumpers'),
   removeBumper: (id: string) => ipcRenderer.invoke('host:remove-bumper', id),
@@ -313,6 +319,16 @@ contextBridge.exposeInMainWorld('tpv', {
   },
   addMissingSongRequest: (request: unknown) => ipcRenderer.invoke('host:add-missing-song-request', request),
   command: (command: unknown) => ipcRenderer.invoke('host:command', command),
+  toggleDisplay: () => ipcRenderer.invoke('host:toggle-display'),
+  queueDisplay: {
+    status: () => ipcRenderer.invoke('host:queue-display-status'),
+    command: (action: unknown) => ipcRenderer.invoke('host:queue-display-command', action),
+    onStatus: (callback: (value: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status);
+      ipcRenderer.on('host:queue-display-status', listener);
+      return () => ipcRenderer.removeListener('host:queue-display-status', listener);
+    },
+  },
   toggleDisplayFullscreen: () => ipcRenderer.invoke('host:toggle-display-fullscreen'),
   openDisplay: () => ipcRenderer.invoke('host:open-display')
 });

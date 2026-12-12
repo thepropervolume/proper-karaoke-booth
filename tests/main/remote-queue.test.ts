@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { applyCommand, createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
-import { JoinRevisionConflict, RemoteQueue } from '../../src/main/remote-queue';
+import { JoinRevisionConflict, RemoteQueue, SINGER_CONNECTION_TIMEOUT_MS } from '../../src/main/remote-queue';
 
 const secret = () => randomBytes(32).toString('base64url');
 function setup(preferences = DEFAULT_SETTINGS) {
@@ -20,6 +20,32 @@ function setup(preferences = DEFAULT_SETTINGS) {
   const read = () => JSON.parse((db.prepare('SELECT value FROM show_state WHERE id = 1').get() as { value: string }).value) as ShowState;
   return { db, service, read, tick: (ms: number) => { time += ms; }, commits: () => committed };
 }
+
+test('singer presence follows authenticated room refreshes and expires without a durable revision', () => {
+  const s = setup();
+  try {
+    const service = s.service(), scope = service.beginRelayScope();
+    const lan = service.join(service.createInvitation(5000), 'join-id-0001', secret(), 'LAN singer', 0);
+    const online = service.join(service.createInvitation(5000, scope), 'join-id-0002', secret(), 'Relay singer', 1, scope);
+    assert.deepEqual(service.connectedSingerIds(), []);
+    assert.throws(() => service.snapshot(online.session));
+    assert.deepEqual(service.connectedSingerIds(), []);
+    service.snapshot(lan.session);
+    service.snapshot(online.session, scope);
+    assert.deepEqual(service.connectedSingerIds(), [lan.singerId, online.singerId]);
+    assert.equal(s.read().revision, 2);
+    s.tick(SINGER_CONNECTION_TIMEOUT_MS - 1);
+    service.snapshot(online.session, scope);
+    s.tick(1);
+    assert.deepEqual(service.connectedSingerIds(), [online.singerId]);
+    assert.deepEqual(s.service().connectedSingerIds(), []);
+    service.snapshot(lan.session);
+    service.closeRoom(scope);
+    assert.deepEqual(service.connectedSingerIds(), [lan.singerId]);
+    service.revokeGuest(lan.singerId);
+    assert.deepEqual(service.connectedSingerIds(), []);
+  } finally { s.db.close(); }
+});
 
 test('admission and resume credentials are scoped, revocable and time limited', () => {
   const s = setup();

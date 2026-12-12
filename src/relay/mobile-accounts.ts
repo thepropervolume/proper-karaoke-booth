@@ -101,9 +101,13 @@ export class MobileAccounts {
     private readonly site?: SiteAccountAuthority) {}
 
   async coHostAccountKey(token: string): Promise<string | undefined> {
+    return (await this.roomAccount(token))?.accountKey;
+  }
+
+  async roomAccount(token: string): Promise<{ accountKey: string; email?: string } | undefined> {
     if (!PROOF.test(token)) return undefined;
     const account = await this.store.session(hash(token), this.now());
-    return account ? hash('tpv-cohost-account-v1:' + account.id) : undefined;
+    return account ? { accountKey: hash('tpv-cohost-account-v1:' + account.id), email: canonicalEmail(account.email) ?? undefined } : undefined;
   }
 
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {

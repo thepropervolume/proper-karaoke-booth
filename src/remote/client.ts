@@ -1,5 +1,7 @@
+import type { RoomEmailAction } from '../domain/cohost';
 import type { Outcome, RequestStatus } from '../domain';
 import type { SourceId } from '../domain/settings';
+import type { SubscribedCatalogSource } from '../domain/guest-sources';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
 import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
@@ -12,13 +14,14 @@ import type { CoHostCommand, CoHostReply } from '../domain/cohost';
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
-  stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true;
+  stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestTransport = {
   admission(invitation: string): Promise<{ showId: string; hostEpoch: string; revision: number }>;
   join(invitation: string, joinId: string, resumeSecret: string, name: string, revision: number): Promise<{ session: string; singerId: string }>;
   resume(resumeSecret: string): Promise<{ session: string; singerId: string }>;
   snapshot(session: string): Promise<GuestSnapshot>;
+  roomEmail?(session: string, accountToken: string, action: RoomEmailAction): Promise<boolean>;
   coHost?(session: string, accountToken?: string, command?: CoHostCommand): Promise<CoHostReply>;
   catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null }>;
   submit(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments }): Promise<Outcome>;
@@ -89,6 +92,13 @@ export class SingerClient {
     const reply = await this.transport.coHost(session, accountToken, command);
     return session === this.session ? reply : { role: 'guest' };
   }
+  async roomEmail(accountToken: string, action: RoomEmailAction): Promise<boolean> {
+    const session = this.session;
+    if (!session || !this.transport.roomEmail) throw new Error('Email sharing is unavailable in this room.');
+    const shared = await this.transport.roomEmail(session, accountToken, action);
+    if (session !== this.session) throw new Error('This room has changed.');
+    return shared;
+  }
   /** A lost join response can be retried using the exact same identity and revision. */
   async join(name: string, listener: (view: GuestView) => void): Promise<void> {
     if (this.view.busy || this.session) return;
@@ -126,7 +136,8 @@ export class SingerClient {
       const newEpoch = !!previous && previous.hostEpoch !== snapshot.hostEpoch;
       if (previous && !newEpoch && previous.revision > snapshot.revision) return null;
       const catalogChanged = !previous || newEpoch || previous.catalogNextOffset !== snapshot.catalogNextOffset ||
-        JSON.stringify(previous.sources) !== JSON.stringify(snapshot.sources) || JSON.stringify(previous.catalog) !== JSON.stringify(snapshot.catalog);
+        JSON.stringify(previous.sources) !== JSON.stringify(snapshot.sources) ||
+        JSON.stringify(previous.subscribedSources) !== JSON.stringify(snapshot.subscribedSources) || JSON.stringify(previous.catalog) !== JSON.stringify(snapshot.catalog);
       if (catalogChanged) this.catalogNeedsRefresh = true;
       const changes: Partial<GuestView> = { snapshot, connection: 'live', lastUpdatedAt: Date.now() };
       if (this.view.connection === 'stale' && !this.view.uncertain) changes.message = '';

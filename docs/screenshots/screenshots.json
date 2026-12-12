@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "product": "booth",
+  "version": "0.10.43",
+  "sourceCommit": "4685e2c6acc182d9ffba1a5352bbb12748815727",
+  "screenshots": [
+    {
+      "file": "screenshot-booth-desktop-host-2acce0b7fff5.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1440,
+      "height": 810,
+      "bytes": 194814,
+      "sha256": "2acce0b7fff54297c9b61f48808d00c678217f426fe2afdca026070a1f3fe00a",
+      "alt": "KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.",
+      "caption": "Search the library while running the singer rotation."
+    },
+    {
+      "file": "screenshot-booth-desktop-singer-aa26472f1e0d.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1440,
+      "height": 810,
+      "bytes": 145286,
+      "sha256": "aa26472f1e0d2d29ae7022741d47ba3a8b5360ee47ccc27f933102092df33ff6",
+      "alt": "KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.",
+      "caption": "Display lyrics on a separate screen."
+    },
+    {
+      "file": "screenshot-booth-desktop-preferences-3d98c5e0efcb.png",
+      "platform": "desktop",
+      "theme": "day",
+      "width": 1440,
+      "height": 810,
+      "bytes": 124551,
+      "sha256": "3d98c5e0efcb1cde7c795bb6669f2c4d2fb99589151e316bfcb9b6e5c514ec55",
+      "alt": "KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.",
+      "caption": "Find Queue Display controls in Preferences."
+    },
+    {
+      "file": "screenshot-booth-desktop-bumper-d5702766cc55.png",
+      "platform": "desktop",
+      "theme": "day",
+      "width": 1440,
+      "height": 810,
+      "bytes": 187754,
+      "sha256": "d5702766cc5522b7d73187ae8add08a38a686f5cf07dd463986ef17a313c342b",
+      "alt": "KaraBooth host toolbar with the Bumper Music volume control open.",
+      "caption": "Adjust bumper music volume separately from the song."
+    },
+    {
+      "file": "screenshot-booth-desktop-youtube-cookies-05bd56f7f31c.png",
+      "platform": "desktop",
+      "theme": "day",
+      "width": 1440,
+      "height": 810,
+      "bytes": 116185,
+      "sha256": "05bd56f7f31c282daae5bd3ff6a77f6ab1d3017d90c3c14d4f4199d04224c056",
+      "alt": "KaraBooth Preferences showing the YouTube cookie-file controls with a synthetic file selected.",
+      "caption": "Use the default app data folder or choose a private YouTube cookie file."
+    },
+    {
+      "file": "screenshot-booth-mobile-web-search-497455883c65.png",
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "bytes": 57309,
+      "sha256": "497455883c652ac99f95792290ca3d5def7f0a1f5464e70bb35ebb61d7352c32",
+      "alt": "KaraBooth singer web search on a phone-sized browser with five sample results.",
+      "caption": "Browse karaoke recordings from a phone browser."
+    }
+  ],
+  "captureTree": "5a7a3c38fcd45daf588c5f48c8b0139ffcdb50cd6002b38e4b332cbf2c067f00"
+}

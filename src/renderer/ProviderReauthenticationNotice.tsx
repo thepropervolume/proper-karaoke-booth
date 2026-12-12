@@ -30,8 +30,10 @@ export function ProviderReauthenticationNotice({ karaFun, partyTyme, karaFunStat
     reconnect: () => partyTymeStatus.retrySavedSignIn ? partyTyme.retrySavedSignIn() : partyTyme.signIn()
   });
   const visible = providers.filter(provider => provider.enabled && !dismissed.includes(provider.name));
-  if (!active && visible.some(({ status }) => status.revision === 0 || status.state === 'connecting')) return null;
-  const needsSignIn = visible.filter(({ name, status }) => status.reauthenticationRequired && (status.state !== 'connecting' || name === active));
+  // A provider still restoring its session cannot hide a confirmed expiry
+  // from a different provider. An expired state also covers older snapshots.
+  const needsSignIn = visible.filter(({ name, status }) => status.state === 'expired' ||
+    (status.reauthenticationRequired && (status.state !== 'connecting' || name === active)));
   if (!needsSignIn.length) return null;
   const message = needsSignIn.length === 1 ? `${needsSignIn[0].name} needs you to sign in again.` : 'KaraFun and Party Tyme need you to sign in again.';
 

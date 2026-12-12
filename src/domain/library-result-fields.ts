@@ -47,6 +47,7 @@ export type LibraryResultMetadata = {
 };
 
 export function libraryDuration(value: unknown): number | undefined {
+  if (typeof value === 'number') return value > 0 && value <= 86400 ? value : undefined;
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
   const seconds = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) :

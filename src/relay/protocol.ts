@@ -1,13 +1,13 @@
 /** Bounded relay DTOs. File paths and provider credentials never travel on this wire. */
-import { isCoHostAccountKey, parseCoHostCommand, projectCoHostReply } from '../domain/cohost';
-import { isGuestRecordingId, isGuestSource, isGuestSourceList } from '../domain/guest-sources';
+import { isCoHostAccountKey, isRoomEmailAction, parseCoHostCommand, projectCoHostReply } from '../domain/cohost';
+import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatalogSourceList } from '../domain/guest-sources';
 import { MAX_PHOTO_BODY_BYTES, MAX_PHOTO_DATA_URL, validPhotoDataUrl } from '../domain/photo';
 import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers';
 import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
-export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost'] as const;
+export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
 export const MAX_GUEST_BODY_BYTES = 8192;
@@ -87,6 +87,18 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
         const command = Object.hasOwn(input, 'command') ? parseCoHostCommand(input.command) : undefined;
         if (command === null) return null;
         payload = { ...(input.accountKey ? { accountKey: input.accountKey } : {}), ...(command ? { command } : {}) };
+        break;
+      }
+      case 'account-contact': {
+        const { action, accountKey } = input;
+        if (!isRoomEmailAction(action) || !isCoHostAccountKey(accountKey)) return null;
+        if (action === 'share') {
+          if (!exact(input, ['action', 'accountKey', 'email']) || !text(input.email, 254)) return null;
+          payload = { action, accountKey, email: input.email };
+        } else {
+          if (!exact(input, ['action', 'accountKey'])) return null;
+          payload = { action, accountKey };
+        }
         break;
       }
       case 'admission':
@@ -170,7 +182,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
-  includeSongOffers = true, includeMetadata = true, includeAdjustments = true): GuestResponse | null {
+  includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -181,6 +193,10 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
     if (!record(input)) return null;
     let body: Record<string, unknown> | null;
     switch (op) {
+      case 'account-contact':
+        if (typeof input.shared !== 'boolean') return null;
+        body = { shared: input.shared };
+        break;
       case 'cohost':
         body = projectCoHostReply(input); if (!body) return null;
         break;
@@ -209,6 +225,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.applauseEnabled !== undefined && typeof input.applauseEnabled !== 'boolean') ||
             (input.photoEnabled !== undefined && typeof input.photoEnabled !== 'boolean') ||
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
+            (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
             (input.points !== undefined && !integer(input.points))) return null;
         const requests: Record<string, unknown>[] = [], ids = new Set<string>();
@@ -232,6 +249,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(input.applauseEnabled === undefined ? {} : { applauseEnabled: input.applauseEnabled }),
           ...(input.photoEnabled === undefined ? {} : { photoEnabled: input.photoEnabled }),
           ...(includeSources && input.sources !== undefined ? { sources: input.sources } : {}),
+          ...(includeSources && includeSubscribedSources && input.subscribedSources !== undefined ? { subscribedSources: input.subscribedSources } : {}),
           ...(input.applauseCredits === undefined ? {} : { applauseCredits: input.applauseCredits }),
           ...(input.points === undefined ? {} : { points: input.points }) }; break;
       }

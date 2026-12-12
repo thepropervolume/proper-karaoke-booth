@@ -4,6 +4,16 @@ import { applyCommand, createInitialState, orderedFuture, type Command } from '.
 import { DEFAULT_SETTINGS, parseSettings } from '../../src/domain/settings';
 import { searchSourceChoices, sourceSearchPatch } from '../../src/domain/source-visibility';
 
+test('bumper volume inherits the saved song volume once and then validates independently', () => {
+  assert.equal(parseSettings({ masterVolume: 0.42 }).bumperVolume, 0.42);
+  const configured = parseSettings({ masterVolume: 0.42, bumperVolume: 0 });
+  assert.equal(configured.masterVolume, 0.42);
+  assert.equal(parseSettings({ ...configured, masterVolume: 0.8 }).bumperVolume, 0);
+  for (const bumperVolume of [-0.1, 1.01, Infinity, '0.5', null]) {
+    assert.throws(() => parseSettings({ bumperVolume }), /Bumper volume/);
+  }
+});
+
 test('settings have validated defaults and reject malformed or misspelled values', () => {
   assert.deepEqual(parseSettings({}), DEFAULT_SETTINGS);
   assert.equal(parseSettings({ settingsVersion: 4 }).libraryDefaultSort, 'date-desc');
@@ -56,6 +66,20 @@ test('settings have validated defaults and reject malformed or misspelled values
   assert.equal(parseSettings({ audioOutputId: 'speaker-123' }).audioOutputId, 'speaker-123');
   assert.throws(() => parseSettings({ audioOutputId: 42 }));
   assert.throws(() => parseSettings({ audioOutputId: 'x'.repeat(1025) }));
+});
+
+test('YouTube cookies settings retain the default discovery and accept a selected private path', () => {
+  const defaults = parseSettings({});
+  assert.equal(defaults.ytDlpCookiesEnabled, true);
+  assert.equal(defaults.ytDlpCookiesFile, '');
+  for (const ytDlpCookiesFile of ['/private/cookies.txt', 'C:\\Private Folder\\cookies.txt']) {
+    const settings = parseSettings({ ytDlpCookiesEnabled: false, ytDlpCookiesFile });
+    assert.equal(settings.ytDlpCookiesFile, ytDlpCookiesFile);
+    assert.equal(settings.ytDlpCookiesEnabled, false);
+  }
+  for (const ytDlpCookiesFile of ['cookies.txt', 'fake\ncookies.txt', null, 42])
+    assert.throws(() => parseSettings({ ytDlpCookiesFile }), /YouTube cookies file/);
+  assert.throws(() => parseSettings({ ytDlpCookiesEnabled: 'false' }), /YouTube cookies file/);
 });
 
 test('provider search settings migrate old files and keep secrets outside settings', () => {

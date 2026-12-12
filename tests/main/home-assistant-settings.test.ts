@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -25,6 +25,7 @@ async function fixture(t: TestContext) {
     disableSecureStorage: () => { available = false; },
     decryptions: () => decryptions,
     readFile: () => readFile(path, 'utf8'),
+    writeFile: (content: string) => writeFile(path, content),
   };
 }
 
@@ -34,6 +35,7 @@ test('Home Assistant is disabled by default with an identity that survives a res
   const settings = await store().getSettings();
   assert.equal(settings.enabled, false);
   assert.equal(settings.allowControl, false);
+  assert.equal(settings.allowBumperControl, false);
   assert.equal(settings.useTls, true);
   assert.equal(settings.brokerPort, 8883);
   assert.equal(settings.hasPassword, false);
@@ -114,4 +116,27 @@ test('validation supports private LAN MQTT and preserves settings when secret st
   assert.equal(lan.brokerHost, 'mqtt.home.arpa');
   assert.equal(lan.useTls, false);
   assert.equal((await store.save({ ...lan, brokerHost: '192.168.1.20' })).brokerHost, '192.168.1.20');
+});
+
+
+test('legacy Live Queue authorization never opts in to Bumper Music', async t => {
+  const { store, readFile, writeFile } = await fixture(t);
+  const initial = await store().getSettings();
+  const input = { ...initial, enabled: true, brokerHost: 'mqtt.home.arpa' };
+  await store().save({ ...input, allowControl: true });
+  const key = await store().getControlKey();
+  const stored = JSON.parse(await readFile());
+  delete stored.settings.allowBumperControl;
+  await writeFile(JSON.stringify(stored));
+  const migrated = await store().getConnection();
+  assert.equal(migrated.allowControl, true);
+  assert.equal(migrated.allowBumperControl, false);
+  assert.equal(migrated.controlKey, key);
+
+  await store().save({ ...input, allowControl: false, allowBumperControl: true });
+  const bumperOnly = await store().getConnection();
+  assert.equal(bumperOnly.allowControl, false);
+  assert.equal(bumperOnly.allowBumperControl, true);
+  assert.equal(bumperOnly.controlKey, key);
+  assert.equal(await store().getControlKey(), key);
 });

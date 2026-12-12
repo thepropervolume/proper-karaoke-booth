@@ -66,7 +66,7 @@ export function makeConfiguration(preferences: Settings, shortcuts: Shortcuts, v
     const stored = !version.source && !version.removedFromLibrary ? media(version.id) : undefined;
     return stored ? [{ version, media: stored }] : [];
   });
-  return parseConfiguration({ format: FORMAT, preferences, shortcuts, localRecordings });
+  return parseConfiguration({ format: FORMAT, preferences: { ...preferences, ytDlpCookiesFile: '', ytDlpCookiesEnabled: true }, shortcuts, localRecordings });
 }
 
 export function saveConfiguration(file: string, config: Configuration): void {

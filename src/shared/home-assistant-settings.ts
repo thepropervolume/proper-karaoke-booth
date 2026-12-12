@@ -6,6 +6,7 @@ export type HomeAssistantMqttSettings = {
   username: string;
   displayName: string;
   allowControl: boolean;
+  allowBumperControl: boolean;
 };
 
 export type HomeAssistantMqttSettingsInput = HomeAssistantMqttSettings & {

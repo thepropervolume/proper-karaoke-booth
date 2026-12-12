@@ -59,7 +59,7 @@ jobs:
             if ($process.ExitCode -ne 0) { throw "Windows installer exited with code $($process.ExitCode)." }
           }
 
-          foreach ($version in @($baseline, $candidate)) {
+          function Get-VerifiedInstaller($version) {
             $base = "https://release.thepropervolume.com/booth/v$version"
             $name = "Proper-Karaoke-Booth-$version-windows-x64-setup.exe"
             $manifest = Invoke-RestMethod -TimeoutSec 30 "$base/release-manifest.json"
@@ -68,8 +68,50 @@ jobs:
               throw 'Expected installer is missing from the public manifest.'
             }
             $installer = Join-Path $env:RUNNER_TEMP $name
-            Invoke-WebRequest -TimeoutSec 120 "$base/$name" -OutFile $installer
+            if (!(Test-Path -LiteralPath $installer -PathType Leaf)) {
+              Invoke-WebRequest -TimeoutSec 120 "$base/$name" -OutFile $installer
+            }
             if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected[0].sha256) { throw 'Installer checksum mismatch.' }
+            return $installer
+          }
+
+          if ([version]$candidate -ge [version]'0.10.10') {
+            # Check machine scope before any per-user setup changes the scope registry.
+            $defaultDir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'The Proper Volume Karaoke Booth'
+            if (Test-Path -LiteralPath $defaultDir) { throw 'Default installation path is already in use.' }
+            $originalMachinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            $candidateInstaller = Get-VerifiedInstaller $candidate
+            Invoke-SilentProcess $candidateInstaller '/S'
+            $defaultExe = Join-Path $defaultDir 'proper-karaoke-booth.exe'
+            $defaultCli = Join-Path $defaultDir "$cliName.exe"
+            if (!(Test-Path -LiteralPath $defaultExe -PathType Leaf) -or !(Test-Path -LiteralPath $defaultCli -PathType Leaf)) {
+              foreach ($scope in @('HKLM', 'HKCU')) {
+                Get-ItemProperty "${scope}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+                  Where-Object DisplayName -eq 'The Proper Volume Karaoke Booth' |
+                  Select-Object @{Name='Scope';Expression={$scope}},DisplayVersion,InstallLocation,UninstallString |
+                  Format-Table -AutoSize | Out-String | Write-Host
+              }
+              throw "Fresh setup did not install both executables at $defaultDir."
+            }
+            $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            if (@($machinePath.Split(';') | Where-Object { $_ -ieq $defaultDir }).Count -ne 1) {
+              throw 'Default setup did not register machine PATH exactly once.'
+            }
+            $help = & $defaultCli --help
+            if ($LASTEXITCODE -ne 0 -or ($help -join ' ') -notmatch "Usage: $cliName ") { throw 'Default CLI help failed.' }
+            $uninstaller = @(Get-ChildItem -LiteralPath $defaultDir -File -Filter 'Uninstall*.exe')
+            if ($uninstaller.Count -ne 1) { throw 'Expected one uninstaller in the default directory.' }
+            Invoke-SilentProcess $uninstaller[0].FullName '/S'
+            for ($attempt = 0; $attempt -lt 15 -and (Test-Path -LiteralPath $defaultExe); $attempt++) { Start-Sleep -Seconds 1 }
+            if (Test-Path -LiteralPath $defaultExe) { throw 'Uninstall left the default executable in place.' }
+            if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $originalMachinePath) {
+              throw 'Uninstall failed to restore the original machine PATH.'
+            }
+            Write-Host 'Fresh system installation, CLI and uninstall passed.'
+          }
+
+          foreach ($version in @($baseline, $candidate)) {
+            $installer = Get-VerifiedInstaller $version
             $arguments = if ($version -eq $baseline) { "/currentuser /S /D=$installDir" } else { '/currentuser /S' }
             Invoke-SilentProcess $installer $arguments
             if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Expected installed program is missing.' }
@@ -127,31 +169,4 @@ jobs:
           if (!(Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'tpv-install-qa-profile/show.sqlite'))) { throw 'The isolated show disappeared after uninstall.' }
           if ($expectCli -and [Environment]::GetEnvironmentVariable('Path', 'User') -cne $originalUserPath) {
             throw 'Uninstall failed to restore the original user PATH.'
-          }
-
-          if ([version]$candidate -ge [version]'0.10.10') {
-            # A clean, elevated install without a scope or /D option must use Program Files.
-            $defaultDir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'The Proper Volume Karaoke Booth'
-            if (Test-Path -LiteralPath $defaultDir) { throw 'Default installation path is already in use.' }
-            $originalMachinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-            Invoke-SilentProcess $installer '/S'
-            $defaultExe = Join-Path $defaultDir 'proper-karaoke-booth.exe'
-            $defaultCli = Join-Path $defaultDir "$cliName.exe"
-            if (!(Test-Path -LiteralPath $defaultExe -PathType Leaf) -or !(Test-Path -LiteralPath $defaultCli -PathType Leaf)) {
-              throw 'Fresh setup did not install both executables in the default Program Files directory.'
-            }
-            $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-            if (@($machinePath.Split(';') | Where-Object { $_ -ieq $defaultDir }).Count -ne 1) {
-              throw 'Default setup did not register machine PATH exactly once.'
-            }
-            $help = & $defaultCli --help
-            if ($LASTEXITCODE -ne 0 -or ($help -join ' ') -notmatch "Usage: $cliName ") { throw 'Default CLI help failed.' }
-            $uninstaller = @(Get-ChildItem -LiteralPath $defaultDir -File -Filter 'Uninstall*.exe')
-            if ($uninstaller.Count -ne 1) { throw 'Expected one uninstaller in the default directory.' }
-            Invoke-SilentProcess $uninstaller[0].FullName '/S'
-            for ($attempt = 0; $attempt -lt 15 -and (Test-Path -LiteralPath $defaultExe); $attempt++) { Start-Sleep -Seconds 1 }
-            if (Test-Path -LiteralPath $defaultExe) { throw 'Uninstall left the default executable in place.' }
-            if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $originalMachinePath) {
-              throw 'Uninstall failed to restore the original machine PATH.'
-            }
           }

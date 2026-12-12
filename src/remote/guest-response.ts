@@ -1,6 +1,6 @@
 /** Validate public guest DTOs before a response can change client identity or receipts. */
 import type { Outcome, RequestStatus } from '../domain';
-import { isGuestRecordingId, isGuestSource, isGuestSourceList } from '../domain/guest-sources';
+import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatalogSourceList, type SubscribedCatalogSource } from '../domain/guest-sources';
 import type { SourceId } from '../domain/settings';
 import type { RecordingKey } from '../domain/song-rating';
 import type { GuestSnapshot, Song } from './client';
@@ -50,7 +50,7 @@ export function parseGuestCatalog(value: unknown, offset: number, limit: number)
 }
 
 export function parseGuestSnapshot(value: unknown): GuestSnapshot {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled', 'requestAdjustments']) ||
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled', 'requestAdjustments', 'subscribedSources']) ||
       !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision) || !id(value.singerId) || !text(value.singerName, 100) ||
       value.unavailableUntilMs !== undefined && !integer(value.unavailableUntilMs) || value.serverNowMs !== undefined && !integer(value.serverNowMs) ||
       value.requestsTruncated !== undefined && typeof value.requestsTruncated !== 'boolean' ||
@@ -59,6 +59,7 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
       value.songOffersEnabled !== undefined && value.songOffersEnabled !== true ||
       value.requestAdjustments !== undefined && value.requestAdjustments !== true ||
       value.sources !== undefined && !isGuestSourceList(value.sources) ||
+      value.subscribedSources !== undefined && !isSubscribedCatalogSourceList(value.subscribedSources, value.sources) ||
       value.applauseCredits !== undefined && (!integer(value.applauseCredits) || value.applauseCredits > 5) ||
       value.points !== undefined && !integer(value.points) || !Array.isArray(value.requests) || value.requests.length > 50) return invalid();
   const catalog = parseGuestCatalog({ revision: value.revision, items: value.catalog, nextOffset: value.catalogNextOffset }, 0, 50);
@@ -83,6 +84,7 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
     ...(value.applauseEnabled !== undefined ? { applauseEnabled: value.applauseEnabled as boolean } : {}),
     ...(value.photoEnabled !== undefined ? { photoEnabled: value.photoEnabled as boolean } : {}),
     ...(value.sources !== undefined ? { sources: value.sources as SourceId[] } : {}),
+    ...(value.subscribedSources !== undefined ? { subscribedSources: value.subscribedSources as SubscribedCatalogSource[] } : {}),
     ...(value.applauseCredits !== undefined ? { applauseCredits: value.applauseCredits as number } : {}),
     ...(value.points !== undefined ? { points: value.points as number } : {}) };
 }

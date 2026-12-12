@@ -41,6 +41,13 @@ export class LocalControlClient{
       throw new ControlError('unsafe-discovery', 'The endpoint does not match this profile. Choose the correct profile or remove the endpoint override.');
     return value;
   }
+  async hasDiscoveredHost(): Promise<boolean> {
+    try { await this.discover(); return true; }
+    catch (error) {
+      if (error instanceof ControlError && error.code === 'not-running') return false;
+      throw error;
+    }
+  }
   private async request(d:ControlDiscovery,path:string,payload?:object):Promise<ControlReply>{
     const resource = path.split('?')[0];
     const maxBytes = resource === '/v1/settings' || resource === '/v1/settings/definitions'

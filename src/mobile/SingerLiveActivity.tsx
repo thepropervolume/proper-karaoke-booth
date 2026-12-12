@@ -42,7 +42,7 @@ export function useSingerLiveActivity(allowed: boolean, room: string, playing: G
 export function SingerLiveActivitySetting({ controller }: { controller: ReturnType<typeof useSingerLiveActivity> }) {
   const { enabled, status, setEnabled } = controller;
   return <div className="singer-live-setting">
-    <IonToggle checked={enabled} disabled={status !== 'available' && !enabled}
+    <IonToggle className="singer-settings-toggle" checked={enabled} disabled={status !== 'available' && !enabled}
       onIonChange={event => setEnabled(event.detail.checked)}>Now Playing on Lock Screen</IonToggle>
     <p className="mobile-quiet">{status === 'unsupported' ? 'Lock-screen status isn’t available in this build.' :
       status === 'blocked' ? Capacitor.getPlatform() === 'ios' ? 'Allow Live Activities for Booth in Settings to show room status.' :

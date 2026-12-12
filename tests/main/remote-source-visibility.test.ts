@@ -25,7 +25,7 @@ test('disabled singer sources disappear from discovery and reject stale requests
   assert.equal(queued.ok,true);
   settings.sourceVisibility.local=false; settings.sourceVisibility.youtube=false;
   const after=service.snapshot(guest.session);
-  assert.deepEqual(after.catalog.map(item=>item.id),['kn-brand01','kn-plain01','karafun-01']);
+  assert.deepEqual(after.catalog.map(item=>item.id),['kn-brand01','kn-plain01']);
   assert.equal(after.requests.length,1); assert.equal(after.requests[0].versionId,'local-0001');
   assert.equal(service.catalogItem(guest.session,'youtube-01'),null);
   const stale=service.submit(guest.session,{commandId:'command-stale',showId:after.showId,hostEpoch:after.hostEpoch,expectedRevision:after.revision - 1,versionId:'youtube-01'});
@@ -33,7 +33,9 @@ test('disabled singer sources disappear from discovery and reject stale requests
   const refused=service.submit(guest.session,{commandId:'command-0002',showId:after.showId,hostEpoch:after.hostEpoch,expectedRevision:after.revision,versionId:'youtube-01'});
   assert.equal(refused.ok,false); if (!refused.ok) assert.equal(refused.code,'NOT_AVAILABLE');
   settings.sourceVisibility.youtube=true; settings.sourceVisibility.karaokenerds=false;
-  assert.deepEqual(service.catalog(guest.session).items.map(item=>item.id),['youtube-01','karafun-01']);
+  assert.deepEqual(service.catalog(guest.session).items.map(item=>item.id),['youtube-01']);
+  const unverified=service.submit(guest.session,{commandId:'command-0003',showId:after.showId,hostEpoch:after.hostEpoch,expectedRevision:after.revision,versionId:'karafun-01'});
+  assert.equal(unverified.ok,false); if (!unverified.ok) assert.equal(unverified.code,'NOT_AVAILABLE');
   assert.deepEqual(service.submit(guest.session,{commandId:'command-0002',showId:after.showId,hostEpoch:after.hostEpoch,expectedRevision:after.revision,versionId:'youtube-01'}),refused,'duplicate receipt does not create a late request');
  } finally { db.close(); }
 });

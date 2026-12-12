@@ -52,7 +52,7 @@ const launch = async (navigationFlags = []) => {
 };
 const toggle = async (page, value, queueEnabled = false, playbackEnabled = false) => {
   await page.getByRole('button', { name: 'Preferences', exact: true }).click();
-  const section = page.locator('summary').filter({ hasText: /^Local API and CLI$/ });
+  const section = page.locator('summary').filter({ hasText: /^Advanced Settings$/ });
   if (!await section.evaluate(element => element.parentElement.open)) await section.click();
   await page.getByRole('checkbox', { name: 'Enable Local API and CLI', exact: true }).setChecked(value);
   if (queueEnabled) await page.getByRole('checkbox', { name: 'Allow Local API to change the queue', exact: true }).setChecked(true);
@@ -75,7 +75,7 @@ try {
   }
   await host.getByRole('button', { name: 'Preferences', exact: true }).click();
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
-  await preferences.locator('summary').filter({ hasText: /^Local API and CLI$/ }).click();
+  await preferences.locator('summary').filter({ hasText: /^Advanced Settings$/ }).click();
   assert.match(await preferences.getByText('karabooth-cli --help', { exact: true }).innerText(), /karabooth-cli/);
   const helpWindow = app.waitForEvent('window');
   await preferences.getByRole('button', { name: 'Local API and CLI documentation', exact: true }).click();
