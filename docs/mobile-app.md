@@ -30,6 +30,8 @@ The same flow will be available from the browser account-deletion page after the
 
 Open **Search** and enter at least two characters of a song title or artist. Outside a room, search uses Karaoke Nerds. In a room, search uses the desktop host’s enabled sources. Party Tyme Karaoke requires a signed-in host with a verified Premium account. KaraFun guest search stays hidden until the host can verify an active subscription. Open a result for details such as duration, key, tempo, dates, and catalog numbers. Where offered, **Load More Songs** continues through the catalog.
 
+In a room, Search starts empty. Choose **Browse Host Library** to see saved songs the host shares, or enter a title or artist to search. **Stop Browsing** and **Clear search** return to the empty view.
+
 Tap a row under **Recent Searches** to run it again with your current room or browse sources.
 
 Tap a song or its options button to open its details. Choose **Add to Queue** for an available room recording. Use the back arrow to return to the same place in Search.

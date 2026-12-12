@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { IonButton, IonIcon } from '@ionic/react';
+import { IonButton, IonIcon, IonItem, IonLabel, IonList } from '@ionic/react';
 import { copyOutline, openOutline, shareOutline } from 'ionicons/icons';
 import { canShareInvitation, CUSTOM_REQUEST_URL, invitationMessage, openNativeSongRequest, shareSingerInvite, singerInvite } from './singer-invite';
 
@@ -21,18 +21,20 @@ export function SingerInviteActions({ slug, name }: { slug: string; name: string
   }
 
   return <div className="singer-invite-actions">
-    {canShareInvitation() && <IonButton shape="round" onClick={() => {
-      setMessage('');
-      void shareSingerInvite(invite).catch(error => {
-        if (error?.name !== 'AbortError' && !/cancel/i.test(String(error?.message ?? ''))) {
-          setManual(true);
-          setMessage('Copy this invitation and send it through Messages.');
-        }
-      });
-    }}><IonIcon icon={shareOutline} slot="start" aria-hidden="true" /> Invite to Room</IonButton>}
-    <IonButton shape="round" fill="outline" onClick={() => void copy()}>
-      <IonIcon icon={copyOutline} slot="start" aria-hidden="true" /> Copy Invitation
-    </IonButton>
+    <IonList className="singer-settings-list" aria-label="Room invitations">
+      {canShareInvitation() && <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => {
+        setMessage('');
+        void shareSingerInvite(invite).catch(error => {
+          if (error?.name !== 'AbortError' && !/cancel/i.test(String(error?.message ?? ''))) {
+            setManual(true);
+            setMessage('Copy this invitation and send it through Messages.');
+          }
+        });
+      }}><IonIcon icon={shareOutline} slot="start" aria-hidden="true" /><IonLabel>Invite to Room</IonLabel></IonItem>}
+      <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => void copy()}>
+        <IonIcon icon={copyOutline} slot="start" aria-hidden="true" /><IonLabel>Copy Invitation</IonLabel>
+      </IonItem>
+    </IonList>
     {manual && <label className="singer-invite-manual">Invitation message<textarea value={text} rows={3} readOnly onFocus={event => event.currentTarget.select()} /></label>}
     {message && <p role="status">{message}</p>}
   </div>;

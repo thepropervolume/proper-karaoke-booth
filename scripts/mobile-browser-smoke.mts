@@ -468,6 +468,35 @@ try {
     await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await response;
   };
+  const idleRoomSearch = async () => {
+    await exactButton('Browse Host Library').waitFor();
+    assert.equal(await singer.locator('.singer-result-count').textContent(), '');
+    assert.equal(await singer.getByRole('group', { name: 'Filter by source' }).count(), 0);
+    assert.equal(await singer.locator('.singer-result-row').count(), 0);
+    assert.equal(await exactButton('Load More Songs').count(), 0);
+  };
+  await exactButton('Clear search').click();
+  await idleRoomSearch();
+  await refreshSearchRoom();
+  await idleRoomSearch();
+  await singer.screenshot({ path: resolve(evidence, 'room-search-idle.png') });
+  await singer.getByRole('searchbox').fill('..');
+  await idleRoomSearch();
+  await exactButton('Browse Host Library').click();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), '');
+  await songOptions('Wonderwall').waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'room-search-browse.png') });
+  const lastSavedSong = songOptions('Room Match 54');
+  assert.equal(await lastSavedSong.count(), 0);
+  await exactButton('Load More Songs').click();
+  await lastSavedSong.waitFor();
+  await tab('Queue');
+  await tab('Search');
+  await lastSavedSong.waitFor();
+  await exactButton('Stop Browsing').click();
+  await idleRoomSearch();
+  checks.push('Joined Search is empty after clearing and polling. Browsing the saved host catalog is opt-in, paginates, survives tab changes, and can be stopped.');
+
   await singer.getByRole('searchbox').fill('Catalog Fixture');
   await songOptions('Catalog Fixture').waitFor();
   assert.equal(await songOptions('KaraFun Recording').count(), 0);
@@ -499,7 +528,20 @@ try {
   await singer.getByRole('button', { name: /^Applause/ }).click();
   await singer.getByText('Applause sent.', { exact: true }).waitFor();
   assert.equal(recordedApplause, 1);
-  await exactButton('Room and account actions').click();
+  await openRoomDetails();
+  const roomOptions = singer.getByRole('region', { name: 'Room Options' });
+  await roomOptions.getByRole('button', { name: 'Copy Invitation', exact: true }).waitFor();
+  await roomOptions.getByRole('button', { name: 'Availability', exact: true }).press('Enter');
+  await roomOptions.getByRole('spinbutton', { name: 'Minutes away' }).waitFor();
+  await roomOptions.getByRole('button', { name: 'Availability', exact: true }).press('Enter');
+  await roomOptions.getByRole('spinbutton', { name: 'Minutes away' }).waitFor({ state: 'hidden' });
+  await exactButton('Leave Room').focus();
+  await exactButton('Leave Room').scrollIntoViewIfNeeded();
+  const joinedMain = await singer.locator('.singer-workspace-main').boundingBox();
+  const roomDock = await singer.locator('.singer-workspace-dock').boundingBox();
+  const leaveRoom = await exactButton('Leave Room').boundingBox();
+  assert.ok(joinedMain && roomDock && leaveRoom && joinedMain.y + joinedMain.height <= roomDock.y + 1 &&
+    leaveRoom.y + leaveRoom.height <= joinedMain.y + joinedMain.height, 'The last room option scrolls fully clear of the mini-player.');
   await exactButton('Cast Photo').click();
   await singer.getByLabel('JPEG or PNG', { exact: true }).setInputFiles({
     name: 'fixture.png', mimeType: 'image/png',
@@ -509,6 +551,8 @@ try {
   await singer.getByText('Photo sent to the host.', { exact: true }).waitFor();
   assert.equal(recordedPhotos, 1);
   await exactButton('Close').click();
+  await tab('Search');
+  checks.push('Joined Rooms groups the options, supports keyboard disclosure and reaches Leave Room above the mini-player. Cast Photo opens the working photo sheet.');
   assert.equal(await singer.getByText('Party Tyme Recording').count(), 0);
   const roomLaterResult = songOptions('Room Match 54');
   assert.equal(await roomLaterResult.count(), 0);
@@ -802,7 +846,8 @@ try {
   assert.equal(await singer.getByRole('textbox', { name: 'Singer name', exact: true }).inputValue(), 'Alex');
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
-  await songOptions('Wonderwall').waitFor();
+  await tab('Search');
+  await idleRoomSearch();
   await openRoomDetails();
   stopPolling.abort();
   await polling;
