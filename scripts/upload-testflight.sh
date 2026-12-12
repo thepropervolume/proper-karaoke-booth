@@ -17,6 +17,7 @@ case "${TPV_IOS_UPLOAD_AUDIENCE:-internal-only}" in
     ;;
   *) fail 'Choose internal-only or app-store for the iOS upload audience.' ;;
 esac
+marketing_version="${TPV_IOS_MARKETING_VERSION:-}"
 
 verify_source() {
   [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/main &&
@@ -29,6 +30,11 @@ verify_source() {
     fail 'Enter the full SHA of the checked-out main commit after reviewing it.'
   [[ "${TPV_TESTFLIGHT_BUILD_NUMBER:-}" =~ ^[1-9][0-9]{0,3}$ ]] ||
     fail 'Enter an unused build number from 1 to 9999.'
+  if [[ -n "$marketing_version" ]]; then
+    [[ "$internal_only" == NO ]] || fail 'An iOS marketing version is only supported for app-store uploads.'
+    [[ "$marketing_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+      fail 'Enter an iOS marketing version with three numeric components, such as 1.0.1.'
+  fi
   [[ -z "$(git status --porcelain --untracked-files=normal)" ]] ||
     fail 'The reviewed checkout changed. No app was signed.'
 
@@ -46,6 +52,9 @@ NODE
   (( TPV_TESTFLIGHT_BUILD_NUMBER >= source_build )) ||
     fail 'Choose a build number at least as high as the one in the reviewed source.'
   printf 'Validated iOS upload audience: %s.\n' "$audience_label"
+  if [[ -n "$marketing_version" ]]; then
+    printf 'Validated iOS marketing version: %s.\n' "$marketing_version"
+  fi
 }
 
 
@@ -329,7 +338,7 @@ upload() {
   fi
 
   local version runner_temp scratch widget_expected
-  version="$(node -p "require('./package.json').version")"
+  version="${marketing_version:-$(node -p "require('./package.json').version")}"
   widget_expected="$(node --input-type=module <<'NODE'
 import { readFileSync } from 'node:fs';
 import { iosLiveActivityId, iosReleaseTargets } from './scripts/ios-release-targets.mjs';
@@ -372,6 +381,9 @@ NODE
     -clonedSourcePackagesDirPath "$RUNNER_TEMP/tpv-testflight-swift" -disableAutomaticPackageResolution
     -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates
     "DEVELOPMENT_TEAM=$APPLE_TEAM_ID" "CURRENT_PROJECT_VERSION=$TPV_TESTFLIGHT_BUILD_NUMBER")
+  if [[ -n "$marketing_version" ]]; then
+    archive_args+=("MARKETING_VERSION=$version")
+  fi
   local signing_style=automatic manual_profile_name='' manual_profile_uuid='' manual_identity=''
   local manual_widget_profile_name='' manual_widget_profile_uuid=''
   if [[ -n "$reusable_certificate_id" ]]; then

@@ -63,7 +63,7 @@ test('iOS upload defaults to internal-only and validates a distinct App Store au
   { skip: windowsGitBash !== null && !existsSync(windowsGitBash) }, async () => {
     const { dir, commit } = await fixture({ includeIosUpload: true });
     try {
-      const run = audience => spawnSync(windowsGitBash ?? 'bash', ['scripts/upload-testflight.sh', 'verify'], {
+      const run = (audience, version = '') => spawnSync(windowsGitBash ?? 'bash', ['scripts/upload-testflight.sh', 'verify'], {
         cwd: dir,
         encoding: 'utf8',
         env: {
@@ -77,6 +77,7 @@ test('iOS upload defaults to internal-only and validates a distinct App Store au
           TPV_REVIEWED_COMMIT: commit,
           TPV_TESTFLIGHT_BUILD_NUMBER: '14',
           TPV_IOS_UPLOAD_AUDIENCE: audience,
+          TPV_IOS_MARKETING_VERSION: version,
         },
       });
       for (const [audience, label] of [['', 'TestFlight Internal Only'], ['internal-only', 'TestFlight Internal Only'],
@@ -88,6 +89,18 @@ test('iOS upload defaults to internal-only and validates a distinct App Store au
       const invalid = run('public');
       assert.equal(invalid.status, 1);
       assert.match(invalid.stderr, /Choose internal-only or app-store/);
+      const publicVersion = run('app-store', '1.0.1');
+      assert.equal(publicVersion.status, 0, publicVersion.stderr);
+      assert.match(publicVersion.stdout, /Validated iOS marketing version: 1\.0\.1\./);
+      assert.match(publicVersion.stdout, /Mobile store candidate 0\.10\.1/);
+      for (const version of ['1.0', '01.0.1', '1.0.1-beta', '1.0.1 2.0.0']) {
+        const result = run('app-store', version);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /three numeric components/);
+      }
+      const internalVersion = run('internal-only', '1.0.1');
+      assert.equal(internalVersion.status, 1);
+      assert.match(internalVersion.stderr, /only supported for app-store uploads/);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
