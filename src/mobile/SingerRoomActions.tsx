@@ -12,8 +12,9 @@ export function SingerRequests({ client, view, listen, names }: Props & { names:
   return <section className="singer-catalog-group">
     <h2>My Requests</h2>
     {view.uncertain && <div className="singer-inline-actions">
-      <button type="button" disabled={view.busy} onClick={() => void client.checkOutcome(listen)}>Check Request Outcome</button>
-      {view.retryAvailable && <button type="button" disabled={view.busy} onClick={() => void client.retryPending(listen)}>Retry Original Request</button>}
+      <button type="button" className="singer-secondary-action" disabled={view.busy} onClick={() => void client.checkOutcome(listen)}>Check Request Outcome</button>
+      {view.retryAvailable && <button type="button" className="singer-secondary-action"
+        disabled={view.busy} onClick={() => void client.retryPending(listen)}>Retry Original Request</button>}
     </div>}
     {requests.length > 0 ? <ul className="mobile-songs">
       {requests.map(request => {
@@ -24,7 +25,7 @@ export function SingerRequests({ client, view, listen, names }: Props & { names:
             {(request.artist || song?.artist) && <span>{request.artist || song?.artist}</span>}
             <span className="singer-request-status">{status}</span></div>
           {['pending', 'accepted', 'staged'].includes(request.status) &&
-            <button type="button" disabled={locked} onClick={() => void client.withdraw(request.id, listen)}>Withdraw</button>}
+            <button type="button" className="singer-destructive-action" disabled={locked} onClick={() => void client.withdraw(request.id, listen)}>Withdraw</button>}
         </li>;
       })}
     </ul> : <p>No requests yet.</p>}
@@ -61,7 +62,7 @@ export function SingerRoomActions({ client, view, listen }: Props) {
           required value={title} maxLength={200} onChange={event => setTitle(event.currentTarget.value)} /></label>
         <label><span className="singer-visually-hidden">Artist (optional)</span><input placeholder="Artist (optional)"
           value={artist} maxLength={200} onChange={event => setArtist(event.currentTarget.value)} /></label>
-        <button type="submit" disabled={locked}>Send Suggestion</button>
+        <button type="submit" className="singer-primary-action" disabled={locked}>Send Suggestion</button>
       </form>
     </details>
     <SingerPhotoSubmission client={client} view={view} listen={listen} />

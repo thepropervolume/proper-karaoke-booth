@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { SONG_OFFER_BONUS } from '../domain/song-offers';
 import type { GuestView, SingerClient, Song } from './client';
 import './singer-song-offers.css';
@@ -14,30 +14,42 @@ export function SingerSongOfferComposer({ client, view, listen, song }: Props & 
   const [targetId, setTargetId] = useState('');
   const [sent, setSent] = useState('');
   const [error, setError] = useState('');
+  const composerId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
   if (!board) return null;
   const target = board.singers.find(singer => singer.id === targetId);
   const sender = view.snapshot?.singerName?.trim();
   if (sent) return <p className="song-offers-note" role="status">Offer sent to {sent}.</p>;
-  if (!open) return <button type="button" className="song-offers-button" disabled={locked(view)}
-    onClick={() => setOpen(true)}>Request for a singer</button>;
-  return <div className="song-offers-composer">
-    <strong>Request for a singer</strong>
-    {sender ? <p className="song-offers-note">Requesting as {sender}</p> : <p className="song-offers-note">Join with a display name to send a request.</p>}
-    {board.singers.length ? <>
-      <label>Choose a singer<select value={target?.id ?? ''} disabled={locked(view)} onChange={event => setTargetId(event.target.value)}>
-        <option value="">Select a singer</option>
-        {board.singers.map(singer => <option key={singer.id} value={singer.id}>{singer.name}</option>)}
-      </select></label>
-      <p className="song-offers-note">They get the first chance to sing it. If they decline, other singers can claim it.</p>
-      <button type="button" className="song-offers-button song-offers-primary" disabled={locked(view) || !sender || !target}
-        onClick={async () => {
-          if (!target) return;
-          setError('');
-          if (await client.offerSong(song.id, target.id, listen)) setSent(target.name);
-          else setError(client.state().message || 'This request could not be sent.');
-        }}>Send offer</button>
-      {error && <p role="alert">{error}</p>}
-    </> : <p className="song-offers-note">Other singers can be selected after they join the room.</p>}
+  const closeComposer = () => {
+    setOpen(false);
+    setTargetId('');
+    setError('');
+    trigger.current?.focus();
+  };
+  return <div className="song-offer-request">
+    <button type="button" className="song-offers-button" ref={trigger} disabled={open ? view.busy : locked(view)}
+      aria-expanded={open} aria-controls={open ? composerId : undefined}
+      onClick={open ? closeComposer : () => setOpen(true)}>Request for a singer</button>
+    {open && <form id={composerId} className="song-offers-composer" onSubmit={async event => {
+      event.preventDefault();
+      if (locked(view) || !sender || !target) return;
+      setError('');
+      if (await client.offerSong(song.id, target.id, listen)) setSent(target.name);
+      else setError(client.state().message || 'This request could not be sent.');
+    }}>
+      {sender ? <p className="song-offers-note">Requesting as {sender}</p> : <p className="song-offers-note">Join with a display name to send a request.</p>}
+      {board.singers.length ? <>
+        <label>Choose a singer<select value={target?.id ?? ''} disabled={locked(view)} onChange={event => setTargetId(event.target.value)}>
+          <option value="">Select a singer</option>
+          {board.singers.map(singer => <option key={singer.id} value={singer.id}>{singer.name}</option>)}
+        </select></label>
+        <p className="song-offers-note">They get the first chance to sing it. If they decline, other singers can claim it.</p>
+        <button type="submit" className="song-offers-button song-offers-primary"
+          disabled={locked(view) || !sender || !target}>Send offer</button>
+        {error && <p role="alert">{error}</p>}
+      </> : <p className="song-offers-note">Other singers can be selected after they join the room.</p>}
+      <button type="button" className="song-offers-button song-offers-cancel" disabled={view.busy} onClick={closeComposer}>Cancel</button>
+    </form>}
   </div>;
 }
 

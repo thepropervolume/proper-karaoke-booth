@@ -32,6 +32,8 @@ Open **Search** and enter at least two characters of a song title or artist. Out
 
 Tap a row under **Recent Searches** to run it again with your current room or browse sources.
 
+Tap a song or its options button to open its details. Choose **Add to Queue** for an available room recording. Use the back arrow to return to the same place in Search.
+
 Internet rooms need an updated relay and desktop host to share the subscription check with mobile. Co-hosts on older desktop versions can keep managing the queue and playback. Searching for a replacement track requires an updated host.
 
 Star a recording to save it to your starred playlist, or choose **Save to Playlist** to keep it in a named list. Open a playlist and drag a track’s handle to change the order. Swipe left on a track to reveal **Delete** on the right, then tap it to remove the track. The track’s actions menu also offers move and delete controls.
