@@ -246,7 +246,7 @@ try {
   await login.getByLabel('Create a password', { exact: true }).fill(enrollmentPassword);
   await authButton('Create Account').click();
   await login.getByRole('heading', { name: 'Account', exact: true }).waitFor();
-  await login.getByText(accountFixture.name, { exact: true }).waitFor();
+  await login.getByRole('heading', { name: accountFixture.name, exact: true }).waitFor();
   await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, newSession);
   assert.equal(browserHandoffs, 0);
   assert.equal(issuedLinkReads, 0, 'New registration must not use an email link.');
@@ -355,11 +355,14 @@ try {
     }
   }
   await phone.getByRole('button', { name: 'View profile', exact: true }).tap();
-  await phone.locator('.singer-vibe-setting summary').tap();
-  const vibe = phone.getByRole('group', { name: 'Vibe color' });
-  assert.ok(await vibe.getByRole('radio', { name: 'Pink' }).isChecked());
+  const phoneSettings = phone.locator('ion-list.singer-settings-list');
+  const themeRow = phoneSettings.getByRole('button', { name: /^Theme\b/ });
+  await themeRow.tap();
+  const theme = phone.getByRole('radiogroup', { name: 'Theme color' });
+  assert.ok(await theme.getByRole('radio', { name: 'Pink' }).isChecked());
   for (const [color, accent] of [['Purple', 'rgb(172, 131, 255)'], ['Blue', 'rgb(14, 183, 255)']]) {
-    await vibe.getByRole('radio', { name: color }).check();
+    await theme.getByRole('radio', { name: color }).tap();
+    await theme.getByRole('radio', { name: color, checked: true }).waitFor();
     assert.equal(await phoneNav.getByRole('tab', { name: 'Account' }).evaluate(tab => getComputedStyle(tab).color), accent);
   }
   await phoneNav.getByRole('tab', { name: 'Search', exact: true }).tap();
@@ -374,7 +377,7 @@ try {
   assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(255, 128, 186)');
   await iphone.close();
   checks.push('The iPhone singer app stays dark on a light system despite a saved Day theme. All four complete tab labels fit and respond to touch on small and home-indicator displays.');
-  checks.push('Vibe applies the selected accent throughout the app, persists on reload, and falls back to Pink for an unknown saved value.');
+  checks.push('Theme applies the selected accent throughout the app, preserves the saved choice on reload, and falls back to Pink for an unknown saved value.');
 
   const songOptions = (title: string) => exactButton('Options for ' + title);
   await singer.getByRole('searchbox').fill('Oasis');
@@ -399,19 +402,49 @@ try {
   await exactButton('Close').click();
   checks.push('Disconnected Karaoke Nerds search pages, and results save without playback or a queue action.');
   await tab('Account');
+  const settings = singer.locator('ion-list.singer-settings-list');
+  const singerNameRow = settings.locator('ion-item').filter({ has: singer.getByText('Singer Name', { exact: true }) });
   assert.equal(await singer.locator('.mobile-version').innerText(), version);
-  await singer.getByRole('button', { name: /Singer Name/ }).click();
+  assert.equal(await singer.locator('.singer-version-label').evaluate(label => getComputedStyle(label).textAlign), 'center');
+  await singer.getByRole('link', { name: 'Help & Support (opens in a new page)', exact: true }).waitFor();
+  assert.match(await singerNameRow.innerText(), /Not set/);
+  await singerNameRow.getByRole('button', { name: /^Singer Name\b/ }).click();
   await singer.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Alex');
   await exactButton('Save').click();
-  await singer.getByText('Alex', { exact: true }).waitFor();
-  await singer.getByText('Browse Sources', { exact: true }).click();
-  assert.ok(await singer.getByLabel('Karaoke Nerds', { exact: true }).isChecked());
-  assert.equal(await singer.getByLabel('KaraFun', { exact: true }).count(), 0);
-  assert.equal(await singer.getByLabel('Party Tyme Karaoke', { exact: true }).count(), 0);
+  await singerNameRow.getByText('Alex', { exact: true }).waitFor();
+  await settings.scrollIntoViewIfNeeded();
+  await singer.screenshot({ path: resolve(evidence, 'account-settings.png') });
+  const sourcesRow = settings.getByRole('button', { name: 'Browse Sources', exact: true });
+  await sourcesRow.click();
+  const nerdsSwitch = settings.getByRole('switch', { name: 'Karaoke Nerds', exact: true });
+  assert.ok(await nerdsSwitch.isChecked());
+  await nerdsSwitch.click();
+  await settings.getByRole('switch', { name: 'Karaoke Nerds', checked: false }).waitFor();
+  await nerdsSwitch.click();
+  await settings.getByRole('switch', { name: 'Karaoke Nerds', checked: true }).waitFor();
+  assert.equal(await settings.getByRole('switch', { name: 'KaraFun', exact: true }).count(), 0);
+  assert.equal(await settings.getByRole('switch', { name: 'Party Tyme Karaoke', exact: true }).count(), 0);
+  await sourcesRow.click();
+  const notificationsRow = settings.getByRole('button', { name: 'Notifications', exact: true });
+  await notificationsRow.click();
+  await settings.getByText('Device alerts require the installed Booth app for iPhone or Android.').waitFor();
+  await notificationsRow.click();
   await tab('Search');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
   assert.equal(await singer.getByRole('group', { name: 'Filter by source' }).count(), 0);
   await singer.screenshot({ path: resolve(evidence, 'browse.png') });
+  await exactButton('Clear search').click();
+  const recentSearches = singer.getByRole('list', { name: 'Recent Searches' });
+  const recentOasis = recentSearches.getByRole('button', { name: 'Oasis', exact: true });
+  await recentOasis.waitFor();
+  const recentWidth = await recentOasis.boundingBox();
+  const listWidth = await recentSearches.boundingBox();
+  assert.ok(recentWidth && listWidth && recentWidth.width >= listWidth.width - 1, 'Recent searches use the full result row.');
+  await recentOasis.press('Enter');
+  await singer.getByText('Wonderwall', { exact: true }).waitFor();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), 'Oasis');
+  assert.ok(await singer.locator('.singer-result-count').evaluate(count => count === document.activeElement));
+  checks.push('The Account rows show the saved singer name, open notification and source settings, and keep the support link and version centered.');
   checks.push('Outside a room, saved paid-provider preferences do not add paid providers to search or Account settings.');
 
   await tab('Rooms');

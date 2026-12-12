@@ -86,6 +86,13 @@ microphone mark.
   copies are used by the singer preview's Expo configuration.
 - `manifest.json`: selected identity, palette and SHA-256 hashes for generated files.
 
+### Rooms artwork
+
+Rooms uses `mobile/rooms-stage-lights.webp`, a 1280 × 720 WebP of the dark multicolor
+stage lights supplied by the owner on 12 December 2026. The WebP preserves the
+reference dimensions and drops JPEG metadata. The interface adds a contrast
+gradient in CSS.
+
 ## Packaging And Scope
 
 `electron-builder.config.mjs` uses this identity for Windows, NSIS, Linux and macOS

@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
-import { IonButton, IonIcon } from '@ionic/react';
+import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
 import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
   ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, personOutline, pulseOutline,
-  optionsOutline, searchOutline, serverOutline, starOutline, wifiOutline } from 'ionicons/icons';
+  optionsOutline, searchOutline, serverOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
@@ -34,6 +34,7 @@ import { SingerApplause, useSingerApplause } from './SingerApplause';
 import { SingerAccountProfile } from './SingerProfileDetailsEditor';
 import { SingerAccountDeletion } from './SingerAccountDeletion';
 import { SingerVibeSetting, type SingerVibe } from './SingerVibe';
+import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 import type { SignedInAccount } from './account';
 import { useSingerNavigation, type SingerScreen } from './singer-navigation';
 import { supportsSingerRequestAdjustments, TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
@@ -199,6 +200,7 @@ export function SingerWorkspace({
   const [pendingSong, setPendingSong] = useState<Song | null>(null);
   const roomBox = useRef<HTMLInputElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
+  const searchStatusRef = useRef<HTMLParagraphElement>(null);
   const [query, setQuery] = useState('');
   const [{ online, reconnectedAt }, setNetwork] = useState(() => ({ online: navigator.onLine, reconnectedAt: 0 }));
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -585,7 +587,8 @@ export function SingerWorkspace({
   const currentTabId = showTabs ? 'singer-tab-' + selectedTab : undefined;
 
   return <div className={'mobile-app singer-workspace' + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs}>
-    <main className={'singer-workspace-main' + (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
+    <main className={'singer-workspace-main' + (tab === 'profile' ? ' singer-account-main' : '') +
+      (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
       onScroll={event => scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop)}>
       <header className={'singer-screen-heading' + (playlistDetail ? ' singer-playlist-heading' : '')}>
         {tab === 'playing'
@@ -695,7 +698,7 @@ export function SingerWorkspace({
           {availableSources.map(source => <button type="button" key={source} aria-pressed={activeFilter === source}
             onClick={() => setSourceFilter(source)}>{SINGER_SOURCE_LABELS[source]}</button>)}
         </div>}
-        <p className="singer-result-count" role="status" aria-atomic="true">{searchStatus}</p>
+        <p className="singer-result-count" ref={searchStatusRef} tabIndex={-1} role="status" aria-atomic="true">{searchStatus}</p>
         {joined && room && guest ? <>
           {liveSongs.length > 0 && <ul className="singer-result-list">{liveSongs.map(song => songRow(song))}</ul>}
           {guest.nextOffset !== null && <button type="button" disabled={!roomLive || guest.busy || guest.searching} onClick={() => void room.client.more(listener)}>Load More Songs</button>}
@@ -718,11 +721,18 @@ export function SingerWorkspace({
         {!kiosk && ((!queryReady && !joined && recentSearches.length > 0) || (!resultCount && queryReady &&
           (joined ? roomLive && !guest?.searching : browseComplete))) && <div className="singer-search-help">
           {recentSearches.some(item => item !== query.trim()) && <>
-            <h2 className="singer-subheading">Recent Searches</h2>
-            <div className="singer-inline-actions">
-              {recentSearches.filter(item => item !== query.trim()).map(item =>
-                <button key={item} type="button" onClick={() => search(item)}>{item}</button>)}
-            </div>
+            <h2 className="singer-subheading" id="singer-recent-searches-title">Recent Searches</h2>
+            <ul className="singer-result-list singer-recent-searches" aria-labelledby="singer-recent-searches-title">
+              {recentSearches.filter(item => item !== query.trim()).map(item => <li className="singer-result-row" key={item}>
+                <button className="singer-song-link" type="button" onClick={event => {
+                  search(item);
+                  if (event.detail === 0) searchStatusRef.current?.focus({ preventScroll: true });
+                }}>
+                  <span className="singer-list-icon"><IonIcon icon={timeOutline} aria-hidden="true" /></span>
+                  <span className="singer-copy"><strong>{item}</strong></span>
+                </button>
+              </li>)}
+            </ul>
           </>}
           {queryReady && <p className="mobile-quiet">Try part of the title or the artist’s name.</p>}
           {queryReady && !joined && <CustomSongRequestAction />}
@@ -823,36 +833,49 @@ export function SingerWorkspace({
         {accountStatus === 'unavailable' && <p role="status">Account service unavailable.{' '}
           {onRetryAccount && <button type="button" onClick={onRetryAccount}>Try Again</button>}</p>}
         {!account && !accountStatus && onSignIn && <IonButton type="button" className="singer-ion-action" expand="block" shape="round" onClick={onSignIn}>Sign In / Create Account</IonButton>}
-        <h2 className="singer-subheading">Settings</h2>
-        <div className="singer-account-preferences">
-          <ListLink icon={personOutline} title="Singer Name" subtitle="Shown to hosts"
-            onClick={() => openSheet({ kind: 'name' }, connectName)} disabled={!store.ready} />
+        <h2 className="singer-subheading" id="singer-settings-heading">Settings</h2>
+        <IonList className="singer-settings-list" aria-labelledby="singer-settings-heading">
+          <IonItem className="singer-settings-row" button detail detailIcon={chevronForwardOutline} lines="none" aria-haspopup="dialog"
+            onClick={() => openSheet({ kind: 'name' }, connectName)} disabled={!store.ready}>
+            <IonLabel>Singer Name</IonLabel>
+            <IonNote slot="end">{connectName || 'Not set'}</IonNote>
+          </IonItem>
+          {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} />}
+          <SingerSettingsDisclosure title="Notifications" icon={notificationsOutline}>
+            <SingerNotificationSettings controller={notifications} />
+            <SingerLiveActivitySetting controller={lockScreen} />
+          </SingerSettingsDisclosure>
+          <IonItem className="singer-settings-row" button detail detailIcon={chevronForwardOutline} lines="none" onClick={() => changeTab('playlists')}>
+            <IonIcon slot="start" icon={albumsOutline} aria-hidden="true" />
+            <IonLabel>Playlists<p>Saved on this device</p></IonLabel>
+          </IonItem>
+          <SingerSettingsDisclosure title="Browse Sources" icon={serverOutline}>
+            {joined ? <p className="mobile-quiet">The host chooses the sources in this room.</p> :
+              BROWSE_SOURCES.map(source => <IonToggle className="singer-settings-toggle" key={source}
+                checked={sources.includes(source)} onIonChange={event => setSource(source, event.detail.checked)}>
+                {BROWSE_LABELS[source]}
+              </IonToggle>)}
+          </SingerSettingsDisclosure>
           {cohostRoom && accountSession && <RoomEmailSharing
             key={cohostRoom.number + ':' + accountSession.token}
             client={cohostRoom.client} accountToken={accountSession.token} />}
-          {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} />}
-          <details><summary><IonIcon icon={notificationsOutline} aria-hidden="true" /> Notifications</summary>
-            <SingerNotificationSettings controller={notifications} />
-            <SingerLiveActivitySetting controller={lockScreen} />
-          </details>
-          <ListLink icon={albumsOutline} title="Playlists" subtitle="Saved on this device" onClick={() => changeTab('playlists')} />
-          <details><summary><IonIcon icon={serverOutline} aria-hidden="true" /> Browse Sources</summary>
-            {joined ? <p className="mobile-quiet">The host chooses the sources in this room.</p> :
-              BROWSE_SOURCES.map(source => <label className="mobile-check" key={source}>
-                <input type="checkbox" checked={sources.includes(source)} onChange={event => setSource(source, event.currentTarget.checked)} />{BROWSE_LABELS[source]}
-              </label>)}
-          </details>
-        </div>
-        {account && onSignOut && <IonButton type="button" className="singer-ion-action" fill="outline" expand="block" shape="round" onClick={() => void onSignOut()}>Sign Out</IonButton>}
-        {accountSession && onAccountSessionEnded && <SingerAccountDeletion key={'deletion:' + accountSession.token} session={accountSession} onFinished={(token, outcome) => {
-          onAccountSessionEnded(token);
-          setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
-            'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
-        }} />}
-        <IonButton href="https://thepropervolume.com/contact/" target="_blank" rel="noopener noreferrer"
-          className="singer-ion-action" fill="outline" expand="block" shape="round" aria-label="Booth Support website (opens in a new page)">Booth Support</IonButton>
+        </IonList>
+        {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
+          {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
+            onAccountSessionEnded(token);
+            setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
+              'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
+          }} />}
+          {onSignOut && <IonItem className="singer-settings-row singer-settings-danger" button detail={false} lines="none" onClick={() => void onSignOut()}>
+            <IonLabel>Sign Out</IonLabel>
+          </IonItem>}
+        </IonList>}
         {store.storageError && <p role="alert">{store.storageError}</p>}
-        <p className="singer-version-label">The Proper Volume Karaoke Booth <span className="mobile-version">{appVersion}</span></p>
+        <footer className="singer-account-footer">
+          <a href="https://thepropervolume.com/contact/" target="_blank" rel="noopener noreferrer"
+            aria-label="Help & Support (opens in a new page)">Help &amp; Support</a>
+          <p className="singer-version-label">The Proper Volume Karaoke Booth <span className="mobile-version">{appVersion}</span></p>
+        </footer>
       </section>
       </div>
     </main>
@@ -945,6 +968,7 @@ export function SingerWorkspace({
             onChange={event => setSheetValue(event.currentTarget.value)} />
         </label>
         {sheet.kind === 'join' && <p className="mobile-quiet">The host uses this name to call you up.</p>}
+        {sheet.kind === 'name' && <p className="mobile-quiet">Used when you join a room.</p>}
         <IonButton type="submit" className="singer-ion-action" expand="block" shape="round"
           disabled={connecting || saving || !sheetValue.trim()}>{sheet.kind === 'join'
           ? connecting ? 'Connecting…' : guest?.joinUncertain ? 'Retry Joining' : 'Join Room' : 'Save'}</IonButton>
