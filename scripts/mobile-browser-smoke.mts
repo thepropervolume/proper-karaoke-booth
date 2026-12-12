@@ -503,9 +503,9 @@ try {
   const originalViewport = singer.viewportSize();
   assert.ok(originalViewport);
   await singer.setViewportSize({ width: 320, height: 400 });
-  const shortSongSheet = await songSheet.evaluate(async dialog => {
+  const shortSongSheet = await songSheet.evaluate(dialog => {
     const content = dialog.shadowRoot?.querySelector('[part~="content"]');
-    const scroll = await dialog.querySelector('ion-content')?.getScrollElement();
+    const scroll = dialog.querySelector('.ion-content-scroll-host');
     return {
       height: content?.getBoundingClientRect().height ?? 0, viewport: innerHeight,
       clientHeight: scroll?.clientHeight ?? 0, scrollHeight: scroll?.scrollHeight ?? 0,
@@ -524,6 +524,7 @@ try {
   await singer.getByRole('button', { name: 'Remove Wonderwall from starred songs', pressed: true }).waitFor();
   assert.equal(show.state().queue.length, 0);
   await exactButton('Close').click();
+  await singer.getByRole('searchbox').focus();
   await roomLaterResult.scrollIntoViewIfNeeded();
   const roomScroll = singer.locator('.singer-workspace-main');
   const laterScroll = await roomScroll.evaluate(element => element.scrollTop);
@@ -531,6 +532,24 @@ try {
   await roomLaterResult.click();
   const laterSheet = singer.getByRole('dialog', { name: 'Room Match 54', exact: true });
   await laterSheet.waitFor();
+  await singer.setViewportSize({ width: 390, height: 540 });
+  // A WebView resize during keyboard dismissal must not leave the panel
+  // offscreen if the compositor drops its presentation animation.
+  const recoveredPanel = await songSheet.evaluate(modal => {
+    const panel = modal.shadowRoot?.querySelector('[part~="content"]');
+    panel?.getAnimations().forEach(animation => animation.cancel());
+    const bounds = panel?.getBoundingClientRect();
+    return panel && bounds && { top: bounds.top, bottom: bounds.bottom, viewport: innerHeight, opacity: getComputedStyle(panel).opacity };
+  });
+  assert.ok(recoveredPanel && recoveredPanel.top >= 0 && recoveredPanel.top < recoveredPanel.viewport &&
+    recoveredPanel.bottom <= recoveredPanel.viewport + 1 && recoveredPanel.opacity === '1',
+  'The song panel stays visible independently of its entrance animation.');
+  await songSheet.getByRole('button', { name: 'Close', exact: true }).click();
+  await laterSheet.waitFor({ state: 'hidden' });
+  await singer.setViewportSize(originalViewport);
+  await roomLaterResult.click();
+  await laterSheet.waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'song-actions-scrolled.png') });
   await exactButton('Add to Queue').waitFor();
   await exactButton('Increase key').click();
   await exactButton('Increase key').click();

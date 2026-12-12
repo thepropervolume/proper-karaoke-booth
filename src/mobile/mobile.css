@@ -1304,6 +1304,10 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   --max-height: calc(100% - env(safe-area-inset-top, 0px) - 1rem);
   --song-action-height: max(48px, 3.25rem);
 }
+/* Keep the sheet at rest as soon as it opens, even while iOS resizes the
+   WebView to dismiss the search keyboard. Ionic still handles drag and close. */
+.singer-song-sheet::part(content) { transform: none; opacity: 1; }
+.singer-song-sheet-scroll { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
 .singer-sheet-scroll { --background: var(--bg); --color: var(--text); }
 .singer-sheet-body { padding: 1.45rem max(1rem, env(safe-area-inset-right, 0px)) calc(1.25rem + env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
 .singer-sheet-full .singer-sheet-body { padding-block-start: max(1.45rem, env(safe-area-inset-top, 0px)); }
