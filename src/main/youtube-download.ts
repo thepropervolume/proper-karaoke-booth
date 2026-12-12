@@ -17,8 +17,13 @@ export type YouTubeDownloadProgress = { id: string; versionId: string; videoId: 
   percent: number | null; message: string; cleanupNeeded: boolean };
 type RunOptions = { cwd: string; signal: AbortSignal; onLine(line: string): void; managedRuntime?: boolean };
 export type YouTubeDownloadRunner = (executable: string, args: string[], options: RunOptions) => Promise<void>;
+type YouTubeDownloadRefusal = 'rate-limited' | 'verification-required';
+const refusalMessage: Record<YouTubeDownloadRefusal, string> = {
+  'rate-limited': 'YouTube is temporarily limiting downloads. Try again later, or use a saved recording or another source.',
+  'verification-required': 'YouTube requires verification before it will allow this download. Use a saved recording or another source.',
+};
 export class YouTubeDownloadRunError extends Error {
-  constructor(readonly cleanupSafe: boolean) { super('Download process failed.'); }
+  constructor(readonly cleanupSafe: boolean, readonly refusal?: YouTubeDownloadRefusal) { super('Download process failed.'); }
 }
 type Directory = { path: string; dev: number; ino: number };
 class DownloadFailure extends Error {}
@@ -125,9 +130,10 @@ export const runYouTubeDownload: YouTubeDownloadRunner = (executable, args, opti
   abortIfNeeded(options.signal);
   return new Promise((resolve, reject) => {
     const windows = process.platform === 'win32';
-    const child = spawn(executable, args, { cwd: options.cwd, windowsHide: true, detached: !windows, shell: false, stdio: ['ignore', 'pipe', 'ignore'],
+    const child = spawn(executable, args, { cwd: options.cwd, windowsHide: true, detached: !windows, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
       env: ytDlpEnvironment(!!options.managedRuntime) });
     let spawnFailed = false, stopping: Promise<boolean> | null = null, buffer = '', finished = false;
+    let refusal: YouTubeDownloadRefusal | undefined, stderrTail = '';
     let abortTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (error?: YouTubeDownloadRunError) => {
       if (finished) return; finished = true;
@@ -162,12 +168,21 @@ export const runYouTubeDownload: YouTubeDownloadRunner = (executable, args, opti
       let end: number;
       while ((end = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, end).trim(); buffer = buffer.slice(end + 1); try { options.onLine(line); } catch {} }
     });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      // Inspect fixed upstream signals privately, with bounded carry for split chunks.
+      // A 429 warning can precede a generic verification error.
+      if (refusal === 'rate-limited') return;
+      const diagnostic = stderrTail + chunk;
+      if (/\bHTTP (?:Error )?429\b/i.test(diagnostic)) refusal = 'rate-limited';
+      else if (/sign in to confirm you(?:['’\uFFFD]re| are) not a bot/i.test(diagnostic)) refusal = 'verification-required';
+      stderrTail = diagnostic.slice(-1024);
+    });
     child.once('error', () => { spawnFailed = true; });
     child.once('close', code => {
       void (async () => {
         if (code === 0 && !options.signal.aborted) { finish(); return; }
         const safe = spawnFailed && !child.pid ? true : await stopTree();
-        finish(new YouTubeDownloadRunError(safe));
+        finish(new YouTubeDownloadRunError(safe, refusal));
       })().catch(() => finish(new YouTubeDownloadRunError(false)));
     });
   });
@@ -257,7 +272,7 @@ export class YouTubeDownloads {
       abortIfNeeded(controller.signal);
       const args = ['--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--no-simulate', '--no-overwrites', '--no-write-info-json', '--no-write-thumbnail', '--no-write-subs', '--no-write-auto-subs',
         ...managedYtDlpOptions(this.options.nodeExecutable), ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
-        '--socket-timeout', '20', '--retries', '2', '--fragment-retries', '2', '--max-filesize', '2G', '--newline', '--quiet', '--no-warnings', '--progress', '--progress-delta', '0.5',
+        '--socket-timeout', '20', '--retries', '2', '--fragment-retries', '2', '--max-filesize', '2G', '--newline', '--quiet', '--progress', '--progress-delta', '0.5',
         '--print', 'before_dl:TPV_ID:%(id)s', '--print', 'before_dl:TPV_DURATION:%(id)s:%(duration)s', '--progress-template', 'download:TPV_PROGRESS:%(progress._percent_str)s',
         '--format', (ffmpeg ? 'bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a][acodec^=mp4a]/' : '') + 'best[ext=mp4][vcodec^=avc1][acodec^=mp4a]',
         '--merge-output-format', 'mp4', '--output', 'video.%(ext)s', '--', `https://www.youtube.com/watch?v=${input.videoId}`];
@@ -278,7 +293,13 @@ export class YouTubeDownloads {
           }
         } });
         cleanupSafe = true;
-      } catch (error) { if (error instanceof YouTubeDownloadRunError) cleanupSafe = error.cleanupSafe; throw new DownloadFailure('yt-dlp could not download this video. Check yt-dlp/FFmpeg installation, the connection and video availability, then retry.'); }
+      } catch (error) {
+        if (error instanceof YouTubeDownloadRunError) {
+          cleanupSafe = error.cleanupSafe;
+          if (error.refusal) throw new DownloadFailure(refusalMessage[error.refusal]);
+        }
+        throw new DownloadFailure('yt-dlp could not download this video. Check yt-dlp/FFmpeg installation, the connection and video availability, then retry.');
+      }
       abortIfNeeded(controller.signal);
       if (!identityConfirmed || wrongIdentity) throw new DownloadFailure('The download did not confirm the selected YouTube recording.');
       progress.phase = 'verifying'; progress.message = 'Verifying the saved video.'; progress.percent = null;
