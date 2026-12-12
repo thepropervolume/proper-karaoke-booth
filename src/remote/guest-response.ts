@@ -3,7 +3,7 @@ import type { Outcome, RequestStatus } from '../domain';
 import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatalogSourceList, type SubscribedCatalogSource } from '../domain/guest-sources';
 import type { SourceId } from '../domain/settings';
 import type { RecordingKey } from '../domain/song-rating';
-import type { GuestSnapshot, Song } from './client';
+import type { GuestAdmission, GuestSnapshot, Song } from './client';
 import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 
@@ -31,9 +31,16 @@ function songs(value: unknown, limit: number): Song[] {
   return result;
 }
 
-export function parseGuestAdmission(value: unknown): { showId: string; hostEpoch: string; revision: number } {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision']) || !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision)) return invalid();
-  return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision };
+export function parseGuestAdmission(value: unknown): GuestAdmission {
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision'], ['singerIdentity']) || !id(value.showId) || !id(value.hostEpoch) ||
+      !integer(value.revision) || Object.hasOwn(value, 'singerIdentity') && value.singerIdentity !== true) return invalid();
+  return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision, ...(value.singerIdentity === true ? { singerIdentity: true } : {}) };
+}
+
+export function parseGuestJoinConflict(value: unknown): 'REVISION_CONFLICT' | 'NAME_TAKEN' | 'SINGER_PERFORMING' | undefined {
+  if (!record(value) || !fields(value, ['error'])) return;
+  const { error } = value;
+  if (error === 'REVISION_CONFLICT' || error === 'NAME_TAKEN' || error === 'SINGER_PERFORMING') return error;
 }
 
 export function parseGuestJoin(value: unknown): { session: string; singerId: string } {

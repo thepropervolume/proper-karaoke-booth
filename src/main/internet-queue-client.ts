@@ -5,13 +5,14 @@ import { lstat, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug, type InternetSessionStatus } from '../remote/internet-session-control';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
-import { JoinRevisionConflict } from './remote-queue';
+import { JoinRevisionConflict, RemoteSingerNameConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
 import type { GuestAuthority } from './remote-guest-api';
 import { parseGuestRequest } from '../relay/protocol';
 import type { CoHostAuthority, PermanentCoHosts } from './cohost-access';
 import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
+import { isCoHostAccountKey } from '../domain/cohost';
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type Connection = { baseUrl: typeof INTERNET_QUEUE_ORIGIN; ownerToken: string };
@@ -44,10 +45,18 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
     switch (call.operation) {
       case 'admission':
         if (!exact(payload, []) || session !== undefined) return denied();
-        body = authority.admissionInfo(invitation()); break;
-      case 'join':
-        if (!exact(payload, ['joinId', 'resumeSecret', 'name', 'expectedRevision']) || session !== undefined) return denied();
-        body = authority.join(invitation(), payload.joinId, payload.resumeSecret, payload.name, payload.expectedRevision); break;
+        body = { ...authority.admissionInfo(invitation()), singerIdentity: true }; break;
+      case 'join': {
+        if (session !== undefined) return denied();
+        const parsed = parseGuestRequest('join', payload, session, true);
+        if (!parsed) return denied();
+        const { joinId, resumeSecret, name, expectedRevision, deviceProof, accountKey } = parsed.payload;
+        body = authority.join(invitation(), joinId, resumeSecret, name, expectedRevision, undefined, {
+          ...(typeof deviceProof === 'string' ? { deviceProof } : {}),
+          ...(isCoHostAccountKey(accountKey) ? { accountKey } : {}),
+        });
+        break;
+      }
       case 'resume':
         if (!exact(payload, ['resumeSecret']) || session !== undefined) return denied();
         body = authority.resume(payload.resumeSecret); break;
@@ -83,6 +92,8 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
     return { requestId: call.requestId, status: 200, body };
   } catch (error) {
     if (call.operation === 'join' && error instanceof JoinRevisionConflict) return { requestId: call.requestId, status: 409, body: { error: 'REVISION_CONFLICT' } };
+    if (call.operation === 'join' && error instanceof RemoteSingerNameConflict)
+      return { requestId: call.requestId, status: 409, body: { error: record(call.payload) && call.payload.singerIdentity === true ? error.code : 'REVISION_CONFLICT' } };
     return denied();
   }
 }
@@ -280,7 +291,7 @@ export class InternetQueueClient {
   private invitation = '';
   private invitationCreated = 0;
   private controller: AbortController | undefined;
-  private opening: Promise<void> | undefined;
+  private opening: Promise<string | undefined> | undefined;
   private polling: Promise<void> | undefined;
   private stopping: Promise<void> | undefined;
   private configuring = false;
@@ -437,7 +448,7 @@ export class InternetQueueClient {
     if (!this.live(controller, epoch)) throw new RelayFailure(false);
     this.state = 'online'; this.message = 'Session online. Share the singer link to invite your guests.'; this.changed();
   }
-  async start(input: unknown): Promise<void> {
+  async start(input: unknown): Promise<string | undefined> {
     if (this.disposed || this.configuring || this.opening || this.polling || this.stopping || !['stopped', 'failed'].includes(this.state) || this.scope || this.currentRoom || this.pendingOpen) throw new Error('End the previous session before starting another.');
     if (!record(input) || !exact(input, ['slug']) || validateSessionSlug(input.slug)) throw new Error('Choose a valid session name.');
     const slug = input.slug as string, controller = new AbortController(), epoch = ++this.epoch;
@@ -452,6 +463,7 @@ export class InternetQueueClient {
         if (!this.live(controller, epoch)) return;
         const polling = this.poll(controller, epoch); this.polling = polling;
         void polling.finally(() => { if (this.polling === polling) this.polling = undefined; }).catch(() => {});
+        return slug;
       } catch (error) {
         this.closeScope();
         if (controller.signal.aborted) return;
@@ -475,7 +487,7 @@ export class InternetQueueClient {
       }
     })();
     this.opening = work;
-    try { await work; } finally { if (this.opening === work) this.opening = undefined; }
+    try { return await work; } finally { if (this.opening === work) this.opening = undefined; }
   }
   private privateInvitation(): string {
     if (!this.scope) throw new Error('Session is closed.');

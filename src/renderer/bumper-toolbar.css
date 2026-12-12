@@ -25,3 +25,9 @@
 .bumper-volume-popover label { display: flex; justify-content: space-between; gap: 8px; }
 .bumper-volume-popover output { font-variant-numeric: tabular-nums; }
 .bumper-volume-popover input[type="range"] { width: 100%; min-height: 28px; }
+.bumper-volume-popover .bumper-volume-mute {
+  justify-content: flex-start;
+  align-items: center;
+  min-height: 28px;
+}
+.bumper-volume-mute input[type="checkbox"] { margin: 0; }

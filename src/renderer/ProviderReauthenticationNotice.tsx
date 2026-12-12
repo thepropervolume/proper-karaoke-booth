@@ -46,7 +46,7 @@ export function ProviderReauthenticationNotice({ karaFun, partyTyme, karaFunStat
   }
 
   return <div className="provider-reauthentication-notice">
-    <HostNotice label="Source sign-in" message={message}
+    <HostNotice label="Source sign-in" tone="error" title="Source sign-in required" message={message}
       onDismiss={() => setDismissed(current => [...current, ...needsSignIn.map(({ name }) => name)])}>
       <div className="host-notice__actions">
         {needsSignIn.map(provider => <button type="button" key={provider.name} disabled={!!active}

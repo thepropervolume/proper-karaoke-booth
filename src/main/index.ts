@@ -62,6 +62,7 @@ import { loadLogo, saveLogo } from './logo';
 import { BumperCatalog } from './bumper-catalog';
 import { BumperController, type BumperTrack } from './bumper-controller';
 import { BumperDisplayOutput } from './bumper-display-output';
+import { effectiveBumperVolume } from '../domain/bumper-settings';
 import { ApplauseOutput } from './applause-output';
 import { applauseGenerationUnchanged, captureApplauseGeneration } from './applause-generation';
 import { PhotoDisplayOutput } from './photo-display-output';
@@ -1296,7 +1297,7 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: settings.bumperVolume, applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1787,14 +1788,29 @@ function activeRoomClient(): InternetQueueClient {
   return internetQueue;
 }
 function defaultRoomCode(client: InternetQueueClient): string {
-  const status = client.status();
-  const slug = status.suggestedSlug || status.slug;
+  const slug = client.status().suggestedSlug;
   if (!slug) throw new ControlError('invalid-request', 'Choose a room code in Live Queue.');
   return slug;
 }
 async function startInternetRoom(input: unknown): Promise<void> {
-  try { await activeRoomClient().start(input); diagnostics?.record('room-online'); }
+  let slug: string | undefined;
+  try { slug = await activeRoomClient().start(input); }
   catch (error) { diagnostics?.record('room-start-failed'); throw error; }
+  if (!slug) return;
+  diagnostics?.record('room-online');
+  const confirmedCode = slug;
+  await settingsUpdates.run(() => {
+    if (settings.liveQueueRoomCode === confirmedCode) return;
+    try { settings = writeSettings(settingsPath, { ...settings, liveQueueRoomCode: confirmedCode }); }
+    catch {
+      const message = 'Live Queue is open. KaraBooth could not save the room code for next time.';
+      eventLog?.record('warning', 'Live Queue', message);
+      if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, 'info');
+      return;
+    }
+    settingsCreated = false;
+    publishSettings();
+  });
 }
 async function stopInternetRoom(): Promise<void> {
   const client = activeRoomClient();
@@ -3366,7 +3382,7 @@ else {
     catch { eventLog?.record('warning', 'Live Queue', 'The permanent co-host list could not be opened.'); }
     internetQueue = new InternetQueueClient({ coordinator: remoteAuthority, configurationFile: roomConnectionFile, deviceProof: roomDeviceProof,
       coHost: permanentCoHosts && { permanent: permanentCoHosts, operate: operateCoHost },
-      suggestedSlug: () => settings.hostHandle,
+      suggestedSlug: () => settings.liveQueueRoomCode || settings.hostHandle,
       publish: value => {
         localShowPresence?.setInternetActive(value.state !== 'stopped');
         refreshApplicationMenu();
@@ -3399,7 +3415,7 @@ else {
     bumperOutput = new BumperDisplayOutput(request => {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);
-    }, () => settings.bumperVolume, () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
+    }, () => effectiveBumperVolume(settings), () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
     bumper = new BumperController(bumperOutput, playableBumpers, publishBumper);
   } catch (error) { bumper = null; bumperOutput = null; bumperError = error instanceof Error ? error.message : String(error); }
   const profile = app.getPath('userData');
@@ -4204,6 +4220,7 @@ else {
   ipcMain.handle('host:control-documentation', event => { guardHost(event.sender.id); return openDocumentationWindow(host, 'local-control-api'); });
   ipcMain.handle('host:save-settings', async (event, value: unknown) => {
     guardHost(event.sender.id);
+    if (shuttingDown) throw new Error('The application is closing.');
     return settingsUpdates.run(() => applyDesktopPreferences(applySettingsPatch(settings, value)));
   });
   ipcMain.handle('host:cycle-accent-color', event => {
@@ -4271,6 +4288,7 @@ else {
   ipcMain.handle('host:restart-track', event => { guardHost(event.sender.id); return restartCurrentTrack(); });
   ipcMain.handle('host:set-bumper-volume', async (event, bumperVolume: unknown) => {
     guardHost(event.sender.id);
+    if (shuttingDown) throw new Error('The application is closing.');
     return settingsUpdates.run(() => {
       settings = writeSettings(settingsPath, applySettingsPatch(settings, { bumperVolume }));
       publishSettings();
@@ -4549,7 +4567,7 @@ app.on('before-quit', event => {
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
   const homeAssistantShutdown = homeAssistantMqtt.running() ? homeAssistantMqtt.stop() : undefined;
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
-  const wait = !!remoteControllerShutdown || !!homeAssistantShutdown || !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking;
+  const wait = !!remoteControllerShutdown || !!homeAssistantShutdown || !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking || settingsUpdates.needsShutdownWait();
   const shutdown = remoteHost.shutdown();
   const internetShutdown=internetQueue?.shutdown() ?? Promise.resolve(true);
   const backupShutdown = showBackup.shutdown();
@@ -4562,6 +4580,7 @@ app.on('before-quit', event => {
   const boundedRestore = restoreRequest ? Promise.race([restoreRequest.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000))]) : Promise.resolve(true);
   const boundedSeek = Promise.race([playbackTimeline.waitForSeek().then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000))]);
   const boundedExports = Promise.race([exportShutdown, new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000))]);
+  const boundedSettings = Promise.race([settingsUpdates.idle().then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000).unref())]);
   const boundedControl = Promise.race([controlShutdown, new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
   const boundedPresence = presenceShutdown && Promise.race([
     presenceShutdown, new Promise<void>(resolve => setTimeout(resolve, 750).unref()),
@@ -4570,8 +4589,8 @@ app.on('before-quit', event => {
     remoteControllerShutdown.then(() => true, () => false),
     new Promise<boolean>(resolve => setTimeout(() => resolve(false), 6000).unref()),
   ]);
-  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence,boundedRemoteController,homeAssistantShutdown]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean,,controllerClean]) => {
-    if (controllerClean === false || !singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean) {
+  void Promise.all([shutdown, importShutdown, boundedBackup, boundedExports, cdgShutdown, boundedSeek, downloadShutdown,internetShutdown,boundedControl,singerScreenShutdown,boundedRestore,boundedPresence,boundedRemoteController,homeAssistantShutdown,boundedSettings]).then(async ([remoteClean, importClean, backupClean, exportsClean, , seekClean, downloadClean,internetClean,controlClean,singerScreenClean,restoreClean,,controllerClean,,settingsClean]) => {
+    if (controllerClean === false || !singerScreenClean || !controlClean || !remoteClean || !internetClean || !importClean || !backupClean || !exportsClean || !seekClean || !downloadClean || !restoreClean || !settingsClean) {
       // Pending asynchronous room work may still hold the Store. Exit the process
       // without closing it underneath that work; the OS releases it on exit.
       await stopBeforeRestore();

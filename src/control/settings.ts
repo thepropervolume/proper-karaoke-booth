@@ -29,7 +29,8 @@ type SettingEntry = { field: keyof Settings; member?: string; details: SettingDe
 const privateFile = 'Choose the private file in the desktop Preferences or Sources interface.';
 const localPermission = 'Change this authorization preference in the desktop Preferences interface.';
 const descriptions = {
-  hostHandle: { description: 'Public host handle used as the default Live Queue room code. Use 3–48 lowercase letters, digits or internal hyphens.' },
+  hostHandle: { description: 'Public host handle used until a Live Queue room code has been saved. Use 3–48 lowercase letters, digits or internal hyphens.' },
+  liveQueueRoomCode: { description: 'Last room code used to open Live Queue.', reason: 'Open a Live Queue session to remember a different code.' },
   hostSetupPending: { description: 'Whether the desktop is waiting for host onboarding.', reason: 'The first-run workflow manages this flag.' },
   hostZoom: { description: 'Host window zoom percentage.', choices: HOST_ZOOM_LEVELS },
   showRoomQr: { description: 'Show the Live Queue QR code when a room is online.' },
@@ -88,6 +89,7 @@ const descriptions = {
   metadataTemplates: { description: 'Ordered filename or folder metadata templates used when importing.' },
   masterVolume: { description: 'Song and applause volume as a fraction from 0 to 1.', minimum: 0, maximum: 1 },
   bumperVolume: { description: 'Bumper music volume as a fraction from 0 to 1.', minimum: 0, maximum: 1 },
+  bumperMuted: { description: 'Silence bumper music while keeping its saved volume.' },
   audioOutputId: { description: 'Selected audio output identifier. An empty string follows the system; changing this can pause playback.' },
   autoBumper: { description: 'Play bumper music during eligible interludes.' },
   autoBumperTrackId: { description: 'Track identifier for the automatic bumper.' },

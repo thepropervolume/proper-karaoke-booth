@@ -128,11 +128,16 @@ test('response projection strips private fields at every approved nesting level'
   assert.deepEqual(projectGuestResponse('request', 200, { ok: true, revision: 4, ...privateFields }), { status: 200, body: { ok: true, revision: 4 } });
 });
 
-test('error projections never forward raw exceptions and preserve only explicit join revision conflicts', () => {
+test('error projections never forward raw exceptions and preserve only explicit join conflicts', () => {
   assert.deepEqual(projectGuestResponse('request', 400, { error: '/private/password', stack: 'sensitive stack' }),
     { status: 400, body: { error: 'Request could not be completed.' } });
   assert.equal(projectGuestResponse('request', 200, new Error('/private/password')), null);
   assert.deepEqual(projectGuestResponse('join', 409, { error: 'REVISION_CONFLICT', private: 'secret' }), { status: 409, body: { error: 'REVISION_CONFLICT' } });
+  for (const code of ['NAME_TAKEN', 'SINGER_PERFORMING']) {
+    assert.deepEqual(projectGuestResponse('join', 409, { error: code, private: 'secret' }), { status: 409, body: { error: code } });
+    assert.deepEqual(projectGuestResponse('join', 409, { error: code }, true, true, true, true, true, true, false),
+      { status: 409, body: { error: 'REVISION_CONFLICT' } });
+  }
   assert.equal(projectGuestResponse('request', 409, { error: 'REVISION_CONFLICT' }), null);
   assert.equal(projectGuestResponse('join', 409, { error: '/private/password' }), null);
   assert.equal(projectGuestResponse('join', 500, { error: '/private/password' }), null);

@@ -28,7 +28,9 @@ test('internet dispatch injects private admission, preserves receipts and reject
   try {
     const scope = new RemoteRelayScope(f.coordinator.getAuthority()), invitation = scope.createInvitation(60000);
     const send = (operation: string, payload: unknown, session?: string) => dispatchInternetGuestCall(scope.authority, { requestId: randomUUID(), operation, payload, ...(session ? { session } : {}) }, () => invitation);
-    assert.equal(send('admission', {}).status, 200);
+    const admission = send('admission', {});
+    assert.equal(admission.status, 200);
+    assert.deepEqual(admission.body, { showId: 'show-00001', hostEpoch: 'epoch-0001', revision: 0, singerIdentity: true });
     assert.equal(send('admission', { invitation: token() }).status, 400);
     const joined = send('join', { joinId: randomUUID(), resumeSecret: token(), name: 'Sam', expectedRevision: 0 });
     assert.equal(joined.status, 200);
@@ -48,6 +50,24 @@ test('internet dispatch injects private admission, preserves receipts and reject
     assert.doesNotMatch(JSON.stringify(send('snapshot', {}, token())), /sqlite|path|token|stack/);
     scope.close();
     assert.equal(send('snapshot', {}, guest.session).status, 400);
+  } finally { f.store.close(); }
+});
+
+test('upgraded relay guests receive singer-name conflicts and older relays get a reusable revision conflict', () => {
+  const f = show();
+  try {
+    const scope = new RemoteRelayScope(f.coordinator.getAuthority()), invitation = scope.createInvitation(60_000);
+    const send = (name: string, identity: Record<string, unknown> = {}) => dispatchInternetGuestCall(scope.authority, {
+      requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name, expectedRevision: f.state().revision, ...identity },
+    }, () => invitation);
+    assert.equal(send('Account Singer', { singerIdentity: true, accountKey: 'a'.repeat(64) }).status, 200);
+    const modern = send('account singer', { singerIdentity: true, deviceProof: token() });
+    assert.equal(modern.status, 409);
+    assert.deepEqual(modern.body, { error: 'NAME_TAKEN' });
+    const legacy = send('account singer');
+    assert.equal(legacy.status, 409);
+    assert.deepEqual(legacy.body, { error: 'REVISION_CONFLICT' });
   } finally { f.store.close(); }
 });
 
@@ -141,7 +161,7 @@ test('missing operator profiles acquire scoped access, with an old-relay fallbac
     const device = { proof: token(), legacy, requests: [] as unknown[] };
     const f = clientFixture(undefined, device);
     try {
-      await f.client.start({ slug: 'configured-room' });
+      assert.equal(await f.client.start({ slug: 'configured-room' }), 'configured-room');
       assert.deepEqual(device.requests, [], 'An explicit private profile retains precedence.');
       await f.client.stop();
       unlinkSync(f.configurationFile);

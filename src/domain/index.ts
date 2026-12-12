@@ -22,7 +22,7 @@ export type Version = { id: string; title: string; artist: string; rating: Ratin
   source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
   metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean; hostAnnotations?: HostSongAnnotations;
   releaseDate?: string; localAddedDate?: string };
-export type Singer = { id: string; name: string; unavailableUntilMs?: number; archived?: boolean };
+export type Singer = { id: string; name: string; unavailableUntilMs?: number; archived?: boolean; accountLinked?: true; remoteReplaced?: true };
 export type Policy = { ageRestricted: boolean; includeVersionIds: string[] | null; excludeVersionIds: string[] };
 export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'completed' | 'skipped' | 'removed' | 'rejected' | 'withdrawn';
 // null means a song has no assigned person. Do not create a shared "anonymous"
