@@ -1,52 +1,63 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.41",
-  "sourceCommit": "aa8435c3a1536e4ade184c5c9650d6656d4b0a1d",
+  "version": "0.10.42",
+  "sourceCommit": "3f1b1e307f476addc049b5a99c492a40310384c5",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-70a8d1f70612.png",
+      "file": "screenshot-booth-desktop-host-970a18e314b5.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194946,
-      "sha256": "70a8d1f706123fd889768ea5829b774c8542c324987e4f522c481a22df84e8cd",
-      "alt": "KaraBooth Night host view with search results, singer preview, and a fictional singer rotation.",
+      "bytes": 194820,
+      "sha256": "970a18e314b562f49b9c031d931e69e192c7b590d86def3497720cd3111641f9",
+      "alt": "KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.",
       "caption": "Search the library while running the singer rotation."
     },
     {
-      "file": "screenshot-booth-desktop-singer-c0dbaf0d0db0.png",
+      "file": "screenshot-booth-desktop-singer-b3063478a13c.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145231,
-      "sha256": "c0dbaf0d0db0afa3f19f0fb609959c1f99d088fd95f383d5ed9327c13d0d9dea",
-      "alt": "KaraBooth Singer Display shows sample lyrics, the current singer, upcoming turns, and a show banner.",
+      "bytes": 145197,
+      "sha256": "b3063478a13c4bc8a146dd160db76d197b6c01d501d5366e977bbe58aacd08b7",
+      "alt": "KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.",
       "caption": "Display lyrics on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-907b67fc2af0.png",
+      "file": "screenshot-booth-desktop-preferences-cc419341779b.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 124567,
-      "sha256": "907b67fc2af06ca5a0de5b01a9c2e87d92e5b9037b8f81722be71ac913976e1a",
-      "alt": "Day-mode Preferences showing Queue Display actions and presentation settings.",
-      "caption": "Find Queue Display actions and controls in Preferences."
+      "bytes": 124580,
+      "sha256": "cc419341779bf9cc821b48da4e6cc75139132f82720dbff1b36cf1f055f303db",
+      "alt": "KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.",
+      "caption": "Find Queue Display controls in Preferences."
     },
     {
-      "file": "screenshot-booth-desktop-bumper-76f5f09739ce.png",
+      "file": "screenshot-booth-desktop-bumper-007997fe3bc3.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 187647,
-      "sha256": "76f5f09739cebfd7499f22682eaf81f4cbfaa6174ccec6906c3f4d6762996e65",
-      "alt": "KaraBooth host toolbar with its Bumper Music volume control open while the bumper is playing.",
+      "bytes": 187691,
+      "sha256": "007997fe3bc379a05b293b680162ee2e2eda5efd1de2275b3b2867696f1cb782",
+      "alt": "KaraBooth host toolbar with the Bumper Music volume control open.",
       "caption": "Adjust bumper music volume separately from the song."
+    },
+    {
+      "file": "screenshot-booth-desktop-video-downloads-1adbf8b472bd.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1440,
+      "height": 810,
+      "bytes": 117784,
+      "sha256": "1adbf8b472bdee93c886fa28f22449870a44e49f1a8a87c7c87ddde9da683b71",
+      "alt": "KaraBooth grouped download notice identifying a temporary YouTube limit with individual Retry download actions.",
+      "caption": "See why a YouTube download failed and retry it later."
     },
     {
       "file": "screenshot-booth-mobile-web-search-497455883c65.png",
@@ -56,9 +67,9 @@
       "height": 844,
       "bytes": 57309,
       "sha256": "497455883c652ac99f95792290ca3d5def7f0a1f5464e70bb35ebb61d7352c32",
-      "alt": "Night-mode singer web search with five fictional songs matching a Midnight query.",
+      "alt": "KaraBooth singer web search on a phone-sized browser with five sample results.",
       "caption": "Browse karaoke recordings from a phone browser."
     }
   ],
-  "captureTree": "0865d4abeb0f716de02856f215825126bd7c941942fbfa8e48ce254ee94720e2"
+  "captureTree": "a0126b7d3237e967a7f1a88bfca5a9b2ea0ea8a4683fdcb1b66e5b120773e874"
 }

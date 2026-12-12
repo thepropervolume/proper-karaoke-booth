@@ -25,35 +25,33 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.41 on Windows and mobile web, with sample songs and singers. Native mobile screenshots below are from 0.10.39.
+KaraBooth 0.10.42 on Windows and mobile web uses sample songs and singers. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-Search the library and manage the singer rotation with the singer preview alongside.
-
-![KaraBooth Night host view with search results, singer preview, and a fictional singer rotation.](docs/screenshots/screenshot-booth-desktop-host-70a8d1f70612.png)
+![KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.](docs/screenshots/screenshot-booth-desktop-host-970a18e314b5.png)
 
 ### Singer Display
 
-Give singers a separate screen for lyrics, the upcoming rotation, and the show banner.
-
-![KaraBooth Singer Display shows sample lyrics, the current singer, upcoming turns, and a show banner.](docs/screenshots/screenshot-booth-desktop-singer-c0dbaf0d0db0.png)
+![KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.](docs/screenshots/screenshot-booth-desktop-singer-b3063478a13c.png)
 
 ### Queue Display settings · light mode
 
-Search Preferences for `queue screen` to find Queue Display actions and options.
-
-![Day-mode Preferences showing Queue Display actions and presentation settings.](docs/screenshots/screenshot-booth-desktop-preferences-907b67fc2af0.png)
+![KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.](docs/screenshots/screenshot-booth-desktop-preferences-cc419341779b.png)
 
 ### Independent bumper volume
 
-Hover over or focus Bumper Music to adjust its volume separately from karaoke playback.
+![KaraBooth host toolbar with the Bumper Music volume control open.](docs/screenshots/screenshot-booth-desktop-bumper-007997fe3bc3.png)
 
-![KaraBooth host toolbar with its Bumper Music volume control open while the bumper is playing.](docs/screenshots/screenshot-booth-desktop-bumper-76f5f09739ce.png)
+### Video download diagnostics
+
+A sample YouTube rate limit shows why the downloads failed and offers Retry download for each track.
+
+![KaraBooth grouped download notice identifying a temporary YouTube limit with individual Retry download actions.](docs/screenshots/screenshot-booth-desktop-video-downloads-1adbf8b472bd.png)
 
 ### Singer companion on mobile web
 
-<img src="docs/screenshots/screenshot-booth-mobile-web-search-497455883c65.png" width="240" alt="Night-mode singer web search with five fictional songs matching a Midnight query.">
+<img src="docs/screenshots/screenshot-booth-mobile-web-search-497455883c65.png" width="240" alt="KaraBooth singer web search on a phone-sized browser with five sample results.">
 
 ### Mobile companion on Android
 
