@@ -19,6 +19,10 @@ on:
         options:
           - internal-only
           - app-store
+      marketing_version:
+        description: Optional iOS App Store version, such as 1.0.1 (app-store only)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -36,6 +40,7 @@ jobs:
       TPV_REVIEWED_COMMIT: ${{ inputs.reviewed_commit }}
       TPV_TESTFLIGHT_BUILD_NUMBER: ${{ inputs.build_number }}
       TPV_IOS_UPLOAD_AUDIENCE: ${{ inputs.audience }}
+      TPV_IOS_MARKETING_VERSION: ${{ inputs.marketing_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
