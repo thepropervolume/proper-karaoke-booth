@@ -1,29 +1,20 @@
 import React, { useRef } from 'react';
-import { createAnimation, IonButton, IonContent, IonIcon, IonModal } from '@ionic/react';
+import { IonButton, IonContent, IonIcon, IonModal } from '@ionic/react';
 import { closeOutline } from 'ionicons/icons';
 
 const detents = [0, 0.82, 1];
 const expandedDetents = [0, 1];
 
-function enterSongSheet(modal: HTMLElement) {
-  const animation = createAnimation().duration(160).easing('ease-out');
-  const backdrop = modal.shadowRoot?.querySelector('[part="backdrop"]');
-  if (backdrop) animation.addElement(backdrop).fromTo('opacity', 0, 'var(--backdrop-opacity)');
-  return animation;
-}
-
-export function SingerSheet({ title, dismiss, busy, focusField, fitContent, fullHeight, children }: {
+export function SingerSheet({ title, dismiss, busy, focusField, fullHeight, children }: {
   title: string;
   dismiss: () => void;
   busy: boolean;
   focusField?: boolean;
-  fitContent?: boolean;
   fullHeight?: boolean;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLIonModalElement>(null);
-  const expanded = fitContent || fullHeight;
-  const className = 'singer-sheet' + (fullHeight ? ' singer-sheet-full' : fitContent ? ' singer-song-sheet' : '');
+  const className = 'singer-sheet' + (fullHeight ? ' singer-sheet-full' : '');
   const body = <div className="singer-sheet-body">
     <header className="singer-sheet-heading">
       <h2>{title}</h2>
@@ -35,11 +26,9 @@ export function SingerSheet({ title, dismiss, busy, focusField, fitContent, full
     {children}
   </div>;
   return <IonModal ref={ref} isOpen className={className} aria-label={title}
-    breakpoints={expanded ? expandedDetents : detents} initialBreakpoint={expanded ? 1 : 0.82}
-    keepContentsMounted={fitContent} enterAnimation={fitContent ? enterSongSheet : undefined}
+    breakpoints={fullHeight ? expandedDetents : detents} initialBreakpoint={fullHeight ? 1 : 0.82}
     handle canDismiss={!busy} onDidDismiss={dismiss}
     onDidPresent={() => { if (focusField) ref.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus(); }}>
-    {fitContent ? <div className="singer-song-sheet-scroll ion-content-scroll-host">{body}</div>
-      : <IonContent className="singer-sheet-scroll">{body}</IonContent>}
+    <IonContent className="singer-sheet-scroll">{body}</IonContent>
   </IonModal>;
 }

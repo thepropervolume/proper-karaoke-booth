@@ -201,8 +201,8 @@ export function SingerNotificationSettings({ controller }: { controller: Control
     {permission === 'checking' && <p role="status">Checking notification settings…</p>}
     {permission === 'denied' && <p role="status">Allow notifications for Booth in your device’s Settings to receive these alerts.</p>}
     {preferences.enabled ?
-      <button type="button" onClick={() => setOption('enabled', false)}>Turn Off Device Alerts</button> :
-      permission !== 'checking' && permission !== 'denied' && <button type="button" className="mobile-primary" disabled={prompting}
+      <button type="button" className="singer-secondary-action" onClick={() => setOption('enabled', false)}>Turn Off Device Alerts</button> :
+      permission !== 'checking' && permission !== 'denied' && <button type="button" className="singer-primary-action" disabled={prompting}
         onClick={() => void enable()}>{prompting ? 'Checking…' : 'Enable Device Alerts'}</button>}
     <IonSelect interface="action-sheet" label="Remind me before my turn" labelPlacement="stacked" value={preferences.turn}
       onIonChange={event => setOption('turn', event.detail.value)}>

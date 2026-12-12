@@ -231,11 +231,13 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, live
       {stale && <p role="status">The host updated this turn. Reopen it to continue editing.</p>}
       {editable && <>
         <div className="cohost-editor-actions">
-          <button type="button" disabled={locked || !searchSupported} aria-expanded={searchSupported && swapping} onClick={() => {
+          <button type="button" className="singer-secondary-action" disabled={locked || !searchSupported}
+            aria-expanded={searchSupported && swapping} onClick={() => {
             if (swapping) resetSearch();
             setSwapping(!swapping);
           }}>{searchSupported && swapping ? 'Hide song search' : 'Swap song'}</button>
-          {song.id !== original.song.id && <button type="button" disabled={locked} onClick={() => setReplacement(null)}>Keep original song</button>}
+          {song.id !== original.song.id && <button type="button" className="singer-text-action"
+            disabled={locked} onClick={() => setReplacement(null)}>Keep original song</button>}
         </div>
         {!searchSupported && <p className="mobile-quiet">Update the desktop host to search for replacement songs.</p>}
         {searchSupported && swapping && <div className="cohost-search">
