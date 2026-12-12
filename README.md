@@ -25,29 +25,29 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.42 on Windows and mobile web uses sample songs and singers. The native mobile screenshots below are from 0.10.39.
+KaraBooth 0.10.43 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-![KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.](docs/screenshots/screenshot-booth-desktop-host-970a18e314b5.png)
+![KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.](docs/screenshots/screenshot-booth-desktop-host-2acce0b7fff5.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.](docs/screenshots/screenshot-booth-desktop-singer-b3063478a13c.png)
+![KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.](docs/screenshots/screenshot-booth-desktop-singer-aa26472f1e0d.png)
 
 ### Queue Display settings · light mode
 
-![KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.](docs/screenshots/screenshot-booth-desktop-preferences-cc419341779b.png)
+![KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.](docs/screenshots/screenshot-booth-desktop-preferences-3d98c5e0efcb.png)
 
 ### Independent bumper volume
 
-![KaraBooth host toolbar with the Bumper Music volume control open.](docs/screenshots/screenshot-booth-desktop-bumper-007997fe3bc3.png)
+![KaraBooth host toolbar with the Bumper Music volume control open.](docs/screenshots/screenshot-booth-desktop-bumper-d5702766cc55.png)
 
-### Video download diagnostics
+### YouTube download settings
 
-A sample YouTube rate limit shows why the downloads failed and offers Retry download for each track.
+Choose a local cookie file or use the app data folder. This example uses a synthetic file.
 
-![KaraBooth grouped download notice identifying a temporary YouTube limit with individual Retry download actions.](docs/screenshots/screenshot-booth-desktop-video-downloads-1adbf8b472bd.png)
+![KaraBooth Preferences showing the YouTube cookie-file controls with a synthetic file selected.](docs/screenshots/screenshot-booth-desktop-youtube-cookies-05bd56f7f31c.png)
 
 ### Singer companion on mobile web
 

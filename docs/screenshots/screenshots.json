@@ -1,63 +1,63 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.42",
-  "sourceCommit": "3f1b1e307f476addc049b5a99c492a40310384c5",
+  "version": "0.10.43",
+  "sourceCommit": "4685e2c6acc182d9ffba1a5352bbb12748815727",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-970a18e314b5.png",
+      "file": "screenshot-booth-desktop-host-2acce0b7fff5.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194820,
-      "sha256": "970a18e314b562f49b9c031d931e69e192c7b590d86def3497720cd3111641f9",
+      "bytes": 194814,
+      "sha256": "2acce0b7fff54297c9b61f48808d00c678217f426fe2afdca026070a1f3fe00a",
       "alt": "KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.",
       "caption": "Search the library while running the singer rotation."
     },
     {
-      "file": "screenshot-booth-desktop-singer-b3063478a13c.png",
+      "file": "screenshot-booth-desktop-singer-aa26472f1e0d.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145197,
-      "sha256": "b3063478a13c4bc8a146dd160db76d197b6c01d501d5366e977bbe58aacd08b7",
+      "bytes": 145286,
+      "sha256": "aa26472f1e0d2d29ae7022741d47ba3a8b5360ee47ccc27f933102092df33ff6",
       "alt": "KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.",
       "caption": "Display lyrics on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-cc419341779b.png",
+      "file": "screenshot-booth-desktop-preferences-3d98c5e0efcb.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 124580,
-      "sha256": "cc419341779bf9cc821b48da4e6cc75139132f82720dbff1b36cf1f055f303db",
+      "bytes": 124551,
+      "sha256": "3d98c5e0efcb1cde7c795bb6669f2c4d2fb99589151e316bfcb9b6e5c514ec55",
       "alt": "KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.",
       "caption": "Find Queue Display controls in Preferences."
     },
     {
-      "file": "screenshot-booth-desktop-bumper-007997fe3bc3.png",
+      "file": "screenshot-booth-desktop-bumper-d5702766cc55.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 187691,
-      "sha256": "007997fe3bc379a05b293b680162ee2e2eda5efd1de2275b3b2867696f1cb782",
+      "bytes": 187754,
+      "sha256": "d5702766cc5522b7d73187ae8add08a38a686f5cf07dd463986ef17a313c342b",
       "alt": "KaraBooth host toolbar with the Bumper Music volume control open.",
       "caption": "Adjust bumper music volume separately from the song."
     },
     {
-      "file": "screenshot-booth-desktop-video-downloads-1adbf8b472bd.png",
+      "file": "screenshot-booth-desktop-youtube-cookies-05bd56f7f31c.png",
       "platform": "desktop",
-      "theme": "night",
+      "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 117784,
-      "sha256": "1adbf8b472bdee93c886fa28f22449870a44e49f1a8a87c7c87ddde9da683b71",
-      "alt": "KaraBooth grouped download notice identifying a temporary YouTube limit with individual Retry download actions.",
-      "caption": "See why a YouTube download failed and retry it later."
+      "bytes": 116185,
+      "sha256": "05bd56f7f31c282daae5bd3ff6a77f6ab1d3017d90c3c14d4f4199d04224c056",
+      "alt": "KaraBooth Preferences showing the YouTube cookie-file controls with a synthetic file selected.",
+      "caption": "Use the default app data folder or choose a private YouTube cookie file."
     },
     {
       "file": "screenshot-booth-mobile-web-search-497455883c65.png",
@@ -71,5 +71,5 @@
       "caption": "Browse karaoke recordings from a phone browser."
     }
   ],
-  "captureTree": "a0126b7d3237e967a7f1a88bfca5a9b2ea0ea8a4683fdcb1b66e5b120773e874"
+  "captureTree": "5a7a3c38fcd45daf588c5f48c8b0139ffcdb50cd6002b38e4b332cbf2c067f00"
 }
