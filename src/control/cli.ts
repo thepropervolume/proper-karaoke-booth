@@ -4,12 +4,14 @@ import { homedir } from 'node:os';
 import packageInfo from '../../package.json';
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS } from '../domain/shortcuts';
 import { LocalControlClient, type ControlReply } from './client';
+import { closedDesktopUpdate } from './closed-desktop-update';
 import { defaultControlProfile, loadCliConfig } from './cli-config';
 import { grammar, helpFor, parseCli, type CliFormat } from './cli-grammar';
 import { formatControlCompletions, renderControlCompletion } from './cli-completion';
 import { installControlCompletion, resolveCompletionShell } from './cli-completion-install';
 import { formatCliOutput } from './cli-output';
 import type { DiscoveryAccess } from './discovery';
+import { CONTROL_QUIT_OPERATION } from './operations';
 import { CONTROL_LIMITS, ControlError } from './protocol';
 import { parseControlQueueEnvelope } from './queue';
 import { parseControlRoomAction } from './room';
@@ -29,7 +31,7 @@ export const CONTROL_CLI_HELP = helpFor([], grammar);
 type CliIO = {
   out?: (text: string) => void; err?: (text: string) => void; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform;
   home?: string; cwd?: string; isTTY?: boolean; access?: DiscoveryAccess; fetch?: typeof fetch;
-  isRunning?: (pid: number) => boolean; input?: AsyncIterable<Buffer | string>; parentShell?: () => Promise<string>;
+  isRunning?: (pid: number) => boolean; input?: AsyncIterable<Buffer | string>; offlineUpdate?: typeof closedDesktopUpdate; parentShell?: () => Promise<string>;
 };
 
 const invalid = (message: string) => new ControlError('invalid-request', message);
@@ -166,6 +168,8 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
       return client.operation({ operation: 'playback.' + action,
         ...(action === 'play' && arg ? { versionId: arg } : {}),
         ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}) });
+    case 'bumper': return client.operation({ operation: 'bumper.' + action });
+    case 'quit': return client.operation({ operation: CONTROL_QUIT_OPERATION });
     case 'tempo':
       return client.operation({ operation: 'tempo.' + action,
         ...(action === 'set' ? { value: /^[0-9]+$/.test(arg) ? Number(arg) : NaN } : {}),
@@ -231,7 +235,11 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
     const trace = values['--verbose'] && !values['-q'] ? (message: string) => err(`karabooth-cli: ${message}\n`) : undefined;
     const client = new LocalControlClient(config.profile, { access: io.access, fetch: io.fetch, isRunning: io.isRunning, endpoint: config.endpoint, trace });
     const updateProgress = isTTY && format !== 'json' && !values['-q'] ? (message: string) => err(message + '\n') : undefined;
-    const reply = await invoke(client, parsed, io, updateProgress);
+    const updateAction = path[0] === 'upgrade' ? 'install' : path[0] === 'update'
+      ? path[1] as 'install' | 'check' | 'download' | 'status' : undefined;
+    const reply = updateAction && !config.endpoint && !await client.hasDiscoveredHost()
+      ? { ok: true, result: await (io.offlineUpdate ?? closedDesktopUpdate)(updateAction, build.version, updateProgress) }
+      : await invoke(client, parsed, io, updateProgress);
     const result = record(reply) && record(reply.result) ? reply.result : undefined;
     if (result?.ok === false) {
       if (format === 'json') err(formatCliOutput(reply, format, false));

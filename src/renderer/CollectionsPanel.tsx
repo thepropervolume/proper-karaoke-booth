@@ -1,8 +1,10 @@
 import { RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CollectionsAction, CollectionsSnapshot } from '../domain/collections';
-import type { Singer, Version } from '../domain/index';
+import type { Singer } from '../domain/index';
+import { playlistTracks, type PlaylistAvailability, type PlaylistTrack } from '../domain/playlist-tracks';
 import { historyView } from '../domain/history-view';
+import { sourceIsVisible } from '../domain/source-visibility';
 import type { HistoryExportResult } from '../main/history-export';
 import { PlaylistTransferPanel } from './PlaylistTransferPanel';
 import { ImportedPlaylists } from './ImportedPlaylists';
@@ -24,6 +26,14 @@ const collectionViews = [
   ['reports', 'Show Reports', 'Review show totals and individual show summaries.'],
 ] as const;
 
+const playlistTrackStatus: Record<Exclude<PlaylistTrack['status'], 'available'>, string> = {
+  removed: 'Removed from the library',
+  'missing-file': 'Source file missing',
+  'missing-recording': 'Recording no longer in the library',
+  'source-unavailable': 'Source unavailable',
+  hidden: 'Hidden by library or show settings',
+};
+
 type Props = {
   view: CollectionView;
   singerTarget?: CollectionSingerTarget;
@@ -36,7 +46,7 @@ type Props = {
   loadMoreLatest?: () => void;
   findLatestTrack(song: SongResult): void;
   singers: Singer[];
-  versions: Version[];
+  playlistAvailability: PlaylistAvailability;
   selectedVersionId: string;
   busy: boolean;
   mutate: (action: CollectionsAction) => Promise<boolean>;
@@ -46,7 +56,8 @@ type Props = {
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, versions, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
+export function CollectionsPanel({ view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, playlistAvailability, selectedVersionId, busy, mutate, refreshCollections, selectVersion, discover }: Props) {
+  const versions = playlistAvailability.availableVersions;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     onLatestVisibility(view === 'latest');
@@ -88,9 +99,13 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
   useEffect(() => {
     if (view !== 'playlists' || !playlist || playlist.id !== pendingPlaylistFocus.current) return;
     pendingPlaylistFocus.current = '';
-    playlistHeading.current?.focus();
+    playlistHeading.current?.focus({ preventScroll: true });
+    playlistHeading.current?.scrollIntoView({ block: 'start' });
   }, [playlist, view]);
-  const songs = playlist ? data.items.filter(i => i.playlistId === playlist.id).map(i => versions.find(v => v.id === i.versionId)).filter((v): v is Version => !!v) : [];
+  const tracks = playlist && (view === 'playlists' || view === 'kj')
+    ? playlistTracks(data.items.filter(item => item.playlistId === playlist.id), data.history, playlistAvailability) : [];
+  const canAddSelected = versions.some(version => version.id === selectedVersionId &&
+    !playlistAvailability.missingMedia.has(version.id) && sourceIsVisible(version, playlistAvailability.sourceVisibility));
   const searchTerm = playlistSearch.trim().toLocaleLowerCase();
   const matchesPlaylist = (name: string, singer: string) => `${name} ${singer}`.toLocaleLowerCase().includes(searchTerm);
   const playlists = data.playlists.filter(p => p.singerId !== null && (!playlistSinger || p.singerId === playlistSinger)).map(p => ({ playlist: p,
@@ -238,7 +253,15 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
         <label>Find a playlist<input type="search" value={playlistSearch} onChange={e => setPlaylistSearch(e.target.value)} placeholder="Playlist or singer" /></label>
         {playlists.length > 0 && <ul className="playlist-browser__list" aria-label="Singer playlists">{playlists.map(({ playlist: item, singer, count }) =>
           <li key={item.id}>
-            <button type="button" className="playlist-browser__item" aria-pressed={playlistId === item.id} onClick={() => setPlaylistId(item.id)}>
+            <button type="button" className="playlist-browser__item" aria-pressed={playlistId === item.id} onClick={() => {
+              if (playlistId === item.id) {
+                playlistHeading.current?.focus({ preventScroll: true });
+                playlistHeading.current?.scrollIntoView({ block: 'start' });
+                return;
+              }
+              pendingPlaylistFocus.current = item.id;
+              setPlaylistId(item.id);
+            }}>
               <Icon name="playlist" />
               <span className="playlist-browser__title"><strong>{item.name}</strong><small>{singer}</small></span>
               <small className="playlist-browser__count">{count} {count === 1 ? 'song' : 'songs'}</small>
@@ -248,9 +271,20 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
         {playlist && <h3 ref={playlistHeading} tabIndex={-1}>{playlist.name}</h3>}
       </div> : <h3>KJ Picks</h3>}
       <p className="muted">Select a song in the library to add it here.</p>
-      <button disabled={busy || !playlist || !selectedVersionId || !versions.some(v => v.id === selectedVersionId)} onClick={() => void mutate({ type: 'add', playlistId: currentPlaylistId, versionId: selectedVersionId })}>Add selected song</button>
-      {songs.map(song => <div className="track-row" key={song.id}><div><strong>{song.title}</strong><small>{song.artist || 'Unknown artist'}</small></div><div><button onClick={() => selectVersion(song.id)}>Select</button> <button disabled={busy} onClick={() => void mutate({ type: 'remove', playlistId: currentPlaylistId, versionId: song.id })} aria-label={`Remove ${song.title} from ${playlist?.name ?? 'playlist'}`}>Remove</button></div></div>)}
-      {playlist && !songs.length && <p className="empty">This playlist has no available songs.</p>}
+      <button disabled={busy || !playlist || !canAddSelected} onClick={() => void mutate({ type: 'add', playlistId: currentPlaylistId, versionId: selectedVersionId })}>Add selected song</button>
+      {tracks.map((track, index) => <div className="track-row playlist-track" data-status={track.status} key={track.id}>
+        <div>
+          <strong>{track.title || 'Unavailable track'}</strong>
+          {track.title && <small>{track.artist || 'Unknown artist'}</small>}
+          {track.status !== 'available' && <small>{playlistTrackStatus[track.status]}</small>}
+        </div>
+        <div>
+          <button type="button" disabled={track.status !== 'available'} onClick={() => selectVersion(track.id)}>Select</button>
+          <button type="button" disabled={busy} onClick={() => void mutate({ type: 'remove', playlistId: currentPlaylistId, versionId: track.id })}
+            aria-label={`Remove ${track.title || `saved track ${index + 1}`} from ${playlist?.name ?? 'playlist'}`}>Remove</button>
+        </div>
+      </div>)}
+      {playlist && !tracks.length && <p className="empty">This playlist is empty.</p>}
     </>}
     {view === 'artists' && <><label>Artist<select value={artist} onChange={e => setArtist(e.target.value)}><option value="">Choose an artist</option>{artists.map(a => <option value={a} key={a}>{a}</option>)}</select></label>
       {versions.filter(v => artist && v.artist.trim() === artist).map(song => <div className="track-row" key={song.id}><strong>{song.title}</strong><button onClick={() => selectVersion(song.id)}>Select</button></div>)}

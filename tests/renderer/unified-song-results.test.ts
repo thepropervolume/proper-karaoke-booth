@@ -145,6 +145,22 @@ test('the older result remains when the newer revision is absent, missing, filte
 });
 
 
+test('Karaoke Nerds durations survive the exact recording join and unified rendering', () => {
+  const saved = { id: 'saved', title: 'Other title', artist: 'Same artist', rating: 'clean' as const,
+    discoveryOrigin: 'karaokenerds' as const, source: { provider: 'youtube' as const, videoId: 'abcdefghijk' } };
+  const state = { ...createInitialState('show', 'host'), versions: [saved] };
+  const tracks: LibraryCatalogTrack[] = [
+    { title: 'Song', artist: 'Same artist', youtubeId: 'abcdefghijk', durationSeconds: 245.5 },
+    { title: 'Song', artist: 'Same artist', youtubeId: 'ABCDEFGHIJK', durationSeconds: 191 },
+    { title: 'Song', artist: 'Same artist', youtubeId: '01234567890', durationSeconds: Infinity },
+  ];
+  const library = unifiedLibrary(state, 'Song', {}, 'import-oldest', 'all', tracks);
+  const rows = unifiedSongResults(library, new Set([saved.id]), { karaFunConnected: false, sort: 'import-oldest' });
+  assert.deepEqual(rows.map(row => [row.id, row.durationSeconds]), [
+    ['saved', 245.5], ['catalog:youtube:ABCDEFGHIJK', 191], ['catalog:youtube:01234567890', undefined],
+  ]);
+});
+
 test('Karaoke Nerds revisions participate only with a verified complete producer catalog number', () => {
   const state = { ...createInitialState('show', 'epoch'), versions: [olderConceited] };
   const saved = new Set(state.versions.map(row => row.id));

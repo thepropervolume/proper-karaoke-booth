@@ -91,10 +91,13 @@ const blacklistMatcher = (settings: BlacklistSettings): SongBlacklistMatcher => 
   songBlacklist: settings.songBlacklist === undefined ? [] : settings.songBlacklist,
   artistBlacklist: settings.artistBlacklist === undefined ? [] : settings.artistBlacklist,
 });
+export function versionAllowedByShowPolicy(policy: Policy, version: Pick<Version, 'id' | 'rating'>): boolean {
+  return !policy.excludeVersionIds.includes(version.id) &&
+    (policy.includeVersionIds === null || policy.includeVersionIds.includes(version.id)) &&
+    (!policy.ageRestricted || version.rating === 'clean');
+}
 function allowedVersion(state: ShowState, version: Version | undefined, blacklist: SongBlacklistMatcher): boolean {
-  if (!version || version.removedFromLibrary || state.policy.excludeVersionIds.includes(version.id)) return false;
-  if (state.policy.includeVersionIds !== null && !state.policy.includeVersionIds.includes(version.id)) return false;
-  return (!state.policy.ageRestricted || version.rating === 'clean') && !blacklist.isBlocked(version);
+  return !!version && !version.removedFromLibrary && versionAllowedByShowPolicy(state.policy, version) && !blacklist.isBlocked(version);
 }
 /** The same predicate must also guard catalog search and direct lookups. Host
  * blacklist rules remain in settings; they never become sticky show exclusions. */

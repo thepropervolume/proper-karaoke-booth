@@ -5,7 +5,7 @@ import type { ControlQueueEnvelope, ControlQueueView } from './queue';
 import type { ControlLibraryPage, ControlLibraryQuery } from './library';
 import type { ControlRoomAction, ControlRoomStatus } from './room';
 import type { ControlHomeAssistantStatus } from './home-assistant';
-import type { ControlOperation } from './operations';
+import type { ImmediateControlOperation } from './operations';
 import type { ControlSettingsAction, ControlSettingsResult } from './settings';
 
 export const CONTROL_API_VERSION = 1;
@@ -18,8 +18,9 @@ export type ControlDiscovery = ControlInstance & {format:1;host:'127.0.0.1';port
 export type ControlAction = 'settings' | 'keybindings';
 export type ControlAdapter = {
   getState(signal:AbortSignal):unknown | Promise<unknown>;
-  applyOperation?(operation: Exclude<ControlOperation, { operation: 'update.install' }>, signal: AbortSignal): unknown | Promise<unknown>;
+  applyOperation?(operation: ImmediateControlOperation, signal: AbortSignal): unknown | Promise<unknown>;
   prepareDesktopUpgrade?(version: string, signal: AbortSignal): () => void;
+  prepareQuit?(signal: AbortSignal): () => void;
   getSettings(signal:AbortSignal):unknown | Promise<unknown>;
   applySettingsChange?(action: ControlSettingsAction, signal: AbortSignal): ControlSettingsResult | Promise<ControlSettingsResult>;
   getShortcuts(signal:AbortSignal):unknown | Promise<unknown>;

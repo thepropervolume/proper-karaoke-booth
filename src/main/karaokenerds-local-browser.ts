@@ -9,7 +9,7 @@ import { karaokeNerdsAddedDay } from '../catalog/karaokenerds-date';
 import { verifiedProducerCatalogNumber } from '../catalog/producer-track-code';
 import { recentTrackRange } from '../domain/latest-tracks';
 
-export type LocalCatalogTrack = { id: number | string; artist: string; title: string; brand: string | null; brandSlug?: string; brandCode?: string; brandName?: string; catalogNumber?: string; youtubeId: string | null; dateAdded?: string; uploadDate?: string };
+export type LocalCatalogTrack = { id: number | string; artist: string; title: string; brand: string | null; brandSlug?: string; brandCode?: string; brandName?: string; catalogNumber?: string; youtubeId: string | null; dateAdded?: string; uploadDate?: string; durationSeconds?: number };
 export type LocalCatalogResult =
   | { status: 'ready'; tracks: LocalCatalogTrack[]; limited: boolean; nextCursor?: string | null; lastSuccess: number | null; source?: 'shared' | 'offline-cache'; fetchedAt?: number; stale?: boolean; revision?: string | null; cachePersisted?: boolean }
   | { status: 'missing' | 'unavailable' | 'uninitialized' | 'unauthorized' | 'forbidden' | 'configuration-error' | 'rate-limited' | 'timed-out' | 'invalid-request' | 'invalid-response'; tracks: []; limited: false; lastSuccess: null };

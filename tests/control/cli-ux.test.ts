@@ -151,6 +151,68 @@ test('desktop operations keep playback opt-in separate and reject arbitrary or m
   } });
 });
 
+test('bumper status and commands follow the playback control opt-in', async () => {
+  assert.match((await invoke(['bumper', '--help'])).out, /Usage: karabooth-cli bumper COMMAND/);
+  assert.equal((await invoke(['__complete', 'bumper', 't'])).out, 'toggle\n');
+  let playback = false;
+  const operations: string[] = [];
+  await serverFixture(async (_server, d, profile) => {
+    const run = (...args: string[]) => invoke(['--profile-dir', profile, ...args, '--json'], { access: fixtureAccess });
+    const capabilities = async () => JSON.parse((await run('capabilities')).out).result.operations as string[];
+    assert.ok((await capabilities()).includes('bumper.status'));
+    assert.ok(!(await capabilities()).includes('bumper.on'));
+    assert.equal((await run('bumper')).code, 0);
+    for (const action of ['on', 'off', 'toggle']) assert.equal((await run('bumper', action)).code, 69);
+    assert.deepEqual(operations, ['bumper.status']);
+    playback = true;
+    assert.ok((await capabilities()).includes('bumper.on'));
+    for (const action of ['on', 'off', 'toggle']) assert.equal((await run('bumper', action)).code, 0);
+    assert.deepEqual(operations, ['bumper.status', 'bumper.on', 'bumper.off', 'bumper.toggle']);
+    assert.equal((await httpControl(d, '/v1/operations', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'bumper.on', trackId: 'unexpected' }),
+    })).status, 400);
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    isPlaybackControlEnabled: () => playback,
+    applyOperation: ({ operation }) => { operations.push(operation); return { ok: true }; },
+  } });
+});
+
+test('quit is authenticated, rejects a busy host, and defers shutdown until it can reply', { timeout: 10_000 }, async () => {
+  let busy = true;
+  let prepared = 0;
+  let finishQuit!: () => void;
+  const quitFinished = new Promise<void>(resolve => { finishQuit = resolve; });
+  await serverFixture(async (_server, d, profile) => {
+    const run = (...args: string[]) => invoke(['--profile-dir', profile, ...args, '--json'], { access: fixtureAccess });
+    const post = (body: unknown, anonymous = false) => httpControl(d, '/v1/operations', {
+      method: 'POST', anonymous, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.ok(JSON.parse((await run('capabilities')).out).result.operations.includes('app.quit'));
+    assert.equal((await post({ operation: 'app.quit' }, true)).status, 401);
+    assert.equal((await post({ operation: 'app.quit', force: true })).status, 400);
+    assert.equal(prepared, 0);
+    assert.equal((await run('quit')).code, 75);
+    assert.equal(prepared, 1);
+    busy = false;
+    const reply = await run('quit');
+    assert.equal(reply.code, 0);
+    assert.equal(reply.err, '');
+    assert.equal(JSON.parse(reply.out).result.phase, 'quit-requested');
+    await quitFinished;
+    assert.equal(prepared, 2);
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    prepareQuit: signal => {
+      assert.equal(signal.aborted, false);
+      prepared++;
+      if (busy) throw new ControlError('busy', 'End the current show before closing KaraBooth.');
+      return finishQuit;
+    },
+  } });
+});
+
 test('CLI upgrade checks, waits for the download, and hands off one exact version', { timeout: 10_000 }, async () => {
   let phase = 'idle';
   let busy = true;

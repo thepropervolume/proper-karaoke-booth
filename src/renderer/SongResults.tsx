@@ -37,7 +37,7 @@ function resultValue(field: LibraryResultField, row: SongResult, file: string | 
     case 'title': return row.title;
     case 'artist': return row.artist;
     case 'source': return RESULT_PROVIDER_LABELS[row.resultProvider];
-    case 'duration': return libraryDuration(capturedMetadataValue(row.metadataFields, 'duration')) ?? row.durationSeconds ?? metadata?.durationSeconds;
+    case 'duration': return libraryDuration(capturedMetadataValue(row.metadataFields, 'duration')) ?? metadata?.durationSeconds ?? row.durationSeconds;
     case 'code': return djCodeForLibraryResult(row, metadata);
     case 'brand': return brandForLibraryResult(row, metadata);
     case 'trackNumber': return trackNumberForLibraryResult(row, metadata);
@@ -57,7 +57,7 @@ function cellText(field: LibraryResultField, value: string | number | null | und
 }
 
 export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
-  columnChoices, filenames, readMetadata, readDates, metadataRevision, missingMedia, newTrackIds, onBrowseArtist, onBrowseBrand,
+  columnChoices, filenames, cachedVideoIds, readMetadata, readDates, metadataRevision, missingMedia, newTrackIds, onBrowseArtist, onBrowseBrand,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage, searching }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
   onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
@@ -66,6 +66,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   star(row: SongResult): React.ReactNode;
   listRef: React.RefObject<HTMLDivElement | null>;
   columns: readonly LibraryResultField[]; columnChoices: readonly LibraryColumn[]; filenames: Readonly<Record<string, string>>;
+  cachedVideoIds: readonly string[];
   readMetadata: LibraryMetadataReader; readDates: LibraryMetadataReader;
   metadataRevision: string; missingMedia?: ReadonlySet<string>; newTrackIds?: ReadonlySet<string>;
   sort: LibraryResultSort; onSort(value: LibraryResultSort): void;
@@ -74,6 +75,11 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   const [windowStart, setWindowStart] = useState(0);
   const columnsTrigger = useRef<HTMLButtonElement>(null);
   const visibleStart = windowStart < rows.length ? windowStart : 0;
+  const cachedCommunityVideos = useMemo(() => new Set(cachedVideoIds), [cachedVideoIds]);
+  const resultMetadata = useCallback((field: LibraryResultField, row: SongResult, values?: ReadonlyMap<string, LibraryResultMetadata>) => {
+    if (row.resultProvider === 'karaokenerds' && (field !== 'duration' || !cachedCommunityVideos.has(row.id))) return;
+    return values?.get(row.id);
+  }, [cachedCommunityVideos]);
   const sortColumn = useMemo(() => activeLibrarySort(sort), [sort]);
   const dateSort = sortColumn?.field === 'date';
   const metadataSort = Boolean(sortColumn && !dateSort && localMetadataColumns.has(sortColumn.field));
@@ -82,15 +88,22 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   const ordered = useCallback((values?: ReadonlyMap<string, LibraryResultMetadata>) => {
     if (!sortColumn) return rows;
     const { field, direction } = sortColumn;
-    const order = rows.map(row => ({ row, value: resultValue(field, row, filenames[row.id], values?.get(row.id)) }));
+    const order = rows.map(row => ({ row, value: resultValue(field, row, filenames[row.id], resultMetadata(field, row, values)) }));
     return order.sort((a, b) => compareLibrarySortValues(a.value, b.value, direction)).map(item => item.row);
-  }, [sortColumn, rows, filenames]);
+  }, [sortColumn, rows, filenames, resultMetadata]);
   const simpleOrder = useMemo(() => metadataSort ? rows : ordered(dateSort ? dates : undefined), [metadataSort, rows, ordered, dateSort, dates]);
-  const metadataIds = useMemo(() => localResultIds(metadataSort ? rows : columns.some(field => localMetadataColumns.has(field) && !(dateSort && field === 'date'))
-    ? simpleOrder.slice(visibleStart, visibleStart + 32) : [], filenames), [metadataSort, rows, columns, dateSort, simpleOrder, visibleStart, filenames]);
+  const metadataIds = useMemo(() => {
+    const candidates = metadataSort ? rows : simpleOrder.slice(visibleStart, visibleStart + 32);
+    const needsLocal = metadataSort || columns.some(field => localMetadataColumns.has(field) && !(dateSort && field === 'date'));
+    const needsDuration = sortColumn?.field === 'duration' || columns.includes('duration');
+    const local = needsLocal ? localResultIds(candidates, filenames) : [];
+    const community = needsDuration ? candidates.filter(row => row.persisted && row.resultProvider === 'karaokenerds' &&
+      cachedCommunityVideos.has(row.id)).map(row => row.id) : [];
+    return [...local, ...community];
+  }, [metadataSort, rows, columns, dateSort, simpleOrder, visibleStart, filenames, sortColumn, cachedCommunityVideos]);
   const { values: metadata, loading } = useLibraryResultMetadata(metadataIds, metadataRevision, readMetadata);
   const orderedRows = useMemo(() => metadataSort ? ordered(metadata) : simpleOrder, [metadataSort, metadata, ordered, simpleOrder]);
-  const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], dateSort && field === 'date' ? dates.get(row.id) : metadata.get(row.id));
+  const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], resultMetadata(field, row, dateSort && field === 'date' ? dates : metadata));
   const fieldLabels = useMemo(() => new Map(columnChoices.map(field => [field.id, field.label])), [columnChoices]);
   const openColumns = (event: React.SyntheticEvent) => {
     event.preventDefault();
@@ -130,7 +143,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
       })}
       <LibraryFieldPicker value={columns} options={columnChoices} disabled={savingColumns} onChange={onColumnsChange} triggerRef={columnsTrigger} />
     </div>
-    {(loading && metadataSort || datesLoading) && <p className="library-sort-status" role="status">Reading local media details for sorting…</p>}
+    {(loading && metadataSort || datesLoading) && <p className="library-sort-status" role="status">Reading saved media details for sorting…</p>}
     <div role="listbox" aria-label="Songs">
     {orderedRows.map((row, index) => {
       const missing = missingMedia?.has(row.id);
@@ -138,11 +151,11 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
       style={{ '--provider-color': RESULT_PROVIDER_COLORS[row.resultProvider],
         '--provider-ink': RESULT_PROVIDER_INK[row.resultProvider] } as React.CSSProperties} role="option" aria-selected={row.id === selected} tabIndex={0}
       onClick={() => onSelect(row.id)} onDoubleClick={() => { onSelect(row.id); if (!missing) onQueue(row); }}
-      onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY, metadata.get(row.id)); }}
+      onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY, resultMetadata('code', row, metadata)); }}
       onKeyDown={event => {
         if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter') { event.preventDefault(); if (!missing) onQueue(row); }
-        else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, metadata.get(row.id)); }
+        else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, resultMetadata('code', row, metadata)); }
         else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); listRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus(); onSelect(orderedRows[next]?.id || ''); }
       }}>
       {visibleColumns.map(field => {
@@ -158,7 +171,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
           title={'Browse songs by ' + value} aria-label={'Browse songs by ' + value} onClick={event => { event.stopPropagation(); onBrowseArtist(value); }}
           onDoubleClick={event => event.stopPropagation()}>{value}</button>;
         if ((field === 'code' || field === 'brand') && value) {
-          const browse = brandBrowse(row, metadata.get(row.id));
+          const browse = brandBrowse(row, resultMetadata(field, row, metadata));
           if (browse) return <button type="button" className="song-option__artist song-option__cell" key={field} data-field={field}
             title={`Browse songs from ${value}`} aria-label={`Browse songs from ${value}`}
             onClick={event => { event.stopPropagation(); onBrowseBrand(browse); }} onDoubleClick={event => event.stopPropagation()}>{value}</button>;

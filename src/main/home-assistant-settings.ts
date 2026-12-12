@@ -42,6 +42,7 @@ function defaultSettings(): HomeAssistantMqttSettings {
     enabled: false, brokerHost: '', brokerPort: 8883, useTls: true, username: '',
     displayName: Buffer.byteLength(name) <= 128 && !unsafeText.test(name) ? name : 'KaraBooth',
     allowControl: false,
+    allowBumperControl: false,
   };
 }
 
@@ -65,7 +66,8 @@ function normalizeHost(value: unknown): string {
 
 function parseSettings(value: unknown): HomeAssistantMqttSettings {
   const input = asRecord(value);
-  if (typeof input.enabled !== 'boolean' || typeof input.useTls !== 'boolean' || typeof input.allowControl !== 'boolean') throw new Error('Invalid Home Assistant settings.');
+  if (typeof input.enabled !== 'boolean' || typeof input.useTls !== 'boolean' || typeof input.allowControl !== 'boolean' ||
+      (input.allowBumperControl !== undefined && typeof input.allowBumperControl !== 'boolean')) throw new Error('Invalid Home Assistant settings.');
   const host = normalizeHost(input.brokerHost);
   const brokerHost = !input.useTls && host === 'localhost' ? '127.0.0.1' : host;
   if (input.enabled && !brokerHost) throw new Error('Enter the MQTT broker hostname or IP address.');
@@ -83,7 +85,12 @@ function parseSettings(value: unknown): HomeAssistantMqttSettings {
   if (!displayName || Buffer.byteLength(displayName) > 128 || unsafeText.test(displayName)) {
     throw new Error('Enter a Home Assistant device name of up to 128 bytes without control characters.');
   }
-  return { enabled: input.enabled, brokerHost, brokerPort: input.brokerPort, useTls: input.useTls, username, displayName, allowControl: input.allowControl };
+  return { enabled: input.enabled, brokerHost, brokerPort: input.brokerPort, useTls: input.useTls, username, displayName,
+    allowControl: input.allowControl, allowBumperControl: input.allowBumperControl ?? false };
+}
+
+function hasControl(settings: HomeAssistantMqttSettings): boolean {
+  return settings.allowControl || settings.allowBumperControl;
 }
 
 function validPassword(value: unknown): value is string {
@@ -111,7 +118,7 @@ function parseStoredSettings(value: unknown): StoredSettings {
   }
   const passwordCiphertext = ciphertext('passwordCiphertext');
   const controlKeyCiphertext = ciphertext('controlKeyCiphertext');
-  if ((passwordCiphertext && !settings.username) || (settings.allowControl && !controlKeyCiphertext)) throw readError();
+  if ((passwordCiphertext && !settings.username) || (hasControl(settings) && !controlKeyCiphertext)) throw readError();
   return { version: 1, settings, deviceId: input.deviceId, passwordCiphertext, controlKeyCiphertext };
 }
 
@@ -152,9 +159,9 @@ export class HomeAssistantMqttSettingsStore {
       if (typeof password === 'string') passwordCiphertext = await this.encrypt(password);
       if (password === null) passwordCiphertext = undefined;
       let controlKeyCiphertext = current.controlKeyCiphertext;
-      if (settings.allowControl && !controlKeyCiphertext) {
+      if (hasControl(settings) && !controlKeyCiphertext) {
         controlKeyCiphertext = await this.encrypt(randomBytes(32).toString('base64url'));
-      } else if (settings.enabled && settings.allowControl && (!current.settings.enabled || !current.settings.allowControl) && controlKeyCiphertext) {
+      } else if (settings.enabled && hasControl(settings) && (!current.settings.enabled || !hasControl(current.settings)) && controlKeyCiphertext) {
         await this.decryptControlKey(controlKeyCiphertext);
       }
       const updated = { ...current, settings, passwordCiphertext, controlKeyCiphertext };
@@ -170,7 +177,7 @@ export class HomeAssistantMqttSettingsStore {
       if (!settings.enabled) return connection;
       const password = passwordCiphertext ? await this.decrypt(passwordCiphertext) : undefined;
       if (password !== undefined && !validPassword(password)) throw readError();
-      const controlKey = settings.allowControl && controlKeyCiphertext ? await this.decryptControlKey(controlKeyCiphertext) : undefined;
+      const controlKey = hasControl(settings) && controlKeyCiphertext ? await this.decryptControlKey(controlKeyCiphertext) : undefined;
       return { ...connection, password, controlKey };
     });
   }
@@ -178,7 +185,7 @@ export class HomeAssistantMqttSettingsStore {
   getControlKey(): Promise<string> {
     return this.enqueue(async () => {
       const { settings, controlKeyCiphertext } = await this.load();
-      if (!settings.enabled || !settings.allowControl || !controlKeyCiphertext) throw new Error('Enable and save Home Assistant controls before copying the control key.');
+      if (!settings.enabled || !hasControl(settings) || !controlKeyCiphertext) throw new Error('Enable and save Home Assistant controls before copying the control key.');
       return this.decryptControlKey(controlKeyCiphertext);
     });
   }

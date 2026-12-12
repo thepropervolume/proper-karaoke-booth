@@ -5,12 +5,13 @@ import { lstat, mkdir, mkdtemp, open, readdir, realpath, rmdir, unlink, link, wr
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DownloadCleanupReview } from './download-cleanup-review';
+import { libraryDuration } from '../domain/library-result-fields';
 import { hashImportFile } from './import-hash';
 import { findFfmpegTool } from './media-tool-paths';
 import { managedYtDlpOptions, ytDlpEnvironment } from './youtube-tools';
 
 export type YouTubeDownloadInput = { versionId: string; videoId: string; title: string; artist: string; brandSlug?: string };
-export type DownloadedYouTubeAsset = { versionId: string; videoId: string; path: string; fingerprint: string };
+export type DownloadedYouTubeAsset = { versionId: string; videoId: string; path: string; fingerprint: string; durationSeconds?: number };
 export type YouTubeDownloadProgress = { id: string; versionId: string; videoId: string;
   phase: 'preparing' | 'downloading' | 'verifying' | 'cancelling' | 'completed' | 'cancelled' | 'failed';
   percent: number | null; message: string; cleanupNeeded: boolean };
@@ -250,19 +251,22 @@ export class YouTubeDownloads {
       stage = await directoryInfo(await mkdtemp(join(dirname(target), '.tpv-youtube-')));
       progress.phase = 'downloading'; progress.message = 'Downloading video to the host drive.';
       let identityConfirmed = false, wrongIdentity = false;
+      let durationSeconds: number | undefined;
       let previousPercent: number | null = null, multipleSteps = false;
       const ffmpeg = await findFfmpegTool('ffmpeg');
       abortIfNeeded(controller.signal);
       const args = ['--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--no-simulate', '--no-overwrites', '--no-write-info-json', '--no-write-thumbnail', '--no-write-subs', '--no-write-auto-subs',
         ...managedYtDlpOptions(this.options.nodeExecutable), ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
         '--socket-timeout', '20', '--retries', '2', '--fragment-retries', '2', '--max-filesize', '2G', '--newline', '--quiet', '--no-warnings', '--progress', '--progress-delta', '0.5',
-        '--print', 'before_dl:TPV_ID:%(id)s', '--progress-template', 'download:TPV_PROGRESS:%(progress._percent_str)s',
+        '--print', 'before_dl:TPV_ID:%(id)s', '--print', 'before_dl:TPV_DURATION:%(id)s:%(duration)s', '--progress-template', 'download:TPV_PROGRESS:%(progress._percent_str)s',
         '--format', (ffmpeg ? 'bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a][acodec^=mp4a]/' : '') + 'best[ext=mp4][vcodec^=avc1][acodec^=mp4a]',
         '--merge-output-format', 'mp4', '--output', 'video.%(ext)s', '--', `https://www.youtube.com/watch?v=${input.videoId}`];
       cleanupSafe = false;
       try {
         await (this.options.run ?? runYouTubeDownload)(this.executable, args, { cwd: stage.path, signal: controller.signal, managedRuntime: !!this.options.nodeExecutable, onLine: line => {
           if (line.startsWith('TPV_ID:')) { if (line === `TPV_ID:${input.videoId}`) identityConfirmed = true; else wrongIdentity = true; }
+          const duration = /^TPV_DURATION:([A-Za-z0-9_-]{11}):(\d+(?:\.\d+)?)$/.exec(line);
+          if (duration && duration[1] === input.videoId) durationSeconds = libraryDuration(duration[2]);
           const match = /^TPV_PROGRESS:\s*(\d+(?:\.\d+)?)%$/.exec(line);
           if (match && !controller.signal.aborted) {
             const percent = Math.min(100, Number(match[1]));
@@ -290,7 +294,8 @@ export class YouTubeDownloads {
       // Finish that work before announcing media that a player can verify and open.
       await finalizeStage();
       abortIfNeeded(controller.signal);
-      this.commit({ versionId: input.versionId, videoId: input.videoId, path: target, fingerprint });
+      this.commit({ versionId: input.versionId, videoId: input.videoId, path: target, fingerprint,
+        ...(durationSeconds === undefined ? {} : { durationSeconds }) });
       progress.phase = 'completed'; progress.percent = 100; progress.message = 'Video saved permanently on the host drive.';
     } catch (error) {
       progress.phase = controller.signal.aborted && !timedOut ? 'cancelled' : 'failed';

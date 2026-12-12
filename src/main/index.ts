@@ -1,5 +1,5 @@
 import { partnerIds, performerIds, validAdditionalSingers } from '../domain/performers';
-import { libraryDate } from '../domain/library-result-fields';
+import { libraryDate, libraryDuration } from '../domain/library-result-fields';
 import { MobileRoomBeacon } from './mobile-room-beacon';
 import { TrackAdjustments, TrackAdjustmentDefaults } from './track-adjustments';
 // Application composition root: the host owns durable state; renderers ask for
@@ -44,7 +44,7 @@ import { openDocumentationWindow } from './documentation-window';
 import { QUEUE_DISPLAY_ACTIONS, type QueueDisplayAction, type QueueDisplayStatus } from '../shared/singer-queue-display';
 import { StartupSplash } from './startup-splash';
 import { LocalControlServer } from '../control/server';
-import type { ControlOperation } from '../control/operations';
+import type { ImmediateControlOperation } from '../control/operations';
 import { ControlError } from '../control/protocol';
 import { readControlHomeAssistant } from '../control/home-assistant';
 import { HomeAssistantMqtt } from './home-assistant-mqtt';
@@ -137,6 +137,7 @@ import { DesktopBulkCache } from './karaokenerds-desktop-cache';
 import { DownloadCleanupReviews } from './download-cleanup-review';
 import { cacheUsage, trashKaraokeNerdsCache } from './media-cache-inventory';
 import { inspectYtDlpVideo } from './karaokenerds-ytdlp';
+import { VideoDurationCache } from './video-duration-cache';
 import { resolveYtDlpExecutable, type YtDlpLaunch } from './youtube-tools';
 import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './managed-media-tools';
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
@@ -220,12 +221,21 @@ function pruneDropboxMedia(): void {
 }
 
 let communityBrowser: LocalCommunityBrowser | null = null;
+let videoDurations: VideoDurationCache | undefined;
 let sharedCatalog: SharedCatalogConnection | null = null;
 const confirmedCommunityRecordings = new ConfirmedCommunityRecordings();
 function communityRecordingScope(): string {
   const config = catalogConfigFile();
   return JSON.stringify([sourceVisibilityRevision, settings.sharedCatalogEnabled, config, existsSync(config)]);
 }
+function withKnownVideoDurations(tracks: LocalCatalogTrack[]): LocalCatalogTrack[] {
+  return tracks.map(track => {
+    if (track.durationSeconds !== undefined || !track.youtubeId) return track;
+    const durationSeconds = videoDurations?.duration(track.youtubeId);
+    return durationSeconds === undefined ? track : { ...track, durationSeconds };
+  });
+}
+
 async function filteredCatalogResult(result: LocalCatalogResult, signal?: AbortSignal): Promise<LocalCatalogResult> {
   if (result.status !== 'ready') return result;
   const blacklist = compileSongBlacklist(settings);
@@ -252,7 +262,7 @@ async function filteredCatalogResult(result: LocalCatalogResult, signal?: AbortS
     signal?.throwIfAborted();
     if (shuttingDown || scope !== communityRecordingScope()) return { status: 'unavailable', tracks: [], limited: false, lastSuccess: null };
   }
-  return { ...result, tracks };
+  return { ...result, tracks: withKnownVideoDurations(tracks) };
 }
 function catalogConfigFile(): string { return settings.sharedCatalogConfigFile || join(app.getPath('userData'), 'catalog-connection.json'); }
 async function searchKaraokeNerds(query: unknown, cursor?: unknown, signal?: AbortSignal, browse?: CatalogBrowseFilter): Promise<LocalCatalogResult> {
@@ -630,6 +640,7 @@ let metadataRead: { id: string; controller: AbortController } | null = null;
 const mediaReview = new MediaReview();
 const libraryMediaReview = new MediaReview();
 let verifiedPlayback: { generation: string; id: string; path: string; fingerprint: string; identity: MediaIdentity } | null = null;
+let durationPlaybackGeneration: string | undefined;
 let refreshedPlaybackFile: { generation: string; query: string } | null = null;
 function playbackFileQuery(generation: string): string {
   return refreshedPlaybackFile?.generation === generation ? refreshedPlaybackFile.query : '';
@@ -655,6 +666,16 @@ function timelineState() {
   playbackTimeline.sync(state.playback?.generationId ?? null, state.playback ? store.position(state.playback.generationId) : 0);
   return playbackTimeline.snapshot();
 }
+function rememberVerifiedVideoDuration(generation: string, duration: number): void {
+  if (!videoDurations || durationPlaybackGeneration === generation || verifiedPlayback?.generation !== generation ||
+      libraryDuration(duration) === undefined) return;
+  durationPlaybackGeneration = generation;
+  const media = verifiedPlayback;
+  const source = state.versions.find(version => version.id === media.id)?.source;
+  if (source?.provider === 'youtube' && sameStoredMedia(media, store.media(media.id)) &&
+      cachedVideoIdentityMatches(media.path, media.identity)) videoDurations.remember(source.videoId, duration);
+}
+
 function publishTimeline(): void {
   const value = timelineState();
   if (value.seeking || state.playback?.status !== 'playing') {
@@ -842,8 +863,10 @@ const desktopBulkCache = new DesktopBulkCache({
   async readDate(videoId, signal) {
     const { executable, nodeExecutable } = await resolveMediaDownloader(settings.ytDlpExecutable, settings.ytDlpChannel);
     signal.throwIfAborted();
-    return (await inspectYtDlpVideo(executable, `https://www.youtube.com/watch?v=${videoId}`,
-      { signal, timeoutMs: 12000, nodeExecutable })).uploadDate;
+    const metadata = await inspectYtDlpVideo(executable, `https://www.youtube.com/watch?v=${videoId}`,
+      { signal, timeoutMs: 12000, nodeExecutable });
+    if (!signal.aborted) videoDurations?.remember(metadata.youtubeId, metadata.durationSeconds);
+    return metadata.uploadDate;
   },
   async acquire(track, signal) {
     signal.throwIfAborted();
@@ -1004,6 +1027,7 @@ async function startYouTubeDownload(versionId: string, signal: AbortSignal) {
             expected.retry && !cachedVideoIdentityMatches(expected.retry.media.path, expected.retry.identity))
           throw new Error('The saved video link or source changed during the download. Review the song before retrying.');
         store.save(state, [{ id: asset.versionId, path: asset.path, fingerprint: asset.fingerprint }]);
+        videoDurations?.remember(asset.videoId, asset.durationSeconds);
         const savedVersion = state.versions.find(item => item.id === asset.versionId);
         if (savedVersion) eventLog?.record('success', 'Video Downloads', 'Saved "' + savedVersion.title + '" by "' + savedVersion.artist + '".');
         // The current Version and queued request IDs stay unchanged.
@@ -1098,13 +1122,82 @@ function senderIsDisplay(id: number): boolean { return !!display && !display.isD
 // A method name in preload is not authorization: check the actual sender again
 // at the service boundary, including calls from the singer renderer.
 function guardHost(id: number): void { if (!senderIsHost(id)) throw new Error('Operation unavailable'); }
+let manualBumperGeneration = 0;
+function manualBumperBlocked(): boolean {
+  return shuttingDown || !!state.playback || playbackTransition || youtubeAudioGate.playbackBlocked();
+}
+
+async function startManualBumper(id: string, signal?: AbortSignal): Promise<void> {
+  const controller = bumper;
+  signal?.throwIfAborted();
+  if (!controller || manualBumperBlocked()) throw new Error('Bumper music is unavailable while a song or the YouTube player is active.');
+  return youtubeAudioGate.startBumper(async () => {
+    const generation = ++manualBumperGeneration;
+    await ensureSingerDisplayReady(false, signal);
+    const canStart = () => !signal?.aborted && generation === manualBumperGeneration && !manualBumperBlocked();
+    if (!canStart()) throw new Error('Bumper music could not start.');
+    bumperError = '';
+    await controller.setOutputAvailable(true);
+    if (!canStart()) throw new Error('Bumper music could not start.');
+    const cancel = () => {
+      if (generation === manualBumperGeneration && controller.getState().status !== 'playing') void controller.stop().catch(() => {});
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      if (!await controller.start(id, true)) throw new Error('Bumper music could not start.');
+    } finally { signal?.removeEventListener('abort', cancel); }
+    publishBumper();
+  });
+}
+
+async function stopManualBumper(): Promise<void> {
+  manualBumperGeneration++;
+  automaticBumper.cancel();
+  await bumper?.stop();
+  publishBumper();
+}
+
+function liveBumperStatus() {
+  const tracks = playableBumpers();
+  const configured = tracks.find(track => track.id === settings.autoBumperTrackId);
+  const current = bumper?.getState();
+  const track = current?.trackId ? tracks.find(item => item.id === current.trackId) : configured;
+  const status = current?.status ?? 'stopped';
+  return { state: status, available: !!bumper && (!!configured || status !== 'stopped'),
+    canStart: !!bumper && !!configured && !manualBumperBlocked() && !youtubeAudioGate.bumperStartPending(),
+    trackId: current?.trackId ?? track?.id ?? null, trackName: track?.name ?? null };
+}
+
+async function applyLiveBumper(action: 'on' | 'off' | 'toggle', signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (shuttingDown) throw new ControlError('busy', 'KaraBooth is closing.');
+  const status = liveBumperStatus();
+  const pending = youtubeAudioGate.bumperStartPending();
+  if (action === 'off' || (action === 'toggle' && (pending || status.state !== 'stopped'))) {
+    try { await stopManualBumper(); }
+    catch { throw new ControlError('adapter-failed', 'Bumper music could not stop. Check audio playback in KaraBooth.'); }
+  } else if (status.state === 'stopped') {
+    if (!status.available || !status.trackId) throw new ControlError('unsupported', 'Choose a bumper track in Preferences before using this command.');
+    if (pending) throw new ControlError('busy', 'Bumper music is starting. Run karabooth-cli bumper status to check it.');
+    if (!status.canStart) throw new ControlError('busy', 'Wait for playback or the video preview to finish before starting bumper music.');
+    try { await startManualBumper(status.trackId, signal); }
+    catch { throw new ControlError('adapter-failed', 'Bumper music could not start. Check audio playback in KaraBooth.'); }
+  }
+  signal?.throwIfAborted();
+  return liveBumperStatus();
+}
+
 function bumperInfo() {
   return { tracks: [...builtInBumpers.map(({ id, name }) => ({ id, name, builtIn: true })), ...(bumperCatalog?.list() ?? []).map(track => ({ ...track, builtIn: false }))],
     status: bumper?.getState() ?? { status: 'stopped', trackId: null, generation: null },
     outputReady: !!bumper && bumper.isOutputAvailable() && displayReady,
     karaokeActive: !!state.playback || playbackTransition, canStart: !!bumper && !state.playback && !playbackTransition && !youtubeAudioGate.playbackBlocked(), error: bumperError };
 }
-function publishBumper(): void { if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:bumper-state', bumperInfo()); }
+function publishBumper(): void {
+  if (shuttingDown) return;
+  if (host && !host.isDestroyed()) host.webContents.send('host:bumper-state', bumperInfo());
+  if (homeAssistantMqtt.running()) homeAssistantMqtt.bumperChanged(liveBumperStatus());
+}
 let availabilityTimer: NodeJS.Timeout | undefined;
 function refreshAvailabilityDeadline(): void {
   if (availabilityTimer) clearTimeout(availabilityTimer);
@@ -1386,6 +1479,15 @@ async function checkForStartupUpdate(window: BrowserWindow): Promise<void> {
 let upgradeInProgress = false;
 const desktopUpgradeBusy = () => restoreBusy() || configurationBusy || !!restorePending || !!internetQueue?.needsShutdownWait() ||
   remoteHost.needsShutdownWait() || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait();
+function prepareControlQuit(signal: AbortSignal): () => void {
+  signal.throwIfAborted();
+  if (!settings.localControlEnabled || shuttingDown) throw new ControlError('disabled', 'Local control is disabled.');
+  if (upgradeInProgress || desktopUpgradeBusy()) throw new ControlError('busy', 'End active shows, rooms and imports before closing KaraBooth from the CLI.');
+  return () => {
+    if (settings.localControlEnabled && !shuttingDown && !upgradeInProgress && !desktopUpgradeBusy()) app.quit();
+  };
+}
+
 async function upgradeDesktopNow(): Promise<void> {
   if (!desktopUpdates || upgradeInProgress || shuttingDown) return;
   if (desktopUpgradeBusy()) throw new Error('End active shows, rooms and imports before upgrading KaraBooth.');
@@ -1869,8 +1971,10 @@ const homeAssistantMqtt = new HomeAssistantMqtt({
       room: internetQueue ? projectControlRoom(internetQueue.status()) : null,
       queue: { queued, pending: view.requests.length - queued, truncated: view.truncated },
       playback: state.playback?.status ?? 'idle',
+      bumper: liveBumperStatus(),
     };
   },
+  bumperAction: async (action, signal) => { await applyLiveBumper(action, signal); },
   roomAction: action => {
     const client = activeRoomClient();
     const room = client.status();
@@ -1885,6 +1989,7 @@ const homeAssistantMqtt = new HomeAssistantMqtt({
 async function reconcileHomeAssistant(): Promise<void> {
   homeAssistantSettingsError = undefined;
   try {
+    await homeAssistantMqtt.stop();
     const connection = await homeAssistantSettings.getConnection();
     if (!shuttingDown) await homeAssistantMqtt.configure(connection);
   } catch {
@@ -1913,7 +2018,7 @@ function saveHostShortcuts(value: unknown): Shortcuts {
   return shortcuts;
 }
 
-async function localControlOperation(command: Exclude<ControlOperation, { operation: 'update.install' }>, signal: AbortSignal): Promise<unknown> {
+async function localControlOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   if (shuttingDown || !settings.localControlEnabled) throw new ControlError('disabled', 'Local control is disabled.');
   switch (command.operation) {
@@ -1943,6 +2048,11 @@ async function localControlOperation(command: Exclude<ControlOperation, { operat
       if (playbackTransition || !displayReady || !state.playback) return { ok: false, error: 'The player is not ready to seek.' };
       timelineState();
       return playbackTimeline.seek({ generation: state.playback.generationId, position: command.position });
+    case 'bumper.status':
+      return liveBumperStatus();
+    case 'bumper.on': return applyLiveBumper('on', signal);
+    case 'bumper.off': return applyLiveBumper('off', signal);
+    case 'bumper.toggle': return applyLiveBumper('toggle', signal);
     case 'tempo.status':
       return trackAdjustments.snapshot();
     case 'tempo.set':
@@ -2014,6 +2124,7 @@ async function reconcileLocalControl(): Promise<void> {
     getState: signal => { available(signal); return state; },
     applyOperation: localControlOperation,
     prepareDesktopUpgrade: prepareControlDesktopUpgrade,
+    prepareQuit: prepareControlQuit,
     getQueue: signal => { available(signal); return projectControlQueue(state, settings.rotationMode, Date.now()); },
     getRoom: signal => { available(signal); return projectControlRoom(activeRoomClient().status()); },
     getHomeAssistant: (profileDirectory, includeToken, signal) => {
@@ -2204,11 +2315,13 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
   if (automatic && !hidden) window.showInactive();
   if (!hidden && settings.singerDisplayFullscreen) fullscreen.set(true);
 }
-async function ensureSingerDisplayReady(showVisible = true): Promise<void> {
+async function ensureSingerDisplayReady(showVisible = true, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   await createDisplay(true, !showVisible);
   const window = display;
   const deadline = performance.now() + 8000;
   for (;;) {
+    signal?.throwIfAborted();
     if (shuttingDown) throw new Error('The application is closing.');
     if (!window || display !== window || window.isDestroyed()) throw new Error('The singer display closed before it was ready. Press Play to reopen it.');
     if (displayReady) return;
@@ -3094,6 +3207,8 @@ else {
   const localData = process.platform === 'win32' ? process.env.LOCALAPPDATA : process.env.XDG_DATA_HOME || join(app.getPath('home'), '.local', 'share');
   communityBrowser = new LocalCommunityBrowser(join(localData || app.getPath('userData'), 'ProperKaraokeBooth', 'karaokenerds', 'community.sqlite'));
   sharedCatalog = new SharedCatalogConnection(join(app.getPath('userData'), 'shared-catalog-cache', 'queries.json'));
+  try { videoDurations = new VideoDurationCache(join(app.getPath('userData'), 'video-durations.sqlite')); }
+  catch { /* Optional search metadata must not hinder startup. */ }
   logoData = await loadLogo(logoPath);
   if (shuttingDown) return;
   const openingStore = await Store.openForHost(join(app.getPath('userData'), 'show.sqlite'));
@@ -3783,7 +3898,7 @@ else {
       return { status: 'ready', tracks: [], limited: false, lastSuccess: null };
     const result = communityBrowser.latest(settings.latestTrackDays, cursor as string | undefined);
     const blacklist = compileSongBlacklist(settings);
-    return result.status === 'ready' ? { ...result, tracks: result.tracks.filter(row => !blacklist.isBlocked(row)) } : result;
+    return result.status === 'ready' ? { ...result, tracks: withKnownVideoDurations(result.tracks.filter(row => !blacklist.isBlocked(row))) } : result;
   });
   ipcMain.handle('host:provider-catalog-status', event => { guardHost(event.sender.id); return providerCatalog.status(ACCOUNT_CATALOG_IDS); });
   ipcMain.handle('host:provider-catalog-search', (event, query: unknown, scope: unknown) => {
@@ -4159,17 +4274,15 @@ else {
   });
   ipcMain.handle('host:start-bumper', async (event, id: unknown) => {
     guardHost(event.sender.id);
-    if (!bumper || typeof id !== 'string' || state.playback || playbackTransition) throw new Error('Bumper music is unavailable while a song or the YouTube player is active.');
-    return youtubeAudioGate.startBumper(async () => {
-      await ensureSingerDisplayReady(false);
-      if (state.playback || playbackTransition) throw new Error('Bumper music is unavailable while a song is active.');
-      bumperError = '';
-      await bumper!.setOutputAvailable(true);
-      if (!await bumper!.start(id, true)) throw new Error('Could not start bumper music.');
-      publishBumper(); return bumperInfo();
-    });
+    if (typeof id !== 'string') throw new Error('Choose a bumper track.');
+    await startManualBumper(id);
+    return bumperInfo();
   });
-  ipcMain.handle('host:stop-bumper', async event => { guardHost(event.sender.id); automaticBumper.cancel(); if (bumper) await bumper.stop(); publishBumper(); return bumperInfo(); });
+  ipcMain.handle('host:stop-bumper', async event => {
+    guardHost(event.sender.id);
+    await stopManualBumper();
+    return bumperInfo();
+  });
   ipcMain.handle('host:import', async (event, kind: unknown) => {
     guardHost(event.sender.id);
     if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'dropbox' && kind !== 'choose') throw new Error('Invalid import type.');
@@ -4275,6 +4388,7 @@ else {
     if (value.type === 'timeline') {
       if (typeof value.position === 'number' && typeof value.duration === 'number' && typeof value.seekable === 'boolean' &&
           playbackTimeline.report(state.playback.generationId, { position: value.position, duration: value.duration, seekable: value.seekable })) {
+        if (!restorePending) rememberVerifiedVideoDuration(state.playback.generationId, value.duration);
         if (state.playback.status === 'playing' && !restorePending) {
           const timeline = playbackTimeline.snapshot();
           localShowPresence?.observePlayback(state.playback.generationId, timeline.position);
@@ -4377,6 +4491,8 @@ function waitForImport(job: ImportJob): Promise<boolean> {
 // Fence new work before awaiting shutdown. Otherwise a late download, seek or
 // guest reply could still mutate the show after its database connection closes.
 app.on('before-quit', event => {
+  try { videoDurations?.close(); } catch { /* Optional cache does not block shutdown. */ }
+  videoDurations = undefined;
   startupSplash?.dismiss();
   startupSplash = null;
   const presenceShutdown = localShowPresence?.shutdown();
