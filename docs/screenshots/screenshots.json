@@ -1,75 +1,75 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.43",
-  "sourceCommit": "4685e2c6acc182d9ffba1a5352bbb12748815727",
+  "version": "0.10.44",
+  "sourceCommit": "0b16bc397217f4a769a45e86efde1b4f7254f08a",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-2acce0b7fff5.png",
+      "file": "screenshot-booth-desktop-host-ac5e6f09cb11.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194814,
-      "sha256": "2acce0b7fff54297c9b61f48808d00c678217f426fe2afdca026070a1f3fe00a",
-      "alt": "KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.",
-      "caption": "Search the library while running the singer rotation."
+      "bytes": 194735,
+      "sha256": "ac5e6f09cb115577347dc5be07f2518dccfe107a6643f23a1066dbbf30e67402",
+      "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
+      "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-aa26472f1e0d.png",
+      "file": "screenshot-booth-desktop-singer-b304c459c5e8.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145286,
-      "sha256": "aa26472f1e0d2d29ae7022741d47ba3a8b5360ee47ccc27f933102092df33ff6",
-      "alt": "KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.",
-      "caption": "Display lyrics on a separate screen."
+      "bytes": 145307,
+      "sha256": "b304c459c5e809bab0023d86317cd36f9d3e9395d07f77a53913d55b29995f90",
+      "alt": "KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.",
+      "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-3d98c5e0efcb.png",
+      "file": "screenshot-booth-desktop-preferences-d4925717d790.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 124551,
-      "sha256": "3d98c5e0efcb1cde7c795bb6669f2c4d2fb99589151e316bfcb9b6e5c514ec55",
-      "alt": "KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.",
-      "caption": "Find Queue Display controls in Preferences."
+      "bytes": 115401,
+      "sha256": "d4925717d790663fc6999d5eb7e833c3bf0a3100a60926f58d33929695c8494f",
+      "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
+      "caption": "Manage Live Queue from Preferences."
     },
     {
-      "file": "screenshot-booth-desktop-bumper-d5702766cc55.png",
-      "platform": "desktop",
-      "theme": "day",
-      "width": 1440,
-      "height": 810,
-      "bytes": 187754,
-      "sha256": "d5702766cc5522b7d73187ae8add08a38a686f5cf07dd463986ef17a313c342b",
-      "alt": "KaraBooth host toolbar with the Bumper Music volume control open.",
-      "caption": "Adjust bumper music volume separately from the song."
-    },
-    {
-      "file": "screenshot-booth-desktop-youtube-cookies-05bd56f7f31c.png",
-      "platform": "desktop",
-      "theme": "day",
-      "width": 1440,
-      "height": 810,
-      "bytes": 116185,
-      "sha256": "05bd56f7f31c282daae5bd3ff6a77f6ab1d3017d90c3c14d4f4199d04224c056",
-      "alt": "KaraBooth Preferences showing the YouTube cookie-file controls with a synthetic file selected.",
-      "caption": "Use the default app data folder or choose a private YouTube cookie file."
-    },
-    {
-      "file": "screenshot-booth-mobile-web-search-497455883c65.png",
+      "file": "screenshot-booth-mobile-web-search-fe27781430db.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 57309,
-      "sha256": "497455883c652ac99f95792290ca3d5def7f0a1f5464e70bb35ebb61d7352c32",
-      "alt": "KaraBooth singer web search on a phone-sized browser with five sample results.",
-      "caption": "Browse karaoke recordings from a phone browser."
+      "bytes": 40252,
+      "sha256": "fe27781430dbf6f636672cfdd4d574890722c2a2dce6637d8147ca0f74e99f7a",
+      "alt": "KaraBooth mobile Search in a sample room, showing the Browse Host Library option before any results.",
+      "caption": "Choose when to browse the host’s library."
+    },
+    {
+      "file": "screenshot-booth-mobile-web-library-9d8b197699c8.png",
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "bytes": 81059,
+      "sha256": "9d8b197699c8aa685f48e33dd56b6e1fda67448e3476931d9fb024504ff01565",
+      "alt": "KaraBooth mobile Search showing a sample room’s library after choosing to browse.",
+      "caption": "Browse the shared host catalog."
+    },
+    {
+      "file": "screenshot-booth-mobile-web-song-details-d962c5c256a8.png",
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "bytes": 29515,
+      "sha256": "d962c5c256a83cdb466436df3ce32181ba7966ea0e2212e13d8e114a0c02ff3b",
+      "alt": "KaraBooth mobile song details with key and speed controls and queue and playlist actions.",
+      "caption": "Open song details to queue or save a recording."
     }
   ],
-  "captureTree": "5a7a3c38fcd45daf588c5f48c8b0139ffcdb50cd6002b38e4b332cbf2c067f00"
+  "captureTree": "00b59f02b8fc5b442e93824b328bc5cd9672f121ff8352db3b004b03654f1ccb"
 }
