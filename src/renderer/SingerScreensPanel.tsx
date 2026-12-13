@@ -23,12 +23,42 @@ export function SingerScreensPanel({ bridge, settings, onSave }: { bridge: Singe
     } catch { setMessage('Could not change singer-screen sharing.'); }
     finally { setBusy(false); }
   };
+  const copy = (url: string) => void bridge.copyUrl(url).then(
+    () => setMessage('Singer-screen link copied.'),
+    () => setMessage('Could not copy the link. Refresh the addresses and try again.'),
+  );
   return <section className="lan-screen-panel" aria-label="LAN singer screens"><h2>LAN Singer Screens</h2>
     <p className="muted">Share lyrics on this network. Audio stays on the host.</p>
     <button type="button" className={sharing ? '' : 'primary'} disabled={busy || status === null} onClick={() => void toggle()}>{sharing ? 'Stop Singer-Screen Sharing' : 'Start Singer-Screen Sharing'}</button>
-    {status?.status === 'running' && <><p>{status.viewers} / {status.maximumViewers} browsers connected · port {status.port}</p>{status.urls.map(url => <div className="lan-screen-link" key={url}><input aria-label={`Singer screen address ${url}`} readOnly value={url} onFocus={event => event.currentTarget.select()} /><button type="button" onClick={() => void bridge.copyUrl(url).then(() => setMessage('Singer-screen link copied.')).catch(() => setMessage('Could not copy the link.'))}>Copy Link</button></div>)}<p className="muted">{status.urls.some(url => !url.includes('127.0.0.1') && !url.includes('[::1]')) ? 'Use a LAN address on your venue network. Loopback (127.0.0.1) works only on this computer.' : 'Only this computer is available. No private LAN adapter could be verified. Check Windows network settings and retry.'}</p><button type="button" disabled={busy} onClick={() => void retry()}>Refresh Addresses</button></>}
+    {status?.status === 'running' && <>
+      <p>{status.viewers} / {status.maximumViewers} browsers connected</p>
+      {status.localUrl ? <SingerScreenAddress url={status.localUrl} useHostname onCopy={copy} />
+        : <p className="muted">Local computer name unavailable. Use one of the addresses below.</p>}
+      <details className="lan-screen-addresses">
+        <summary>View All URLs</summary>
+        <div>
+          {status.urls.map(url => <SingerScreenAddress key={url} url={url} onCopy={copy} />)}
+          <p className="muted">Use a private address on the same network as the host.</p>
+          <button type="button" disabled={busy} onClick={() => void retry()}>Refresh Addresses</button>
+        </div>
+      </details>
+    </>}
     {status?.status === 'error' && <><p role="alert">{status.message || 'Could not open the singer-screen port. Choose a different port in Preferences → Singer Display.'}</p><button type="button" disabled={busy} onClick={() => void retry()}>Retry Sharing</button></>}
     {message && <p role="status">{message}</p>}
     <p className="muted">Anyone who can reach this LAN port can view the singer screen while sharing is enabled. It does not expose host controls. Keep the port private to the venue; internet remote requests use a separate Remote Session link.</p>
   </section>;
+}
+
+function SingerScreenAddress({ url, useHostname, onCopy }: { url: string; useHostname?: boolean; onCopy(url: string): void }) {
+  const address = new URL(url);
+  const loopback = address.hostname === '127.0.0.1' || address.hostname === '[::1]';
+  return <div className="lan-screen-address">
+    {loopback && <small>This computer only</small>}
+    <div className="lan-screen-link">
+      <input aria-label={useHostname ? 'Local computer address' : `Singer screen address ${url}`} readOnly
+        value={useHostname ? address.host : url} onFocus={event => event.currentTarget.select()} />
+      <button type="button" aria-label={`Copy ${useHostname ? 'local computer link' : `link for ${address.host}`}`}
+        onClick={() => onCopy(url)}>Copy Link</button>
+    </div>
+  </div>;
 }

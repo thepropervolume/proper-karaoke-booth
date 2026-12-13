@@ -7,12 +7,14 @@ import { prepareGuestPhoto } from './photo';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import { SingerStarButton, useSingerProfile } from '../mobile/SingerProfilePanel';
 import { singerRecordingIdentity, starredPlaylist } from '../mobile/singer-profile';
+import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 
 /** Embeddable page; a secure server and asset bundle are still required to use it. */
 export function SingerPage({ client }: { client: SingerClient }) {
   const [view, setView] = useState<GuestView>(() => client.state());
   const [name, setName] = useState('');
   const [query, setQuery] = useState('');
+  const [browsing, setBrowsing] = useState(false);
   const [awayMinutes, setAwayMinutes] = useState(5);
   const [missingTitle, setMissingTitle] = useState('');
   const [missingArtist, setMissingArtist] = useState('');
@@ -28,6 +30,9 @@ export function SingerPage({ client }: { client: SingerClient }) {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [client, view.joined]);
   const songs = view.songs;
+  const searchQuery = normalizeGuestCatalogQuery(query);
+  const catalogActive = browsing || searchQuery.length >= 2;
+  const catalogPending = view.searching || (view.catalogQuery ?? '') !== (browsing ? '' : searchQuery);
   const locked = view.busy || view.uncertain || view.connection !== 'live';
   const starred = singerProfile.ready ? starredPlaylist(singerProfile.profile) : undefined;
   const held = view.snapshot?.unavailableUntilMs === SINGER_ON_HOLD;
@@ -91,15 +96,29 @@ export function SingerPage({ client }: { client: SingerClient }) {
           <ul>{view.snapshot.stage.queue.filter(turn => turn.participating).map(turn =>
             <li key={turn.position}><strong>{turn.title}</strong> · {turn.singer} · Queue position {turn.position}</li>)}</ul>
         </section>}
-        <section><h2>Song library</h2><label>Search host library<input type="search" disabled={!view.snapshot} maxLength={200} value={query} onChange={event => { const value = event.target.value; setQuery(value); void client.search(value, setView); }} /></label>
-          {view.searching ? <p>Searching…</p> : !songs.length && <p>No songs match your search.</p>}
+        <section><h2>Song library</h2><label>Search host library<input type="search" disabled={!view.snapshot} maxLength={200} value={query} onChange={event => {
+          const value = event.target.value;
+          const text = normalizeGuestCatalogQuery(value);
+          setQuery(value);
+          setBrowsing(false);
+          void client.search(text.length >= 2 ? text : '', setView);
+        }} /></label>
+          {searchQuery.length < 2 && <button type="button" onClick={() => {
+            setQuery('');
+            setBrowsing(!browsing);
+            if (!browsing) void client.search('', setView);
+          }}>{browsing ? 'Stop Browsing' : 'Browse Host Library'}</button>}
           {singerProfile.storageError && <p role="status">Starred songs are unavailable in this browser.</p>}
-          <ul className="singer-songs">{songs.map(song => <li key={song.id}><span><strong>{song.title}</strong><br />{song.artist}</span>
+          {catalogActive && <>{catalogPending ? <p role="status">{browsing ? 'Loading the host library…' : 'Searching…'}</p> : <>
+          {browsing && songs.length > 0 && view.snapshot.catalogOrder && <p>{view.snapshot.catalogOrder === 'recent' ? 'Recently added' : 'A–Z by title'}</p>}
+          {!songs.length && <p>{browsing ? 'The host has no saved songs to browse.' : 'No songs match your search.'}</p>}
+          {songs.length > 0 && <ul className="singer-songs">{songs.map(song => <li key={song.id}><span><strong>{song.title}</strong><br />{song.artist}</span>
             <SingerStarButton store={singerProfile} recording={{ title: song.title, artist: song.artist, source: song.source,
               recordingKey: song.recordingId, roomId: view.snapshot?.showId, id: song.id }} />
             <button disabled={locked} onClick={() => void client.request(song.id, setView)}>Request</button>
-            <SingerSongOfferComposer song={song} client={client} view={view} listen={setView} /></li>)}</ul>
+            <SingerSongOfferComposer song={song} client={client} view={view} listen={setView} /></li>)}</ul>}
           {view.nextOffset !== null && <button disabled={view.busy || view.connection !== 'live'} onClick={() => void client.more(setView)}>Load more songs</button>}
+          </>}</>}
         </section>
         {starred && <details>
           <summary>{starred.name} ({starred.recordings.length})</summary>

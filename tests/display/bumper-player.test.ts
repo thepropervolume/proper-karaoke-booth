@@ -40,9 +40,9 @@ test('retired bumper events cannot affect a newer playing generation', async () 
     assert.deepEqual(events, [{ type: 'ended', generation: 'b' }]);
     player.setVolume(.8);
     assert.equal(second.volume, .8);
-    player.muteForOutputChange();
-    assert.equal(second.muted, true);
-    assert.deepEqual(events, [{ type: 'ended', generation: 'b' }, { type: 'error', generation: 'b' }]);
+    assert.equal(await player.refreshOutput(), 'selected');
+    assert.equal(second.muted, false);
+    assert.deepEqual(events, [{ type: 'ended', generation: 'b' }]);
     second.dispatchEvent(new Event('error'));
     assert.equal(events.length, 2);
     assert.equal((await command({ id: 'stop', action: 'stop' })).ok, true);
@@ -56,14 +56,17 @@ test('retired bumper events cannot affect a newer playing generation', async () 
   }
 });
 
-test('startup uses the default output, fades to the live volume, and cannot unmute after device loss', async () => {
+test('bumper keeps its fade and transport during rerouting, then silences on confirmed failure', async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
-  let audio!: FakeAudio, now = 0;
+  let audio!: FakeAudio, now = 0, available = true;
   const ticks = new Set<() => void>();
   class FakeAudio extends EventTarget {
     src = ''; volume = 1; muted = false; paused = true; sink = 'initial';
     constructor() { super(); audio = this; }
-    async setSinkId(id: string) { this.sink = id; }
+    async setSinkId(id: string) {
+      if (!available) throw new Error('No audio output');
+      this.sink = id;
+    }
     async play() { this.paused = false; }
     pause() { this.paused = true; }
     removeAttribute() { this.src = ''; }
@@ -82,11 +85,15 @@ test('startup uses the default output, fades to the live volume, and cannot unmu
     assert.equal(audio.sink, ''); assert.equal(audio.volume, 0); assert.equal(audio.paused, false);
     now = 500; for (const tick of [...ticks]) tick(); assert.equal(audio.volume, .4);
     player.setVolume(.6); assert.equal(audio.volume, .3);
+    assert.equal(await player.refreshOutput(), 'system');
+    assert.equal(ticks.size, 1); assert.equal(audio.paused, false); assert.equal(audio.muted, false);
     now = 1000; for (const tick of [...ticks]) tick(); assert.equal(audio.volume, .6); assert.equal(ticks.size, 0);
     const next = new Promise<{ ok: boolean }>(done => { resolve = done; });
     player.handle({ id: 'next', action: 'start', generation: 'next', src: 'theme', volume: .8, deviceId: '', fadeMs: 1000 });
     await next; assert.equal(ticks.size, 1);
-    player.muteForOutputChange(); assert.equal(ticks.size, 0); assert.equal(audio.muted, true);
+    available = false;
+    assert.equal(await player.refreshOutput(), null);
+    assert.equal(ticks.size, 0); assert.equal(audio.muted, true);
     now = 2000; for (const tick of [...ticks]) tick(); assert.equal(audio.volume, 0); assert.equal(audio.muted, true);
     assert.deepEqual(events, ['error']);
   } finally {
@@ -94,7 +101,7 @@ test('startup uses the default output, fades to the live volume, and cannot unmu
   }
 });
 
-test('default output works without sink selection support; an unavailable explicit device fails closed', async () => {
+test('platforms without sink selection can fall back to the system output', async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
   let plays = 0;
   class FakeAudio extends EventTarget {
@@ -104,10 +111,12 @@ test('default output works without sink selection support; an unavailable explic
   Object.defineProperty(globalThis, 'Audio', { value: FakeAudio, configurable: true });
   try {
     let resolve!: (value: { ok: boolean; error?: string }) => void;
-    const player = createBumperPlayer(value => resolve(value), () => {});
+    let fallbacks = 0;
+    const player = createBumperPlayer(value => resolve(value), () => {}, undefined, () => { fallbacks++; });
     const run = (deviceId: string) => new Promise<{ ok: boolean; error?: string }>(done => { resolve = done; player.handle({ id: deviceId, action: 'start', generation: deviceId, src: 'theme', volume: .5, deviceId }); });
     assert.equal((await run('')).ok, true); assert.equal(plays, 1);
-    const failed = await run('missing-device'); assert.equal(failed.ok, false); assert.match(failed.error!, /cannot be selected/); assert.equal(plays, 1);
+    assert.equal((await run('missing-device')).ok, true);
+    assert.equal(plays, 2); assert.equal(fallbacks, 1);
   } finally {
     if (original) Object.defineProperty(globalThis, 'Audio', original); else Reflect.deleteProperty(globalThis, 'Audio');
   }

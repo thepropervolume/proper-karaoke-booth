@@ -66,21 +66,23 @@
 .cache-notice-actions { gap: 6px 8px; }
 .cache-notice-actions button { min-height: 30px; }
 
-.provider-reauthentication-notice {
+:is(.provider-reauthentication-notice, .audio-output-notice) {
   position: relative;
   z-index: 1;
 
   .host-notice {
-    border-color: var(--danger);
+    border-color: var(--notice-color);
     border-inline-start-width: 4px;
-    background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--panel-raised);
+    --notice-tint: var(--accent-soft);
+    background: linear-gradient(var(--notice-tint), var(--notice-tint)), var(--panel-raised);
   }
+  .host-notice--error { --notice-tint: var(--danger-soft); }
   .host-notice__body {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 12px;
-    > strong { color: var(--danger); }
+    > strong { color: var(--notice-color); }
     > strong + p { margin-top: 0; }
   }
   .host-notice > svg, .host-notice__dismiss { align-self: center; }

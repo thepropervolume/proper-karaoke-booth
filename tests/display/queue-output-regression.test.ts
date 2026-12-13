@@ -55,7 +55,7 @@ test('queue updates do not interrupt the currently playing output', async () => 
     addEventListener() {},
     async enumerateDevices() {
       enumerateCount++;
-      if (enumerateCount > 1) await new Promise<void>(resolve => { finishEnumeration = resolve; });
+      if (enumerateCount > 2) await new Promise<void>(resolve => { finishEnumeration = resolve; });
       return devices;
     },
   } };
@@ -72,7 +72,7 @@ test('queue updates do not interrupt the currently playing output', async () => 
     const playing = video;
     assert.equal(playing.muted, false);
     assert.equal(playing.paused, false);
-    assert.equal(enumerateCount, 1);
+    assert.equal(enumerateCount, 2);
     assert.equal(playing.sinkCalls, 1);
     assert.equal(playing.rateOnPlay, 1.15, 'set the saved tempo before the decoder starts');
     assert.equal(playing.defaultPlaybackRate, 1.15);
@@ -81,7 +81,7 @@ test('queue updates do not interrupt the currently playing output', async () => 
     // Changing only the visible queue must not mute, re-enumerate or re-route audio.
     pending = publish({ ...view, next: ['A different upcoming singer'] });
     assert.equal(playing.muted, false, 'an unrelated queue update must not mute the active track');
-    assert.equal(enumerateCount, 1, 'an unrelated queue update must not re-enumerate devices');
+    assert.equal(enumerateCount, 2, 'an unrelated queue update must not re-enumerate devices');
     assert.equal(playing.sinkCalls, 1, 'an unrelated queue update must not re-route the active track');
     assert.equal(playing.paused, false);
     const before = { pause: playing.pauseCalls, play: playing.playCalls, load: playing.loadCalls };
@@ -101,7 +101,7 @@ test('queue updates do not interrupt the currently playing output', async () => 
     assert.equal(playing.currentTime, 23);
     assert.deepEqual({ pause: playing.pauseCalls, play: playing.playCalls, load: playing.loadCalls }, before,
       'Tempo changes do not start, pause or replace the decoder.');
-    assert.equal(enumerateCount, 1, 'a tempo change cannot re-route the audio output');
+    assert.equal(enumerateCount, 2, 'a tempo change cannot re-route the audio output');
     playing.rejectRate = 1.2;
     await publish({ ...adjusted, adjustment: { ...adjusted.adjustment, revision: 3, tempo: 120 } });
     assert.equal(playing.playbackRate, .75, 'a rejected tempo keeps the confirmed rate');

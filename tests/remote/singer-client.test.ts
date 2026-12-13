@@ -186,6 +186,25 @@ test('a changed catalog revision restarts the visible list instead of appending 
   assert.deepEqual(client.state().songs.map(song => song.id), ['song-123']);
 });
 
+test('a new library order at the same show revision refreshes before appending another page', async () => {
+  const transport = fake();
+  const firstOrder = 'a'.repeat(64), updatedOrder = 'b'.repeat(64);
+  const oldFirst = { id: 'old-first', title: 'Old first result', artist: '' };
+  const newFirst = { id: 'new-first', title: 'New first result', artist: '' };
+  let snapshots = 0;
+  transport.snapshot = async () => {
+    const first = snapshots++ === 0;
+    return { ...show(), catalog: [first ? oldFirst : newFirst], catalogNextOffset: 50, catalogVersion: first ? firstOrder : updatedOrder };
+  };
+  transport.catalog = async () => ({ revision: 4, items: [oldFirst], nextOffset: null, catalogVersion: updatedOrder });
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.more(listen);
+  assert.equal(snapshots, 2);
+  assert.equal(client.state().snapshot?.catalogVersion, updatedOrder);
+  assert.deepEqual(client.state().songs.map(song => song.id), [newFirst.id, oldFirst.id]);
+});
+
 test('invitation fragment is erased and HTTPS transport keeps bearer credentials out of URLs', async () => {
   let replaced = '';
   const invite = takeInvitation({ hash: '#invite=abc', pathname: '/join', search: '?x=1' } as Location,

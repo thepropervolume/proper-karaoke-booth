@@ -1,4 +1,4 @@
-import { matchesCatalogQuery, validCatalogQuery } from '../domain/guest-catalog-search';
+import { matchesCatalogQuery, orderGuestCatalog, validCatalogQuery } from '../domain/guest-catalog-search';
 import { MobileShow } from './show';
 import type { InternetGuestCall, InternetGuestReply } from '../main/internet-queue-client';
 import { validMobilePhoto } from './photo-validation';
@@ -92,7 +92,8 @@ export class MobileRoomAuthority {
       const revision = () => this.show.revision;
       const admission = () => ({ showId: this.show.showId, hostEpoch: this.epoch, revision: revision() });
       const catalog = (offset: number, limit: number, query = '') => {
-        const all = this.show.state().songs.filter(song => this.show.canRequest(song) && matchesCatalogQuery(song, query));
+        const matched = this.show.state().songs.filter(song => this.show.canRequest(song) && matchesCatalogQuery(song, query));
+        const all = orderGuestCatalog(matched).songs;
         return { revision: revision(), items: all.slice(offset, offset + limit).map(({ id, title, artist }) => ({ id, title, artist })), nextOffset: all.length > offset + limit ? offset + limit : null };
       };
       let body: Record<string, unknown> | null;
@@ -116,7 +117,7 @@ export class MobileRoomAuthority {
           const requests = [...mine.filter(r => ['accepted', 'playing'].includes(r.status)), ...mine.filter(r => !['accepted', 'playing'].includes(r.status)).reverse()].slice(0, 50);
           const page = catalog(0, 50);
           const account = state.points?.accounts.find(item => item.singerId === guest.id);
-          body = { ...admission(), singerId: guest.id, singerName: guest.name, catalog: page.items, catalogNextOffset: page.nextOffset,
+          body = { ...admission(), singerId: guest.id, singerName: guest.name, catalog: page.items, catalogNextOffset: page.nextOffset, catalogOrder: 'title',
             requests: requests.map(r => ({ id: r.id, versionId: r.songId, status: r.status })), requestsTruncated: mine.length > 50,
             unavailableUntilMs: this.show.unavailableUntil(guest.id), serverNowMs: Date.now(),
             ...(this.playApplause ? { applauseEnabled: state.applauseEnabled, applauseCredits: account?.credits ?? 3,

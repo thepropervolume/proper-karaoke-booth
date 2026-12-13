@@ -69,6 +69,7 @@ function readCatalogTag(value: unknown): string | null | undefined {
 /** Probe only visible host-library files. Keep paths private and cap parallel probes, including during fast scrolling. */
 export class LibraryMediaMetadata {
   private readonly cache = new Map<string, { identity: string; path: string; fingerprint: string; details: LibraryResultMetadata }>();
+  private addedDateRevision = 0;
   private batches = 0;
   private readonly catalogEvidence = new Map<string, { identity: string; evidence: CatalogEvidence }>();
   private checkingCatalog = false;
@@ -81,6 +82,11 @@ export class LibraryMediaMetadata {
     if (!cached) return;
     const current = lookup();
     if (current?.path === cached.path && current.fingerprint === cached.fingerprint) return cached.details;
+  }
+
+  /** An observed legacy date belongs to the library ID even when the file is relinked. */
+  guestAddedDates() {
+    return { revision: this.addedDateRevision, get: (id: string) => this.cache.get(id)?.details.dateAdded };
   }
 
   catalogTagFor(item: StoredMedia, file: Stats): CatalogEvidence | undefined {
@@ -159,8 +165,13 @@ export class LibraryMediaMetadata {
       } catch { /* Unsupported media or missing FFprobe can still show its filesystem date. */ }
     }
     this.cache.delete(item.id);
-    if (this.cache.size >= CACHE_SIZE) this.cache.delete(this.cache.keys().next().value!);
+    if (this.cache.size >= CACHE_SIZE) {
+      const oldest = this.cache.keys().next().value!;
+      if (this.cache.get(oldest)?.details.dateAdded) this.addedDateRevision++;
+      this.cache.delete(oldest);
+    }
     this.cache.set(item.id, { identity, path: item.path, fingerprint: item.fingerprint, details });
+    if (cached?.details.dateAdded !== details.dateAdded) this.addedDateRevision++;
     return details;
   }
 }

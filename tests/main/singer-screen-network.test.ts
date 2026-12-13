@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { NetworkInterfaceInfoIPv4, networkInterfaces } from 'node:os';
-import { discoverSingerScreenAddresses, isPrivateSingerScreenIPv4 } from '../../src/main/singer-screen-network';
+import { discoverSingerScreenAddresses, isPrivateSingerScreenIPv4, resolveSingerScreenHostname, singerScreenHostnameCandidates } from '../../src/main/singer-screen-network';
 
 const ipv4 = (address: string, internal = false): NetworkInterfaceInfoIPv4 => ({
   address, family: 'IPv4', internal, netmask: '255.255.255.0', cidr: `${address}/24`, mac: '00:00:00:00:00:00',
@@ -28,4 +28,18 @@ test('Windows requires actual Private-profile approval as well as an assigned LA
 test('an unavailable Windows profile query never falls back to all private-looking addresses', async () => {
   assert.deepEqual(await discoverSingerScreenAddresses({ platform: 'win32', interfaces,
     readWindowsAddresses: async () => { throw new Error('Profile service unavailable'); } }), []);
+});
+
+test('a display name is advertised only if it resolves to active private listeners', async () => {
+  const names = singerScreenHostnameCandidates('Proper-Computer');
+  assert.deepEqual(names, ['proper-computer.local', 'proper-computer']);
+  assert.deepEqual(singerScreenHostnameCandidates('Proper-Computer.local.'), ['proper-computer.local']);
+  for (const name of ['bad_name', 'user@local', '127.0.0.1', 'localhost', 'invalid..local']) {
+    assert.deepEqual(singerScreenHostnameCandidates(name), []);
+  }
+  assert.equal(await resolveSingerScreenHostname(names, ['192.168.1.20'], async () => ['192.168.1.20']), names[0]);
+  assert.equal(await resolveSingerScreenHostname(names, ['192.168.1.20'], async name =>
+    name.endsWith('.local') ? ['192.168.1.20', '192.168.1.99'] : ['192.168.1.20']), names[1]);
+  assert.equal(await resolveSingerScreenHostname(names, ['192.168.1.20'], async () => ['127.0.0.1']), undefined);
+  assert.equal(await resolveSingerScreenHostname(names, [], async () => assert.fail('Loopback-only sharing needs no DNS query')), undefined);
 });

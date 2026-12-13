@@ -1,5 +1,5 @@
 import { performerIds, partnerIds } from '../domain/performers';
-import { matchesCatalogQuery, normalizeGuestCatalogQuery, validCatalogQuery } from '../domain/guest-catalog-search';
+import { matchesCatalogQuery, normalizeGuestCatalogQuery, orderGuestCatalog, validCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import type { SubscribedCatalogSource } from '../domain/guest-sources';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -13,15 +13,17 @@ import { recordQueuedSongs, songSeenBefore } from './song-history';
 import { validPhotoDataUrl } from '../domain/photo';
 import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { recordingKeyFor } from '../domain/song-rating';
+import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
 import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
-import { RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
+import { guestCatalogDateAdded, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
 import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 import { isCoHostAccountKey } from '../domain/cohost';
 import { cleanRemoteSingerName, remoteSingerNameKey, type RemoteSingerIdentity } from '../domain/remote-singer-identity';
+import { isNumberedSingerNameFor } from '../domain/singer-names';
 
 type Guest = { id: string; singerId: string; showId: string };
 type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | null };
@@ -82,6 +84,7 @@ export class RemoteQueue {
   private authorityFault = false;
   private readonly guestFulfillments?: StatementSync;
   private readonly catalogContinuations = new Map<string, SearchContinuation>();
+  private savedLibraryOrder?: { key: string; version: string; order: GuestCatalogOrder; ids: string[] };
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
   constructor(private readonly db: DatabaseSync, private readonly settings: () => RemoteQueueSettings,
     private readonly onCommitted: (state: ShowState) => void, private readonly now: () => number = Date.now,
@@ -227,14 +230,32 @@ export class RemoteQueue {
   }
   private activeNameMatches(state: ShowState, name: string, identity: SingerIdentityHashes) {
     const key = remoteSingerNameKey(name);
+    const active = state.singers.filter(singer => !singer.archived);
     const remoteGuest = this.db.prepare('SELECT 1 FROM remote_guests WHERE show_id = ? AND singer_id = ? LIMIT 1');
-    const matches = state.singers.filter(singer => !singer.archived && remoteSingerNameKey(singer.name) === key)
-      .map(singer => ({ singer, proof: this.singerIdentity(state.showId, singer.id),
-        joinedRemotely: !!remoteGuest.get(state.showId, singer.id) }));
-    const retained = matches.find(({ singer, proof }) => proof?.accountHash
+    const identify = (singer: ShowState['singers'][number], joinedRemotely: boolean) =>
+      ({ singer, proof: this.singerIdentity(state.showId, singer.id), joinedRemotely });
+    const matches = active.filter(singer => remoteSingerNameKey(singer.name) === key)
+      .map(singer => identify(singer, !!remoteGuest.get(state.showId, singer.id)));
+    // An archived name can force a guest to carry a number. Check their join
+    // name to distinguish that seat from someone who chose a numbered name.
+    const numbered = [];
+    if (!matches.length || identity.deviceHash || identity.accountHash) {
+      const joinNames = this.db.prepare('SELECT DISTINCT join_name AS name FROM remote_guests WHERE show_id = ? AND singer_id = ?');
+      for (const singer of active) {
+        if (!isNumberedSingerNameFor(singer.name, name)) continue;
+        const names = joinNames.all(state.showId, singer.id) as { name: string }[];
+        if (names.some(entry => remoteSingerNameKey(entry.name) === key)) numbered.push(identify(singer, true));
+      }
+    }
+    if (!matches.length && numbered.length > 1) throw new RemoteSingerNameConflict('NAME_TAKEN');
+    const matchesProof = ({ singer, proof }: { singer: ShowState['singers'][number]; proof: SingerIdentityHashes | undefined }) => proof?.accountHash
       ? proof.accountHash === identity.accountHash
-      : !singer.accountLinked && !!identity.deviceHash && proof?.deviceHash === identity.deviceHash);
-    const retiring = matches.filter(match => match !== retained);
+      : !singer.accountLinked && !!identity.deviceHash && proof?.deviceHash === identity.deviceHash;
+    const verified = [...matches, ...numbered].filter(matchesProof);
+    const retained = verified[0];
+    if (verified.length > 1) throw new RemoteSingerNameConflict('NAME_TAKEN');
+    if (retained && numbered.includes(retained)) return { retained: retained.singer, retiring: [] };
+    const retiring = (matches.length ? matches : numbered).filter(match => match !== retained);
     if (retiring.some(({ singer, proof, joinedRemotely }) => !joinedRemotely || singer.accountLinked || proof?.accountHash))
       throw new RemoteSingerNameConflict('NAME_TAKEN');
     return { retained: retained?.singer, retiring: retiring.map(match => match.singer.id) };
@@ -356,10 +377,11 @@ export class RemoteQueue {
     const rows = this.db.prepare("SELECT singer_id AS singerId, join_name AS name FROM remote_guests WHERE show_id = ? AND revoked = 0 AND resume_expires > ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ? AND singer_id NOT IN (SELECT value FROM json_each(?)) ORDER BY rowid LIMIT ?")
       .all(state.showId, this.now(), scope, archivedIds, MAX_ROOM_GUESTS + 1) as { singerId: string; name: string }[];
     if (rows.length > MAX_ROOM_GUESTS) throw new Error('Remote guest list needs recovery.');
-    return rows.map(({ singerId, name }) => ({ singerId, name }));
+    const names = new Map(state.singers.map(singer => [singer.id, singer.name]));
+    return rows.map(({ singerId, name }) => ({ singerId, name: names.get(singerId) ?? name }));
   }
   /** Host-only, process-local evidence from successful authenticated refreshes. */
-  connectedSingerIds(): string[] {
+  connectedSingers(): { singerId: string; seenAt: number }[] {
     const show = this.state(), now = this.now();
     const currentSingers = new Set(show.singers.filter(singer => !singer.archived).map(singer => singer.id));
     for (const [singerId, guest] of this.recentGuests) {
@@ -368,7 +390,7 @@ export class RemoteQueue {
         this.recentGuests.delete(singerId);
       }
     }
-    return [...this.recentGuests.keys()];
+    return [...this.recentGuests].map(([singerId, { seenAt }]) => ({ singerId, seenAt }));
   }
   /** Host-only, revokes both active and future resumed sessions. */
   revokeGuest(singerId: string, scope = ''): void {
@@ -396,10 +418,11 @@ export class RemoteQueue {
   }
   snapshot(token: unknown, scope = '') {
     const guest = this.authenticate(token, scope), state = this.state();
-    const catalog = this.catalog(token, 0, 50, '', scope);
+    const preferences = this.settings();
     const sources = this.remoteCatalog?.sources();
     const subscribedSources = sources?.filter((source): source is SubscribedCatalogSource => source === 'karafun' || source === 'partytyme');
-    const visible = new Map(visibleVersions(state, this.settings()).map(version => [version.id, version]));
+    const visible = new Map(visibleVersions(state, preferences).map(version => [version.id, version]));
+    const catalog = this.browseCatalog([...visible.values()].filter(version => this.catalogSourceAvailable(version, preferences, sources)), 0, 50, true);
     const singerName = state.singers.find(singer => singer.id === guest.singerId)?.name ?? '';
     // Preserve active requests even when they are older than recent completed or
     // removed requests. The bound also applies to malformed/legacy state with
@@ -416,7 +439,6 @@ export class RemoteQueue {
     }
     const selected = [...active, ...recent.slice(0, MAX_SNAPSHOT_REQUESTS - active.length)].sort((a, b) => a.index - b.index);
     const account = state.points?.accounts.find(item => item.singerId === guest.singerId);
-    const preferences = this.settings();
     const stage = this.stageTelemetry ? this.guestStage(state, preferences, visible, guest) : null;
     const now = this.now();
     this.recentGuests.delete(guest.singerId);
@@ -425,7 +447,7 @@ export class RemoteQueue {
     return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision, singerId: guest.singerId, singerName,
       ...(stage ? { stage } : {}),
       unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: now,
-      catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requestAdjustments: true as const,
+      catalog: catalog.items, catalogNextOffset: catalog.nextOffset, catalogOrder: catalog.order, catalogVersion: catalog.version, requestAdjustments: true as const,
       ...(sources ? { sources, subscribedSources } : {}),
       requests: selected.map(({ request }) => {
         const version = visible.get(request.versionId);
@@ -491,13 +513,37 @@ export class RemoteQueue {
   private catalogSong(version: ShowState['versions'][number]): Song {
     return this.remoteCatalog ? this.remoteCatalog.savedSong(version) : { id: version.id, title: version.title, artist: version.artist };
   }
+  private browseCatalog(versions: Version[], offset: number, limit: number, savedLibrary: boolean) {
+    const addedDate = (version: Version) => this.remoteCatalog?.savedDateAdded(version) ?? guestCatalogDateAdded(version);
+    if (!savedLibrary) {
+      const ordered = orderGuestCatalog(versions, addedDate);
+      return { ...this.catalogPage(ordered.songs, offset, limit), order: ordered.order, version: undefined };
+    }
+    // Eligibility is evaluated before reuse. Only changes to the visible identities,
+    // sort fields or cached legacy addition dates invalidate this ordering.
+    const key = JSON.stringify([this.remoteCatalog?.addedDateRevision(), versions.map(version =>
+      [version.id, version.title, version.artist, !!version.source, version.localAddedDate,
+        capturedMetadataValue(version.metadataFields, 'date added')])]);
+    if (this.savedLibraryOrder?.key !== key) {
+      const ordered = orderGuestCatalog(versions, addedDate);
+      this.savedLibraryOrder = { key, version: randomBytes(32).toString('hex'), order: ordered.order, ids: ordered.songs.map(version => version.id) };
+    }
+    const { order, ids, version } = this.savedLibraryOrder;
+    const all = new Map(versions.map(version => [version.id, version]));
+    const items = ids.slice(offset, offset + limit).map(id => this.catalogSong(all.get(id)!));
+    return { items, nextOffset: offset + limit < ids.length ? offset + limit : null, order, version };
+  }
+  private catalogPage(versions: Version[], offset: number, limit: number) {
+    const items = versions.slice(offset, offset + limit).map(version => this.catalogSong(version));
+    return { items, nextOffset: offset + limit < versions.length ? offset + limit : null };
+  }
   catalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
     this.authenticate(token, scope);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !validCatalogQuery(query)) throw denied();
     const state = this.state(), settings = this.settings();
     const versions = this.catalogVersions(state, query, settings);
-    const items = versions.slice(offset, offset + limit).map(version => this.catalogSong(version));
-    return { revision: state.revision, items, nextOffset: offset + limit < versions.length ? offset + limit : null };
+    const { items, nextOffset, version } = this.browseCatalog(versions, offset, limit, !normalizeGuestCatalogQuery(query));
+    return { revision: state.revision, items, nextOffset, ...(version ? { catalogVersion: version } : {}) };
   }
   async searchCatalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
     if (!validCatalogQuery(query)) throw denied();
@@ -518,7 +564,7 @@ export class RemoteQueue {
 
   private catalogRows(state: ShowState, settings: RemoteQueueSettings, query: string, candidates: GuestCatalogCandidate[]) {
     const catalog = this.remoteCatalog!;
-    const local = this.catalogVersions(state, query, settings, catalog.sources());
+    const local = orderGuestCatalog(this.catalogVersions(state, query, settings, catalog.sources()), version => catalog.savedDateAdded(version)).songs;
     const seen = new Set(local.map(version => recordingKeyFor(version.source)));
     const visible = catalog.visible(state, candidates, settings)
       .filter(candidate => {

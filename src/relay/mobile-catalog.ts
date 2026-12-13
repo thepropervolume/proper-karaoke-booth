@@ -1,16 +1,18 @@
 import type { MobileSong } from '../mobile/show';
-import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { normalizeGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { karaokeNerdsSongMetadata, type GuestSongMetadata } from '../domain/guest-song-metadata';
 
-type MobileCatalogResult = { items: (MobileSong & { metadata?: GuestSongMetadata })[]; nextCursor?: string | null };
+type MobileCatalogResult = { items: (MobileSong & { metadata?: GuestSongMetadata })[]; nextCursor?: string | null; order?: GuestCatalogOrder };
 
 /** Reads our existing database snapshot, never the once-a-day upstream provider feed. */
 export async function searchMobileCatalog(query: string, signal?: AbortSignal, fetcher: typeof fetch = fetch,
-  cursor: string | null = null): Promise<MobileCatalogResult> {
+  cursor: string | null = null, recent = false): Promise<MobileCatalogResult> {
   const text = normalizeGuestCatalogQuery(query);
-  if (text.length < 2) return { items: [], nextCursor: null };
+  if (text.length < 2 && !(recent && text === '')) return { items: [], nextCursor: null };
   const timeout = AbortSignal.timeout(16_000);
-  const address = 'http://127.0.0.1:8765/v1/catalog/public/tracks?' + new URLSearchParams({ q: text, limit: '50', ...(cursor && { cursor }) });
+  const address = 'http://127.0.0.1:8765/v1/catalog/public/tracks?' + new URLSearchParams({
+    q: text, limit: '50', ...(cursor && { cursor }), ...(recent ? { order: 'recent' } : {}),
+  });
   const response = await fetcher(address,
     { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, credentials: 'omit', redirect: 'error', headers: { Accept: 'application/json' } });
   if (!response.ok || !response.body || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) throw new Error('Catalog unavailable.');
@@ -31,5 +33,5 @@ export async function searchMobileCatalog(query: string, signal?: AbortSignal, f
     items.push({ id: `youtube_${item.youtubeId}`, provider: 'karaokenerds', videoId: item.youtubeId, title: item.title, artist: item.artist,
       ...(metadata?.brand ? { brand: metadata.brand } : {}), ...(metadata && { metadata }) });
   }
-  return { items, nextCursor };
+  return { items, nextCursor, ...(value.order === 'recent' || value.order === 'title' ? { order: value.order } : {}) };
 }

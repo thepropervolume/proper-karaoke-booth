@@ -37,6 +37,7 @@ import { initialDiscoverView } from './DiscoverPanel';
 import { sourceForVersion } from '../domain/source-visibility';
 import { PlaybackTimeline } from './PlaybackTimeline';
 import { HostNotice, type NoticeTone } from './HostNotice';
+import { AudioOutputNotice } from './AudioOutputNotice';
 import type { MediaRecovery } from '../main/host-transport';
 import { KaraFunMixControl } from './KaraFunMixControl';
 import { TrackAdjustmentsControl, useTrackAdjustmentsStatus } from './TrackAdjustmentsControl';
@@ -50,7 +51,7 @@ import { WorkspaceViewDialog } from './WorkspaceViewDialog';
 import { HostPanelsDialog } from './HostPanelsDialog';
 import { SingerAvailabilityControl } from './SingerAvailabilityControl';
 import { CoHostManager } from './CoHostManager';
-import { recentPerformers } from './singer-activity';
+import { recentPerformers, singerRoster } from './singer-activity';
 import { Tooltip } from './Tooltip';
 import { SettingsDialog } from './SettingsDialog';
 import { PanelSeparator } from './PanelSeparator';
@@ -145,7 +146,7 @@ declare global {
       saveHomeAssistantMqttSettings: (input: import('../shared/home-assistant-settings').HomeAssistantMqttSettingsInput) => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       copyHomeAssistantMqttControlKey: () => Promise<void>;
       getAppVersion: () => Promise<string>;
-      getConnectedSingers?: () => Promise<{ showId: string; singerIds: string[] }>;
+      getConnectedSingers?: () => Promise<{ showId: string; singers: { singerId: string; seenAt: number }[] }>;
       appReady: () => Promise<void>;
       refreshMenu: () => Promise<void>;
       updateMenuContext: (value: WorkspaceMenuContext) => Promise<void>;
@@ -210,6 +211,7 @@ declare global {
       editShortcutsFile: () => Promise<void>;
       playPause: () => Promise<Result>;
       onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: MediaRecovery) => void) => () => void;
+      onAudioRouteNotice?: (callback: (notice: import('../shared/audio-route-notice').AudioRouteNotice) => void) => () => void;
       playSongNow: (selection: string | KjDiscoverySelection) => Promise<Result & { versionId?: string }>;
       installControlCli: () => Promise<{ ok: boolean; command?: string; message: string; files?: string[] }>;
       applause?: { trigger: () => Promise<Result> };
@@ -296,20 +298,20 @@ function App() {
   const [screen, setScreen] = useState<Screen>('library');
   const showId = state?.showId;
   const [activityNow, setActivityNow] = useState(Date.now);
-  const [connectedSingers, setConnectedSingers] = useState<ReadonlySet<string>>(() => new Set());
+  const [connectedSingers, setConnectedSingers] = useState<ReadonlyMap<string, number>>(() => new Map());
   useEffect(() => {
     if (screen !== 'singers' || !showId) return;
     let active = true, checking = false;
-    setConnectedSingers(new Set());
+    setConnectedSingers(new Map());
     const refresh = async () => {
       setActivityNow(Date.now());
       if (checking) return;
       checking = true;
       try {
         const value = await window.tpv.getConnectedSingers?.();
-        if (active) setConnectedSingers(new Set(value?.showId === showId ? value.singerIds : []));
+        if (active) setConnectedSingers(new Map(value?.showId === showId ? value.singers.map(({ singerId, seenAt }) => [singerId, seenAt]) : []));
       } catch {
-        if (active) setConnectedSingers(new Set());
+        if (active) setConnectedSingers(new Map());
       } finally {
         checking = false;
       }
@@ -360,8 +362,10 @@ function App() {
   const [collections, setCollections] = useState<CollectionsSnapshot>({ playlists: [], items: [], history: [], imported: { playlists: [], items: [] } });
   const [starSaving, setStarSaving] = useState(false);
   const starWritePending = useRef(false);
-  const recentlySang = useMemo(() => screen === 'singers' ? recentPerformers(collections.history, activityNow) : new Set<string>(),
+  const recentlySang = useMemo(() => screen === 'singers' ? recentPerformers(collections.history, activityNow) : new Map<string, number>(),
     [screen, collections.history, activityNow]);
+  const roster = useMemo(() => singerRoster(screen === 'singers' ? state?.singers ?? [] : [], connectedSingers, recentlySang),
+    [screen, state?.singers, connectedSingers, recentlySang]);
   const kjPicks = useMemo(() => new Set(collections.items.filter(item => item.playlistId === KJ_PICKS_ID).map(item => item.versionId)), [collections.items]);
 
   const [singerName, setSingerName] = useState('');
@@ -1113,7 +1117,7 @@ function App() {
       const inQueue = !!target?.closest('[data-queue-list]');
       const action = SHORTCUT_ACTIONS.find(action => (action.scope === 'application' || action.scope === 'host' || action.scope === 'queue' && inQueue) && matchesShortcut(shortcuts, action.id, input))?.id;
       if (!action) return;
-      const interactive = target?.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])');
+      const interactive = target?.closest('input, textarea, select, button, summary, [contenteditable]:not([contenteditable="false"])');
       if (interactive && !event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.code)) return;
       const navigation = ['search', 'preferences', 'keybindings', 'appearance', 'accentColor', 'toggleHostFullscreen'].includes(action);
       if (!navigation && (settingsOpen || editingRequest || editingVersion || queueVersion || playlistVersion || target?.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') || busy && action !== 'stop')) return;
@@ -1410,7 +1414,7 @@ function App() {
         </>}
         {screen === 'singers' && <>
           <h2>Singers</h2><form className="inline-form" onSubmit={addSinger}><label>Singer name<input autoComplete="off" value={singerName} onChange={e => setSingerName(e.target.value)} placeholder="Enter a name" maxLength={100} /></label><button className="primary" disabled={busy || !singerName.trim()} type="submit">Add singer</button></form>
-          <h3>In This Show</h3>
+          <h3 className="singer-roster__heading">In This Show</h3>
           <CoHostManager status={internetStatus} singers={state.singers} onLiveQueue={() => navigateWorkspace('remote')}
             onCopyLink={() => void window.tpv.internetSessions.copyLink()
               .then(() => setNotice('Live Queue link copied.', 'success'))
@@ -1418,11 +1422,8 @@ function App() {
             onChange={changeCoHost} />
           <p className="muted">Timed absences expire automatically. A hold lasts until you choose Return now. Both keep existing requests and limit new arrivals to one upcoming request.</p>
           {([true, false] as const).map(active => {
-            const singers = state.singers.filter(singer => !singer.remoteReplaced && active ===
-              (!singer.archived && (connectedSingers.has(singer.id) || recentlySang.has(singer.id))));
-            return <section className="singer-roster" key={active ? 'active' : 'inactive'} aria-label={active ? 'Active singers' : 'Inactive singers'}>
-              <h4>{active ? 'Active Singers' : 'Inactive Singers'}</h4>
-              {active && <p className="muted">Singers using Live Queue or who sang in the last 3 hours.</p>}
+            const singers = active ? roster.active : roster.inactive;
+            const rows = <>
               {singers.map(singer => <SingerAvailabilityControl key={singer.id} singer={singer} nowMs={clockMs} busy={busy}
                 activity={{ connected: connectedSingers.has(singer.id), recentPerformance: recentlySang.has(singer.id) }}
                 points={settings.pointsEnabled ? state.points?.accounts.find(account => account.singerId === singer.id)?.points ?? 0 : undefined}
@@ -1441,7 +1442,16 @@ function App() {
                     void command({ type: 'removeSinger', singerId: singer.id }, 'Singer removed from this show.');
                 }} />)}
               {singers.length === 0 && <p className="empty">{active ? 'No active singers.' : 'No inactive singers.'}</p>}
-            </section>;
+            </>;
+            const count = <span className="singer-roster__count">{singers.length}</span>;
+            return active ? <section className="singer-roster" key="active" aria-labelledby="active-singers-heading">
+              <h4 className="singer-roster__heading" id="active-singers-heading">Active Singers {count}</h4>
+              <p className="muted">Using Live Queue or sang in the last 3 hours. Most recent first.</p>
+              {rows}
+            </section> : <details className="singer-roster singer-roster--inactive" key={`inactive-${state.showId}`}>
+              <summary className="singer-roster__heading">Inactive Singers {count}</summary>
+              {rows}
+            </details>;
           })}
         </>}
         {screen === 'playlists' && <CollectionsPanel view={collectionView} singerTarget={collectionSinger} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
@@ -1501,6 +1511,7 @@ function App() {
       {settings.hostPreviewPosition === 'below' && <>{previewSeparator}{preview}</>}
     </aside>}
     <div className="host-playback-rail">
+    <AudioOutputNotice subscribe={window.tpv.onAudioRouteNotice} onOpenPreferences={() => openPreferences('audio')} />
     {settingsPath && <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
       karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />}
     {hostVisiblePanels.playback && <footer className="transport" aria-label="Playback controls">

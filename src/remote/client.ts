@@ -6,7 +6,7 @@ import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
 import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
 import type { GuestStage } from '../domain/guest-stage';
-import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { normalizeGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 import type { GuestSongMetadata } from '../domain/guest-song-metadata';
 import type { CoHostCommand, CoHostReply } from '../domain/cohost';
@@ -16,6 +16,7 @@ export type Song = { id: string; title: string; artist: string; source?: SourceI
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
   stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
+  catalogOrder?: GuestCatalogOrder; catalogVersion?: string;
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestAdmission = { showId: string; hostEpoch: string; revision: number; singerIdentity?: true };
 export type GuestJoinIdentity = { deviceProof?: string; accountToken?: string };
@@ -26,7 +27,7 @@ export type GuestTransport = {
   snapshot(session: string): Promise<GuestSnapshot>;
   roomEmail?(session: string, accountToken: string, action: RoomEmailAction): Promise<boolean>;
   coHost?(session: string, accountToken?: string, command?: CoHostCommand): Promise<CoHostReply>;
-  catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null }>;
+  catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null; catalogVersion?: string }>;
   submit(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments }): Promise<Outcome>;
   withdraw(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; requestId: string }): Promise<Outcome>;
   setAvailability?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; minutes: number }): Promise<Outcome>;
@@ -158,7 +159,7 @@ export class SingerClient {
       if (!snapshot || snapshot.singerId !== this.singerId || previous && snapshot.showId !== previous.showId) throw new Error('Singer identity changed.');
       const newEpoch = !!previous && previous.hostEpoch !== snapshot.hostEpoch;
       if (previous && !newEpoch && previous.revision > snapshot.revision) return null;
-      const catalogChanged = !previous || newEpoch || previous.catalogNextOffset !== snapshot.catalogNextOffset ||
+      const catalogChanged = !previous || newEpoch || previous.catalogNextOffset !== snapshot.catalogNextOffset || previous.catalogVersion !== snapshot.catalogVersion ||
         JSON.stringify(previous.sources) !== JSON.stringify(snapshot.sources) ||
         JSON.stringify(previous.subscribedSources) !== JSON.stringify(snapshot.subscribedSources) || JSON.stringify(previous.catalog) !== JSON.stringify(snapshot.catalog);
       if (catalogChanged) this.catalogNeedsRefresh = true;
@@ -205,7 +206,8 @@ export class SingerClient {
     for (let index = query ? 0 : 1; index < depth && nextOffset !== null; index++) {
       const page = await this.transport.catalog(this.session, nextOffset, SONGS_PER_PAGE, query);
       if (!valid()) return null;
-      if (page.revision !== snapshot.revision) throw new Error('Catalog changed while loading.');
+      if (page.revision !== snapshot.revision || (!query && page.catalogVersion !== snapshot.catalogVersion))
+        throw new Error('Catalog changed while loading.');
       items.push(...page.items);
       nextOffset = page.nextOffset;
     }
@@ -296,10 +298,11 @@ export class SingerClient {
     const valid = () => generation === this.catalogGeneration;
     this.emit(listener, { busy: true, message: this.view.uncertain ? this.view.message : '' });
     try {
-      if (this.catalogRevision === snapshot.revision) {
+      if (this.catalogRevision === snapshot.revision && (this.catalogQuery || !this.catalogNeedsRefresh)) {
         const page = await this.transport.catalog(this.session, offset, SONGS_PER_PAGE, this.catalogQuery).catch(() => null);
         if (!valid()) return;
-        if (page?.revision === snapshot.revision && this.view.snapshot?.revision === snapshot.revision && this.view.snapshot.hostEpoch === snapshot.hostEpoch) {
+        if (page?.revision === snapshot.revision && this.view.snapshot?.revision === snapshot.revision && this.view.snapshot.hostEpoch === snapshot.hostEpoch &&
+          (this.catalogQuery || page.catalogVersion === snapshot.catalogVersion && this.view.snapshot.catalogVersion === snapshot.catalogVersion)) {
           this.publishCatalog(listener, { ...page, items: [...this.view.songs, ...page.items] }, depth, this.catalogReadAt);
           return;
         }

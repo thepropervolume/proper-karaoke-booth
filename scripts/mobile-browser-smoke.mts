@@ -24,7 +24,12 @@ const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }), { p
 const token = 'x'.repeat(43), slug = 'singer-rehearsal';
 const relay = await startQueueRelayService({ publicOrigin: origin, owners: [{ id: crypto.randomUUID(), tokenSha256: createHash('sha256').update(token).digest('hex') }],
   broker, staticHandler: createSingerStaticHandler(resolve('dist/ui')), port: 0, closeDependencies: () => db.close(), mobileEnabled: true,
-  mobileCatalog: async (_query, _signal, _fetch, cursor) => {
+  mobileCatalog: async (query, _signal, _fetch, cursor, recent) => {
+    if (!query && recent) return cursor
+      ? { items: [{ id: 'youtube_Catalog1234', provider: 'karaokenerds', videoId: 'Catalog1234', title: 'Older Public Arrangement', artist: 'Oasis',
+        metadata: { dateAdded: '2025-01-02' } }], nextCursor: null, order: 'recent' }
+      : { items: [{ id: 'youtube_Video123456', provider: 'karaokenerds', videoId: 'Video123456', title: 'Wonderwall', artist: 'Oasis',
+        metadata: { dateAdded: '2026-12-01' } }], nextCursor: 'page_two', order: 'recent' };
     return cursor ? { items: [{ id: 'youtube_Catalog1234', title: 'Second Catalog Page', artist: 'Oasis' }], nextCursor: null } :
       { items: [{ id: 'youtube_Video123456', title: 'Wonderwall', artist: 'Oasis', metadata: {
         djCode: 'TPV', brand: 'The Proper Volume', durationSeconds: 252, catalogNumber: 'TPV-08',
@@ -460,7 +465,7 @@ try {
   assert.equal(await singer.getByRole('textbox', { name: 'Singer name', exact: true }).inputValue(), 'Alex');
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
-  await songOptions('Wonderwall').waitFor();
+  await nav.getByRole('tab', { name: 'Queue', exact: true }).waitFor();
   assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'Playlists', 'Account', 'Search']);
 
   const refreshSearchRoom = async () => {
@@ -475,17 +480,20 @@ try {
     assert.equal(await singer.locator('.singer-result-row').count(), 0);
     assert.equal(await exactButton('Load More Songs').count(), 0);
   };
-  await exactButton('Clear search').click();
   await idleRoomSearch();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
   await idleRoomSearch();
-  await singer.screenshot({ path: resolve(evidence, 'room-search-idle.png') });
+  await singer.setViewportSize({ width: 320, height: 640 });
+  await singer.screenshot({ path: resolve(evidence, 'room-search-idle-320.png') });
   await singer.getByRole('searchbox').fill('..');
   await idleRoomSearch();
   await exactButton('Browse Host Library').click();
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
-  await songOptions('Wonderwall').waitFor();
-  await singer.screenshot({ path: resolve(evidence, 'room-search-browse.png') });
+  await songOptions('Room Match 0').waitFor();
+  await singer.getByText('Host Library · A–Z by title', { exact: true }).waitFor();
+  assert.equal(await exactButton('Browse Host Library').getAttribute('aria-pressed'), 'true');
+  await singer.screenshot({ path: resolve(evidence, 'room-search-host-library-320.png') });
   const lastSavedSong = songOptions('Room Match 54');
   assert.equal(await lastSavedSong.count(), 0);
   await exactButton('Load More Songs').click();
@@ -493,9 +501,23 @@ try {
   await tab('Queue');
   await tab('Search');
   await lastSavedSong.waitFor();
-  await exactButton('Stop Browsing').click();
+  await exactButton('Browse Host Library').click();
   await idleRoomSearch();
-  checks.push('Joined Search is empty after clearing and polling. Browsing the saved host catalog is opt-in, paginates, survives tab changes, and can be stopped.');
+  await exactButton('Browse Karaoke Nerds').click();
+  await songOptions('Wonderwall').waitFor();
+  await singer.getByText('Karaoke Nerds · Recently added', { exact: true }).waitFor();
+  assert.equal(await exactButton('Browse Karaoke Nerds').getAttribute('aria-pressed'), 'true');
+  await singer.screenshot({ path: resolve(evidence, 'room-search-karaoke-nerds-320.png') });
+  await exactButton('More Karaoke Nerds Results').click();
+  await songOptions('Older Public Arrangement').waitFor();
+  await songOptions('Wonderwall').click();
+  await exactButton('Find in This Room').click();
+  await songOptions('Wonderwall').waitFor();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), 'Wonderwall');
+  await exactButton('Clear search').click();
+  await idleRoomSearch();
+  await singer.setViewportSize({ width: 390, height: 844 });
+  checks.push('Joined Search starts empty and stays empty when cleared or refreshed. Explicit host and Karaoke Nerds browse choices have correct sort labels, paginate, and lead into room search.');
 
   await singer.getByRole('searchbox').fill('Catalog Fixture');
   await songOptions('Catalog Fixture').waitFor();
@@ -521,7 +543,7 @@ try {
   await exactButton('Party Tyme Karaoke').waitFor();
   await songOptions('Party Tyme Recording').waitFor();
   await singer.getByRole('searchbox').fill('Oasis');
-  await songOptions('Wonderwall').waitFor();
+  await songOptions('Room Match 0').waitFor();
   checks.push('Legacy hosts hide both providers. Each paid access flag unlocks only its own provider and revoking access closes an already-open paid song screen.');
 
   await exactButton('Room and account actions').click();
@@ -726,6 +748,8 @@ try {
   await roomPage.getByLabel('Your name').fill('Browser Guest');
   await roomPage.getByRole('button', { name: 'Join the show', exact: true }).click();
   await roomPage.getByText('Hello, Browser Guest!', { exact: true }).waitFor();
+  assert.equal(await roomPage.locator('.singer-songs').first().count(), 0);
+  await roomPage.getByLabel('Search host library').fill('Wonderwall');
   const requestsBeforeStar = show.state().queue;
   await roomPage.getByRole('button', { name: 'Star Wonderwall', exact: true }).click();
   await roomPage.getByText("Browser Guest's Starred Songs (1)", { exact: true }).waitFor();
@@ -735,6 +759,8 @@ try {
   await openRoomDetails();
   await exactButton('Leave Room').click();
   await tab('Search');
+  assert.equal(await singer.getByRole('searchbox').inputValue(), '');
+  await singer.getByRole('searchbox').fill('Oasis');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
   assert.equal(await exactButton('KaraFun').count(), 0);
   assert.equal(await exactButton('Party Tyme Karaoke').count(), 0);

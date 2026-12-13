@@ -16,6 +16,7 @@ import { Readable } from 'node:stream';
 import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
+import { disambiguateSingerNames } from '../domain/singer-names';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-request';
 import { metadataFromPath } from '../domain/metadata';
@@ -63,6 +64,7 @@ import { BumperCatalog } from './bumper-catalog';
 import { BumperController, type BumperTrack } from './bumper-controller';
 import { BumperDisplayOutput } from './bumper-display-output';
 import { effectiveBumperVolume } from '../domain/bumper-settings';
+import type { AudioRouteNotice } from '../shared/audio-route-notice';
 import { ApplauseOutput } from './applause-output';
 import { applauseGenerationUnchanged, captureApplauseGeneration } from './applause-generation';
 import { PhotoDisplayOutput } from './photo-display-output';
@@ -397,6 +399,7 @@ function guestCommunityTracks(tracks: LocalCatalogTrack[]): RemoteCatalogTrack[]
 }
 const guestProviderCatalog: RemoteCatalogProviders = {
   localMetadata: id => libraryMediaMetadata.cachedFor(id, () => store.media(id)),
+  localAddedDates: () => libraryMediaMetadata.guestAddedDates(),
   sources: () => {
     const { sourceVisibility } = settings;
     return [
@@ -444,7 +447,7 @@ const singerScreenServer = new SingerScreenServer(singerFrames);
 // A restored checkbox must not trigger a Windows inbound firewall prompt at launch.
 let singerScreenRequested = process.platform !== 'win32';
 let singerScreenError = '';
-let outputRecovery: { generation: string; revision: number } | null = null;
+let outputRecovery: { generation: string; revision: number; reported: boolean } | null = null;
 function previewFrame(): SingerPreviewFrame {
   const frame = singerFrames.current;
   return frame ? { image: `data:image/jpeg;base64,${frame.jpeg.toString('base64')}`, width: frame.width, height: frame.height } : null;
@@ -466,7 +469,8 @@ function singerScreenStatus(): SingerScreenUiStatus {
   const value = singerScreenServer.status();
   const error = singerScreenError || (value.state === 'failed' ? 'The singer-screen listener stopped unexpectedly. Retry sharing or choose another port.' : '');
   return { status: error ? 'error' : value.state === 'listening' ? 'running' : 'stopped', port: value.port,
-    urls: value.urls, viewers: value.viewers, maximumViewers: value.maxViewers, ...(error ? { message: error } : {}) };
+    urls: value.urls, ...(value.localUrl ? { localUrl: value.localUrl } : {}),
+    viewers: value.viewers, maximumViewers: value.maxViewers, ...(error ? { message: error } : {}) };
 }
 async function reconcileSingerScreen(): Promise<void> {
   singerScreenError = '';
@@ -1297,7 +1301,7 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1405,6 +1409,13 @@ function saveDiscoveredKjPick(input: unknown) {
 function pauseForOutputLoss(): boolean {
   if (!shuttingDown && state.playback?.status === 'playing') return perform({ type: 'pause' }).ok;
   return false;
+}
+let lastAudioRouteNotice: { notice: AudioRouteNotice; at: number } | undefined;
+function publishAudioRoute(notice: AudioRouteNotice): void {
+  const now = Date.now();
+  if (lastAudioRouteNotice?.notice === notice && now - lastAudioRouteNotice.at < 2000) return;
+  lastAudioRouteNotice = { notice, at: now };
+  if (host && !host.isDestroyed()) host.webContents.send('host:audio-route-notice', notice);
 }
 function warnDisplayLoss(): void {
   if (host && !host.isDestroyed()) void dialog.showMessageBox(host, { type: 'warning', message: 'Singer display closed', detail: 'Playback was paused. Reopen the Singer display and resume when you are ready.' });
@@ -3261,6 +3272,7 @@ else {
   }
   // A restarted host is a new authority; an interrupted performance is never resumed automatically.
   state.hostEpoch = randomUUID();
+  disambiguateSingerNames(state);
   if (state.playback) state.playback.status = 'paused';
   store.save(state);
   startIntentFence.observe(state, settings, Date.now());
@@ -3592,7 +3604,12 @@ else {
       return singerScreenStatus();
     });
   });
-  ipcMain.handle('host:singer-screen-copy', (event, url: unknown) => { guardHost(event.sender.id); if (typeof url !== 'string' || !singerScreenStatus().urls.includes(url)) throw new Error('Choose a current singer-screen address.'); clipboard.writeText(url); });
+  ipcMain.handle('host:singer-screen-copy', (event, url: unknown) => {
+    guardHost(event.sender.id);
+    const { urls, localUrl } = singerScreenStatus();
+    if (typeof url !== 'string' || url !== localUrl && !urls.includes(url)) throw new Error('Choose a current singer-screen address.');
+    clipboard.writeText(url);
+  });
   ipcMain.handle('host:karafun-status', event => { guardHost(event.sender.id); return karaFunAccount.status(); });
   ipcMain.handle('host:partytyme-status',event=>{guardHost(event.sender.id);return partyTymeAccount.status();});
   async function chooseProviderCredentials(provider: 'Party Tyme' | 'KaraFun') {
@@ -3674,8 +3691,8 @@ else {
   ipcMain.handle('host:get-state', event => { guardHost(event.sender.id); refreshAvailabilityDeadline(); return state; });
   ipcMain.handle('host:connected-singers', event => {
     guardHost(event.sender.id);
-    const singerIds = shuttingDown ? [] : remoteAuthority?.connectedSingerIds() ?? [];
-    return { showId: state.showId, singerIds };
+    const singers = shuttingDown ? [] : remoteAuthority?.connectedSingers() ?? [];
+    return { showId: state.showId, singers };
   });
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
   ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });
@@ -4363,18 +4380,12 @@ else {
   ipcMain.on('display:bumper-ack', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) bumperOutput?.acknowledge(value); });
   ipcMain.on('display:applause-result', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) applauseOutput.acknowledge(value); });
   ipcMain.on('display:photo-result', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) photoOutput.acknowledge(value); });
-  ipcMain.on('display:bumper-devicechange', event => {
-    if (!senderIsDisplay(event.sender.id) || !bumper) return;
-    applauseOutput.clear();
-    automaticBumper.cancel(); showAdvance.cancel(); startupBumperPending = false; cancelPendingPlayback();
-    void bumper.setOutputAvailable(false).catch(error => { bumperError = String(error); }).finally(publishBumper);
-  });
   ipcMain.on('display:bumper-event', (event, value: unknown) => {
     if (!senderIsDisplay(event.sender.id) || !bumper || !isRecord(value) || typeof value.generation !== 'string') return;
     if (value.type === 'ended') void bumper.ended(value.generation).catch(error => { bumperError = String(error); publishBumper(); });
     else if (value.type === 'error' && bumper.getState().generation === value.generation) {
       showAdvance.cancel(); automaticBumper.cancel();
-      bumperError = 'Bumper audio could not play or its output changed. Check the output and try again.';
+      bumperError = 'Bumper audio could not play. Check the output and try again.';
       void bumper.setOutputAvailable(false).catch(error => { bumperError = String(error); }).finally(publishBumper);
     }
   });
@@ -4421,6 +4432,11 @@ else {
     // must remain closed once the shutdown drain has completed.
     if (storeClosed || shuttingDown && value.type !== 'seek-result') return;
     if(value.type==='silenced' && typeof value.generation==='string'){void automaticBumper.acknowledge(value.generation);return;}
+    if (value.type === 'audio-route') {
+      if (value.generation !== undefined && value.generation !== state.playback?.generationId) return;
+      if (value.route === 'system' || value.route === 'fallback' || value.route === 'selected') publishAudioRoute(value.route);
+      return;
+    }
     if(!state.playback || value.generation !== state.playback.generationId) return;
     if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable' || value.type === 'keyApplied' || value.type === 'keyUnavailable') {
       if (displayReady) trackAdjustments.acknowledge(value);
@@ -4460,11 +4476,18 @@ else {
         (value.type !== 'error' || value.position > 0)) store.checkpoint(state.playback.generationId, value.position);
     if (value.type === 'ended' && state.playback.status === 'playing') perform({ type: 'complete', generationId: state.playback.generationId }, 'engine');
     else if (value.type === 'output-error') {
+      if (typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision <= 0) return;
+      const pending = outputRecovery?.generation === state.playback.generationId ? outputRecovery : null;
+      if (pending && value.revision <= pending.revision) return;
+      const failed = value.preferenceChanged !== true;
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
-      if (typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision > 0) outputRecovery = { generation: state.playback.generationId, revision: value.revision };
+      outputRecovery = { generation: state.playback.generationId, revision: value.revision, reported: failed || pending?.reported === true };
       singerCapture.invalidate();
-      pauseForOutputLoss();
-      if (host && !host.isDestroyed()) void dialog.showMessageBox(host, { type: 'warning', message: 'Audio output needs attention', detail: typeof value.message === 'string' ? value.message.slice(0, 500) : 'Choose the output in Preferences and resume when ready.' });
+      const paused = pauseForOutputLoss();
+      if (failed && (paused || !pending?.reported)) {
+        eventLog?.record('warning', 'Playback', 'Audio output is unavailable.');
+        publishAudioRoute(paused ? 'paused' : 'unavailable');
+      }
     } else if (value.type === 'error') {
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
       verifiedPlayback = null;
