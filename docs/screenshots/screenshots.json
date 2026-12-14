@@ -2,38 +2,38 @@
   "schemaVersion": 1,
   "product": "booth",
   "version": "0.10.45",
-  "sourceCommit": "929ef37f0726958eb65ac0d6681cfb3917ac478a",
+  "sourceCommit": "f85bc73972a255599bb2b3243863d27c0ac7d865",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-80a52b415ff1.png",
+      "file": "screenshot-booth-desktop-host-6c6baa28b2ae.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194927,
-      "sha256": "80a52b415ff14949f44a459d113242f5bfe01fb8c0c6bc6c0dc3b44ec59684b7",
+      "bytes": 194855,
+      "sha256": "6c6baa28b2ae044148a87591f3f26042ae04bb6646eebe02052f99d7427b89e2",
       "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-b304c459c5e8.png",
+      "file": "screenshot-booth-desktop-singer-0e63507abeea.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145307,
-      "sha256": "b304c459c5e809bab0023d86317cd36f9d3e9395d07f77a53913d55b29995f90",
+      "bytes": 145259,
+      "sha256": "0e63507abeea95a1b44b09ef29b514bec72425df82337b395afab2e8e9b5032e",
       "alt": "KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.",
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-e0a54804c10a.png",
+      "file": "screenshot-booth-desktop-preferences-5ca2300495ff.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115420,
-      "sha256": "e0a54804c10a20afdf1aaab85d3b7f54f9644d396e15a06a465eee3f9ea781cc",
+      "bytes": 115344,
+      "sha256": "5ca2300495fffa216d3f0e09e5f5bbc1849e2848c3f9fe2ee6229ee7ee21a5ee",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
       "caption": "Manage Live Queue from Preferences."
     },
@@ -71,5 +71,5 @@
       "caption": "Open song details to queue or save a recording."
     }
   ],
-  "captureTree": "09988595e3e9f00cd0cb276ce0f071691a8505a782f4961df012fe68067aa789"
+  "captureTree": "da7aab9d2d3b25d57ad63ddb5bdb166894dc1444c495ea08dfe4472048c8b320"
 }
