@@ -8,6 +8,9 @@ on:
         description: Build the same source commit as the desktop release
         required: true
         type: string
+      apple_hosted_fallback:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,7 +28,7 @@ jobs:
           - platform: linux-arm64
             runner: ubuntu-24.04-arm
           - platform: macos-x64
-            runner: macos-15-intel
+            runner: ${{ inputs.apple_hosted_fallback && 'macos-26-intel' || 'macos-15-intel' }}
           - platform: macos-arm64
             runner: macos-15
     runs-on: ${{ matrix.runner }}
