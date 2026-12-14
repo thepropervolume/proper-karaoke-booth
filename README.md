@@ -29,15 +29,15 @@ KaraBooth 0.10.45 on Windows and mobile web uses sample data. The native mobile 
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-80a52b415ff1.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-6c6baa28b2ae.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-b304c459c5e8.png)
+![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-0e63507abeea.png)
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-e0a54804c10a.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-5ca2300495ff.png)
 
 ### Singer companion on mobile web
 
