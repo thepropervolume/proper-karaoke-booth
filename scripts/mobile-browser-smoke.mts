@@ -464,7 +464,12 @@ try {
   await exactButton('Join Room').click();
   assert.equal(await singer.getByRole('textbox', { name: 'Singer name', exact: true }).inputValue(), 'Alex');
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
-  await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
+  const agreement = singer.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true });
+  const joinRoom = singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true });
+  assert.equal(await agreement.isChecked(), false);
+  assert.equal(await joinRoom.isEnabled(), false);
+  await agreement.check();
+  await joinRoom.click();
   await nav.getByRole('tab', { name: 'Queue', exact: true }).waitFor();
   assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'Playlists', 'Account', 'Search']);
 
@@ -564,17 +569,10 @@ try {
   const leaveRoom = await exactButton('Leave Room').boundingBox();
   assert.ok(joinedMain && roomDock && leaveRoom && joinedMain.y + joinedMain.height <= roomDock.y + 1 &&
     leaveRoom.y + leaveRoom.height <= joinedMain.y + joinedMain.height, 'The last room option scrolls fully clear of the mini-player.');
-  await exactButton('Cast Photo').click();
-  await singer.getByLabel('JPEG or PNG', { exact: true }).setInputFiles({
-    name: 'fixture.png', mimeType: 'image/png',
-    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=', 'base64'),
-  });
-  await exactButton('Send Photo').click();
-  await singer.getByText('Photo sent to the host.', { exact: true }).waitFor();
-  assert.equal(recordedPhotos, 1);
-  await exactButton('Close').click();
+  assert.equal(await exactButton('Cast Photo').count(), 0, 'A host without photo review cannot receive photos from the mobile app.');
+  assert.equal(recordedPhotos, 0);
   await tab('Search');
-  checks.push('Joined Rooms groups the options, supports keyboard disclosure and reaches Leave Room above the mini-player. Cast Photo opens the working photo sheet.');
+  checks.push('Joined Rooms groups options, supports keyboard disclosure, reaches Leave Room above the mini-player, and hides Cast Photo for legacy hosts.');
   assert.equal(await singer.getByText('Party Tyme Recording').count(), 0);
   const roomLaterResult = songOptions('Room Match 54');
   assert.equal(await roomLaterResult.count(), 0);
@@ -746,6 +744,7 @@ try {
   roomPage.on('pageerror', error => errors.push(error.message));
   await roomPage.goto(origin + '/' + slug);
   await roomPage.getByLabel('Your name').fill('Browser Guest');
+  await roomPage.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
   await roomPage.getByRole('button', { name: 'Join the show', exact: true }).click();
   await roomPage.getByText('Hello, Browser Guest!', { exact: true }).waitFor();
   assert.equal(await roomPage.locator('.singer-songs').first().count(), 0);
@@ -765,7 +764,7 @@ try {
   assert.equal(await exactButton('KaraFun').count(), 0);
   assert.equal(await exactButton('Party Tyme Karaoke').count(), 0);
   checks.push('Nearby suggestion requires explicit join, match 56 is available after loading more, real relay requests reach the host, and public search resumes after leaving without inheriting room sources.');
-  checks.push('Room actions send applause and photos through the relay, and the song screen forwards key and speed with the selected recording.');
+  checks.push('Room actions send applause through the relay, and the song screen forwards key and speed with the selected recording.');
   await singer.reload();
   await tab('Playlists');
   await singer.getByRole('button', { name: 'Starred Songs 1 song', exact: true }).waitFor();
@@ -871,6 +870,7 @@ try {
   await exactButton('Go').click();
   assert.equal(await singer.getByRole('textbox', { name: 'Singer name', exact: true }).inputValue(), 'Alex');
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
+  await singer.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
   await tab('Search');
   await idleRoomSearch();

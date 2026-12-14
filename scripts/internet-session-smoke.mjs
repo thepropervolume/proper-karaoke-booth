@@ -111,6 +111,7 @@ async function rehearseCoHosts(context, link, controllerLink) {
   await mobile.waitForURL(url => url.pathname === '/app/' && url.searchParams.get('room') === slug);
   const join = mobile.locator('ion-modal.singer-sheet');
   await mobile.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Co-Host QA Singer');
+  await mobile.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
   await join.getByRole('button', { name: 'Join Room', exact: true }).click();
   const nav = mobile.getByRole('navigation', { name: 'Singer workspace' });
   await nav.getByRole('tab', { name: 'Queue', exact: true }).waitFor();
@@ -420,7 +421,9 @@ try {
     probingLegacyOrigin = false;
     assert.deepEqual(legacy, { status: 403, code: 'ORIGIN_DENIED' }, 'Reproduce the old WebKit admission failure before exercising the fixed page.');
   }
-  await singer.getByLabel('Your name').fill('Internet QA Singer'); await singer.getByRole('button', { name: 'Join the show', exact: true }).click();
+  await singer.getByLabel('Your name').fill('Internet QA Singer');
+  await singer.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
+  await singer.getByRole('button', { name: 'Join the show', exact: true }).click();
   await singer.getByText('Hello, Internet QA Singer!', { exact: true }).waitFor();
   assert.equal(await singer.getByRole('button', { name: 'Request', exact: true }).count(), 0, 'Joining leaves the library empty.');
   await singer.getByRole('button', { name: 'Browse Host Library', exact: true }).click();
@@ -452,6 +455,7 @@ try {
   await mobile.getByRole('button', { name: 'Go', exact: true }).click();
   await mobile.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Mobile QA Listener');
   await mobile.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
+  await mobile.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
   await mobile.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
   const nav = mobile.getByRole('navigation', { name: 'Singer workspace' });
   await mobile.getByRole('heading', { name: 'Search', exact: true }).waitFor();
@@ -506,6 +510,7 @@ try {
   claimant.setDefaultTimeout(12000);
   await claimant.goto(link);
   await claimant.getByLabel('Your name').fill('Third QA Singer');
+  await claimant.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
   await claimant.getByRole('button', { name: 'Join the show', exact: true }).click();
   await claimant.getByText('Hello, Third QA Singer!', { exact: true }).waitFor();
   await mobile.getByRole('button', { name: 'Close Now Playing', exact: true }).click();

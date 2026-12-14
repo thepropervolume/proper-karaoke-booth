@@ -12,6 +12,8 @@ try {
   const page = await browser.newPage();
   await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.getByLabel('Your name').fill('Synthetic Browser Guest');
+  const rules = page.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true });
+  if (await rules.isVisible()) await rules.check();
   await page.getByRole('button', { name: 'Join the show', exact: true }).click();
   await page.getByText('Hello, Synthetic Browser Guest!', { exact: true }).waitFor({ timeout: 25000 });
   const results = page.locator('.singer-songs');

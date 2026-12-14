@@ -118,6 +118,7 @@ async function joinRoom(page: Page) {
   await button(page, 'Go').click();
   const roomSheet = page.locator('ion-modal.singer-sheet').filter({ has: page.getByRole('heading', { name: 'Join Room' }) });
   await roomSheet.getByRole('textbox', { name: 'Singer name' }).fill('Marin');
+  await page.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
   await button(roomSheet, 'Join Room').click();
   await tab(page, 'Queue').waitFor();
   await page.waitForFunction(() => window.cohostFixture.rooms.length > 0);
