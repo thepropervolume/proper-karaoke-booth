@@ -14,6 +14,8 @@ Sign-in and account creation happen inside KaraBooth. Keep your password for you
 
 The dark interface starts with Pink. Use **Account → Theme** to choose Blue, Purple, or Pink. The choice is saved on this device.
 
+Open **Account → Privacy Policy** to read [KaraBooth’s privacy policy](https://thepropervolume.com/privacy/#karabooth). Guests and signed-in users can open it.
+
 ## Discover a room
 
 - **Nearby.** Connect to the host’s Wi-Fi and visit [the queue website](https://queue.thepropervolume.com/). If the host enabled nearby discovery, the browser can suggest rooms sharing the same public IPv4 address or IPv6 subnet. Native builds can also use local-network discovery. Verify the room with your host before joining. Networks with separate address families, VPNs or private browsing relays may need a room code.
