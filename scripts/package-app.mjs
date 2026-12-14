@@ -126,6 +126,8 @@ try {
   await cp(join(repo, 'assets/backdrops'), join(stage, 'assets/backdrops'), { recursive: true, errorOnExist: true, force: false });
   await cp(join(repo, 'assets/audio/bumpers'), join(stage, 'assets/audio/bumpers'), { recursive: true, errorOnExist: true, force: false });
   await cp(join(repo, 'assets/branding'), join(stage, 'assets/branding'), { recursive: true, errorOnExist: true, force: false });
+  // Electron Builder preserves the icon input mode in the signed app.
+  if (platform === 'mac') await chmod(join(stage, configuration.mac.icon), 0o644);
   await cp(join(repo, 'assets/cli'), join(stage, 'assets/cli'), { recursive: true, errorOnExist: true, force: false });
   const unixCli = join(stage, 'assets/cli/tpv-karaoke');
   const linuxSystemCli = join(stage, 'assets/cli/linux-system-cli');
