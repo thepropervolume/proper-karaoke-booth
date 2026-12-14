@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
@@ -74,7 +75,8 @@ test('internet guest requests use a saved local recording only when both selecti
   try {
     const relay = new RemoteRelayScope(f.queue);
     const invite = relay.createInvitation(30_000);
-    const guest = relay.authority.join(invite, randomUUID(), resumeSecret(), 'Singer', relay.authority.admissionInfo(invite).revision);
+    const guest = relay.authority.join(invite, randomUUID(), resumeSecret(), 'Singer', relay.authority.admissionInfo(invite).revision,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     const state = f.store.load()!;
     state.policy.excludeVersionIds = [remoteId];
     f.store.save(state);

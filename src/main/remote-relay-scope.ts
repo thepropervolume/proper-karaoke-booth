@@ -48,6 +48,10 @@ export class RemoteRelayScope {
       return result;
     },
     resume: (secret: unknown) => { this.requireActive(); return this.queue.resume(secret, this.scope); },
+    guestRoomRules: (session: unknown, _scope?: string, acceptedVersion?: string) => {
+      this.requireActive();
+      return this.queue.guestRoomRules(session, this.scope, acceptedVersion);
+    },
     snapshot: (session: unknown) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope), songOffersEnabled: true }; },
     catalog: (session: unknown, offset = 0, limit = 50, query = '') => { this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope); },
     searchCatalog: async (session: unknown, offset = 0, limit = 50, query = '') => {
@@ -58,14 +62,28 @@ export class RemoteRelayScope {
     },
     outcome: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.outcome(session, command, this.scope); },
     songOffers: (session: unknown) => { this.requireActive(); return this.queue.songOffers(session, this.scope); },
-    changeSongOffer: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.changeSongOffer(session, command, this.scope); },
+    changeSongOffer: (session: unknown, command: unknown) => {
+      this.requireActive();
+      return this.queue.requireRoomRules(session, this.scope) ?? this.queue.changeSongOffer(session, command, this.scope);
+    },
     roomModeration: (session: unknown, command?: unknown) => { this.requireActive(); return this.queue.roomModeration(session, command, this.scope); },
-    submit: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.submit(session, command, this.scope); },
+    submit: (session: unknown, command: unknown) => {
+      this.requireActive();
+      return this.queue.requireRoomRules(session, this.scope) ?? this.queue.submit(session, command, this.scope);
+    },
     setAvailability: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.setAvailability(session, command, this.scope); },
     applaud: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.applaud(session, command, this.scope); },
-    submitPhoto: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.submitPhoto(session, command, this.scope); },
+    submitPhoto: async (session: unknown, command: unknown) => {
+      this.requireActive();
+      return this.queue.requireRoomRules(session, this.scope) ?? this.queue.submitPhoto(session, command, this.scope);
+    },
     withdraw: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.withdraw(session, command, this.scope); },
-    submitMissing: (session: unknown, command: unknown) => { this.requireActive(); const result = this.queue.submitMissing(session, command, this.scope); if (result.ok) this.changed(this.notify.missing); return result; },
+    submitMissing: (session: unknown, command: unknown) => {
+      this.requireActive();
+      const result = this.queue.requireRoomRules(session, this.scope) ?? this.queue.submitMissing(session, command, this.scope);
+      if (result.ok) this.changed(this.notify.missing);
+      return result;
+    },
   };
 }
 

@@ -14,7 +14,7 @@ type Options = { now?: () => number; pollTimeoutMs?: number; rpcTimeoutMs?: numb
 type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Rpc = { envelope: RpcEnvelope; delivered: boolean; resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
-  coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean;
+  coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean; roomRulesEnabled?: boolean;
   queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
   sessions: { id: string; lastHostPollAt: string; expiresAt: string }[]; truncated: boolean };
@@ -212,6 +212,10 @@ export class RelayBroker {
         rpc.cleanup(); rpc.reject(new RelayError(404, 'moderation-unavailable'));
         continue;
       }
+      if (!room.roomRulesEnabled) {
+        delete rpc.envelope.payload.roomRules;
+        delete rpc.envelope.payload.roomRulesVersion;
+      }
       rpc.delivered = true; requests.push(rpc.envelope);
     }
     if (!requests.length) return;
@@ -241,7 +245,7 @@ export class RelayBroker {
     });
   }
   async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
-    roomModerationEnabled = false): Promise<{ requests: RpcEnvelope[] }> {
+    roomModerationEnabled = false, roomRulesEnabled = false): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -251,6 +255,7 @@ export class RelayBroker {
     if (room.poll) throw new RelayError(409, 'poll-already-pending');
     room.coHostMode = coHostMode;
     room.roomModerationEnabled = roomModerationEnabled;
+    room.roomRulesEnabled = roomRulesEnabled;
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
@@ -291,6 +296,10 @@ export class RelayBroker {
       delete request.payload.singerIdentity;
       delete request.payload.accountKey;
       delete request.payload.deviceProof;
+    }
+    if (!room.roomRulesEnabled) {
+      delete request.payload.roomRules;
+      delete request.payload.roomRulesVersion;
     }
     const requestId = randomUUID();
     const envelope: RpcEnvelope = { requestId, operation: request.operation, payload: request.payload,

@@ -148,9 +148,16 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
             return result;
           },
           resume: secret => { requireActive(); return queue!.resume(secret); },
+          guestRoomRules: (token, _scope, acceptedVersion) => {
+            requireActive();
+            return queue!.guestRoomRules(token, undefined, acceptedVersion);
+          },
           snapshot: token => { requireActive(); return queue!.snapshot(token); },
           songOffers: token => { requireActive(); return queue!.songOffers(token); },
-          changeSongOffer: (token, command) => { requireActive(); return queue!.changeSongOffer(token, command); },
+          changeSongOffer: (token, command) => {
+            requireActive();
+            return queue!.requireRoomRules(token) ?? queue!.changeSongOffer(token, command);
+          },
           roomModeration: (token, command) => { requireActive(); return queue!.roomModeration(token, command); },
           catalog: (token, offset, limit, query) => { requireActive(); return queue!.catalog(token, offset, limit, query); },
           searchCatalog: async (token, offset, limit, query) => {
@@ -160,11 +167,16 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
             return result;
           },
           outcome: (token, id) => { requireActive(); return queue!.outcome(token, id); },
-          submit: (token, command) => { requireActive(); return queue!.submit(token, command); },
+          submit: (token, command) => { requireActive(); return queue!.requireRoomRules(token) ?? queue!.submit(token, command); },
           setAvailability: (token, command) => { requireActive(); return queue!.setAvailability(token, command); },
           applaud: (token, command) => { requireActive(); return queue!.applaud(token, command); },
           withdraw: (token, command) => { requireActive(); return queue!.withdraw(token, command); },
-          submitMissing: (token, command) => { requireActive(); const outcome = queue!.submitMissing(token, command); if (outcome.ok) safeNotify(input.onMissingRequest); return outcome; },
+          submitMissing: (token, command) => {
+            requireActive();
+            const outcome = queue!.requireRoomRules(token) ?? queue!.submitMissing(token, command);
+            if (outcome.ok) safeNotify(input.onMissingRequest);
+            return outcome;
+          },
         };
         transport = await (options.startTransport ?? startLanTransport)({ address: item.address, hostname: input.hostname, port: input.port,
           cert: certificate, key, authority: guarded, staticHandler: options.staticHandler, onError: fail });

@@ -27,6 +27,7 @@ import { isNumberedSingerNameFor } from '../domain/singer-names';
 import { MAX_MODERATION_MEMBERS, parseRoomModerationCommand, type RoomModerationMember, type RoomModerationReply,
   type RoomModerationReport, type RoomReportTarget } from '../domain/room-moderation';
 import { RemoteModerationStore } from './remote-moderation-store';
+import { ROOM_RULES_VERSION, type GuestRoomRules } from '../domain/room-rules';
 
 type Guest = { id: string; singerId: string; showId: string };
 type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | null };
@@ -102,6 +103,8 @@ export class RemoteQueue {
       CREATE INDEX IF NOT EXISTS remote_guests_show_singer ON remote_guests (show_id, singer_id);
       CREATE TABLE IF NOT EXISTS remote_invitation_scopes (token_hash TEXT PRIMARY KEY, scope_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS remote_guest_scopes (guest_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS remote_guest_room_rules (guest_id TEXT PRIMARY KEY, version TEXT NOT NULL, accepted_at INTEGER NOT NULL,
+        FOREIGN KEY (guest_id) REFERENCES remote_guests(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS remote_sessions (token_hash TEXT PRIMARY KEY, guest_id TEXT NOT NULL, run_id TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS remote_singer_identities (show_id TEXT NOT NULL, singer_id TEXT NOT NULL, device_hash TEXT, account_hash TEXT, PRIMARY KEY (show_id, singer_id));
       CREATE TABLE IF NOT EXISTS remote_receipts (guest_id TEXT NOT NULL, command_id TEXT NOT NULL, fingerprint TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY (guest_id, command_id));
@@ -308,6 +311,7 @@ export class RemoteQueue {
       const prior = this.db.prepare('SELECT id, singer_id AS singerId, show_id AS showId, resume_hash AS resumeHash, resume_expires AS resumeExpires, join_name AS joinName, join_revision AS joinRevision, revoked FROM remote_guests WHERE join_id = ?').get(joinId) as { id: string; singerId: string; showId: string; resumeHash: string; resumeExpires: number; joinName: string; joinRevision: number; revoked: number } | undefined;
       if (prior) {
         if (prior.revoked || prior.resumeExpires <= this.now() || prior.resumeHash !== hash || cleanRemoteSingerName(prior.joinName) !== displayName || prior.joinRevision !== expectedRevision || prior.showId !== state.showId || !state.singers.some(s => s.id === prior.singerId && !s.archived) || this.guestScope(prior.id) !== scope) throw denied();
+        if (identity?.roomRulesVersion === ROOM_RULES_VERSION) this.recordRoomRules(prior.id);
         return { session: this.issueSession(prior.id), singerId: prior.singerId };
       }
       const invite = this.db.prepare('SELECT show_id AS showId, expires, revoked FROM remote_invitations WHERE token_hash = ?').get(digest(invitation)) as { showId: string; expires: number; revoked: number } | undefined;
@@ -335,6 +339,7 @@ export class RemoteQueue {
       this.save(state);
       this.db.prepare('INSERT INTO remote_guests (id, singer_id, show_id, resume_hash, resume_expires, join_id, join_name, join_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(guestId, singerId, state.showId, hash, this.now() + 24 * 3600000, joinId, displayName, expectedRevision as number);
       if (scope) this.db.prepare('INSERT INTO remote_guest_scopes (guest_id, scope_id) VALUES (?, ?)').run(guestId, scope);
+      if (identity?.roomRulesVersion === ROOM_RULES_VERSION) this.recordRoomRules(guestId);
       const session = this.issueSession(guestId);
       committed = state;
       return { session, singerId };
@@ -357,6 +362,29 @@ export class RemoteQueue {
       JOIN remote_guests g ON g.id = s.guest_id WHERE s.token_hash = ? AND s.run_id = ? AND s.expires > ? AND s.revoked = 0 AND g.revoked = 0 AND g.resume_expires > ?`).get(digest(token), this.runId, this.now(), this.now()) as Guest | undefined;
     if (!row || row.showId !== this.state().showId || !this.state().singers.some(s => s.id === row.singerId && !s.archived) || this.guestScope(row.id) !== scope) throw denied();
     return row;
+  }
+  private recordRoomRules(guestId: string): void {
+    this.db.prepare(`DELETE FROM remote_guest_room_rules WHERE guest_id IN (
+      SELECT id FROM remote_guests WHERE revoked = 1 OR resume_expires <= ?)`).run(this.now());
+    this.db.prepare(`INSERT INTO remote_guest_room_rules (guest_id, version, accepted_at) VALUES (?, ?, ?)
+      ON CONFLICT(guest_id) DO UPDATE SET version = excluded.version, accepted_at = excluded.accepted_at
+      WHERE version <> excluded.version`).run(guestId, ROOM_RULES_VERSION, this.now());
+  }
+  private roomRulesReceipt(guest: Guest): GuestRoomRules {
+    const receipt = this.db.prepare('SELECT accepted_at AS acceptedAt FROM remote_guest_room_rules WHERE guest_id = ? AND version = ?')
+      .get(guest.id, ROOM_RULES_VERSION) as { acceptedAt: number } | undefined;
+    return { version: ROOM_RULES_VERSION, acceptedAt: receipt?.acceptedAt ?? null };
+  }
+  /** Caller supplies the version only after a deliberate agreement from this guest. */
+  guestRoomRules(token: unknown, scope = '', acceptedVersion?: string): GuestRoomRules {
+    const guest = this.authenticate(token, scope);
+    if (acceptedVersion === ROOM_RULES_VERSION && this.roomRulesReceipt(guest).acceptedAt === null)
+      this.transaction(() => this.recordRoomRules(guest.id));
+    return this.roomRulesReceipt(guest);
+  }
+  requireRoomRules(token: unknown, scope = ''): Outcome | undefined {
+    if (this.guestRoomRules(token, scope).acceptedAt !== null) return;
+    return { ok: false, code: 'ROOM_RULES_REQUIRED', message: 'Accept the current room rules to share in this room.', revision: this.state().revision };
   }
   coHostSinger(token: string, scope: string): string { return this.authenticate(token, scope).singerId; }
   /** Only the authenticated relay supplies this account key. A room token alone cannot assert it. */

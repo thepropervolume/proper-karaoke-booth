@@ -9,6 +9,7 @@ import { projectSongMetadata } from '../domain/guest-song-metadata';
 import { isGuestCatalogVersion } from '../domain/guest-catalog-search';
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
+import { isRoomRulesVersion, parseGuestRoomRules } from '../domain/room-rules';
 export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact', 'moderation'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
@@ -75,7 +76,7 @@ export function parseRoomIdentity(input: unknown): RoomIdentity | null {
 }
 
 /** Mirrors the desktop guest API, with admission scoped by the public relay room. */
-export function parseGuestRequest(op: unknown, input: unknown, session?: unknown, trustedJoinIdentity = false): GuestRequest | null {
+export function parseGuestRequest(op: unknown, input: unknown, session?: unknown, trustedGuestMetadata = false): GuestRequest | null {
   try {
     if (!operation(op) || !record(input) || !boundedJson(input, op === 'photo' ? MAX_PHOTO_BODY_BYTES : MAX_GUEST_BODY_BYTES,
       op === 'photo' ? MAX_PHOTO_DATA_URL : 65_536)) return null;
@@ -104,22 +105,32 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
         break;
       }
       case 'admission':
-      case 'snapshot':
         if (!exact(input, [])) return null;
         payload = {}; break;
+      case 'snapshot': {
+        const rules = trustedGuestMetadata && input.roomRules === true;
+        const accepted = rules && Object.hasOwn(input, 'roomRulesVersion');
+        const fields = [...(rules ? ['roomRules'] : []), ...(accepted ? ['roomRulesVersion'] : [])];
+        if (!exact(input, fields) || accepted && !isRoomRulesVersion(input.roomRulesVersion)) return null;
+        payload = { ...(rules ? { roomRules: true } : {}), ...(accepted ? { roomRulesVersion: input.roomRulesVersion } : {}) };
+        break;
+      }
       case 'join': {
         const fields = ['joinId', 'resumeSecret', 'name', 'expectedRevision'];
-        const singerIdentity = trustedJoinIdentity && input.singerIdentity === true;
+        const singerIdentity = trustedGuestMetadata && input.singerIdentity === true;
         const hasDevice = singerIdentity && Object.hasOwn(input, 'deviceProof');
         const hasAccount = singerIdentity && Object.hasOwn(input, 'accountKey');
+        const hasRules = trustedGuestMetadata && Object.hasOwn(input, 'roomRulesVersion');
         if (singerIdentity) fields.push('singerIdentity');
         if (hasDevice) fields.push('deviceProof');
         if (hasAccount) fields.push('accountKey');
+        if (hasRules) fields.push('roomRulesVersion');
         if (!exact(input, fields) || hasDevice && !isRelaySecret(input.deviceProof) ||
-            hasAccount && !isCoHostAccountKey(input.accountKey) || !domainId(input.joinId) ||
+            hasAccount && !isCoHostAccountKey(input.accountKey) || hasRules && !isRoomRulesVersion(input.roomRulesVersion) || !domainId(input.joinId) ||
             !isRelaySecret(input.resumeSecret) || !text(input.name, 100) || !integer(input.expectedRevision)) return null;
         payload = { joinId: input.joinId, resumeSecret: input.resumeSecret, name: input.name, expectedRevision: input.expectedRevision,
           ...(singerIdentity ? { singerIdentity: true } : {}),
+          ...(hasRules ? { roomRulesVersion: input.roomRulesVersion } : {}),
           ...(hasDevice ? { deviceProof: input.deviceProof } : {}), ...(hasAccount ? { accountKey: input.accountKey } : {}) };
         break;
       }
@@ -203,7 +214,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
-  includeSingerIdentity = true, includeCatalogOrder = true): GuestResponse | null {
+  includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -270,8 +281,11 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         }
         const stage = includeRotation && input.stage !== undefined ? projectGuestStage(input.stage) : undefined;
         if (stage === null) return null;
+        const roomRules = includeRoomRules && input.roomRules !== undefined ? parseGuestRoomRules(input.roomRules) : undefined;
+        if (roomRules === null) return null;
         body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision, singerId: input.singerId, singerName: input.singerName,
           catalog, catalogNextOffset: input.catalogNextOffset, requests, ...(stage ? { stage } : {}),
+          ...(roomRules ? { roomRules } : {}),
           ...(includeCatalogOrder && (input.catalogOrder === 'recent' || input.catalogOrder === 'title') ? { catalogOrder: input.catalogOrder } : {}),
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}),
           ...(includeSongOffers && input.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
@@ -281,6 +295,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),
           ...(input.applauseEnabled === undefined ? {} : { applauseEnabled: input.applauseEnabled }),
           ...(input.photoEnabled === undefined ? {} : { photoEnabled: input.photoEnabled }),
+          ...(includePhotoReview && input.photoReviewRequired === true ? { photoReviewRequired: true } : {}),
           ...(includeSources && input.sources !== undefined ? { sources: input.sources } : {}),
           ...(includeSources && includeSubscribedSources && input.subscribedSources !== undefined ? { subscribedSources: input.subscribedSources } : {}),
           ...(input.applauseCredits === undefined ? {} : { applauseCredits: input.applauseCredits }),

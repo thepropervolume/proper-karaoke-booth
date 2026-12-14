@@ -12,6 +12,7 @@ import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
 import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
+import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, type InternetGuestCall } from '../../src/main/internet-queue-client';
@@ -30,6 +31,45 @@ test('mobile endpoints remain disabled unless explicitly enabled', async () => f
   assert.equal((await call('/')).status, 200);
 }));
 
+test('room rules acknowledgements and screening capability are projected only to supported peers', async () => fixture(async call => {
+  const { roomId, generation } = await (await call('/v1/relay/host/open', { slug: 'room-rules', openId: randomUUID() }, { token })).json();
+  const identity = { roomId, generation };
+  const guest = `/v1/relay/rooms/${roomId}/${generation}/guest/snapshot`;
+  const poll = (headers?: Record<string, string>, owner = token) => call('/v1/relay/host/poll', identity, { token: owner, headers });
+  const hostHeaders = { [ROOM_RULES_HOST_HEADER]: '1' };
+  const guestHeaders = { [ROOM_RULES_CLIENT_HEADER]: '1', [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION, 'x-tpv-photo-review': '1' };
+  const receipt = { version: ROOM_RULES_VERSION, acceptedAt: 1234 };
+  const sendSnapshot = async (sent: Record<string, string>, expected: object, advertised?: Record<string, string>) => {
+    const pending = call(guest, {}, { origin, token: second, headers: sent });
+    const { requests } = await (await poll(advertised)).json();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].payload, expected);
+    const body = { showId: 'show-00001', hostEpoch: 'epoch-0001', singerId: 'singer-0001', singerName: 'Guest',
+      revision: 0, catalog: [], catalogNextOffset: null, requests: [], photoEnabled: true,
+      ...(advertised ? { roomRules: receipt, photoReviewRequired: true } : {}) };
+    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [
+      { requestId: requests[0].requestId, status: 200, body },
+    ] }, { token })).status, 200);
+    const response = await pending;
+    assert.equal(response.status, 200);
+    return await response.json();
+  };
+  assert.equal((await poll()).status, 200);
+  assert.equal((await poll({ [ROOM_RULES_HOST_HEADER]: '0' })).status, 400);
+  assert.equal((await poll(hostHeaders, second)).status, 403);
+  assert.equal((await call(guest, { roomRules: true, roomRulesVersion: ROOM_RULES_VERSION }, { origin, token: second })).status, 400);
+  assert.equal((await call(guest, {}, { origin, token: second, headers: { ...guestHeaders, [ROOM_RULES_ACCEPTED_HEADER]: 'invalid' } })).status, 400);
+  assert.equal((await sendSnapshot(guestHeaders, {})).roomRules, undefined);
+  assert.equal((await poll(hostHeaders)).status, 200);
+  const modern = await sendSnapshot(guestHeaders, { roomRules: true, roomRulesVersion: ROOM_RULES_VERSION }, hostHeaders);
+  assert.deepEqual(modern.roomRules, receipt);
+  assert.equal(modern.photoReviewRequired, true);
+  const oldClient = await sendSnapshot({}, {}, hostHeaders);
+  assert.equal(oldClient.roomRules, undefined);
+  assert.equal(oldClient.photoReviewRequired, undefined);
+  assert.equal((await sendSnapshot(guestHeaders, {})).roomRules, undefined);
+}));
+
 test('internet rooms deliver singer reports to capable hosts and preserve older host polls', async () => fixture(async (call, broker) => {
   const store = new Store<ShowState>(':memory:');
   try {
@@ -40,7 +80,7 @@ test('internet rooms deliver singer reports to capable hosts and preserve older 
     const room = new RemoteRelayScope(authority);
     const invitation = room.createInvitation(60_000);
     const join = (name: string) => room.authority.join(invitation, randomUUID(),
-      createHash('sha256').update(randomUUID()).digest('base64url'), name, store.load()!.revision);
+      createHash('sha256').update(randomUUID()).digest('base64url'), name, store.load()!.revision, undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     const sender = join('Example sender'), subject = join('Example partner');
     const opened = await (await call('/v1/relay/host/open', { slug: 'moderation-room', openId: randomUUID() }, { token })).json();
     const identity = { roomId: opened.roomId, generation: opened.generation };
