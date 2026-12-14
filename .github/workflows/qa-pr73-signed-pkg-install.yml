@@ -1,0 +1,69 @@
+name: Verify signed KaraBooth installers
+
+on:
+  push:
+    branches: [qa/pr73-signed-pkg-install-051212d]
+    paths: [.github/workflows/qa-pr73-signed-pkg-install.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  signed-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            machine: arm64
+            node_arch: arm64
+            package_url: TPV_PR73_QA_ARM64_PKG_URL
+            package_sha: e72dadc06a5b9db76e5585c0ce13f1e2d6eaa942255e072b463bca7a1befbf69
+          - runner: macos-26-intel
+            machine: x86_64
+            node_arch: x64
+            package_url: TPV_PR73_QA_X64_PKG_URL
+            package_sha: abc20563417b96cc042ff8a82d4839a7585eef68c64a20364b72c89b3421a5e6
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      SOURCE: 051212deb70d5e12c22cda4f1260c13eca2cee94
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Verify native disposable runner
+        env:
+          MACHINE: ${{ matrix.machine }}
+          NODE_ARCH: ${{ matrix.node_arch }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(uname -m)" = "$MACHINE"
+          test "$(node -p process.arch)" = "$NODE_ARCH"
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          sw_vers
+      - name: Download and verify the exact notarized installer
+        env:
+          PACKAGE_URL: ${{ secrets[matrix.package_url] }}
+          RECEIPT_URL: ${{ secrets.TPV_PR73_QA_PKG_RECEIPT_URL }}
+          PACKAGE_SHA: ${{ matrix.package_sha }}
+          PACKAGE_ARCH: ${{ matrix.node_arch }}
+        run: |
+          case "$PACKAGE_URL" in https://release-assets.githubusercontent.com/*) ;; *) exit 1 ;; esac
+          case "$RECEIPT_URL" in https://release-assets.githubusercontent.com/*) ;; *) exit 1 ;; esac
+          mkdir -p release
+          package="release/Proper-Karaoke-Booth-0.10.45-mac-$PACKAGE_ARCH.pkg"
+          receipt=release/Proper-Karaoke-Booth-0.10.45-mac-build.json
+          curl --proto '=https' --fail --silent --show-error --max-time 300 --url "$PACKAGE_URL" --output "$package"
+          curl --proto '=https' --fail --silent --show-error --max-time 30 --url "$RECEIPT_URL" --output "$receipt"
+          printf '%s  %s\n' "$PACKAGE_SHA" "$package" "34a5c5938205ae40cf993a40dbf1994b8fa3978777dc682fb9241490d9f3315c" "$receipt" | shasum -a 256 -c
+          pkgutil --check-signature "$package"
+          xcrun stapler validate "$package"
+      - name: Install the signed package on the disposable runner
+        run: node scripts/rehearse-mac-pkg.mjs
