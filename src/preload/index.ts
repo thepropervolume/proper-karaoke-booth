@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ImportSelection } from '../domain/import-job';
+import type { RoomModerationReport } from '../domain/room-moderation';
 import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { HomeAssistantMqttSettingsInput, HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/track-adjustments';
@@ -109,6 +110,13 @@ contextBridge.exposeInMainWorld('tpv', {
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
   getConnectedSingers: () => ipcRenderer.invoke('host:connected-singers'),
+  // The singer display shares this preload, so expose this private inbox only to the host window.
+  ...(process.isMainFrame && process.argv.includes('--tpv-host-workspace') ? {
+    roomReports: {
+      list: (showId: string): Promise<RoomModerationReport[]> => ipcRenderer.invoke('host:room-reports-list', showId),
+      resolve: (showId: string, reportId: string): Promise<RoomModerationReport[]> => ipcRenderer.invoke('host:room-report-resolve', showId, reportId),
+    },
+  } : {}),
   showReports: {
     page: (period: unknown, page: number) => ipcRenderer.invoke('host:show-report-page', period, page),
     tracks: (id: string, page: number) => ipcRenderer.invoke('host:show-report-tracks', id, page),

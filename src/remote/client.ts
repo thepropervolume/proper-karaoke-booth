@@ -5,6 +5,7 @@ import type { SubscribedCatalogSource } from '../domain/guest-sources';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
 import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
+import type { RoomModerationCommand, RoomModerationReply } from '../domain/room-moderation';
 import type { GuestStage } from '../domain/guest-stage';
 import { normalizeGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
@@ -36,6 +37,7 @@ export type GuestTransport = {
   submitMissing(session: string, request: { commandId: string; title: string; artist: string }): Promise<Outcome>;
   songOffers?(session: string): Promise<SongOfferBoard | null>;
   changeSongOffer?(session: string, command: SongOfferInput): Promise<Outcome>;
+  roomModeration?(session: string, command?: RoomModerationCommand): Promise<RoomModerationReply | null>;
   outcome(session: string, commandId: string): Promise<Outcome | null>;
 };
 
@@ -113,6 +115,16 @@ export class SingerClient {
     const shared = await this.transport.roomEmail(session, accountToken, action);
     if (session !== this.session) throw new Error('This room has changed.');
     return shared;
+  }
+  async roomModeration(command?: RoomModerationCommand, listener?: (view: GuestView) => void): Promise<RoomModerationReply | null> {
+    const { session, view: { snapshot, connection }, transport } = this;
+    if (!session || !snapshot || connection !== 'live' || !transport.roomModeration ||
+        command && (command.showId !== snapshot.showId || command.hostEpoch !== snapshot.hostEpoch)) return null;
+    const reply = await transport.roomModeration(session, command).catch(() => null);
+    if (session !== this.session || snapshot.hostEpoch !== this.view.snapshot?.hostEpoch) return null;
+    if (reply && command && command.action !== 'report' && snapshot.songOffersEnabled && listener)
+      void this.refreshSongOffers(session, snapshot, listener);
+    return reply;
   }
   /** A lost join response can be retried using the exact same identity and revision. */
   async join(name: string, listener: (view: GuestView) => void, options: { accountToken?: string; sharedDevice?: boolean } = {}): Promise<void> {

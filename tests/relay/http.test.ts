@@ -10,6 +10,11 @@ import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
+import { createInitialState, type ShowState } from '../../src/domain';
+import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { dispatchInternetGuestCall, type InternetGuestCall } from '../../src/main/internet-queue-client';
+import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
+import { Store } from '../../src/main/store';
 
 const origin = 'https://queue.example.test';
 const token = 'a'.repeat(43), second = 'b'.repeat(43);
@@ -21,6 +26,42 @@ test('mobile endpoints remain disabled unless explicitly enabled', async () => f
   assert.equal((await call('/v1/mobile/hosts', {}, { origin })).status, 404);
   assert.equal((await call('/v1/mobile/nearby')).status, 404);
   assert.equal((await call('/')).status, 200);
+}));
+
+test('internet rooms deliver singer reports to the host and never return the private inbox', async () => fixture(async call => {
+  const store = new Store<ShowState>(':memory:');
+  try {
+    const initial = createInitialState('show-00001', 'epoch-0001');
+    store.save(initial);
+    const authority = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {});
+    const room = new RemoteRelayScope(authority);
+    const invitation = room.createInvitation(60_000);
+    const join = (name: string) => room.authority.join(invitation, randomUUID(),
+      createHash('sha256').update(randomUUID()).digest('base64url'), name, store.load()!.revision);
+    const sender = join('Example sender'), subject = join('Example partner');
+    const opened = await (await call('/v1/relay/host/open', { slug: 'moderation-room', openId: randomUUID() }, { token })).json();
+    const identity = { roomId: opened.roomId, generation: opened.generation };
+    const poll = () => call('/v1/relay/host/poll', identity, { token });
+    await poll();
+    const path = `/v1/relay/rooms/${identity.roomId}/${identity.generation}/guest/moderation`;
+    const command = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
+      action: 'report', target: { kind: 'singer', id: subject.singerId }, reason: 'harassment' };
+    assert.equal((await call(path, { command }, { origin })).status, 400);
+    assert.equal((await call(path, { command: { ...command, reporterName: 'Spoofed name' } },
+      { origin, token: sender.session })).status, 400);
+    const pending = call(path, { command }, { origin, token: sender.session });
+    const { requests } = await (await poll()).json() as { requests: InternetGuestCall[] };
+    assert.equal(requests.length, 1);
+    const reply = dispatchInternetGuestCall(room.authority, requests[0], () => invitation);
+    assert.equal(reply.status, 200);
+    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token })).status, 200);
+    const delivered = await pending;
+    assert.equal(delivered.status, 200);
+    const body = await delivered.json();
+    assert.equal(body.receipt.id, authority.listModerationReports()[0].id);
+    assert.deepEqual(Object.keys(body).sort(), ['receipt', 'view']);
+    assert.doesNotMatch(JSON.stringify(body), /Example sender|reporterName|harassment/);
+  } finally { store.close(); }
 }));
 test('co-host routing follows the authenticated desktop room mode and preserves the legacy join page', async () => fixture(async call => {
   const slug = 'cohost-room';

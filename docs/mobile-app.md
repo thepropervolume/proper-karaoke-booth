@@ -56,6 +56,14 @@ The installed app offers alerts when it first finds a nearby show or you join a 
 
 See [mobile requirements](mobile-requirements.md) for version and device test coverage.
 
+## Report an issue or block another singer
+
+In a supported room, open **Room Safety** from Room Options or the Room & Account menu. Choose **Report** next to a singer or a recently displayed photo, select a reason, and send it. You can also report an incoming or open song offer from its row. The host receives the report privately. KaraBooth confirms sending after the host stores it.
+
+Choose **Block** next to a singer to stop direct song offers between you in that room. Both singers can stay in the room, and accepted queue turns stay in place. Open **Room Safety → Blocked singers** to unblock someone and allow future offers. Earlier closed offers stay closed.
+
+These controls require a compatible host and, for internet rooms, a compatible relay. They appear in the legacy browser singer page as well.
+
 ## Co-host playback controls
 
 Join the host’s internet room. When a compatible desktop host grants you co-host access, **Playback** appears first in the tab bar. Use it to start the next turn, pause, resume, scrub, and adjust the room’s output and any available vocal channels. **Skip Song** asks for confirmation before using the singer’s turn.

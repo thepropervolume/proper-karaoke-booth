@@ -3,6 +3,7 @@ import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { parseRoomModerationReply } from '../domain/room-moderation';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
 import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestJoinConflict, parseGuestOutcome, parseGuestOutcomeLookup, parseGuestSnapshot } from './guest-response';
@@ -135,6 +136,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       return board;
     }, session),
     changeSongOffer: (session, command) => post('song-offers', { command }, parseGuestOutcome, session),
+    roomModeration: (session, command) => post('moderation', command ? { command } : {}, parseRoomModerationReply, session),
     submit: (session, command) => post('request', { command }, parseGuestOutcome, session),
     withdraw: (session, command) => post('withdraw', { command }, parseGuestOutcome, session),
     setAvailability: (session, command) => post('availability', { command }, parseGuestOutcome, session),

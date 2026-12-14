@@ -52,7 +52,8 @@ export async function startQuickTunnelLoopback(options: { cert: Buffer; key: Buf
       if (req.url !== '/singer' && req.url !== '/singer/' && !req.url.startsWith('/assets/')) { reject(404); return; }
     } else if (req.method === 'POST') {
       if (req.headers.origin !== origin) { reject(403); return; }
-      if (!['/api/v1/admission', '/api/v1/join', '/api/v1/resume', '/api/v1/snapshot', '/api/v1/catalog', '/api/v1/outcome', '/api/v1/request', '/api/v1/missing-request'].includes(req.url)) { reject(404); return; }
+      if (!['/api/v1/admission', '/api/v1/join', '/api/v1/resume', '/api/v1/snapshot', '/api/v1/catalog',
+        '/api/v1/outcome', '/api/v1/request', '/api/v1/missing-request', '/api/v1/moderation'].includes(req.url)) { reject(404); return; }
       const length = req.headers['content-length'];
       if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > 8192)) { reject(413); req.destroy(); return; }
       let bytes = 0;

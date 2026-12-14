@@ -3,12 +3,13 @@ import { isCoHostAccountKey, isRoomEmailAction, parseCoHostCommand, projectCoHos
 import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatalogSourceList } from '../domain/guest-sources';
 import { MAX_PHOTO_BODY_BYTES, MAX_PHOTO_DATA_URL, validPhotoDataUrl } from '../domain/photo';
 import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers';
+import { parseRoomModerationCommand, parseRoomModerationReply } from '../domain/room-moderation';
 import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 import { isGuestCatalogVersion } from '../domain/guest-catalog-search';
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
-export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact'] as const;
+export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact', 'moderation'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
 export const MAX_GUEST_BODY_BYTES = 8192;
@@ -134,6 +135,12 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
         if (!command) return null;
         payload = { command }; break;
       }
+      case 'moderation': {
+        if (exact(input, [])) { payload = {}; break; }
+        const command = exact(input, ['command']) ? parseRoomModerationCommand(input.command) : null;
+        if (!command) return null;
+        payload = { command }; break;
+      }
       case 'outcome':
         if (!exact(input, ['commandId']) || !domainId(input.commandId)) return null;
         payload = { commandId: input.commandId }; break;
@@ -235,6 +242,9 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
       }
       case 'song-offers':
         body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input);
+        break;
+      case 'moderation':
+        body = parseRoomModerationReply(input); if (!body) return null;
         break;
       case 'snapshot': {
         const catalog = songs(input.catalog, includeSources, includeMetadata);

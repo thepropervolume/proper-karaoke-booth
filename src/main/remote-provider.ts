@@ -141,11 +141,17 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
         const requireActive = () => { if (!active || failure) throw new Error('Remote room is closed.'); };
         const guarded: LanTransportOptions['authority'] = {
           admissionInfo: invitation => { requireActive(); return queue!.admissionInfo(invitation); },
-          join: (invitation, joinId, resumeSecret, name, revision) => { requireActive(); const result = queue!.join(invitation, joinId, resumeSecret, name, revision); safeNotify(input.onGuestsChanged); return result; },
+          join: (invitation, joinId, resumeSecret, name, revision, _scope, identity) => {
+            requireActive();
+            const result = queue!.join(invitation, joinId, resumeSecret, name, revision, undefined, identity);
+            safeNotify(input.onGuestsChanged);
+            return result;
+          },
           resume: secret => { requireActive(); return queue!.resume(secret); },
           snapshot: token => { requireActive(); return queue!.snapshot(token); },
           songOffers: token => { requireActive(); return queue!.songOffers(token); },
           changeSongOffer: (token, command) => { requireActive(); return queue!.changeSongOffer(token, command); },
+          roomModeration: (token, command) => { requireActive(); return queue!.roomModeration(token, command); },
           catalog: (token, offset, limit, query) => { requireActive(); return queue!.catalog(token, offset, limit, query); },
           searchCatalog: async (token, offset, limit, query) => {
             requireActive();

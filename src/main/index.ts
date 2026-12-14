@@ -2195,6 +2195,7 @@ function createHost(): void {
   host = new BrowserWindow({ width: 1440, height: 900, minWidth: 780, minHeight: 600, title: BOOTH_PRODUCT_NAME, icon: applicationIcon,
     show: !startupSplash,
     webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+      additionalArguments: ['--tpv-host-workspace'],
       zoomMode: 'isolated', zoomFactor: settings.hostZoom / 100 } });
   const window = host;
   restrictWindow(window);
@@ -3693,6 +3694,20 @@ else {
     guardHost(event.sender.id);
     const singers = shuttingDown ? [] : remoteAuthority?.connectedSingers() ?? [];
     return { showId: state.showId, singers };
+  });
+  ipcMain.handle('host:room-reports-list', (event, showId: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || event.senderFrame !== event.sender.mainFrame || !remoteAuthority || showId !== state.showId)
+      throw new Error('Reports are unavailable for this show.');
+    return remoteAuthority.getAuthority().listModerationReports();
+  });
+  ipcMain.handle('host:room-report-resolve', (event, showId: unknown, reportId: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || event.senderFrame !== event.sender.mainFrame || !remoteAuthority || showId !== state.showId)
+      throw new Error('Reports are unavailable for this show.');
+    const authority = remoteAuthority.getAuthority();
+    authority.resolveModerationReport(reportId);
+    return authority.listModerationReports();
   });
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
   ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });

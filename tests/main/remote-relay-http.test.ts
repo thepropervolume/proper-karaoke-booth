@@ -82,6 +82,16 @@ test('real relay guest router enforces scope, origin, authorization and durable 
     assert.equal((await call('/api/v1/missing-request', { command: missing }, auth)).status, 200);
     assert.equal(store.missingSongRequests().length, 1); assert.equal(missingUpdates, 2);
     assert.equal((await call('/api/v1/missing-request', { command: { ...missing, singer: 'Lan Singer' } }, auth)).status, 400);
+    const joinedPartner = await call('/api/v1/join', { invitation: invite, joinId: 'relay-join-0002', resumeSecret: secret(),
+      name: 'Example partner', expectedRevision: state.revision });
+    assert.equal(joinedPartner.status, 200);
+    const { singerId } = JSON.parse(joinedPartner.text) as { singerId: string };
+    const block = { commandId: 'relay-block-0001', showId: snap.showId, hostEpoch: snap.hostEpoch, action: 'block', singerId };
+    assert.equal((await call('/api/v1/moderation', { command: block })).status, 400);
+    assert.equal((await call('/api/v1/moderation', { command: block }, { authorization: `Bearer ${lan.session}` })).status, 400);
+    const blocked = await call('/api/v1/moderation', { command: block }, auth);
+    assert.equal(blocked.status, 200);
+    assert.deepEqual(JSON.parse(blocked.text).view.blocked, [{ id: singerId, name: 'Example partner' }]);
     relay.close();
     assert.equal((await call('/api/v1/snapshot', {}, auth)).status, 400);
     assert.equal(queue.snapshot(lan.session).singerName, 'Lan Singer');

@@ -1,9 +1,12 @@
 import { strict as assert } from 'node:assert';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { createInitialState } from '../../src/domain';
+import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { ShowBackup } from '../../src/main/show-backup';
 import { SnapshotCleanupError } from '../../src/main/show-snapshots';
 import { Store } from '../../src/main/store';
@@ -20,6 +23,41 @@ test('backs up the live Store and never replaces an existing destination', async
     const occupied = join(dir, 'occupied.sqlite'); writeFileSync(occupied, 'keep');
     assert.equal((await new ShowBackup(async () => occupied, value => store.backup(value)).start()).status, 'failed');
     assert.equal(readFileSync(occupied, 'utf8'), 'keep');
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('portable sessions omit private moderation records and internal rollback preserves them', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tpv-moderation-backup-'));
+  const store = new Store<ReturnType<typeof createInitialState>>(join(dir, 'live.sqlite'));
+  try {
+    const initial = createInitialState('show-00001', 'epoch-0001');
+    store.save(initial);
+    const room = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {});
+    const invite = room.createInvitation(60_000);
+    const joinRoom = (name: string) =>
+      room.join(invite, randomUUID(), randomBytes(32).toString('base64url'), name, store.load()!.revision);
+    const reporter = joinRoom('Example singer'), subject = joinRoom('Example partner');
+    const result = room.roomModeration(reporter.session, { commandId: randomUUID(), showId: initial.showId,
+      hostEpoch: initial.hostEpoch, action: 'report', target: { kind: 'singer', id: subject.singerId }, reason: 'spam' });
+    const reportId = result.receipt?.id;
+    assert.ok(reportId);
+
+    const portable = join(dir, 'portable.pbj');
+    await store.backup(portable);
+    const copy = new DatabaseSync(portable, { readOnly: true });
+    try {
+      assert.equal(copy.prepare("SELECT name FROM sqlite_schema WHERE name GLOB 'remote_moderation_*'").all().length, 0);
+      assert.equal(readFileSync(portable).includes(reportId), false);
+      assert.ok(copy.prepare('SELECT value FROM show_state WHERE id = 1').get());
+    } finally { copy.close(); }
+    assert.equal(room.listModerationReports()[0].id, reportId);
+
+    const rollback = join(dir, 'internal-rollback.sqlite');
+    await store.backupBeforeRestore(rollback);
+    const preserved = new DatabaseSync(rollback, { readOnly: true });
+    try {
+      assert.equal(preserved.prepare('SELECT id FROM remote_moderation_reports').get()?.id, reportId);
+    } finally { preserved.close(); }
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -8,7 +8,7 @@ import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { JoinRevisionConflict, RemoteSingerNameConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
 import type { GuestAuthority } from './remote-guest-api';
-import { parseGuestRequest } from '../relay/protocol';
+import { parseGuestRequest, RELAY_OPERATIONS } from '../relay/protocol';
 import type { CoHostAuthority, PermanentCoHosts } from './cohost-access';
 import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
@@ -22,7 +22,7 @@ export type InternetGuestReply = { requestId: string; status: 200 | 400 | 409; b
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const OWNER = /^[A-Za-z0-9._~-]{32,256}$/;
-const OPERATIONS = new Set(['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact']);
+const OPERATIONS = new Set<string>(RELAY_OPERATIONS);
 const MAX_PAYLOAD = 8192, MAX_REPLY = 2 * 1024 * 1024, MAX_POLL = 512 * 1024;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -71,6 +71,11 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
         else if (exact(payload, ['command']) && authority.changeSongOffer) body = authority.changeSongOffer(guest(), payload.command);
         else return denied();
         break;
+      case 'moderation': {
+        const parsed = parseGuestRequest('moderation', payload, guest());
+        if (!parsed || !authority.roomModeration) return denied();
+        body = authority.roomModeration(parsed.session, parsed.payload.command); break;
+      }
       case 'outcome':
         if (!exact(payload, ['commandId'])) return denied();
         body = authority.outcome(guest(), payload.commandId); break;
