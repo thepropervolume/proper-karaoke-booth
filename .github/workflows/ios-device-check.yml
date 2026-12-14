@@ -47,7 +47,7 @@ jobs:
         run: |
           app=release/mobile-ios/Build/Products/Debug-iphonesimulator/App.app
           test "$(plutil -extract DTPlatformName raw -o - "$app/Info.plist")" = iphonesimulator
-          xcrun lipo -verify_arch arm64 "$app/App"
+          xcrun lipo "$app/App" -verify_arch arm64
           ditto -c -k --keepParent "$app" release/TPV-Karaoke-Mobile-iOS-Simulator.zip
           GITHUB_SHA="$TPV_RELEASE_COMMIT" node scripts/mobile-release.mjs stage ios
           cat release/ci-assets/ios/Proper-Karaoke-Booth-*-ios-build.json
