@@ -1,0 +1,61 @@
+name: Verify signed Apple silicon PKG with draft access
+
+on:
+  push:
+    branches: [qa/pr73-signed-pkg-install-051212d]
+    paths: [.github/workflows/qa-pr73-final-arm64-direct.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  signed-install:
+    permissions:
+      # GitHub restricts private draft release assets to repository writers.
+      # Use the run-scoped token only for the exact artifact GET requests.
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      SOURCE: 7a3ceb12dd832af08c4f51aca14616a4948cb52b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Verify native disposable runner
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(uname -m)" = arm64
+          test "$(node -p process.arch)" = arm64
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          sw_vers
+          spctl --status
+      - name: Fetch and checksum the exact notarized private draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release
+          package=release/Proper-Karaoke-Booth-0.10.45-mac-arm64.pkg
+          receipt=release/Proper-Karaoke-Booth-0.10.45-mac-build.json
+          gh api 'repos/thepropervolume/proper-karaoke-booth/releases/assets/881553705' -H 'Accept: application/octet-stream' > "$package"
+          gh api 'repos/thepropervolume/proper-karaoke-booth/releases/assets/881558566' -H 'Accept: application/octet-stream' > "$receipt"
+          printf '%s  %s\n' \
+            'ce26061dbd55b08c25566b8e88bfca91d2f7cbe4a6be0ddc5b1753992fcb1023' "$package" \
+            'fe21b8a9e4c8b11c2a4a3ec338a51d3d7dd6b6e2de23203432228094e8b6938b' "$receipt" | shasum -a 256 -c
+          pkgutil --check-signature "$package"
+          xcrun stapler validate "$package"
+      - name: Install and verify the package as the runner user
+        run: node scripts/rehearse-mac-pkg.mjs
+      - run: npm ci --no-audit --no-fund
+      - name: Launch the installed app with a disposable profile
+        run: node scripts/packaged-app-smoke.mjs /Applications/proper-karaoke-booth.app/Contents/MacOS/proper-karaoke-booth
