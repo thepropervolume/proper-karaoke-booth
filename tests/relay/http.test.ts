@@ -203,6 +203,9 @@ test('mobile catalog is bounded read-only search and never an arbitrary URL prox
   assert.equal((await call('/v1/mobile/catalog', { query: 'Oasis' })).status, 403);
   assert.equal((await call('/v1/mobile/catalog', { query: 'Oasis', url: 'http://private.test' }, { origin })).status, 400);
   assert.equal((await call('/v1/mobile/catalog', { query: 'O' }, { origin })).status, 400);
+  assert.equal((await call('/v1/mobile/catalog', { query: '' }, { origin })).status, 400);
+  assert.equal((await call('/v1/mobile/catalog', { query: '', order: 'recent' }, { origin })).status, 200);
+  assert.equal((await call('/v1/mobile/catalog', { query: '', order: 'recent', source: 'karafun' }, { origin })).status, 400);
   const response = await call('/v1/mobile/catalog', { query: 'Oasis' }, { origin });
   assert.equal(response.status, 200); assert.equal((await response.json()).items[0].title, 'Oasis');
   assert.equal(response.headers.get('cache-control'), 'no-store');

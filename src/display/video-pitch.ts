@@ -1,3 +1,5 @@
+import { isSystemOutput } from './audio-output';
+
 type OutputContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
 async function selectSink(context: OutputContext, id: string): Promise<void> {
@@ -18,7 +20,12 @@ export class VideoPitch {
       const context: OutputContext = new AudioContext();
       try {
         await context.audioWorklet.addModule(new URL('../../video-pitch-worklet.js', document.baseURI).href);
-        await selectSink(context, outputId);
+        const preferred = isSystemOutput(outputId) ? '' : outputId;
+        try { await selectSink(context, preferred); }
+        catch (error) {
+          if (!preferred) throw error;
+          await selectSink(context, '');
+        }
         await context.resume();
         if (this.closed || !stillCurrent()) { void context.close().catch(() => {}); return false; }
         const node = new AudioWorkletNode(context, 'karabooth-video-pitch', {

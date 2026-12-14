@@ -1,9 +1,9 @@
 import type { Song } from '../remote/client';
 import type { SourceId } from '../domain/settings';
-import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { normalizeGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 import { karaokeBrand } from '../domain/karaoke-brand';
-import { mobileJson } from './api';
+import { mobileJson, MobileHttpError } from './api';
 
 export const BROWSE_SOURCES = ['karaokenerds'] as const;
 export type BrowseSource = typeof BROWSE_SOURCES[number];
@@ -16,7 +16,7 @@ export const SINGER_SOURCE_LABELS: Record<SourceId, string> = {
 };
 export const CATALOG_CURSOR = /^[A-Za-z0-9_-]{1,512}$/;
 export type BrowseSong = Song & { source: BrowseSource; brand?: string };
-export type BrowsePage = { items: BrowseSong[]; nextCursor: string | null };
+export type BrowsePage = { items: BrowseSong[]; nextCursor: string | null; order?: GuestCatalogOrder };
 
 export function chooseBrowseSources(values: readonly unknown[]): BrowseSource[] {
   return BROWSE_SOURCES.filter(value => values.includes(value));
@@ -38,12 +38,22 @@ export function parseBrowsePage(value: unknown, source: BrowseSource): BrowsePag
     return { id: item.id, title: item.title, artist: item.artist, source, recordingId: `youtube:${item.id.slice(8)}`,
       ...(brand && { brand }), ...(metadata && { metadata }) };
   });
-  return { items, nextCursor };
+  const order = 'order' in value ? value.order : undefined;
+  return { items, nextCursor, ...(order === 'recent' || order === 'title' ? { order } : {}) };
 }
 
-export async function browseCatalog(source: BrowseSource, query: string, cursor: string | null, signal: AbortSignal): Promise<BrowsePage> {
+export async function browseCatalog(source: BrowseSource, query: string, cursor: string | null, signal: AbortSignal,
+  browsing = false, previousOrder?: GuestCatalogOrder): Promise<BrowsePage> {
   const text = normalizeGuestCatalogQuery(query);
-  if (text.length < 2) return { items: [], nextCursor: null };
+  if (text.length < 2 && !browsing) return { items: [], nextCursor: null };
   const request = { query: text, ...(cursor && { cursor }) };
-  return parseBrowsePage(await mobileJson('/v1/mobile/catalog', request, { signal }), source);
+  const read = async (recent: boolean) => parseBrowsePage(await mobileJson('/v1/mobile/catalog',
+    { ...request, ...(recent ? { order: 'recent' } : {}) }, { signal }), source);
+  try {
+    return await read(browsing || cursor === null || previousOrder !== undefined);
+  } catch (error) {
+    // Pre-browse relays still support nonempty catalog searches.
+    if (!browsing && cursor === null && error instanceof MobileHttpError && error.status === 400 && error.code === 'INVALID_QUERY') return read(false);
+    throw error;
+  }
 }

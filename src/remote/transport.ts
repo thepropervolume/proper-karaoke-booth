@@ -3,6 +3,7 @@ import { parseGuestAdmission, parseGuestJoinConflict, parseGuestOutcome } from '
 import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
+import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 
 /** Same-origin HTTPS only. This adapter exposes no host operations. */
@@ -14,6 +15,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     if (session) headers.Authorization = `Bearer ${session}`;
     if (path === '/api/v1/admission' || identity) headers[REMOTE_SINGER_IDENTITY_HEADER] = '1';
     if (identity?.deviceProof) headers[REMOTE_SINGER_DEVICE_HEADER] = identity.deviceProof;
+    if (path === '/api/v1/snapshot' || path === '/api/v1/catalog') headers[GUEST_CATALOG_ORDER_HEADER] = '1';
     if (path === '/api/v1/snapshot') {
       headers[SONG_OFFERS_HEADER] = '1';
       headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';

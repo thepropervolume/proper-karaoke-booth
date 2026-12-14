@@ -205,6 +205,11 @@ contextBridge.exposeInMainWorld('tpv', {
     ipcRenderer.on('host:show-notice', listener);
     return () => ipcRenderer.removeListener('host:show-notice', listener);
   },
+  onAudioRouteNotice: (callback: (notice: import('../shared/audio-route-notice').AudioRouteNotice) => void) => {
+    const listener = (_event: unknown, notice: import('../shared/audio-route-notice').AudioRouteNotice) => callback(notice);
+    ipcRenderer.on('host:audio-route-notice', listener);
+    return () => ipcRenderer.removeListener('host:audio-route-notice', listener);
+  },
   playSongNow: (selection: string | import('../domain/collections').KjDiscoverySelection) => ipcRenderer.invoke('host:play-song-now', selection),
   restartTrack: () => ipcRenderer.invoke('host:restart-track'),
   saveSettings: (settings: unknown) => ipcRenderer.invoke('host:save-settings', settings),
@@ -354,7 +359,6 @@ contextBridge.exposeInMainWorld('tpvDisplay', {
   event: (event: unknown) => ipcRenderer.send('display:event', event),
   bumperAck: (value: unknown) => ipcRenderer.send('display:bumper-ack', value),
   bumperEvent: (value: unknown) => ipcRenderer.send('display:bumper-event', value),
-  bumperDeviceChange: () => ipcRenderer.send('display:bumper-devicechange'),
   applauseResult: (value: unknown) => ipcRenderer.send('display:applause-result', value),
   photoResult: (value: unknown) => ipcRenderer.send('display:photo-result', value),
   onPhoto: (callback: (request: unknown) => void) => {

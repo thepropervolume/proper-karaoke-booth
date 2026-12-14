@@ -1,5 +1,5 @@
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, matchesShortcut, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
-import { AudioOutputRouter } from './audio-output';
+import { AudioOutputRouter, describeAudioOutputs, isSystemOutput, type AudioRoute } from './audio-output';
 import { VideoPitch } from './video-pitch';
 import { createBumperPlayer, type BumperRequest } from './bumper-player';
 import { DESKTOP_APPLAUSE_REFERENCE, createApplausePlayer, type ApplauseRequest } from './applause-player';
@@ -16,13 +16,14 @@ import type { BoothTheme } from '../domain/booth-workspace-settings';
 import { appearanceFontStack, type AppearanceFont } from '../domain/appearance-font';
 import { TRACK_ADJUSTMENT_LIMITS, type DisplayTrackAdjustment } from '../shared/track-adjustments';
 import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
+import type { AudioRouteChange } from '../shared/audio-route-notice';
 import { SingerQueueBoard } from './singer-queue';
 type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'paused'; singer: string; title: string; position: number; volume: number; outputId: string };
 type NativePlayback = PlaybackCommon & { kind: 'karafun'; karaFun: { timing: KaraFunTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun';
-type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
-declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; bumperDeviceChange(): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
+type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
+declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
 let pitch: VideoPitch | null = null;
@@ -61,6 +62,7 @@ window.addEventListener('beforeunload', () => { bannerSizeObserver?.disconnect()
 const lyrics = document.querySelector<HTMLCanvasElement>('#karafun-lyrics');
 const backdrop = document.querySelector<HTMLVideoElement>('#karafun-backdrop');
 let current: PlaybackState | null = null;
+let outputPreference = '';
 let updateSequence = 0;
 let outputRecoveryGeneration: string | null = null;
 let outputRevision = 0;
@@ -145,7 +147,9 @@ window.tpvDisplay.onSeek((value) => {
   player.addEventListener('error', failed, { once: true });
   try { player.currentTime = target; } catch { done(false); }
 });
-const bumperPlayer = createBumperPlayer(value => window.tpvDisplay.bumperAck(value), value => window.tpvDisplay.bumperEvent(value));
+const announceAudioRoute = (route: AudioRouteChange) => window.tpvDisplay.event({ type: 'audio-route', route });
+const bumperPlayer = createBumperPlayer(value => window.tpvDisplay.bumperAck(value), value => window.tpvDisplay.bumperEvent(value),
+  undefined, () => announceAudioRoute('fallback'));
 window.tpvDisplay.onBumperCommand(request => bumperPlayer.handle(request));
 // The browser entry supplies bundled recordings; keeping asset imports there
 // also lets the display controller run independently in native-display tests.
@@ -181,12 +185,13 @@ function videoOutput(player: HTMLVideoElement) {
     },
   };
 }
-const output = new AudioOutputRouter(async () => {
+const listAudioDevices = async () => {
   if (!navigator.mediaDevices?.enumerateDevices) throw new Error('Audio output enumeration is unavailable.');
   return navigator.mediaDevices.enumerateDevices();
-});
-// Only a deliberate, verified main-process Resume authorizes recovery after a
-// device change. A routine state publication must never silently select a new sink.
+};
+const output = new AudioOutputRouter(listAudioDevices);
+// Only a deliberate, verified Resume authorizes playback after a confirmed
+// routing failure. Successful system rerouting does not enter this recovery path.
 window.tpvDisplay.onOutputRecovery?.(value => {
   if (!value || typeof value !== 'object') return;
   const recovery = value as { generation?: unknown; revision?: unknown };
@@ -216,14 +221,43 @@ function reportOutputFailure(generation: string, message: string): void {
   output.invalidate(videoOutput(video));
   window.tpvDisplay.event({ type: 'output-error', generation, revision: outputRevision, position: video.currentTime || 0, message });
 }
-navigator.mediaDevices?.addEventListener('devicechange', () => {
+const audioDevices = () => listAudioDevices().then(describeAudioOutputs, () => null);
+let previousOutputs = audioDevices(), deviceRevision = 0, routeRevision = 0;
+navigator.mediaDevices?.addEventListener('devicechange', async () => {
+  const revision = ++deviceRevision;
+  const [before, after] = await Promise.all([previousOutputs, audioDevices()]);
+  if (revision !== deviceRevision || !after) return;
+  previousOutputs = Promise.resolve({ ...after, system: after.system ?? before?.system });
+  if (!before) return;
+  const preference = current?.outputId ?? outputPreference;
+  const system = isSystemOutput(preference);
+  const selectedAvailable = !system && after.ids.has(preference);
+  const selectedChanged = !system && before.ids.has(preference) !== selectedAvailable;
+  const defaultChanged = before.system !== after.system;
+  if (!selectedChanged) {
+    // A system sink already follows the OS. Touching the players here can
+    // interrupt a pending start or discard a running song.
+    if (defaultChanged && (system || !selectedAvailable) && after.system && !outputRecoveryGeneration)
+      announceAudioRoute(system ? 'system' : 'fallback');
+    return;
+  }
+  const routing = ++routeRevision;
   applausePlayer?.stop();
   applauseOverlay.clear();
-  bumperPlayer.muteForOutputChange();
-  window.tpvDisplay.bumperDeviceChange();
-  if (!current) return;
-  const generation = current.generation;
-  reportOutputFailure(generation, 'Audio devices changed. Check the output in Preferences, then resume when ready.');
+  const state = current, player = video, sequence = updateSequence;
+  const routeBumper = bumperPlayer.refreshOutput();
+  const stillVideo = () => sequence === updateSequence && current?.generation === state?.generation &&
+    current?.outputId === preference && video === player && failedVideo !== player && !outputRecoveryGeneration;
+  let route: AudioRoute | null = null;
+  if (isNative(state)) route = await nativePlayer.refreshOutput(state.generation);
+  else if (state && stillVideo() && (state.status === 'paused' || !player.paused)) {
+    try { route = await output.follow(videoOutput(player), preference, stillVideo, () => current?.status === 'playing'); }
+    catch { if (stillVideo()) reportOutputFailure(state.generation, 'Audio output is unavailable. Check Preferences before playing.'); }
+  }
+  const bumperRoute = await routeBumper;
+  if (routing !== routeRevision || outputRecoveryGeneration || (current?.outputId ?? outputPreference) !== preference) return;
+  const effective = route ?? bumperRoute;
+  if (effective) announceAudioRoute(effective);
 });
 window.addEventListener('keydown', event => {
   if (event.repeat || event.defaultPrevented || event.isComposing || (event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])')) return;
@@ -340,6 +374,7 @@ function playerFor(state: PlaybackState, keySupported: boolean): HTMLVideoElemen
 window.tpvDisplay.subscribe(async (view) => {
   bumperPlayer.setVolume(view.bumperVolume);
   applausePlayer?.setVolume(view.applauseVolume);
+  outputPreference = view.outputId ?? view.playback?.outputId ?? '';
   shortcuts = view.shortcuts;
   const nextFont = appearanceFontStack(view.fontFamily);
   if (fontFamily !== nextFont) {
@@ -394,7 +429,7 @@ window.tpvDisplay.subscribe(async (view) => {
       nativePlayer.setVolume(state.generation, state.volume);
       nativePlayer.setStemVolumes(state.generation, state.karaFun.stemVolumes);
       if (previousOutput !== state.outputId)
-        nativePlayer.invalidateOutput('The audio output changed. Check Preferences and press Play again.');
+        nativePlayer.invalidateOutput('The audio output was changed in Preferences.', true);
     }
     nativeVisuals(state);
     // Decode and routing can finish after Pause, Stop or another song. Only the
@@ -427,12 +462,15 @@ window.tpvDisplay.subscribe(async (view) => {
     return;
   }
   if (state.status === 'playing') {
+    const recovering = rerouteRequested;
     rerouteRequested = false;
     let ready = false;
     try {
       if (keyReady) await keyReady;
       if (sequence !== updateSequence || video !== player || current?.status !== 'playing') return;
-      ready = await output.prepare(videoOutput(player), state.outputId, () => sequence === updateSequence && video === player && current?.generation === state.generation && current.status === 'playing');
+      const route = await output.follow(videoOutput(player), state.outputId, () => sequence === updateSequence && video === player && current?.generation === state.generation && current.status === 'playing');
+      ready = route !== null;
+      if (route && (route === 'fallback' || recovering)) announceAudioRoute(route);
     } catch (error) {
       if (sequence === updateSequence && video === player && current?.generation === state.generation) {
         reportOutputFailure(state.generation, error instanceof Error ? error.message : 'Could not use the selected output.');

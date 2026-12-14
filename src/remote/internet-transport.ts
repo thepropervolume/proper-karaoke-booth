@@ -1,6 +1,7 @@
 import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
+import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
@@ -75,6 +76,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
         headers[GUEST_SONG_METADATA_HEADER] = '1';
       }
+      if (operation === 'snapshot' || operation === 'catalog') headers[GUEST_CATALOG_ORDER_HEADER] = '1';
       if (operation === 'snapshot') {
         if (options.catalogSources !== false) headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
         if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';

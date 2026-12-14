@@ -422,6 +422,8 @@ try {
   }
   await singer.getByLabel('Your name').fill('Internet QA Singer'); await singer.getByRole('button', { name: 'Join the show', exact: true }).click();
   await singer.getByText('Hello, Internet QA Singer!', { exact: true }).waitFor();
+  assert.equal(await singer.getByRole('button', { name: 'Request', exact: true }).count(), 0, 'Joining leaves the library empty.');
+  await singer.getByRole('button', { name: 'Browse Host Library', exact: true }).click();
   await singer.getByRole('button', { name: 'Request', exact: true }).click(); await singer.getByText('Queued', { exact: true }).waitFor();
   assert.equal((await host.evaluate(() => window.tpv.getState())).requests.length, 1);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'requests cannot start playback');

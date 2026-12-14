@@ -7,7 +7,7 @@ import { sourceForVersion } from '../domain/source-visibility';
 import type { Song } from '../remote/client';
 import { karaFunCatalogNumber } from '../domain/karafun';
 import { karaokeBrand, karaokeTrackCode } from '../domain/karaoke-brand';
-import { libraryDuration, type LibraryResultMetadata } from '../domain/library-result-fields';
+import { libraryDate, libraryDuration, type LibraryResultMetadata } from '../domain/library-result-fields';
 import { capturedMetadataValue } from '../domain/metadata';
 import { projectSongMetadata, PROVIDER_RECORDING_METADATA, type GuestSongMetadata } from '../domain/guest-song-metadata';
 
@@ -23,6 +23,7 @@ export type RemoteCatalogProviders = {
   search(source: RemoteCatalogSource, query: string, signal: AbortSignal): Promise<RemoteCatalogTrack[]>;
   pageKaraokeNerds?(query: string, cursor: string | null, signal: AbortSignal): Promise<{ tracks: RemoteCatalogTrack[]; nextCursor: string | null }>;
   localMetadata?(id: string): LibraryResultMetadata | undefined;
+  localAddedDates?(): { revision: number; get(id: string): string | undefined };
 };
 
 const SEARCH_SOURCES: RemoteCatalogSource[] = ['karaokenerds', 'karafun', 'partytyme', 'youtube'];
@@ -37,6 +38,11 @@ const MAX_PROVIDER_ROWS = 100;
 export type GuestCatalogCandidate = { track: RemoteCatalogTrack; source: RemoteCatalogSource; generation: string };
 type Candidate = GuestCatalogCandidate;
 type Receipt = { guestId: string; candidate: Candidate; expiresAt: number };
+
+export function guestCatalogDateAdded(version: Version, local?: LibraryResultMetadata): string | undefined {
+  return libraryDate(version.localAddedDate) ?? libraryDate(local?.dateAdded) ??
+    libraryDate(capturedMetadataValue(version.metadataFields, 'date added'));
+}
 
 export function guestCatalogSong(version: Version, local?: LibraryResultMetadata): Song {
   const { source, id, title, artist, rating } = version;
@@ -56,7 +62,7 @@ export function guestCatalogSong(version: Version, local?: LibraryResultMetadata
     djCode, brand: explicitBrand ?? branded?.brand ?? karaokeBrand(djCode)?.name ?? knownBrand?.name ?? brandSlug,
     trackNumber, catalogNumber: catalogNumber ?? (djCode && trackNumber ? djCode + '-' + trackNumber : undefined),
     durationSeconds: local?.durationSeconds ?? libraryDuration(capture('duration')), bpm: local?.bpm ?? capture('bpm'),
-    musicalKey: local?.musicalKey ?? capture('key'), dateAdded: version.localAddedDate ?? local?.dateAdded ?? capture('date added'),
+    musicalKey: local?.musicalKey ?? capture('key'), dateAdded: guestCatalogDateAdded(version, local),
     releaseDate: local?.releaseDate ?? capture('release date') ?? version.releaseDate,
     uploadDate: capture('video publication date') ?? capture('video upload date'),
     channelName: capture('channel name'), language: capture('language'), genre: capture('genre'),
@@ -91,6 +97,10 @@ export class RemoteCatalog {
   savedSong(version: Version): Song {
     return guestCatalogSong(version, !version.source ? this.providers.localMetadata?.(version.id) : undefined);
   }
+  savedDateAdded(version: Version): string | undefined {
+    return guestCatalogDateAdded(version) ?? (!version.source ? libraryDate(this.providers.localAddedDates?.().get(version.id)) : undefined);
+  }
+  addedDateRevision(): number { return this.providers.localAddedDates?.().revision ?? 0; }
 
   scope(): string {
     const sources = this.sources();

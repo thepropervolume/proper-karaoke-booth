@@ -3,12 +3,13 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseProducerCatalogNumber } from './producer-track-code';
+import type { GuestCatalogOrder } from '../domain/guest-catalog-search';
 
-export type CatalogSearch = { query: string; artist: string; brandSlug: string; cursor: string | null; limit: number };
+export type CatalogSearch = { query: string; artist: string; brandSlug: string; cursor: string | null; limit: number; order?: 'recent' };
 export type CatalogTrack = { artist: string; title: string; brandSlug: string; youtubeId: string; uploadDate: string | null; brandCode?: string; brandName?: string; catalogNumber?: string; dateAdded?: string; publicationDate?: string };
 export type CatalogMetadata = { revision: string; lastAttempt: number | null; lastSuccess: number | null };
 export type CatalogStatus = CatalogMetadata & { recordCount: number; searchableCount: number };
-export type CatalogSearchResult = { items: readonly CatalogTrack[]; nextCursor: string | null; metadata?: CatalogMetadata };
+export type CatalogSearchResult = { items: readonly CatalogTrack[]; nextCursor: string | null; metadata?: CatalogMetadata; order?: GuestCatalogOrder };
 
 /** Store implementations must parameterize all user-controlled query values. */
 export type CatalogReader = { search: (request: CatalogSearch) => Promise<CatalogSearchResult>; status?: () => Promise<CatalogStatus> };
@@ -44,13 +45,14 @@ function searchFromUrl(raw: string | undefined, route = '/v1/catalog/tracks'): C
   let url: URL;
   try { url = new URL(raw, 'http://localhost'); } catch { return null; }
   if (url.pathname !== route || url.hash) return null;
-  const accepted = new Set(['q', 'artist', 'brand', 'cursor', 'limit']);
+  const accepted = new Set(['q', 'artist', 'brand', 'cursor', 'limit', 'order']);
   for (const key of url.searchParams.keys()) if (!accepted.has(key) || url.searchParams.getAll(key).length !== 1) return null;
   const query = url.searchParams.get('q') ?? '', artist = url.searchParams.get('artist') ?? '', brandSlug = url.searchParams.get('brand') ?? '';
-  const cursor = url.searchParams.get('cursor'), rawLimit = url.searchParams.get('limit');
+  const cursor = url.searchParams.get('cursor'), rawLimit = url.searchParams.get('limit'), order = url.searchParams.get('order');
   if ((query && !plain(query, 200)) || (artist && !plain(artist, 200)) || (brandSlug && !slug(brandSlug)) ||
-      (cursor !== null && !CURSOR.test(cursor)) || (rawLimit !== null && !/^(?:[1-9]|[1-9]\d|100)$/.test(rawLimit))) return null;
-  return { query, artist, brandSlug, cursor, limit: rawLimit === null ? 25 : Number(rawLimit) };
+      (cursor !== null && !CURSOR.test(cursor)) || (rawLimit !== null && !/^(?:[1-9]|[1-9]\d|100)$/.test(rawLimit)) ||
+      (order !== null && order !== 'recent')) return null;
+  return { query, artist, brandSlug, cursor, limit: rawLimit === null ? 25 : Number(rawLimit), ...(order ? { order } : {}) };
 }
 function projectTrack(input: CatalogTrack): CatalogTrack {
   if (!input || !plain(input.artist, 500) || !plain(input.title, 500) || !(input.brandSlug === '' || slug(input.brandSlug)) ||
@@ -127,6 +129,7 @@ export function createCatalogHttpHandler(options: CatalogHttpOptions): CatalogHt
       if (!result || !Array.isArray(result.items) || result.items.length > search.limit ||
           !(result.nextCursor === null || typeof result.nextCursor === 'string' && CURSOR.test(result.nextCursor))) throw new Error('Invalid catalog result.');
       reply(response, 200, { items: result.items.map(projectTrack), nextCursor: result.nextCursor,
+        ...(result.order === 'recent' || result.order === 'title' ? { order: result.order } : {}),
         ...(result.metadata === undefined ? {} : { metadata: projectMetadata(result.metadata) }) });
     } catch { if (!response.headersSent) reply(response, 503, { error: 'Catalog unavailable' }); else response.destroy(); }
   };

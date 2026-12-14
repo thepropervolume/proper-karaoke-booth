@@ -11,6 +11,7 @@ import { RelayError } from './store';
 import { isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGuestRequest, parseHostOpen, parseRoomIdentity, projectGuestResponse } from './protocol';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
+import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
@@ -274,15 +275,19 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
               !/^[A-Za-z0-9_-]{43}$/.test(input.deviceProof)) throw new HttpError(400, 'INVALID_REQUEST');
           respond(response, 200, mobile.issue(input.deviceProof)); return;
         }
-        if (Object.keys(input).some(key => key !== 'query' && key !== 'source' && key !== 'cursor') || !('query' in input) ||
-          typeof input.query !== 'string' || input.query.trim().length < 2 || input.query.length > 200 || /[\x00-\x1f\x7f]/.test(input.query)) throw new HttpError(400, 'INVALID_QUERY');
+        const order = 'order' in input ? input.order : undefined;
+        if (Object.keys(input).some(key => !['query', 'source', 'cursor', 'order'].includes(key)) || !('query' in input) ||
+          typeof input.query !== 'string' || input.query.length > 200 || /[\x00-\x1f\x7f]/.test(input.query) ||
+          (order !== undefined && order !== 'recent') ||
+          (input.query.trim().length < 2 && !(input.query === '' && order === 'recent'))) throw new HttpError(400, 'INVALID_QUERY');
         const source = 'source' in input ? input.source : 'karaokenerds';
         const cursor = 'cursor' in input ? input.cursor : null;
         if (!(source === 'karaokenerds' || source === 'karafun' || source === 'partytyme') ||
+          (order !== undefined && source !== 'karaokenerds') ||
           (cursor !== null && (source !== 'karaokenerds' || typeof cursor !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(cursor)))) throw new HttpError(400, 'INVALID_QUERY');
         // Older mobile clients may still send a saved public provider preference.
         if (source !== 'karaokenerds') { respond(response, 200, { items: [], nextCursor: null }); return; }
-        respond(response, 200, await (options.mobileCatalog ?? searchMobileCatalog)(input.query.trim(), controller.signal, undefined, cursor)); return;
+        respond(response, 200, await (options.mobileCatalog ?? searchMobileCatalog)(input.query.trim(), controller.signal, undefined, cursor, order === 'recent')); return;
       }
       const host = HOST_ROUTE.exec(path);
       if (host) {
@@ -388,16 +393,17 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeRotation = request.headers[GUEST_ROTATION_HEADER] === '1';
       const includeSongOffers = request.headers[SONG_OFFERS_HEADER] === '1';
       const includeMetadata = request.headers[GUEST_SONG_METADATA_HEADER] === '1';
+      const includeCatalogOrder = request.headers[GUEST_CATALOG_ORDER_HEADER] === '1';
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
       const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
       const legacyIdentity = !singerIdentity &&
         (parsed.operation === 'admission' && result.status === 200 || parsed.operation === 'join' && result.status === 409);
       const legacyRoomData = result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
-        (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata ||
+        (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || !includeCatalogOrder ||
           parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
-          includeAdjustments, includeSubscribedSources, singerIdentity);
+          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

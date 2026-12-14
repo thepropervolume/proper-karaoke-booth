@@ -912,6 +912,26 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 .singer-connection-notice p { flex: 1; min-inline-size: min(12rem, 100%); margin: 0; }
 .singer-inline-clear { min-block-size: 44px; }
+.singer-browse-libraries {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .5rem;
+  margin-block: .65rem;
+}
+.singer-browse-libraries button {
+  min-block-size: 48px;
+  padding: .45rem .75rem;
+  border-color: var(--line);
+  border-radius: .62rem;
+  background: var(--panel);
+  color: var(--text);
+  text-align: start;
+}
+.singer-browse-libraries button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--panel-selected);
+  color: var(--accent);
+}
 .singer-source-chips {
   display: flex;
   align-items: center;

@@ -1,5 +1,6 @@
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
+import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, RemoteSingerNameConflict, type RemoteQueue } from './remote-queue';
@@ -83,18 +84,23 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           result = authority.resume(payload.resumeSecret); break;
         case '/api/v1/snapshot': {
           if (!exact(payload, []) || !bearer) throw new Error();
-          const { requestAdjustments, subscribedSources, ...snapshot } = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, ...snapshot } = authority.snapshot(bearer);
           result = { ...snapshot,
+            ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),
             ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
           break;
         }
-        case '/api/v1/catalog':
+        case '/api/v1/catalog': {
           if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || !bearer || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') throw new Error();
-          result = authority.searchCatalog && payload.query
+          const page = authority.searchCatalog && payload.query
             ? await authority.searchCatalog(bearer, payload.offset, payload.limit, payload.query as string)
-            : authority.catalog(bearer, payload.offset, payload.limit, payload.query as string | undefined); break;
+            : authority.catalog(bearer, payload.offset, payload.limit, payload.query as string | undefined);
+          if (request.headers[GUEST_CATALOG_ORDER_HEADER] === '1') result = page;
+          else result = { revision: page.revision, items: page.items, nextOffset: page.nextOffset };
+          break;
+        }
         case '/api/v1/song-offers':
           if (!bearer) throw new Error();
           if (exact(payload, []) && authority.songOffers) result = authority.songOffers(bearer);

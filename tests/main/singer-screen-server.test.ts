@@ -237,11 +237,16 @@ test('default listeners bind only approved interfaces and loopback, with one sha
   const address = assignedPrivateAddress!;
   const server = new SingerScreenServer(new SingerScreenFrameHub(), {
     discoverAddresses: async () => [address, '8.8.8.8', '0.0.0.0'], maxViewers: 1,
+    computerName: () => 'Sample-Booth', resolveHostname: async () => [address],
   });
   try {
     const status = await server.start({ port: 0 });
     assert.equal(status.bind, 'private');
     assert.deepEqual(status.urls, [`http://${address}:${status.port}`, `http://127.0.0.1:${status.port}`]);
+    assert.equal(status.localUrl, `http://sample-booth.local:${status.port}`);
+    assert.equal((await read(status.port!, '/status', { hostname: address, headers: {
+      Host: `sample-booth.local:${status.port}`, Origin: status.localUrl,
+    } })).response.statusCode, 200);
     const a = JSON.parse((await read(status.port!, '/status')).body);
     const b = JSON.parse((await read(status.port!, '/status', { hostname: address })).body);
     assert.equal(a.streamId, b.streamId);
@@ -257,6 +262,7 @@ test('profile query failure leaves a usable loopback-only display without advert
   try {
     const status = await server.start({ port: 0 });
     assert.deepEqual(status.urls, [`http://127.0.0.1:${status.port}`]);
+    assert.equal(status.localUrl, undefined);
     assert.equal((await read(status.port!, '/')).response.statusCode, 200);
   } finally { await server.stop(); }
 });

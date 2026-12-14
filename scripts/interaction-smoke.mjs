@@ -262,11 +262,17 @@ try {
   await host.getByLabel('Global Volume').fill('45');
   await display.waitForFunction(() => Math.abs(document.querySelector('video').volume - 0.45) < 0.001);
   assert.equal(await display.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), true);
-  await display.evaluate(() => navigator.mediaDevices.dispatchEvent(new Event('devicechange')));
-  await untilState(state => state.playback?.status === 'paused', 'audio device change pause');
-  assert.equal(await display.locator('#video').evaluate(video => video.muted && video.paused), true);
-  await host.getByRole('button', { name: 'Play/Pause', exact: true }).click();
-  await untilState(state => state.playback?.status === 'playing', 'explicit resume after device change');
+  const warningsBeforeDeviceChange = await app.evaluate(() => globalThis.tpvWarnings.length);
+  const beforeDeviceChange = await display.evaluate(() => {
+    for (let index = 0; index < 10; index++) navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+    return document.querySelector('#video').currentTime;
+  });
+  await display.waitForFunction(before => {
+    const video = document.querySelector('#video');
+    return !video.muted && !video.paused && video.currentTime > before + .25;
+  }, beforeDeviceChange);
+  assert.equal((await host.evaluate(() => window.tpv.getState())).playback?.status, 'playing');
+  assert.equal(await app.evaluate(() => globalThis.tpvWarnings.length), warningsBeforeDeviceChange, 'Repeated device events must not open native warnings.');
   await display.bringToFront();
   await display.keyboard.press('Space');
   await untilState(state => state.playback?.status === 'paused', 'pause');

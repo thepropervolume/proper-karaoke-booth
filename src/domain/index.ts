@@ -11,6 +11,7 @@ import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-
 import { MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS, type SongOffer } from './song-offers';
 import { validTrackDate } from './latest-tracks';
 import { sourceForVersion } from './source-visibility';
+import { availableSingerName } from './singer-names';
 import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 
 /** Pure show rules. Callers authenticate actors and must persist the returned state,
@@ -301,13 +302,13 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     case 'addSinger':
       if (!cmd.singer || !nonempty(cmd.singer.id) || !nonempty(cmd.singer.name) || cmd.singer.archived !== undefined || (cmd.singer.unavailableUntilMs !== undefined && (!Number.isSafeInteger(cmd.singer.unavailableUntilMs) || cmd.singer.unavailableUntilMs < 0 || cmd.singer.unavailableUntilMs >= SINGER_ON_HOLD || cmd.singer.unavailableUntilMs > nowMs + 3600000))) reject('INVALID', 'Invalid singer');
       else if (state.singers.some(s => s.id === cmd.singer.id)) reject('DUPLICATE', 'Singer already exists');
-      else state.singers.push({ ...cmd.singer });
+      else state.singers.push({ ...cmd.singer, name: availableSingerName(cmd.singer.name, state.singers) });
       break;
     case 'renameSinger': {
       const singer = state.singers.find(item => item.id === cmd.singerId && !item.archived);
       if (!singer || !nonempty(cmd.name) || cmd.name.trim().length > 100)
         reject('INVALID', 'Choose a singer in this show and enter a name of up to 100 characters');
-      else singer.name = cmd.name.trim();
+      else singer.name = availableSingerName(cmd.name, state.singers, singer.id);
       break;
     }
     case 'removeSinger': {

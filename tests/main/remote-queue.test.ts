@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { applyCommand, createInitialState, type Command, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
+import { disambiguateSingerNames } from '../../src/domain/singer-names';
 import { JoinRevisionConflict, RemoteQueue, RemoteSingerNameConflict, SINGER_CONNECTION_TIMEOUT_MS } from '../../src/main/remote-queue';
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -27,23 +28,23 @@ test('singer presence follows authenticated room refreshes and expires without a
     const service = s.service(), scope = service.beginRelayScope();
     const lan = service.join(service.createInvitation(5000), 'join-id-0001', secret(), 'LAN singer', 0);
     const online = service.join(service.createInvitation(5000, scope), 'join-id-0002', secret(), 'Relay singer', 1, scope);
-    assert.deepEqual(service.connectedSingerIds(), []);
+    assert.deepEqual(service.connectedSingers(), []);
     assert.throws(() => service.snapshot(online.session));
-    assert.deepEqual(service.connectedSingerIds(), []);
+    assert.deepEqual(service.connectedSingers(), []);
     service.snapshot(lan.session);
     service.snapshot(online.session, scope);
-    assert.deepEqual(service.connectedSingerIds(), [lan.singerId, online.singerId]);
+    assert.deepEqual(service.connectedSingers(), [{ singerId: lan.singerId, seenAt: 1000 }, { singerId: online.singerId, seenAt: 1000 }]);
     assert.equal(s.read().revision, 2);
     s.tick(SINGER_CONNECTION_TIMEOUT_MS - 1);
     service.snapshot(online.session, scope);
     s.tick(1);
-    assert.deepEqual(service.connectedSingerIds(), [online.singerId]);
-    assert.deepEqual(s.service().connectedSingerIds(), []);
+    assert.deepEqual(service.connectedSingers(), [{ singerId: online.singerId, seenAt: 999 + SINGER_CONNECTION_TIMEOUT_MS }]);
+    assert.deepEqual(s.service().connectedSingers(), []);
     service.snapshot(lan.session);
     service.closeRoom(scope);
-    assert.deepEqual(service.connectedSingerIds(), [lan.singerId]);
+    assert.deepEqual(service.connectedSingers(), [{ singerId: lan.singerId, seenAt: 1000 + SINGER_CONNECTION_TIMEOUT_MS }]);
     service.revokeGuest(lan.singerId);
-    assert.deepEqual(service.connectedSingerIds(), []);
+    assert.deepEqual(service.connectedSingers(), []);
   } finally { s.db.close(); }
 });
 
@@ -158,6 +159,81 @@ test('an existing account and a host-created singer each reserve their name', ()
   } finally { s.db.close(); }
 });
 
+test('a numbered legacy duplicate retains its seat through verified rejoin and uses its new name in the host roster', () => {
+  const s = setup();
+  try {
+    const service = s.service(), invitation = service.createInvitation(60_000);
+    const deviceProof = secret(), accountKey = 'a'.repeat(64);
+    const guest = service.join(invitation, 'join-legacy-name', secret(), 'Big Daddy', 0, '', { deviceProof, accountKey });
+    const legacy = s.read();
+    legacy.singers.unshift({ id: 'oldest-seat', name: 'Big Daddy' });
+    disambiguateSingerNames(legacy);
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(legacy));
+    assert.deepEqual(service.listGuests(), [{ singerId: guest.singerId, name: 'Big Daddy #2' }]);
+    assert.throws(() => service.join(invitation, 'join-unverified-name', secret(), 'Big Daddy', legacy.revision, '', { deviceProof }),
+      { code: 'NAME_TAKEN' });
+    const returning = service.join(invitation, 'join-returning-name', secret(), 'Big Daddy', legacy.revision, '', { accountKey });
+    assert.equal(returning.singerId, guest.singerId);
+    assert.deepEqual(s.read(), legacy);
+    assert.throws(() => service.snapshot(guest.session), /denied/i);
+  } finally { s.db.close(); }
+});
+
+test('an archived name reserves its spelling without creating new anonymous seats on each device', () => {
+  const s = setup();
+  try {
+    const service = s.service(), invitation = service.createInvitation(60_000);
+    const legacy = s.read();
+    legacy.singers.push({ id: 'archived-seat', name: 'Big Daddy', archived: true });
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(legacy));
+    const literal = service.join(invitation, 'join-literal-number', secret(), 'Big Daddy #2', 0);
+    const deviceProof = secret();
+    const original = service.join(invitation, 'join-first-device', secret(), 'Big Daddy', 1, '', { deviceProof });
+    const returned = service.join(invitation, 'join-same-device', secret(), 'BIG DADDY', s.read().revision, '', { deviceProof });
+    assert.equal(returned.singerId, original.singerId);
+
+    const replacement = service.join(invitation, 'join-second-device', secret(), 'Big Daddy', s.read().revision, '', { deviceProof: secret() });
+    assert.notEqual(replacement.singerId, original.singerId);
+    assert.throws(() => service.snapshot(returned.session), /denied/i);
+    assert.deepEqual(service.listGuests(), [
+      { singerId: literal.singerId, name: 'Big Daddy #2' },
+      { singerId: replacement.singerId, name: 'Big Daddy #3' },
+    ]);
+    assert.deepEqual(s.read().singers[0], legacy.singers[0]);
+    assert.equal(s.read().singers.find(singer => singer.id === original.singerId)?.remoteReplaced, true);
+
+    service.bindVerifiedAccount(replacement.session, '', 'a'.repeat(64));
+    assert.throws(() => service.join(invitation, 'join-third-device', secret(), 'Big Daddy', s.read().revision, '', { deviceProof: secret() }),
+      { code: 'NAME_TAKEN' });
+    assert.equal(service.snapshot(replacement.session).singerId, replacement.singerId);
+  } finally { s.db.close(); }
+});
+
+test('an ambiguous verified old name needs the exact numbered name', () => {
+  const s = setup();
+  try {
+    const service = s.service(), invitation = service.createInvitation(60_000), deviceProof = secret();
+    const original = service.join(invitation, 'join-oldest-name', secret(), 'Big Daddy', 0, '', { deviceProof });
+    const duplicate = service.join(invitation, 'join-second-name', secret(), 'Temporary Name', 1, '', { deviceProof });
+    const legacy = s.read();
+    legacy.singers[1].name = 'Big Daddy';
+    disambiguateSingerNames(legacy);
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(legacy));
+    s.db.prepare('UPDATE remote_guests SET join_name = ? WHERE singer_id = ?').run('Big Daddy', duplicate.singerId);
+    assert.throws(() => service.join(invitation, 'join-ambiguous-name', secret(), 'Big Daddy', legacy.revision, '', { deviceProof }),
+      { code: 'NAME_TAKEN' });
+    assert.equal(service.snapshot(original.session).singerId, original.singerId);
+    const returning = service.join(invitation, 'join-numbered-name', secret(), 'Big Daddy #2', legacy.revision, '', { deviceProof });
+    assert.equal(returning.singerId, duplicate.singerId);
+
+    const numbered = s.read();
+    numbered.singers[0].name = 'Big Daddy #3';
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(numbered));
+    assert.throws(() => service.join(invitation, 'join-ambiguous-guest', secret(), 'Big Daddy', numbered.revision, '', { deviceProof: secret() }),
+      { code: 'NAME_TAKEN' });
+  } finally { s.db.close(); }
+});
+
 test('a legacy guest can be replaced only after the current performance and rolls back if registration fails', () => {
   const s = setup();
   try {
@@ -179,8 +255,9 @@ test('a legacy guest can be replaced only after the current performance and roll
     assert.equal(service.snapshot(guest.session).singerId, guest.singerId);
     apply({ type: 'complete', generationId: 'active-generation' }, 'engine');
     const duplicate = service.join(invitation, 'join-legacy-duplicate', secret(), 'Temporary Name', s.read().revision);
-    apply({ type: 'renameSinger', singerId: duplicate.singerId, name: 'SINGER' });
     const finished = s.read();
+    finished.singers.find(singer => singer.id === duplicate.singerId)!.name = 'SINGER';
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(finished));
     s.db.exec("CREATE TRIGGER reject_guest BEFORE INSERT ON remote_guests BEGIN SELECT RAISE(ABORT, 'Registration failed'); END");
     assert.throws(tryJoin, /Registration failed/);
     assert.deepEqual(s.read(), finished);
@@ -356,7 +433,9 @@ test('catalog pages are bounded, revision-tagged and consistently policy-filtere
   const s = setup();
   try {
     const state = s.read();
-    for (let i = 0; i < 55; i++) state.versions.push({ id: `version-${String(i).padStart(4, '0')}`, title: `Song ${i}`, artist: 'A', rating: 'clean' });
+    for (let i = 0; i < 55; i++) state.versions.push({ id: `version-${String(i).padStart(4, '0')}`, title: `Song ${i}`, artist: 'A', rating: 'clean',
+      ...(i === 54 ? { localAddedDate: '2026-12-01' } : i === 51 ? { localAddedDate: '2026-11-10' } : {}),
+      ...(i === 50 ? { releaseDate: '2026-12-09' } : {}) });
     s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(state));
     const service = s.service(), invite = service.createInvitation(5000);
     const guest = service.join(invite, 'join-id-0001', secret(), 'Alice', 0);
@@ -364,6 +443,14 @@ test('catalog pages are bounded, revision-tagged and consistently policy-filtere
     assert.equal(first.items.length, 50); assert.equal(next.items.length, 6); assert.equal(next.nextOffset, null);
     assert.equal(first.revision, next.revision);
     assert.ok([...first.items, ...next.items].every(item => item.id !== 'version-hidden'));
+    const snapshot = service.snapshot(guest.session);
+    assert.equal(snapshot.catalogOrder, 'recent');
+    assert.equal(first.catalogVersion, snapshot.catalogVersion);
+    assert.equal(next.catalogVersion, first.catalogVersion);
+    assert.deepEqual(snapshot.catalog, first.items);
+    assert.deepEqual(first.items.slice(0, 4).map(song => song.title), ['Song 54', 'Song 51', 'Clean', 'Song 0']);
+    assert.deepEqual(next.items.map(song => song.title), ['Song 47', 'Song 48', 'Song 49', 'Song 50', 'Song 52', 'Song 53']);
+    assert.deepEqual(service.catalog(guest.session, 0, 3, 'Song').items.map(song => song.title), ['Song 54', 'Song 51', 'Song 0']);
   } finally { s.db.close(); }
 });
 

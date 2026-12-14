@@ -89,17 +89,17 @@ test('output loss while paused requires matching explicit recovery and never res
   await player.dispose();
 });
 
-test('missing selected output blocks even a prepared recording until valid recovery', async () => {
-  const { player, events } = setup();
+test('opening a song with a missing saved output falls back to System Default', async () => {
+  const { player, context, events } = setup();
   await player.load({ ...input(), outputId: 'disconnected' });
   assert.equal(player.snapshot()?.ready, true);
-  assert.equal(player.snapshot()?.outputBlocked, true);
-  assert.equal(await player.play('show:1'), false);
-  const revision = player.snapshot()!.outputRevision;
-  assert.equal(await player.recoverOutput('show:1', revision, 'still-missing'), false);
-  assert.equal(await player.recoverOutput('show:1', revision, 'mixer'), true);
+  assert.equal(player.snapshot()?.outputBlocked, false);
   assert.equal(player.snapshot()?.status, 'paused');
-  assert.equal(events.filter(event => event.type === 'output-error').length, 1);
+  assert.equal(context.gains[0].gain.value, 0);
+  assert.equal(await player.play('show:1'), true);
+  assert.deepEqual(context.routes, ['']);
+  assert.deepEqual(events.filter(event => event.type === 'audio-route'), [{ type: 'audio-route', generation: 'show:1', route: 'fallback' }]);
+  assert.equal(events.filter(event => event.type === 'output-error').length, 0);
   await player.dispose();
 });
 

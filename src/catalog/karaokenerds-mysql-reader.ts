@@ -46,10 +46,13 @@ function validate(request: CatalogSearch): void {
       request.query.length > 200 || request.artist.length > 200 || UNSAFE_TEXT.test(request.query) || UNSAFE_TEXT.test(request.artist) ||
       (request.brandSlug !== '' && !cleanSlug(request.brandSlug)) ||
       !(request.cursor === null || typeof request.cursor === 'string' && TOKEN.test(request.cursor)) ||
-      !Number.isInteger(request.limit) || request.limit < 1 || request.limit > 100) throw new Error('Invalid catalog search.');
+      !Number.isInteger(request.limit) || request.limit < 1 || request.limit > 100 ||
+      (request.order !== undefined && request.order !== 'recent')) throw new Error('Invalid catalog search.');
 }
 function criteria(request: CatalogSearch): string {
-  return createHash('sha256').update(JSON.stringify([norm(request.query), norm(request.artist), norm(request.brandSlug)])).digest('hex');
+  const fields = [norm(request.query), norm(request.artist), norm(request.brandSlug)];
+  if (request.order) fields.push(request.order);
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }
 function readCursor(cursor: string, revision: string, fingerprint: string): number {
   try {
@@ -85,7 +88,7 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
     throw new Error('Invalid catalog reader configuration.');
   type IndexedTrack = Readonly<{ track: Readonly<CatalogTrack>; artist: string; title: string; brand: string; code: string; combined: string }>;
   type TrackIndex = ReadonlyMap<string, readonly IndexedTrack[]>;
-  type Projection = Readonly<{ tracks: readonly IndexedTrack[]; artists: TrackIndex; brands: TrackIndex; codes: TrackIndex;
+  type Projection = Readonly<{ tracks: readonly IndexedTrack[]; byAdded: readonly IndexedTrack[]; artists: TrackIndex; brands: TrackIndex; codes: TrackIndex;
     metadata: Readonly<CatalogMetadata>; recordCount: number; expiresAt: number }>;
   let cached: Projection | undefined, inFlight: Promise<Projection> | undefined;
   function clock(): number {
@@ -147,7 +150,10 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
       }
       return groups;
     }
-    return Object.freeze({ tracks: Object.freeze(indexed), artists: indexBy('artist'), brands: indexBy('brand'), codes: indexBy('code'),
+    const byAdded = [...indexed].sort((a, b) => cmp(b.track.dateAdded ?? '', a.track.dateAdded ?? '') ||
+      cmp(a.title, b.title) || cmp(a.artist, b.artist) || cmp(a.track.youtubeId, b.track.youtubeId));
+    return Object.freeze({ tracks: Object.freeze(indexed), byAdded: Object.freeze(byAdded),
+      artists: indexBy('artist'), brands: indexBy('brand'), codes: indexBy('code'),
       metadata, recordCount: snapshot.catalog.Items.length, expiresAt: clock() + ttl });
   }
   async function projection(): Promise<Projection> {
@@ -179,16 +185,18 @@ export function createMySqlCatalogReader(store: CatalogSnapshotStore, options: {
     const brandField = data.brands.has(brand) ? 'brand' : 'code';
     const brandKey = brandField === 'brand' ? brand : norm(karaokeBrand(brand)?.code ?? brand);
     const brandTracks = brand ? (brandField === 'brand' ? data.brands : data.codes).get(brandKey) ?? [] : data.tracks;
-    const candidates = artistTracks.length <= brandTracks.length ? artistTracks : brandTracks;
-    const items: CatalogTrack[] = []; let matched = 0, more = false;
+    const candidates = request.order ? data.byAdded : artistTracks.length <= brandTracks.length ? artistTracks : brandTracks;
+    const items: CatalogTrack[] = []; let matched = 0, more = false, firstDated = false;
     for (const item of candidates) {
       if (!terms.every(term => item.combined.includes(term)) || artist && item.artist !== artist || brand && item[brandField] !== brandKey) continue;
+      if (matched === 0) firstDated = !!item.track.dateAdded;
       if (matched++ < offset) continue;
       if (items.length < request.limit) items.push(item.track);
       else { more = true; break; }
     }
     if (offset > matched) throw new Error('Catalog cursor is invalid or stale.');
     const next = offset + items.length;
-    return { items, nextCursor: more ? cursor(metadata.revision, fingerprint, next) : null, metadata };
+    return { items, nextCursor: more ? cursor(metadata.revision, fingerprint, next) : null, metadata,
+      ...(request.order ? { order: firstDated ? 'recent' : 'title' } : {}) };
   } };
 }
