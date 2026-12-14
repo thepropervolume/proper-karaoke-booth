@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { createLanHostProvider } from '../../src/main/remote-provider';
 import { Store } from '../../src/main/store';
 import type { LanTransportOptions } from '../../src/main/remote-https';
@@ -43,7 +44,8 @@ test('opt-in provider keeps selected paths private and reuses one authority whil
       onGuestsChanged: () => { changes++; }, onMissingRequest: () => { missingChanges++; }, onFailure: () => {}, signal: new AbortController().signal };
     const room = await s.provider.open(input);
     const invite = room.createInvitation(60000);
-    const registration = s.options.authority.join(invite, 'join-id-0001', secret(), 'Alice', 0);
+    const registration = s.options.authority.join(invite, 'join-id-0001', secret(), 'Alice', 0,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     assert.equal(s.state.singers[0].name, 'Alice');
     assert.deepEqual(room.guests(), [{ singerId: registration.singerId, name: 'Alice' }]);
     assert.equal(changes, 1);

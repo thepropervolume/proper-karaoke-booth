@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
 import { createLanHostProvider } from '../../src/main/remote-provider';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
@@ -88,7 +89,8 @@ test('an install fault from a relay request gates both active transport owners',
     const lan = transport!.authority.join(room.createInvitation(60000), 'lan-join-0001', secret(), 'LAN', state.revision);
     const queue = coordinator.getAuthority(), relay = new RemoteRelayScope(queue);
     coordinator.onFailure(() => { relayFailures++; relay.close(); });
-    const guest = relay.authority.join(relay.createInvitation(60000), 'relay-join-0001', secret(), 'Relay', state.revision);
+    const guest = relay.authority.join(relay.createInvitation(60000), 'relay-join-0001', secret(), 'Relay', state.revision,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     const snapshot = relay.authority.snapshot(guest.session); broken = true;
     assert.throws(() => relay.authority.submit(guest.session, { commandId: 'relay-command-1', showId: snapshot.showId,
       hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, versionId: 'version-clean' }), /recovery/);

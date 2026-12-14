@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { dispatchInternetGuestCallAsync } from '../../src/main/internet-queue-client';
@@ -22,7 +23,8 @@ test('applause is bound to authenticated singer and repeat receipts never replay
   try {
     const scope = new RemoteRelayScope(coordinator.getAuthority());
     const invitation = scope.createInvitation(60_000);
-    const guest = scope.authority.join(invitation, randomUUID(), secret(), 'Sam', state.revision);
+    const guest = scope.authority.join(invitation, randomUUID(), secret(), 'Sam', state.revision,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     const missing = { commandId: randomUUID(), title: 'Unlisted song', artist: 'Artist' };
     const firstSuggestion = scope.authority.submitMissing(guest.session, missing);
     assert.equal(firstSuggestion.ok, true);
