@@ -1,0 +1,62 @@
+name: Verify final signed KaraBooth PKG (Apple silicon macOS 15)
+
+on:
+  push:
+    branches: [qa/pr73-signed-pkg-install-051212d]
+    paths: [.github/workflows/qa-pr73-final-arm64-macos15.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  signed-install:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      SOURCE: 7a3ceb12dd832af08c4f51aca14616a4948cb52b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Verify native disposable runner
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(uname -m)" = arm64
+          test "$(node -p process.arch)" = arm64
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          sw_vers
+          spctl --status
+      - name: Download and verify the exact notarized installer
+        env:
+          PACKAGE_URL: ${{ secrets.TPV_PR73_FINAL_ARM64_PKG_URL }}
+          RECEIPT_URL: ${{ secrets.TPV_PR73_FINAL_ARM64_RECEIPT_URL }}
+        run: |
+          case "$PACKAGE_URL" in https://release-assets.githubusercontent.com/*) ;; *) exit 1 ;; esac
+          case "$RECEIPT_URL" in https://release-assets.githubusercontent.com/*) ;; *) exit 1 ;; esac
+          mkdir -p release
+          package=release/Proper-Karaoke-Booth-0.10.45-mac-arm64.pkg
+          receipt=release/Proper-Karaoke-Booth-0.10.45-mac-build.json
+          curl --proto '=https' --fail --silent --show-error --max-time 300 --url "$PACKAGE_URL" --output "$package"
+          curl --proto '=https' --fail --silent --show-error --max-time 30 --url "$RECEIPT_URL" --output "$receipt"
+          printf '%s  %s\n' 'ce26061dbd55b08c25566b8e88bfca91d2f7cbe4a6be0ddc5b1753992fcb1023' "$package" 'fe21b8a9e4c8b11c2a4a3ec338a51d3d7dd6b6e2de23203432228094e8b6938b' "$receipt" | shasum -a 256 -c
+          pkgutil --check-signature "$package"
+          xcrun stapler validate "$package"
+      - name: Install the signed package on the disposable runner
+        run: |
+          if node scripts/rehearse-mac-pkg.mjs; then
+            exit 0
+          fi
+          app=/Applications/proper-karaoke-booth.app
+          sudo -n ls -ledO /Applications "$app" "$app/Contents" "$app/Contents/MacOS" \
+            "$app/Contents/Resources" "$app/Contents/Resources/icon.icns" /usr/local/bin/karabooth-cli || true
+          exit 1
+      - name: Install app smoke test dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Launch the installed app with a disposable profile
+        run: node scripts/packaged-app-smoke.mjs /Applications/proper-karaoke-booth.app/Contents/MacOS/proper-karaoke-booth
