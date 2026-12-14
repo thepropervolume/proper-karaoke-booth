@@ -17,6 +17,6 @@ ${Artist}/${Title}
 
 Custom placeholders such as `${Album}`, `${Year}` and `${Mix Type}` save their extracted values. The column picker lists discovered fields and lets you show and sort them. Repeated custom names keep the first value. Put a literal separator between variables and use `/` between directories.
 
-New imports use the saved templates. After changing a template for an existing library, save it and use **Preview filename metadata changes**. Review the proposed field values and select the songs to update. Only confirmed proposals write to the show database. Recognized differences between viable interpretations are marked. Patterns are limited to 32 entries, 512 characters each and 64 distinct captured fields per track.
+New imports use the saved templates. After editing the filename templates or fallback format, use **Save metadata patterns** in Preferences. That saves the filename rules and keeps Preferences open. Then choose **Preview filename metadata changes**. Review the proposed field values and select the songs to update. Only confirmed proposals write to the show database. Recognized differences between viable interpretations are marked. Patterns are limited to 32 entries, 512 characters each and 64 distinct captured fields per track.
 
 The metadata tests cover the exact filename example, repeated fields, custom values, conflicting repeats, ambiguous splits, stale review and path limits.

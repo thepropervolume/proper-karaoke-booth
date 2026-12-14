@@ -7,8 +7,8 @@ import type { MetadataProposal } from '../main/metadata-preview';
 /** Explicit preview is necessary: older imports don't record whether metadata was manually edited. */
 const PAGE_SIZE = 25;
 
-export function MetadataPreview({ draft, canApply }: {
-  draft: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>; canApply: boolean;
+export function MetadataPreview({ draft, enabled }: {
+  draft: Pick<Settings, 'metadataTemplates' | 'metadataFormat'>; enabled: boolean;
 }) {
   const [items, setItems] = useState<MetadataProposal[] | null>(null);
   const [page, setPage] = useState(0);
@@ -19,20 +19,21 @@ export function MetadataPreview({ draft, canApply }: {
   const stale = key !== previewKey;
   const changes = items?.filter(item => item.changed) ?? [];
   const preview = async () => {
+    if (busy || !enabled) return;
     setBusy(true); setMessage(''); setSelected([]); setPage(0);
+    setPreviewKey(key);
+    setItems(null);
     try {
       const results = await window.tpv.previewFilenameMetadata(draft);
       setItems(results);
-      setPreviewKey(key);
       if (!results.length) setMessage('No library filenames matched these templates.');
     } catch (error) {
-      setItems(null);
       setMessage(`Preview failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     finally { setBusy(false); }
   };
   const apply = async () => {
-    if (!items || !selected.length || stale || !canApply) return;
+    if (busy || !enabled || !items || !selected.length || stale) return;
     setBusy(true); setMessage(''); let saved = 0; const failures: string[] = [], failedIds = new Set<string>();
     const chosen = new Set(selected), requested = items.filter(item => chosen.has(item.id));
     try {
@@ -55,16 +56,15 @@ export function MetadataPreview({ draft, canApply }: {
   };
   return <div className="metadata-results">
     <div className="settings-inline-help">
-      <button type="button" disabled={busy} onClick={() => void preview()}>Preview filename metadata changes</button>
-      <SettingsHelp info label="Filename metadata preview help" text="Shows which fields your current templates extract from library filenames, including values already saved. Previewing makes no changes. Save edited templates before applying changes to existing tracks." />
+      <button type="button" disabled={busy || !enabled} onClick={() => void preview()}>Preview filename metadata changes</button>
+      <SettingsHelp info label="Filename metadata preview help" text="Compares saved song fields with values from your saved filename patterns. Previewing makes no changes." />
     </div>
-    {items && items.length > 0 && !stale && <>
+    {enabled && items && items.length > 0 && !stale && <>
       <p>{items.length} matched · {changes.length} with changes</p>
       {changes.length > 0 && <div className="settings-inline-help">
         <button type="button" disabled={busy} onClick={() => setSelected(changes.map(item => item.id))}>Select changed songs</button>
         <button type="button" disabled={busy || !selected.length} onClick={() => setSelected([])}>Clear selection</button>
-        <button type="button" disabled={busy || !selected.length || !canApply} onClick={() => void apply()}>Apply {selected.length} selected</button>
-        {!canApply && <SettingsHelp info label="Apply preview help" text="Save preferences, reopen the preview, and select the songs you want to update." />}
+        <button type="button" disabled={busy || !selected.length} onClick={() => void apply()}>Apply {selected.length} selected</button>
       </div>}
       <div className="metadata-results__table" tabIndex={0} aria-label="Extracted filename metadata">
         <table><thead><tr><th scope="col">File</th><th scope="col">Field</th><th scope="col">Saved value</th><th scope="col">Extracted value</th><th scope="col">Status</th></tr></thead>
@@ -87,7 +87,7 @@ export function MetadataPreview({ draft, canApply }: {
         <button type="button" disabled={busy || (page + 1) * PAGE_SIZE >= items.length} onClick={() => setPage(page + 1)}>Next</button>
       </div>}
     </>}
-    {items && stale && <p role="status">The templates changed. Run Preview again.</p>}
-    {message && <p role="status">{message}</p>}
+    {enabled && items && stale && <p role="status">The templates changed. Run Preview again.</p>}
+    {enabled && !stale && message && <p role="status">{message}</p>}
   </div>;
 }
