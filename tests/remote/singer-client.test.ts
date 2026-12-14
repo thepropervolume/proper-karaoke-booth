@@ -68,7 +68,7 @@ test('a name conflict preserves no pending session and lets the singer choose an
   const client = new SingerClient(transport, 'invite', secrets());
   await client.join('Sam', listen, { sharedDevice: true });
   assert.equal(client.state().joinUncertain, false);
-  assert.match(client.state().message, /Choose a different name/);
+  assert.equal(client.state().message, 'That singer name is already in use. Choose a different name to join.');
   await client.join('Morgan', listen, { sharedDevice: true });
   assert.deepEqual(names, ['Sam', 'Morgan']);
   assert.equal(client.state().joined, true);
@@ -155,13 +155,28 @@ test('uncertain request is never replayed; outcome lookup and reconnect retain t
 
 test('a proven rolled-back join conflict can acquire a fresh revision and retry', async () => {
   const transport = fake(); const revisions: number[] = []; let admission = 0;
-  transport.admission = async () => ({ showId: 'show-123', hostEpoch: 'epoch-123', revision: ++admission });
+  transport.admission = async () => ({ showId: 'show-123', hostEpoch: 'epoch-123', revision: ++admission, singerIdentity: true });
   transport.join = async (_invite, _id, _secret, _name, revision) => { revisions.push(revision); if (revisions.length === 1) throw new JoinRevisionConflict(); return { session: 'private-session', singerId: 'singer-123' }; };
   const client = new SingerClient(transport, 'invite', secrets());
   await client.join('Sam', listen);
   assert.equal(client.state().joinUncertain, false);
+  assert.equal(client.state().message, 'The show changed while you joined. Please try again.');
   await client.join('Sam', listen);
   assert.deepEqual(revisions, [1, 2]); assert.equal(client.state().joined, true);
+});
+
+test('an older room conflict lets singers retry with another name without guessing the cause', async () => {
+  const transport = fake();
+  transport.join = async (_invite, _id, _secret, name) => {
+    if (name === 'Sam') throw new JoinRevisionConflict();
+    return { session: 'private-session', singerId: 'singer-123' };
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  assert.equal(client.state().message, 'Could not join under that name. Try again or choose a different name.');
+  assert.equal(client.state().joinUncertain, false);
+  await client.join('Sam #2', listen);
+  assert.equal(client.state().joined, true);
 });
 
 test('missing-song request sends no singer identity and resolves uncertain delivery using its original receipt', async () => {

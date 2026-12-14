@@ -71,7 +71,7 @@ export class JoinIdentityRejected extends Error {
 }
 
 const joinIdentityErrorMessages = {
-  NAME_TAKEN: 'That name belongs to another singer. Choose a different name or sign in to your account.',
+  NAME_TAKEN: 'That singer name is already in use. Choose a different name to join.',
   SINGER_PERFORMING: 'A singer with that name is performing. Choose a different name or wait until the song ends.',
   SIGN_IN_REQUIRED: 'Your account sign-in has expired. Sign in again, then return to the room.',
 } as const;
@@ -143,9 +143,12 @@ export class SingerClient {
       await this.loadSnapshot(listener);
     } catch (error) {
       if (!this.session && (error instanceof JoinRevisionConflict || error instanceof JoinIdentityRejected)) {
+        // Older room connections also use the revision code for a refused name.
+        const conflictMessage = this.pendingJoin?.identity
+          ? 'The show changed while you joined. Please try again.'
+          : 'Could not join under that name. Try again or choose a different name.';
         this.pendingJoin = null;
-        this.emit(listener, { joinUncertain: false, message: error instanceof JoinIdentityRejected ? joinIdentityErrorMessages[error.reason] :
-          'The show changed while you joined. Please try again.' });
+        this.emit(listener, { joinUncertain: false, message: error instanceof JoinIdentityRejected ? joinIdentityErrorMessages[error.reason] : conflictMessage });
       } else this.emit(listener, { joinUncertain: !!this.pendingJoin, message: this.session ? 'Joined, but the show could not be loaded. Refresh to reconnect.' : this.pendingJoin ? 'Could not confirm joining. Retry with the same name.' : 'Could not reach the room. Check your connection or ask your host to confirm the room is open and share a current link.' });
     } finally { this.emit(listener, { busy: false }); }
   }

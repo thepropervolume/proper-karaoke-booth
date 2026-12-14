@@ -39,6 +39,8 @@ Remote singer names are unique within a show. Capitalization, extra spaces and e
 
 An anonymous join from a different device replaces the earlier anonymous seat and clears its future requests. Completed performances and saved playlists stay with the previous singer. A new join cannot take a host-created or account-linked name. If the previous singer is on stage, wait for their performance to finish or enter a different name. A browser that clears its saved site data is treated as a new device.
 
+When the room reports that a name is in use, enter a different singer name to join. Older room connections can return the same conflict for a name refusal and a change to the show. In that case the browser offers both retrying and choosing another name.
+
 ## Developer verification
 
 Set `TPV_QA_COHOST=yes` when running the internet-session rehearsal to exercise co-host access through the compiled Windows desktop, loopback relay and mobile web app. The rehearsal uses disposable room and account credentials and synthetic footage. Run `node --import tsx scripts/mobile-cohost-browser-smoke.mts` for the compact mobile web and simulated iOS layouts, including guarded controls and the playback and queue editors.
