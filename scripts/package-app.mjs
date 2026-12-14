@@ -46,6 +46,9 @@ if (developerId && (!notaryCredentials || process.env.APPLE_ID || process.env.AP
 const outputDirectory = join(repo, 'release', ...(monterey ? ['monterey'] : []));
 const temporaryRoot = await realpath(tmpdir());
 const stage = await mkdtemp(join(temporaryRoot, 'tpv-package-'));
+// The private staging directory is already in place. A Mac installer copies
+// the payload as root, so its files must be accessible to the installed app's user.
+if (platform === 'mac') process.umask(0o022);
 const cliName = 'karabooth-cli';
 const oldCliName = 'tpv-karaoke-booth';
 

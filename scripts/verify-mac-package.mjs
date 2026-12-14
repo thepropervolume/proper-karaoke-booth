@@ -142,6 +142,18 @@ const inspect = async (app, architecture) => {
   return { executable, wrapper, payload, signature: signature(app) };
 };
 
+async function verifyInstalledReadability(path) {
+  const entry = await lstat(path);
+  // Framework symlinks resolve to entries already checked in the payload.
+  if (entry.isSymbolicLink()) return;
+  if (entry.isDirectory()) {
+    assert.equal(entry.mode & 0o005, 0o005, 'Installed directory must be readable and traversable: ' + path);
+    for (const name of await readdir(path)) await verifyInstalledReadability(join(path, name));
+  } else {
+    assert.ok(entry.isFile() && (entry.mode & 0o004), 'Installed file must be readable: ' + path);
+  }
+}
+
 async function inspectZip(architecture, zipName) {
   assert.ok(artifacts.has(zipName), 'Missing ZIP: ' + zipName);
   const zip = join(release, zipName);
@@ -224,15 +236,19 @@ try {
       }
       command('/usr/sbin/pkgutil', ['--expand-full', pkg, expanded], { timeout: 180_000 });
       const payload = join(expanded, 'Payload');
-      const installedApp = await onlyApp(join(payload, 'Applications'));
+      const applications = join(payload, 'Applications');
+      await verifyInstalledReadability(applications);
+      await verifyInstalledReadability(join(payload, 'usr'));
+      const installedApp = await onlyApp(applications);
       const pkgInspection = await inspect(installedApp, architecture);
       assert.deepEqual(pkgInspection.payload, zipInspection.payload, 'PKG and ZIP app payloads must match.');
-      const launcher = join(payload, 'usr/local/bin/karabooth-cli');
-      const mode = await lstat(launcher);
-      assert.ok(mode.isFile() && (mode.mode & 0o111), 'PKG must own an executable CLI on system PATH.');
       const systemLauncher = (await readFile(join(repo, 'assets/cli/mac-system-cli'), 'utf8')).replace(/\r\n/g, '\n');
-      assert.equal(await readFile(launcher, 'utf8'), systemLauncher);
-      assert.equal(await readFile(join(payload, 'usr/local/bin/tpv-karaoke-booth'), 'utf8'), systemLauncher);
+      for (const name of ['karabooth-cli', 'tpv-karaoke-booth']) {
+        const launcher = join(payload, 'usr/local/bin', name);
+        const entry = await lstat(launcher);
+        assert.ok(entry.isFile() && (entry.mode & 0o001), 'Installed CLI must be executable: ' + name);
+        assert.equal(await readFile(launcher, 'utf8'), systemLauncher);
+      }
       const preinstall = join(expanded, 'Scripts/preinstall');
       const isoVolume = join(temporary, `installation volume ${architecture}`);
       const isoLauncher = join(isoVolume, 'usr/local/bin/karabooth-cli');
