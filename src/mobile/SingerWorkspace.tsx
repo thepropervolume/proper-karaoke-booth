@@ -1089,7 +1089,7 @@ export function SingerWorkspace({
         : <p>Join a room to use Room Safety.</p> : sheet.kind === 'cast-photo' ? <>
         {room && guest && canSubmitGuestPhoto(snapshot) ? <SingerPhotoSubmission client={room.client} view={guest} listen={listener} standalone />
           : <p>Photo review is unavailable in this room.</p>}
-        {guest?.message && <p role="status">{guest.message}</p>}
+        {guest?.message && <p className="singer-photo-receipt" role="status">{guest.message}</p>}
       </> : sheet.kind === 'playlist-options' ? <>
         <p>Delete {currentPlaylist?.name} from this device?</p>
         <IonButton type="button" className="singer-ion-delete" expand="block" shape="round" disabled={saving}
