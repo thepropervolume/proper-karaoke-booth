@@ -879,7 +879,7 @@ try {
   await polling;
   await hostPost('close', room);
   await exactButton('Refresh').click();
-  await singer.getByText(/This room ended/).waitFor();
+  await singer.getByText('This show is no longer available.', { exact: true }).waitFor();
   checks.push('Mobile and browser guests star songs without queueing. Starred playlists are scoped to the singer and persist across reload.');
   checks.push('Profile and playlists survive reload, a manual HTTPS room link works, and closed rooms return to browse mode.');
   assert.deepEqual(errors, []);

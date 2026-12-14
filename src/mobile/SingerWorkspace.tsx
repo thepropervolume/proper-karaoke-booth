@@ -11,7 +11,7 @@ import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { GuestNowPlaying } from '../domain/guest-stage';
 import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
 import { SingerClient, type GuestView, type Song } from '../remote/client';
-import { internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
+import { InternetSessionEnded, SHOW_UNAVAILABLE_MESSAGE, internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch } from './api';
 import { cohostUnavailable, type ConnectCohost } from './cohost-connection';
 import { RoomEmailSharing } from './RoomEmailSharing';
@@ -179,6 +179,7 @@ export function SingerWorkspace({
   const kiosk = roomSlug(kioskRoom ?? '');
   const [sheetValue, setSheetValue] = useState('');
   const [sheetError, setSheetError] = useState('');
+  const [joinUnavailable, setJoinUnavailable] = useState(false);
   const [requestKey, setRequestKey] = useState<number>();
   const [requestTempo, setRequestTempo] = useState<number>();
   const [saving, setSaving] = useState(false);
@@ -191,6 +192,7 @@ export function SingerWorkspace({
     if (destination.tab === 'playlists') lastPlaylist.current = destination.playlist;
     setSheetValue('');
     setSheetError('');
+    setJoinUnavailable(false);
   });
   const { tab, playlist, sheet } = route;
   useEffect(() => { setRequestKey(undefined); setRequestTempo(undefined); }, [sheet]);
@@ -402,6 +404,7 @@ export function SingerWorkspace({
 
   function openSheet(next: Sheet, value = '') {
     setSheetError('');
+    setJoinUnavailable(false);
     setSheetValue(value);
     navigate({ ...route, sheet: next }, !!sheet);
   }
@@ -415,7 +418,7 @@ export function SingerWorkspace({
   }
 
   async function join(slug: string, label: string, displayName: string) {
-    if (connecting || joined) return;
+    if (connecting || joined || joinUnavailable) return;
     const value = displayName.trim();
     if (!value) { setSheetError('Enter the name you want the host to use.'); return; }
     const number = room?.slug === slug ? room.number : ++connection.current;
@@ -427,15 +430,19 @@ export function SingerWorkspace({
     setConnecting(true);
     setNotice('');
     setSheetError('');
+    const showUnavailable = () => {
+      if (connection.current !== number) return;
+      const showInSheet = sheet?.kind === 'join' && activeSheet.current === sheet;
+      closeRoom(showInSheet ? '' : SHOW_UNAVAILABLE_MESSAGE);
+      if (showInSheet) setJoinUnavailable(true);
+    };
     try {
       let target = room?.slug === slug ? room : null;
       if (!target) {
         const live = await lookupInternetSingerRoom(slug, mobileFetch);
         if (connection.current !== number) return;
-        if (!live.online) throw new Error('The host is offline. Try again when the room is open.');
-        const client = new SingerClient(internetGuestTransport(live, { fetch: mobileFetch, rotation: true, onEnded: () => {
-          if (connection.current === number) closeRoom('This room ended. You can still browse and save songs.');
-        } }), '');
+        if (!live.online) throw new InternetSessionEnded();
+        const client = new SingerClient(internetGuestTransport(live, { fetch: mobileFetch, rotation: true, onEnded: showUnavailable }), '');
         target = { slug, client, number, id: live.roomId, generation: live.generation };
         requestNames.current.clear();
         setRoom(target);
@@ -463,7 +470,8 @@ export function SingerWorkspace({
         else setNotice('Joined ' + label + '.');
       } else setSheetError(target.client.state().message);
     } catch (error) {
-      if (connection.current === number) setSheetError(error instanceof Error ? error.message : 'Could not connect to this room.');
+      if (error instanceof InternetSessionEnded) showUnavailable();
+      else if (connection.current === number) setSheetError(error instanceof Error ? error.message : 'Could not connect to this room.');
     } finally {
       if (connection.current === number) setConnecting(false);
     }
@@ -1019,7 +1027,7 @@ export function SingerWorkspace({
       : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving}
-      focusField={sheet.kind === 'name' || sheet.kind === 'playlist' || (sheet.kind === 'join' && !guest?.joinUncertain)}>
+      focusField={sheet.kind === 'name' || sheet.kind === 'playlist' || (sheet.kind === 'join' && !guest?.joinUncertain && !joinUnavailable)}>
       {sheet.kind === 'room-actions' ? <div className="singer-room-menu">
         {room && guest && snapshot?.applauseEnabled && <ListLink icon={pulseOutline} title="Applause"
           subtitle={(snapshot.applauseCredits ?? 3) + ' remaining'}
@@ -1043,7 +1051,7 @@ export function SingerWorkspace({
         <IonButton type="button" className="singer-ion-action" fill="clear" expand="block" shape="round" disabled={saving}
           onClick={dismissSheet}>Cancel</IonButton>
         {sheetError && <p role="alert">{sheetError}</p>}
-      </> : <form onSubmit={event => {
+      </> : sheet.kind === 'join' && joinUnavailable ? <p role="alert">{SHOW_UNAVAILABLE_MESSAGE}</p> : <form onSubmit={event => {
         event.preventDefault();
         if (sheet.kind === 'join') void join(sheet.slug, sheet.label, sheetValue);
         else void saveSheet();
