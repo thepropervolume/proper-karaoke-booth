@@ -3,13 +3,14 @@ import { flushSync } from 'react-dom';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
 import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
   ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, personOutline, pulseOutline,
-  optionsOutline, refreshOutline, searchOutline, serverOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
+  optionsOutline, refreshOutline, searchOutline, serverOutline, shieldOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
 import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { GuestNowPlaying } from '../domain/guest-stage';
 import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
+import { SingerRoomModeration, type SingerOfferReport } from '../remote/SingerRoomModeration';
 import { SingerClient, type GuestView, type Song } from '../remote/client';
 import { InternetSessionEnded, SHOW_UNAVAILABLE_MESSAGE, internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch } from './api';
@@ -79,6 +80,7 @@ type Sheet =
   | { kind: 'name' }
   | { kind: 'profile' }
   | { kind: 'room-actions' }
+  | { kind: 'room-safety'; offer?: SingerOfferReport }
   | { kind: 'cast-photo' };
 const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png', import.meta.url).href;
 const elapsed = (seconds: number) => {
@@ -718,6 +720,10 @@ export function SingerWorkspace({
           {!kiosk && <SingerInviteActions slug={room.slug} name={label} />}
           <SingerRoomActions client={room.client} view={guest} listen={listener} openPhoto={() => openSheet({ kind: 'cast-photo' })} />
           <IonList className="singer-settings-list" aria-label="Room connection">
+            {!kiosk && <IonItem className="singer-settings-row" button lines="none" detail detailIcon={chevronForwardOutline}
+              aria-haspopup="dialog" onClick={() => openSheet({ kind: 'room-safety' })}>
+              <IonIcon icon={shieldOutline} slot="start" aria-hidden="true" /><IonLabel>Room Safety</IonLabel>
+            </IonItem>}
             {roomLive && <IonItem className="singer-settings-row" button lines="none" detail={false}
               disabled={guest.busy} onClick={() => void room.client.refresh(listener)}>
               <IonIcon icon={refreshOutline} slot="start" aria-hidden="true" /><IonLabel>Refresh</IonLabel>
@@ -844,7 +850,8 @@ export function SingerWorkspace({
             </ol> : <p className="mobile-quiet">No songs are queued yet.</p>}
           </>}
           {!stage && <p className="mobile-quiet">This host shares your requests. Live room rotation requires a compatible host and relay.</p>}
-          {!kiosk && <SingerSongOffers client={room.client} view={guest} listen={listener} />}
+          {!kiosk && <SingerSongOffers client={room.client} view={guest} listen={listener}
+            onReport={offer => openSheet({ kind: 'room-safety', offer })} />}
           <SingerRequests client={room.client} view={guest} listen={listener} names={requestNames.current} />
         </> : <><p className="mobile-quiet">Join a room to see the queue and request songs.</p>
           <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room', true)}>Find a Room</IonButton></>}
@@ -1025,6 +1032,7 @@ export function SingerWorkspace({
 
     {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet title={sheet.kind === 'join' ? 'Join Room'
       : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
+      : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving}
       focusField={sheet.kind === 'name' || sheet.kind === 'playlist' || (sheet.kind === 'join' && !guest?.joinUncertain && !joinUnavailable)}>
@@ -1035,12 +1043,17 @@ export function SingerWorkspace({
           onClick={() => { void room.client.applaud(listener); dismissSheet(); }} />}
         {snapshot?.photoEnabled && <ListLink icon={imagesOutline} title="Cast Photo"
           disabled={!roomLive || !!guest?.busy || !!guest?.uncertain} onClick={() => openSheet({ kind: 'cast-photo' })} />}
+        {joined && <ListLink icon={shieldOutline} title="Room Safety" subtitle="Report or block in this room"
+          onClick={() => openSheet({ kind: 'room-safety' })} />}
         <ListLink icon={listOutline} title="Room Details" onClick={() => changeTab('room')} />
         <ListLink icon={personOutline} title="View Profile" onClick={() => changeTab('profile')} />
         {account && onSignOut ? <ListLink icon={logOutOutline} title="Log Out" tone="danger"
           onClick={() => { dismissSheet(); void onSignOut(); }} /> : onSignIn && !accountStatus &&
           <ListLink icon={logInOutline} title="Log In" tone="success" onClick={() => { dismissSheet(); onSignIn(); }} />}
-      </div> : sheet.kind === 'cast-photo' ? <>
+      </div> : sheet.kind === 'room-safety' ? room && guest?.joined
+        ? <SingerRoomModeration key={`${room.number}:${snapshot?.hostEpoch ?? ''}:${sheet.offer?.id ?? ''}`}
+          client={room.client} view={guest} offer={sheet.offer} listen={listener} />
+        : <p>Join a room to use Room Safety.</p> : sheet.kind === 'cast-photo' ? <>
         {room && guest && snapshot?.photoEnabled ? <SingerPhotoSubmission client={room.client} view={guest} listen={listener} standalone />
           : <p>The host hasn’t enabled photo casting in this room.</p>}
         {guest?.message && <p role="status">{guest.message}</p>}

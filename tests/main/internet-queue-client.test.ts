@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
+import { parseRoomModerationReply } from '../../src/domain/room-moderation';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, InternetQueueClient, type InternetGuestCall, type InternetGuestReply } from '../../src/main/internet-queue-client';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
@@ -69,6 +70,44 @@ test('upgraded relay guests receive singer-name conflicts and older relays get a
     assert.equal(legacy.status, 409);
     assert.deepEqual(legacy.body, { error: 'REVISION_CONFLICT' });
   } finally { f.store.close(); }
+});
+
+test('internet dispatch authorizes moderation against the admitted room and commits reports before replying', () => {
+  const fixture = show();
+  try {
+    const queue = fixture.coordinator.getAuthority();
+    const room = new RemoteRelayScope(queue);
+    const invitation = room.createInvitation(60_000);
+    const call = (operation: string, payload: unknown, session?: string) => dispatchInternetGuestCall(room.authority,
+      { requestId: randomUUID(), operation, payload, ...(session ? { session } : {}) }, () => invitation);
+    const joinRoom = (name: string) => {
+      const joined = call('join', { joinId: randomUUID(), resumeSecret: token(), name, expectedRevision: fixture.state().revision });
+      assert.equal(joined.status, 200);
+      return joined.body as { session: string; singerId: string };
+    };
+    const sender = joinRoom('Example singer'), target = joinRoom('Example duet partner');
+    const { showId, hostEpoch } = fixture.state();
+    const command = { commandId: randomUUID(), showId, hostEpoch, action: 'report',
+      target: { kind: 'singer', id: target.singerId }, reason: 'harassment' };
+    assert.equal(call('moderation', { command }).status, 400);
+    const report = call('moderation', { command }, sender.session);
+    assert.equal(report.status, 200);
+    const receipt = parseRoomModerationReply(report.body)?.receipt;
+    assert.ok(receipt);
+    assert.equal(parseRoomModerationReply(call('moderation', { command }, sender.session).body)?.receipt?.id, receipt.id);
+    const reports = queue.listModerationReports();
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].id, receipt.id);
+    assert.equal(reports[0].reporterName, 'Example singer');
+    assert.equal(parseRoomModerationReply(call('moderation', {}, target.session).body)?.receipt, undefined);
+
+    const second = new RemoteRelayScope(queue);
+    assert.equal(dispatchInternetGuestCall(second.authority, { requestId: randomUUID(), operation: 'moderation',
+      payload: {}, session: sender.session }, () => second.createInvitation(60_000)).status, 400);
+    second.close();
+    room.close();
+    assert.equal(call('moderation', {}, sender.session).status, 400);
+  } finally { fixture.store.close(); }
 });
 
 class RelayFixture {

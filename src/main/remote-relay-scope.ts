@@ -59,6 +59,7 @@ export class RemoteRelayScope {
     outcome: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.outcome(session, command, this.scope); },
     songOffers: (session: unknown) => { this.requireActive(); return this.queue.songOffers(session, this.scope); },
     changeSongOffer: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.changeSongOffer(session, command, this.scope); },
+    roomModeration: (session: unknown, command?: unknown) => { this.requireActive(); return this.queue.roomModeration(session, command, this.scope); },
     submit: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.submit(session, command, this.scope); },
     setAvailability: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.setAvailability(session, command, this.scope); },
     applaud: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.applaud(session, command, this.scope); },

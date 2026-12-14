@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { SingerClient, takeInvitation, type GuestView } from './client';
 import { SingerSongOfferComposer, SingerSongOffers } from './SingerSongOffers';
+import { SingerRoomModeration, type SingerOfferReport } from './SingerRoomModeration';
 import { httpsGuestTransport } from './transport';
 import './singer-page.css';
 import { prepareGuestPhoto } from './photo';
@@ -21,7 +22,14 @@ export function SingerPage({ client }: { client: SingerClient }) {
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [safety, setSafety] = useState<true | SingerOfferReport | null>(null);
+  const safetyRegion = useId();
+  const safetyTitle = useId();
+  const safetyHeading = useRef<HTMLHeadingElement>(null);
   const singerProfile = useSingerProfile(view.snapshot?.singerName);
+  useEffect(() => {
+    if (safety) safetyHeading.current?.focus();
+  }, [safety]);
   useEffect(() => {
     if (!view.joined) return;
     const refresh = () => { if (!document.hidden) void client.refresh(setView); };
@@ -47,7 +55,15 @@ export function SingerPage({ client }: { client: SingerClient }) {
     </form> : <>
       <div className="singer-toolbar"><strong>{view.snapshot ? `Hello, ${view.snapshot.singerName}!` : 'Connecting to the show…'}</strong>
         <button disabled={view.busy} onClick={() => void client.refresh(setView)}>Refresh</button>
-        <button disabled={view.busy} onClick={() => void client.reconnect(setView)}>Reconnect</button></div>
+        <button disabled={view.busy} onClick={() => void client.reconnect(setView)}>Reconnect</button>
+        {view.snapshot && <button type="button" aria-expanded={!!safety} aria-controls={safety ? safetyRegion : undefined}
+          onClick={() => setSafety(safety ? null : true)}>Room Safety</button>}
+      </div>
+      {safety && view.snapshot && <section id={safetyRegion} aria-labelledby={safetyTitle}>
+        <h2 id={safetyTitle} ref={safetyHeading} tabIndex={-1}>Room Safety</h2>
+        <SingerRoomModeration key={`${view.snapshot.showId}:${view.snapshot.hostEpoch}:${safety === true ? '' : safety.id}`}
+          client={client} view={view} offer={safety === true ? undefined : safety} listen={setView} />
+      </section>}
       {view.connection === 'stale' && <p>Room status is out of date. {view.lastUpdatedAt !== null &&
         <>Last updated <time dateTime={new Date(view.lastUpdatedAt).toISOString()}>{new Date(view.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>.</>}</p>}
       {view.uncertain && <section className="singer-warning"><p>A previous request may have been received. Check its outcome before making another request.</p>
@@ -84,7 +100,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
             <button disabled={locked} onClick={() => void client.setAvailability(0, setView)}>I'm back</button>
           </>}
         </section>
-        <SingerSongOffers client={client} view={view} listen={setView} />
+        <SingerSongOffers client={client} view={view} listen={setView} onReport={setSafety} />
         <section><h2>Your requests</h2>{view.snapshot.requests.length ? <ul>{view.snapshot.requests.map(request => {
           const song = view.songs.find(item => item.id === request.versionId);
           const title = request.title ?? song?.title ?? 'Song';

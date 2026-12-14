@@ -62,7 +62,7 @@ export class Store<T> {
   /** Caller must keep this Store open until the returned promise settles. */
   backup(destination: string): Promise<void> {
     this.assertAuthority();
-    return createShowSnapshot(this.db, destination);
+    return createShowSnapshot(this.db, destination, { omitModeration: true });
   }
 
   /** Freeze this retiring Store before taking the rollback snapshot. */

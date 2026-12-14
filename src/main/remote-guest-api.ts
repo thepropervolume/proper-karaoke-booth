@@ -1,4 +1,5 @@
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { parseRoomModerationCommand } from '../domain/room-moderation';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
@@ -10,7 +11,7 @@ import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../d
 import { isRelaySecret } from '../relay/protocol';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
-  Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer'>> &
+  Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' | 'roomModeration'>> &
   {
     coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply>;
     accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
@@ -100,6 +101,12 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (request.headers[GUEST_CATALOG_ORDER_HEADER] === '1') result = page;
           else result = { revision: page.revision, items: page.items, nextOffset: page.nextOffset };
           break;
+        }
+        case '/api/v1/moderation': {
+          if (!bearer || !authority.roomModeration) throw new Error();
+          const command = exact(payload, ['command']) ? parseRoomModerationCommand(payload.command) : null;
+          if (!command && !exact(payload, [])) throw new Error();
+          result = authority.roomModeration(bearer, command ?? undefined); break;
         }
         case '/api/v1/song-offers':
           if (!bearer) throw new Error();

@@ -769,3 +769,177 @@ test('each guest in a host-assigned group sees one turn without gaining withdraw
     assert.equal(service.snapshot(visitor.session).stage?.queue[0]?.participating, undefined);
   } finally { s.db.close(); }
 });
+
+test('room blocks survive signed-in rejoin while leaving other rooms and accepted songs alone', () => {
+  const s = setup();
+  try {
+    const service = s.service(), scope = service.beginRelayScope(), otherScope = service.beginRelayScope();
+    const invite = service.createInvitation(5000, scope), otherInvite = service.createInvitation(5000, otherScope);
+    const first = { accountKey: 'a'.repeat(64) }, second = { accountKey: 'b'.repeat(64) };
+    const join = (name: string, account: typeof first, room = scope) =>
+      service.join(room === scope ? invite : otherInvite, randomUUID(), secret(), name, s.read().revision, room, account);
+    const a = join('First Singer', first), b = join('Second Singer', second), c = join('Third Singer', { accountKey: 'c'.repeat(64) });
+    const envelope = () => {
+      const { showId, hostEpoch, revision } = s.read();
+      return { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision };
+    };
+    const moderate = (singerId: string, action: 'block' | 'unblock') => ({
+      commandId: randomUUID(), showId: s.read().showId, hostEpoch: s.read().hostEpoch, action, singerId,
+    });
+    const offer = (sender: typeof a, recipient: typeof b, room = scope) =>
+      service.changeSongOffer(sender.session, { ...envelope(), action: 'offer', targetId: recipient.singerId, versionId: 'version-clean' }, room);
+    assert.equal(offer(a, b).ok, true);
+    const acceptedId = service.songOffers(b.session, scope).offers[0].id;
+    assert.equal(service.changeSongOffer(b.session, { ...envelope(), action: 'accept', offerId: acceptedId }, scope).ok, true);
+    assert.equal(offer(b, a).ok, true);
+    const formerlyPending = service.songOffers(b.session, scope).offers.find(item => item.direction === 'sent')!.id;
+    assert.equal(offer(a, c).ok, true);
+    const openOffer = service.songOffers(c.session, scope).offers.find(item => item.direction === 'incoming')!.id;
+    assert.equal(service.changeSongOffer(c.session, { ...envelope(), action: 'decline', offerId: openOffer }, scope).ok, true);
+    assert.ok(service.songOffers(b.session, scope).offers.some(item => item.id === openOffer));
+
+    const command = moderate(a.singerId, 'block');
+    const done = service.roomModeration(b.session, command, scope);
+    assert.deepEqual(done.view.blocked, [{ id: a.singerId, name: 'First Singer' }]);
+    assert.equal(service.roomModeration(b.session, command, scope).receipt?.id, done.receipt?.id);
+    assert.throws(() => service.roomModeration(b.session, { ...command, action: 'unblock' }, scope));
+    assert.equal(s.read().requests.length, 1);
+    assert.equal(s.read().requests[0].status, 'accepted');
+    assert.equal(s.read().songOffers?.find(item => item.id === formerlyPending)?.status, 'closed');
+    assert.equal(service.songOffers(b.session, scope).offers.length, 0);
+    assert.ok(!service.songOffers(a.session, scope).singers.some(item => item.id === b.singerId));
+    assert.equal(offer(a, b).ok, false);
+    assert.equal(offer(b, a).ok, false);
+    assert.equal(service.changeSongOffer(b.session, { ...envelope(), action: 'claim', offerId: openOffer }, scope).ok, false);
+    assert.equal(s.read().songOffers?.find(item => item.id === openOffer)?.status, 'open');
+
+    const rejoinedA = join('First Singer Again', first), rejoinedB = join('Second Singer Again', second);
+    assert.equal(service.roomModeration(rejoinedB.session, command, scope).receipt?.id, done.receipt?.id);
+    assert.ok(service.roomModeration(rejoinedB.session, undefined, scope).view.blocked.some(item => item.id === rejoinedA.singerId));
+    assert.equal(offer(rejoinedA, rejoinedB).ok, false);
+    assert.equal(offer(rejoinedB, c).ok, true);
+
+    const independentA = join('First Other Room', first, otherScope);
+    const independentB = join('Second Other Room', second, otherScope);
+    assert.throws(() => service.roomModeration(independentB.session, command, scope));
+    assert.deepEqual(service.roomModeration(independentB.session, undefined, otherScope).view.blocked, []);
+    assert.equal(offer(independentA, independentB, otherScope).ok, true);
+
+    service.roomModeration(rejoinedB.session, moderate(rejoinedA.singerId, 'unblock'), scope);
+    assert.deepEqual(service.roomModeration(rejoinedB.session, undefined, scope).view.blocked, []);
+    assert.equal(s.read().songOffers?.find(item => item.id === formerlyPending)?.status, 'closed');
+    assert.equal(offer(rejoinedA, rejoinedB).ok, true);
+  } finally { s.db.close(); }
+});
+
+test('room moderation reports are scoped, replay safe and visible only in the private host inbox', () => {
+  const s = setup();
+  try {
+    const service = s.service(), scope = service.beginRelayScope(), otherScope = service.beginRelayScope();
+    const invite = service.createInvitation(5000, scope);
+    const join = (name: string) => service.join(invite, randomUUID(), secret(), name, s.read().revision, scope);
+    const a = join('First Singer'), b = join('Second Singer'), c = join('Third Singer');
+    const { showId, hostEpoch, revision } = s.read();
+    assert.equal(service.changeSongOffer(a.session, {
+      commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision, action: 'offer', targetId: b.singerId, versionId: 'version-clean',
+    }, scope).ok, true);
+    const target = { kind: 'offer' as const, id: service.songOffers(b.session, scope).offers[0].id };
+    const command = { commandId: randomUUID(), showId, hostEpoch, action: 'report' as const, target, reason: 'harassment' as const };
+    assert.throws(() => service.roomModeration(c.session, command, scope));
+    assert.throws(() => service.roomModeration(b.session, command, otherScope));
+    assert.throws(() => service.roomModeration(b.session, { ...command, hostEpoch: 'old-epoch-1' }, scope));
+    assert.throws(() => service.roomModeration(b.session, { ...command, target: { kind: 'singer', id: b.singerId } }, scope));
+    assert.equal(service.listModerationReports().length, 0);
+
+    s.db.exec("CREATE TRIGGER fail_report BEFORE INSERT ON remote_moderation_reports BEGIN SELECT RAISE(ABORT, 'report write failed'); END");
+    assert.throws(() => service.roomModeration(b.session, command, scope), /report write failed/);
+    assert.deepEqual(s.db.prepare('SELECT id FROM remote_moderation_receipts').all(), []);
+    s.db.exec('DROP TRIGGER fail_report');
+
+    const submitted = service.roomModeration(b.session, command, scope);
+    const id = submitted.receipt!.id;
+    assert.deepEqual(service.roomModeration(b.session, command, scope), submitted);
+    assert.throws(() => service.roomModeration(b.session, { ...command, reason: 'spam' }, scope));
+    assert.ok(!JSON.stringify(submitted).includes('harassment'));
+    assert.deepEqual(service.listModerationReports(), [{
+      id, createdAt: 1000, target, reason: 'harassment', reporterName: 'Second Singer', subjectName: 'First Singer', status: 'open',
+    }]);
+    for (let i = 0; i < 4; i++) service.roomModeration(b.session, { ...command, commandId: randomUUID() }, scope);
+    assert.throws(() => service.roomModeration(b.session, { ...command, commandId: randomUUID() }, scope), /temporarily limited/);
+    assert.equal(service.roomModeration(b.session, command, scope).receipt?.id, id);
+    service.closeRoom(scope);
+    assert.throws(() => service.roomModeration(b.session, command, scope));
+    const reopenedHost = s.service();
+    assert.equal(reopenedHost.listModerationReports().length, 5);
+    s.tick(250);
+    reopenedHost.resolveModerationReport(id);
+    s.tick(500);
+    reopenedHost.resolveModerationReport(id);
+    assert.equal(reopenedHost.listModerationReports().find(item => item.id === id)?.resolvedAt, 1250);
+    const newShow = createInitialState('different-show', 'epoch-0002');
+    s.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(newShow));
+    assert.deepEqual(reopenedHost.listModerationReports(), []);
+    assert.throws(() => reopenedHost.resolveModerationReport(id), /unavailable/);
+  } finally { s.db.close(); }
+});
+
+test('closing a LAN room fences moderation for its next generation without clearing its inbox', () => {
+  const s = setup();
+  try {
+    const service = s.service();
+    let invite = service.createInvitation(5000);
+    const enter = (name: string, value: string) =>
+      service.join(invite, randomUUID(), secret(), name, s.read().revision, undefined, { deviceProof: value });
+    const firstDevice = secret(), secondDevice = secret();
+    const first = enter('First LAN Singer', firstDevice), second = enter('Second LAN Singer', secondDevice);
+    const { showId, hostEpoch } = s.read();
+    const identity = { showId, hostEpoch, commandId: randomUUID() };
+    service.roomModeration(first.session, { ...identity, action: 'report',
+      target: { kind: 'singer', id: second.singerId }, reason: 'spam' });
+    service.roomModeration(first.session, { ...identity, commandId: randomUUID(), action: 'block', singerId: second.singerId });
+    assert.equal(service.roomModeration(first.session).view.blocked.length, 1);
+
+    service.closeRoom();
+    assert.throws(() => service.roomModeration(first.session));
+    invite = service.createInvitation(5000);
+    const rejoined = enter('First LAN Singer', firstDevice);
+    assert.equal(enter('Second LAN Singer', secondDevice).singerId, second.singerId);
+    assert.deepEqual(service.roomModeration(rejoined.session).view.blocked, []);
+    assert.equal(service.listModerationReports().length, 1);
+  } finally { s.db.close(); }
+});
+
+test('verifying an existing singer transfers their blocks and receipts without affecting another account on the device', () => {
+  const s = setup();
+  try {
+    const service = s.service(), scope = service.beginRelayScope(), invite = service.createInvitation(5000, scope);
+    const sharedDevice = secret(), firstAccount = 'd'.repeat(64), otherAccount = 'e'.repeat(64);
+    const join = (name: string, deviceProof: string, accountKey?: string) =>
+      service.join(invite, randomUUID(), secret(), name, s.read().revision, scope, { deviceProof, accountKey });
+    const first = join('First Guest', sharedDevice), other = join('Other Guest', sharedDevice);
+    const peer = join('Peer', secret());
+    const { showId, hostEpoch } = s.read();
+    const block = (singerId: string) => ({ action: 'block' as const, singerId, showId, hostEpoch, commandId: randomUUID() });
+    const firstBlock = block(peer.singerId), peerBlock = block(first.singerId);
+    const receipt = service.roomModeration(first.session, firstBlock, scope).receipt;
+    service.roomModeration(peer.session, peerBlock, scope);
+
+    const verified = join('First Guest', sharedDevice, firstAccount);
+    assert.equal(verified.singerId, first.singerId);
+    service.bindVerifiedAccount(other.session, scope, otherAccount);
+    assert.deepEqual(service.roomModeration(verified.session, firstBlock, scope).receipt, receipt);
+    assert.deepEqual(service.roomModeration(verified.session, undefined, scope).view.blocked, [{ id: peer.singerId, name: 'Peer' }]);
+    assert.deepEqual(service.roomModeration(peer.session, undefined, scope).view.blocked, [{ id: first.singerId, name: 'First Guest' }]);
+    assert.deepEqual(service.roomModeration(other.session, undefined, scope).view.blocked, []);
+    assert.ok(service.songOffers(peer.session, scope).singers.some(singer => singer.id === other.singerId));
+    assert.ok(!service.songOffers(peer.session, scope).singers.some(singer => singer.id === verified.singerId));
+
+    const peerAccount = 'f'.repeat(64);
+    service.bindVerifiedAccount(peer.session, scope, peerAccount);
+    assert.ok(!service.songOffers(verified.session, scope).singers.some(singer => singer.id === peer.singerId));
+    service.roomModeration(verified.session, { ...firstBlock, commandId: randomUUID(), action: 'unblock' }, scope);
+    assert.ok(!service.songOffers(verified.session, scope).singers.some(singer => singer.id === peer.singerId));
+    service.roomModeration(peer.session, { ...peerBlock, commandId: randomUUID(), action: 'unblock' }, scope);
+    assert.ok(service.songOffers(verified.session, scope).singers.some(singer => singer.id === peer.singerId));
+  } finally { s.db.close(); }
+});

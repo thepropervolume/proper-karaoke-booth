@@ -44,6 +44,7 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
     ['song-offers', {}, secret],
     ['cohost', {}, secret],
     ['account-contact', { action: 'read', accountKey: 'a'.repeat(64) }, secret],
+    ['moderation', {}, secret],
     ['catalog', { offset: 0, limit: 100 }, secret],
     ['outcome', { commandId: command.commandId }, secret],
     ['request', { command: { ...command, versionId: song.id } }, secret],
@@ -61,6 +62,38 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
   }
   for (const operation of ['host', 'play', 'stop', 'readFile', '/api/v1/request', '__proto__']) assert.equal(parseGuestRequest(operation, {}, secret), null);
   assert.equal(parseGuestRequest('join', { joinId: 'join-00001', resumeSecret: secret, name: 'Guest', expectedRevision: 0, invitation: secret }), null);
+});
+
+test('room moderation requests cannot supply actor identities or host actions', () => {
+  const { commandId, showId, hostEpoch } = command;
+  const report = { commandId, showId, hostEpoch, action: 'report',
+    target: { kind: 'photo', id: 'photo-event-0001' }, reason: 'inappropriate' };
+  assert.deepEqual(parseGuestRequest('moderation', { command: report }, secret),
+    { operation: 'moderation', payload: { command: report }, session: secret });
+  for (const change of [
+    { reporterId: 'singer-0002' }, { action: 'resolve' }, { reason: 'raw details' },
+    { target: { ...report.target, dataUrl: 'image-content' } },
+  ]) {
+    assert.equal(parseGuestRequest('moderation', { command: { ...report, ...change } }, secret), null);
+  }
+  for (const action of ['block', 'unblock']) {
+    const block = { commandId, showId, hostEpoch, action, singerId: 'singer-0002' };
+    assert.deepEqual(parseGuestRequest('moderation', { command: block }, secret)?.payload, { command: block });
+  }
+});
+
+test('room moderation responses expose only room references and a private submit receipt', () => {
+  const publicView = { members: [{ id: 'singer-0002', name: 'Example singer' }], blocked: [],
+    photos: [{ id: 'photo-event-0001', name: 'Example singer', displayedAt: 1_794_437_000_000 }] };
+  const reply = { view: publicView, receipt: { id: 'report-0001' } };
+  assert.deepEqual(projectGuestResponse('moderation', 200, reply), { status: 200, body: reply });
+  assert.equal(projectGuestResponse('moderation', 200, { ...reply, reports: [] }), null);
+  assert.equal(projectGuestResponse('moderation', 200, { view: { ...publicView,
+    photos: [{ ...publicView.photos[0], dataUrl: 'image-content' }] } }), null);
+  assert.equal(projectGuestResponse('moderation', 200, { view: { ...publicView,
+    blocked: [{ id: 'singer-0002', name: 'Example singer', accountKey: 'private' }] } }), null);
+  assert.deepEqual(projectGuestResponse('moderation', 400, { error: 'private error details' }),
+    { status: 400, body: { error: 'Request could not be completed.' } });
 });
 
 test('guest commands reject hidden host fields, invalid counters and unsafe bounds', () => {

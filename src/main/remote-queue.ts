@@ -24,6 +24,9 @@ import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../sh
 import { isCoHostAccountKey } from '../domain/cohost';
 import { cleanRemoteSingerName, remoteSingerNameKey, type RemoteSingerIdentity } from '../domain/remote-singer-identity';
 import { isNumberedSingerNameFor } from '../domain/singer-names';
+import { MAX_MODERATION_MEMBERS, parseRoomModerationCommand, type RoomModerationMember, type RoomModerationReply,
+  type RoomModerationReport, type RoomReportTarget } from '../domain/room-moderation';
+import { RemoteModerationStore } from './remote-moderation-store';
 
 type Guest = { id: string; singerId: string; showId: string };
 type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | null };
@@ -80,9 +83,11 @@ export class RemoteSingerNameConflict extends Error {
 /** The client must generate its resume secret with a cryptographic RNG and keep it private. */
 export class RemoteQueue {
   private readonly runId = randomUUID();
+  private lanModerationGeneration = randomUUID();
   private relayScopesInitialized = false;
   private authorityFault = false;
   private readonly guestFulfillments?: StatementSync;
+  private readonly moderation: RemoteModerationStore;
   private readonly catalogContinuations = new Map<string, SearchContinuation>();
   private savedLibraryOrder?: { key: string; version: string; order: GuestCatalogOrder; ids: string[] };
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
@@ -103,6 +108,7 @@ export class RemoteQueue {
       CREATE TABLE IF NOT EXISTS missing_song_requests (id TEXT PRIMARY KEY, singer TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS remote_missing_song_owners (request_id TEXT PRIMARY KEY, guest_id TEXT NOT NULL, singer_id TEXT NOT NULL, show_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS song_queue_history (identity TEXT PRIMARY KEY NOT NULL);`);
+    this.moderation = new RemoteModerationStore(db);
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='missing_song_request_reviews'").get()) {
       // Return only authenticated ownership matches, even when two singers use
       // the same display name. Notice payloads need no notes or guest IDs.
@@ -321,6 +327,7 @@ export class RemoteQueue {
         state = this.applyRegistration(state, registrationId, { type: 'addSinger',
           singer: { id: singerId, name: displayName, ...(proof.accountHash ? { accountLinked: true } : {}) } });
       } else if (proof.accountHash && !retained.accountLinked) {
+        this.moderation.linkAccount(state.showId, singerId, this.moderationKeys(state.showId, singerId)[0], 'account:' + proof.accountHash);
         state.singers.find(singer => singer.id === singerId)!.accountLinked = true;
         state.revision++;
       }
@@ -362,6 +369,7 @@ export class RemoteQueue {
       const identity = this.singerIdentity(guest.showId, guest.singerId);
       if (identity?.accountHash ? identity.accountHash !== accountHash : singer.accountLinked) throw denied();
       if (singer.accountLinked) return;
+      this.moderation.linkAccount(guest.showId, guest.singerId, this.moderationKeys(guest.showId, guest.singerId)[0], 'account:' + accountHash);
       this.updateSingerIdentity(guest.showId, guest.singerId, { deviceHash: null, accountHash });
       singer.accountLinked = true;
       state.revision++;
@@ -412,6 +420,9 @@ export class RemoteQueue {
       this.db.prepare("UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ?)").run(showId, scope);
       return this.closeUnansweredOffers(key => key === (scope || 'lan'));
     });
+    // LAN uses an empty transport scope across room openings, so it needs a
+    // separate safety generation when the host intentionally closes the room.
+    if (!scope) this.lanModerationGeneration = randomUUID();
     if (closed) {
       try { this.onCommitted(closed); } catch { /* Closing may run during host shutdown. */ }
     }
@@ -742,6 +753,14 @@ export class RemoteQueue {
         { ok: false, code: 'COMMAND_ID_REUSED', message: 'Command ID was reused with different content', revision: this.state().revision };
       this.db.prepare('INSERT INTO remote_receipts (guest_id, command_id, fingerprint, outcome) VALUES (?, ?, ?, ?)')
         .run(guest.id, command.commandId, fingerprint, JSON.stringify(result));
+      if (result.ok && stillAuthorized()) {
+        const state = this.state();
+        const singer = state.singers.find(item => item.id === guest.singerId);
+        if (singer && command.showId === state.showId && command.hostEpoch === state.hostEpoch &&
+            validSongOfferLabel(singer.name, 100)) {
+          this.moderation.recordPhoto(this.moderationRoom(state, scope), randomUUID(), singer.id, singer.name, this.now());
+        }
+      }
       return result;
     });
   }
@@ -836,11 +855,141 @@ export class RemoteQueue {
     if (committed) this.onCommitted(committed);
     return outcome;
   }
+  private moderationRoom(state: ShowState, scope: string): string {
+    return digest(JSON.stringify([state.showId, state.hostEpoch, scope || this.lanModerationGeneration]));
+  }
+
+  private moderationKeys(showId: string, singerId: string): string[] {
+    const identity = this.singerIdentity(showId, singerId);
+    const keys: string[] = [];
+    if (identity?.accountHash) keys.push('account:' + identity.accountHash);
+    else if (identity?.deviceHash) keys.push('device:' + identity.deviceHash);
+    keys.push('singer:' + singerId);
+    return keys;
+  }
+
+  private blockedOfferContacts(state: ShowState, singerId: string, scope: string): (otherId: string) => boolean {
+    const keys = new Set(this.moderationKeys(state.showId, singerId));
+    const blocks = this.moderation.blocks(this.moderationRoom(state, scope), [...keys]);
+    const peers = new Set(blocks.flatMap(block => [
+      ...(keys.has(block.actor) ? [block.subject] : []),
+      ...(keys.has(block.subject) ? [block.actor] : []),
+    ]));
+    return otherId => peers.size > 0 && this.moderationKeys(state.showId, otherId).some(key => peers.has(key));
+  }
+
+  private reportSubject(token: unknown, guest: Guest, state: ShowState, scope: string, target: RoomReportTarget,
+    members: RoomModerationMember[], now: number): RoomModerationMember | undefined {
+    if (target.kind === 'singer') return members.find(member => member.id === target.id);
+    if (target.kind === 'photo') {
+      const photo = this.moderation.photos(this.moderationRoom(state, scope), now).find(item => item.id === target.id);
+      return photo && { id: photo.singerId, name: photo.name };
+    }
+    const offer = state.songOffers?.find(item => item.id === target.id && item.scope === (scope || 'lan'));
+    if (!offer || offer.requesterId === guest.singerId) return undefined;
+    // A direct recipient may report an offer they already declined. Other
+    // guests must be able to see the open offer in their own board.
+    if (offer.targetId !== guest.singerId && !this.songOffers(token, scope).offers.some(item => item.id === offer.id)) return undefined;
+    const name = state.singers.find(singer => singer.id === offer.requesterId)?.name;
+    return name && validSongOfferLabel(name, 100) ? { id: offer.requesterId, name } : undefined;
+  }
+
+  roomModeration(token: unknown, input: unknown = undefined, scope = ''): RoomModerationReply {
+    let committed: ShowState | undefined;
+    const run = (): RoomModerationReply => {
+      const guest = this.authenticate(token, scope), state = this.state(), now = this.now();
+      const room = this.moderationRoom(state, scope);
+      const identities = new Map<string, string[]>();
+      const memberKeys = (id: string): string[] => {
+        let keys = identities.get(id);
+        if (!keys) { keys = this.moderationKeys(state.showId, id); identities.set(id, keys); }
+        return keys;
+      };
+      const actors = memberKeys(guest.singerId);
+      const own = (id: string) => memberKeys(id).some(key => actors.includes(key));
+      const members = this.listGuests(scope).filter(singer => !own(singer.singerId) && validSongOfferLabel(singer.name, 100))
+        .map(singer => ({ id: singer.singerId, name: singer.name }));
+      const outgoing = () => this.moderation.blocks(room, actors).filter(block => actors.includes(block.actor));
+      const view = () => {
+        const blocks = outgoing();
+        const subjects = new Set(blocks.map(block => block.subject));
+        const active = members.filter(member => memberKeys(member.id).some(key => subjects.has(key)));
+        const activeKeys = new Set(active.flatMap(member => memberKeys(member.id)));
+        const inactive = blocks.filter(block => !activeKeys.has(block.subject))
+          .map(block => ({ id: block.singerId, name: block.name }));
+        return {
+          members,
+          blocked: [...new Map([...active, ...inactive].map(member => [member.id, member])).values()].slice(0, MAX_MODERATION_MEMBERS),
+          photos: this.moderation.photos(room, now).filter(photo => !own(photo.singerId))
+            .map(({ id, name, displayedAt }) => ({ id, name, displayedAt })),
+        };
+      };
+      if (input === undefined) return { view: view() };
+      const command = parseRoomModerationCommand(input);
+      if (!command || command.showId !== state.showId || command.hostEpoch !== state.hostEpoch) throw denied();
+      const fingerprint = digest(JSON.stringify(command));
+      const previous = this.moderation.receipt(room, actors, command.commandId);
+      if (previous) {
+        if (previous.fingerprint !== fingerprint) throw denied();
+        return { view: view(), receipt: { id: previous.id } };
+      }
+      const id = randomUUID();
+      this.moderation.saveReceipt(room, state.showId, guest.singerId, actors, command.commandId, fingerprint, id, command.action, now);
+      if (command.action === 'report') {
+        const subject = this.reportSubject(token, guest, state, scope, command.target, members, now);
+        const reporter = state.singers.find(singer => singer.id === guest.singerId);
+        if (!subject || own(subject.id) || !reporter || !validSongOfferLabel(reporter.name, 100)) throw denied();
+        this.moderation.report(state.showId, id, now, command.target, command.reason, reporter.name, subject.name);
+      } else {
+        const peers = outgoing();
+        const keys = memberKeys(command.singerId);
+        const existing = peers.filter(block => block.singerId === command.singerId || keys.includes(block.subject));
+        let changed = false;
+        if (command.action === 'unblock') {
+          for (const block of existing) this.moderation.unblock(room, block.actor, block.subject);
+          changed = existing.length > 0;
+        } else {
+          const member = members.find(item => item.id === command.singerId);
+          if (!member) throw denied();
+          if (!existing.length) {
+            if (peers.length >= MAX_MODERATION_MEMBERS) throw denied();
+            changed = this.moderation.block(room, state.showId, actors[0], guest.singerId, keys[0], member.id, member.name, now);
+            const isSubject = (value: string) => memberKeys(value).some(key => keys.includes(key));
+            // An unanswered direct offer never comes back after unblocking.
+            // Public offers and requests already in the rotation are retained.
+            for (const offer of state.songOffers ?? []) {
+              if (offer.scope === (scope || 'lan') && offer.status === 'offered' &&
+                  (own(offer.requesterId) && isSubject(offer.targetId) || own(offer.targetId) && isSubject(offer.requesterId)))
+                offer.status = 'closed';
+            }
+          }
+        }
+        if (changed) { state.revision++; this.save(state); committed = state; }
+      }
+      return { view: view(), receipt: { id } };
+    };
+    const reply = input === undefined ? run() : this.transaction(run);
+    if (committed) this.onCommitted(committed);
+    return reply;
+  }
+
+  listModerationReports(): RoomModerationReport[] {
+    return this.moderation.reports(this.state().showId);
+  }
+
+  resolveModerationReport(reportId: unknown): void {
+    if (!validId(reportId)) throw new Error('Choose a valid report.');
+    this.transaction(() => {
+      if (!this.moderation.resolve(this.state().showId, reportId, this.now())) throw new Error('This report is unavailable.');
+    });
+  }
+
   songOffers(token: unknown, scope = ''): SongOfferBoard {
     const guest = this.authenticate(token, scope), state = this.state(), settings = this.settings();
     const members = new Set(this.listGuests(scope).map(singer => singer.singerId));
     const names = new Map(state.singers.filter(singer => validSongOfferLabel(singer.name, 100)).map(singer => [singer.id, singer.name]));
-    const singers = [...members].filter(id => id !== guest.singerId && names.has(id)).map(id => ({ id, name: names.get(id)! }));
+    const blocked = this.blockedOfferContacts(state, guest.singerId, scope);
+    const singers = [...members].filter(id => id !== guest.singerId && names.has(id) && !blocked(id)).map(id => ({ id, name: names.get(id)! }));
     const sources = this.remoteCatalog?.sources();
     const versions = new Map(visibleVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources))
       .map(version => [version.id, version]));
@@ -848,6 +997,7 @@ export class RemoteQueue {
     for (const offer of state.songOffers ?? []) {
       if (offer.scope !== (scope || 'lan')) continue;
       const mine = offer.requesterId === guest.singerId;
+      if (blocked(mine ? offer.targetId : offer.requesterId)) continue;
       if (!mine && !(offer.status === 'offered' && offer.targetId === guest.singerId) && offer.status !== 'open') continue;
       const version = versions.get(offer.versionId);
       const requester = names.get(offer.requesterId);
@@ -881,7 +1031,10 @@ export class RemoteQueue {
           item.status === 'offered' && item.targetId === guest.singerId && change.action !== 'claim'));
       const version = state.versions.find(item => item.id === offer?.versionId);
       const commandId = 'remote-' + guest.id + '-' + change.commandId;
-      const applied = change.action !== 'decline' && version && !this.catalogSourceAvailable(version, settings, this.remoteCatalog?.sources())
+      const blocked = offer && this.blockedOfferContacts(state, guest.singerId, scope)(offer.requesterId);
+      const applied = blocked
+        ? { state, outcome: { ok: false as const, code: 'NOT_AVAILABLE', message: 'This song offer is unavailable.', revision: state.revision } }
+        : change.action !== 'decline' && version && !this.catalogSourceAvailable(version, settings, this.remoteCatalog?.sources())
         ? { state, outcome: { ok: false as const, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision } }
         : applyCommand(state, { commandId, showId: change.showId, hostEpoch: change.hostEpoch, expectedRevision: change.expectedRevision,
           actor: { role: 'singer', id: guest.singerId }, command: { type: 'respondToSongOffer', offerId: change.offerId,
@@ -921,7 +1074,8 @@ export class RemoteQueue {
       if (version && sameState && !this.catalogSourceAvailable(version, preferences, this.remoteCatalog?.sources())) {
         return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision });
       }
-      if (offerTo && sameState && !this.listGuests(scope).some(singer => singer.singerId === offerTo))
+      if (offerTo && sameState && (!this.listGuests(scope).some(singer => singer.singerId === offerTo) ||
+          this.blockedOfferContacts(state, guest.singerId, scope)(offerTo)))
         return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'Choose a singer who has joined this room.', revision: state.revision });
       const online = !version && sameState ? this.remoteCatalog?.resolve(request.versionId, guest.id, state, preferences) : null;
       const commandId = `remote-${guest.id}-${request.commandId}`;

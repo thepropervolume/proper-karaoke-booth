@@ -1,6 +1,7 @@
 import React, { useId, useRef, useState } from 'react';
 import { SONG_OFFER_BONUS } from '../domain/song-offers';
 import type { GuestView, SingerClient, Song } from './client';
+import type { SingerOfferReport } from './SingerRoomModeration';
 import './singer-song-offers.css';
 
 type Props = { client: SingerClient; view: GuestView; listen: (view: GuestView) => void };
@@ -53,13 +54,16 @@ export function SingerSongOfferComposer({ client, view, listen, song }: Props & 
   </div>;
 }
 
-export function SingerSongOffers({ client, view, listen }: Props) {
+export function SingerSongOffers({ client, view, listen, onReport }: Props & { onReport?: (offer: SingerOfferReport) => void }) {
   const board = view.songOffers;
   if (!board) return null;
   const incoming = board.offers.filter(row => row.direction === 'incoming');
   const available = board.offers.filter(row => row.direction === 'open');
   const sent = board.offers.filter(row => row.direction === 'sent');
   if (!incoming.length && !available.length && !sent.length) return null;
+  const reportButton = (offer: SingerOfferReport) => onReport && <button type="button"
+    className="song-offers-button song-offers-cancel" aria-label={'Report request for ' + offer.title} disabled={locked(view)}
+    onClick={() => onReport(offer)}>Report Request</button>;
   return <section className="song-offers" aria-label="Audience song requests">
     {incoming.length > 0 && <>
       <h2>Requests for you</h2>
@@ -72,6 +76,7 @@ export function SingerSongOffers({ client, view, listen }: Props) {
             onClick={() => void client.respondToSongOffer(offer.id, 'accept', listen)}>Accept request</button>
           <button type="button" className="song-offers-button" disabled={locked(view)}
             onClick={() => void client.respondToSongOffer(offer.id, 'decline', listen)}>Decline</button>
+          {reportButton({ id: offer.id, title: offer.title })}
         </div>
       </li>)}</ul>
     </>}
@@ -83,6 +88,7 @@ export function SingerSongOffers({ client, view, listen }: Props) {
         <p className="song-offers-note">Requested by {offer.requester}</p>
         <button type="button" className="song-offers-button" disabled={locked(view)}
           onClick={() => void client.respondToSongOffer(offer.id, 'claim', listen)}>Claim request</button>
+        {reportButton({ id: offer.id, title: offer.title })}
       </li>)}</ul>
     </>}
     {sent.length > 0 && <details>

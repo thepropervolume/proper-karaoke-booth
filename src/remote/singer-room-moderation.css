@@ -1,0 +1,66 @@
+.room-moderation {
+  display: grid;
+  gap: .85rem;
+  color: var(--text, var(--sp-text, #f7f5ff));
+  overflow-wrap: anywhere;
+}
+.room-moderation :is(h3, p) { margin: 0; }
+.room-moderation h3 { font-size: 1.125rem; line-height: 1.2; }
+.room-moderation p { color: var(--muted, var(--sp-muted, #b6c0d4)); }
+.room-moderation-actions, .room-moderation-group, .room-moderation-home:not([hidden]) {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+.room-moderation-group {
+  padding: .8rem;
+  border-radius: .85rem;
+  background: var(--panel, var(--sp-panel-soft, #111826));
+}
+.room-moderation form.room-moderation-group { margin: 0; }
+.room-moderation-field { display: grid; gap: .3rem; }
+.room-moderation label { font-weight: 500; }
+.room-moderation select, .room-moderation button {
+  min-width: 0;
+  min-height: 48px;
+  padding: .55rem .8rem;
+  font: inherit;
+  color: inherit;
+}
+.room-moderation select {
+  width: 100%;
+  border: 1px solid var(--line-strong, var(--sp-line, #465a76));
+  border-radius: .55rem;
+  background: var(--bg, var(--sp-bg, #0b1020));
+}
+.room-moderation button {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--panel-raised, #24324a);
+  cursor: pointer;
+}
+.room-moderation button:disabled { opacity: .55; cursor: default; }
+.room-moderation button.room-moderation-submit {
+  background: var(--action-fill, var(--sp-accent, #19b9f2));
+  color: var(--action-ink, var(--sp-accent-text, #031018));
+}
+.room-moderation button.room-moderation-cancel {
+  background: transparent;
+  color: var(--accent, var(--sp-accent, #19b9f2));
+}
+.room-moderation :is(button, select, h3):focus-visible {
+  outline: 2px solid var(--focus, var(--sp-accent, #19b9f2));
+  outline-offset: 2px;
+}
+.room-moderation ul { list-style: none; padding: 0; margin: 0; }
+.room-moderation li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .4rem 0;
+  border-block-start: 1px solid var(--line, var(--sp-line, #33445b));
+}
+.room-moderation li button { flex: none; }
+.room-moderation .room-moderation-error { color: var(--danger, #ffa4b3); }
+.room-moderation-status:empty { position: absolute; clip-path: inset(50%); }

@@ -66,6 +66,7 @@ import { DisplayToolbar } from './DisplayToolbar';
 import type { QueueDisplayBridge } from '../shared/singer-queue-display';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
+import { RoomReportsInbox, type RoomReportsBridge } from './RoomReportsInbox';
 import type { InternetSessionBridge, InternetSessionStatus } from '../remote/internet-session-control';
 import type { CoHostChange } from '../domain/cohost';
 import type { LocalShowPresenceBridge } from './LocalShowPresenceSettings';
@@ -264,6 +265,7 @@ declare global {
       cancelMediaReview: (id: string) => Promise<void>;
       remote: HostRemoteBridge;
       internetSessions: InternetSessionBridge;
+      roomReports: RoomReportsBridge;
       localShowPresence?: LocalShowPresenceBridge;
     };
   }
@@ -296,6 +298,7 @@ function App() {
   useEffect(() => { let alive = true; void window.tpv.getAppVersion().then(value => {if(alive)setAppVersion(value);}).catch(() => {});return()=>{alive=false;}; }, []);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
+  const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports'>('room');
   const showId = state?.showId;
   const [activityNow, setActivityNow] = useState(Date.now);
   const [connectedSingers, setConnectedSingers] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -1309,9 +1312,18 @@ function App() {
         if (screen === 'playlists' && collectionView === 'discover' && event.currentTarget.querySelector('.discover-panel'))
           discoverScrollTop.current = event.currentTarget.scrollTop;
       }}>
-      {screen==='remote' && <><InternetSessionPanel bridge={window.tpv.internetSessions} />
-        <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
-          onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} /></>}
+      {screen === 'remote' && <>
+        <div className="live-queue-views" role="group" aria-label="Live Queue views">
+          <button type="button" aria-pressed={liveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
+          <button type="button" aria-pressed={liveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>
+        </div>
+        <div hidden={liveQueueView !== 'room'}>
+          <InternetSessionPanel bridge={window.tpv.internetSessions} />
+          <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
+            onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
+        </div>
+        {liveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} showId={state.showId} bridge={window.tpv.roomReports} />}
+      </>}
       <ImportPanel bridge={window.tpv.imports} onActiveChange={setImportActive} />
       <CdgImportPanel bridge={window.tpv.cdg} showStart={false} />
       {!state ? <p className="empty">Loading your show…</p> : <>

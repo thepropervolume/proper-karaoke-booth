@@ -10,7 +10,7 @@ import { link, lstat, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/pro
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { inspectShowSchema } from './schema-migrations';
 
-type Hooks = { beforePublish?: () => void; beforeCleanup?: () => void };
+type Hooks = { beforePublish?: () => void; beforeCleanup?: () => void; omitModeration?: true };
 /** Main-process-only recovery data; publication may already have completed. */
 export class SnapshotCleanupError extends Error {
   constructor(readonly published: boolean, readonly retryCleanup: () => Promise<void>) {
@@ -193,6 +193,14 @@ export async function createShowSnapshot(source: DatabaseSync, destination: stri
       // private copy to a standalone file before validation and publication.
       const mode = copy.prepare('PRAGMA journal_mode = DELETE').get();
       if (mode?.journal_mode !== 'delete') throw new Error('Could not make the backup a standalone database.');
+      if (hooks.omitModeration && copy.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'remote_moderation_reports'").get()) {
+        // Session files can be shared. Compact the copy to remove private rows even from free pages.
+        copy.exec(`DROP TABLE IF EXISTS remote_moderation_blocks;
+          DROP TABLE IF EXISTS remote_moderation_receipts;
+          DROP TABLE IF EXISTS remote_moderation_reports;
+          DROP TABLE IF EXISTS remote_moderation_photos;
+          VACUUM;`);
+      }
       inspectShowSnapshot(copy);
     } finally { copy.close(); }
     const file = await open(temporary, 'r+'); try { await file.sync(); } finally { await file.close(); }

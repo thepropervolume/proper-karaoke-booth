@@ -1,4 +1,5 @@
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { parseRoomModerationReply } from '../domain/room-moderation';
 import { parseGuestAdmission, parseGuestJoinConflict, parseGuestOutcome } from './guest-response';
 import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
@@ -42,6 +43,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     catalog: (session, offset, limit, query) => post('/api/v1/catalog', { offset, limit, ...(query ? { query } : {}) }, session),
     songOffers: async session => parseSongOfferBoard(await post('/api/v1/song-offers', {}, session)),
     changeSongOffer: async (session, command) => parseGuestOutcome(await post('/api/v1/song-offers', { command }, session)),
+    roomModeration: async (session, command) => parseRoomModerationReply(await post('/api/v1/moderation', command ? { command } : {}, session)),
     submit: (session, command) => post('/api/v1/request', { command }, session),
     setAvailability: (session, command) => post('/api/v1/availability', { command }, session),
     applaud: (session, command) => post('/api/v1/applause', { command }, session),
