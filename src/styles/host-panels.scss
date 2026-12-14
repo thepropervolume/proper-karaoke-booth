@@ -47,7 +47,8 @@
 .singer-preview > small { font-size: .68rem; }
 .workspace-disclosure { margin-block: 24px; }
 .workspace-disclosure > summary { font-size: 1.25rem; font-weight: 800; }
-.lan-screen-panel { display: grid; gap: 12px; padding-block: 16px; border-bottom: 1px solid var(--line); }
+.workspace-disclosure[open] > summary { margin-block-end: 16px; }
+.lan-screen-panel { display: grid; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .lan-screen-panel > button { justify-self: start; }
 .lan-screen-panel > p { margin: 0; }
 .lan-screen-addresses > summary { width: fit-content; padding-block: 4px; color: var(--accent); cursor: pointer; font-weight: 750; }
