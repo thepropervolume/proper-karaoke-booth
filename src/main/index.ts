@@ -67,7 +67,8 @@ import { effectiveBumperVolume } from '../domain/bumper-settings';
 import type { AudioRouteNotice } from '../shared/audio-route-notice';
 import { ApplauseOutput } from './applause-output';
 import { applauseGenerationUnchanged, captureApplauseGeneration } from './applause-generation';
-import { PhotoDisplayOutput } from './photo-display-output';
+import { normalizeGuestPhoto, PhotoDisplayOutput } from './photo-display-output';
+import { DesktopPhotoReview } from './desktop-photo-review';
 import { builtInBumperTracks } from './bumper-builtins';
 import { serveBumper } from './bumper-media';
 import { HostRemoteLifecycle } from './remote-host-lifecycle';
@@ -183,6 +184,19 @@ const applauseOutput = new ApplauseOutput(request => {
 const photoOutput = new PhotoDisplayOutput(request => {
   if (!display || display.isDestroyed() || !displayReady) throw new Error('The singer player is unavailable.');
   display.webContents.send('display:photo', request);
+});
+let photoClearId: string | undefined;
+const photoReview = new DesktopPhotoReview(() => {
+  if (shuttingDown || !host || host.isDestroyed()) return;
+  try { host.webContents.send('host:photo-review-changed'); } catch { /* Refresh can reload the review queue. */ }
+}, () => {
+  photoOutput.clear();
+  if (display && !display.isDestroyed() && displayReady) {
+    photoClearId = randomUUID();
+    try { display.webContents.send('display:photo-clear', photoClearId); }
+    catch { photoClearId = undefined; }
+  }
+  singerCapture.invalidate();
 });
 let displayFullscreen: DisplayFullscreen | null = null;
 let displayId: number | null = null;
@@ -324,7 +338,7 @@ let queueDisplayResetKey = 0;
 function installShowState(next: ShowState, origin: 'desktop' | 'live-queue' = 'desktop'): void {
   const previous = state;
   const sameShow = previous?.showId === next.showId && previous?.hostEpoch === next.hostEpoch;
-  if (!sameShow) queueDisplayResetKey++;
+  if (!sameShow) { queueDisplayResetKey++; photoReview.reset(); }
   state = next;
   if (settings) startIntentFence.observe(state, settings, Date.now());
   if (!sameShow || previous === next) return;
@@ -457,9 +471,9 @@ const singerCapture = new SingerScreenCapture(singerFrames, {
   hasDemand: () => !shuttingDown && (!!settings && settings.hostVisiblePanels.preview && !!host && !host.isDestroyed() && host.isVisible() || singerScreenServer.status().viewers > 0 || !!internetQueue?.screenSharing),
   capture: async () => {
     const window = display;
-    if (!window || window.isDestroyed() || !displayReady) return null;
+    if (!window || window.isDestroyed() || !displayReady || photoClearId) return null;
     const image = await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-    if (window !== display || window.isDestroyed() || !displayReady || image.isEmpty()) return null;
+    if (window !== display || window.isDestroyed() || !displayReady || photoClearId || image.isEmpty()) return null;
     const size = image.getSize(), scale = Math.min(1, 1600 / size.width, 1000 / size.height);
     const scaled = image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)), quality: 'best' });
     return { jpeg: scaled.toJPEG(80), ...scaled.getSize() };
@@ -2340,7 +2354,8 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     singerCapture.invalidate(); outputRecovery = null;
     fullscreen.close(); if (displayFullscreen === fullscreen) displayFullscreen = null;
     if (display !== window) return;
-    display = null; displayReady = false; trackAdjustments.outputLost(); displayId = null; displayOutputIds.clear(); applauseOutput.clear(); photoOutput.clear();
+    display = null; displayReady = false; trackAdjustments.outputLost(); displayId = null; displayOutputIds.clear(); applauseOutput.clear();
+    photoClearId = undefined; photoReview.clearDisplay();
     if (!shuttingDown) refreshApplicationMenu();
     automaticBumper.cancel(); showAdvance.cancel(); bumperOutput?.displayDestroyed(); void bumper?.setOutputAvailable(false).catch(error => { bumperError = String(error); publishBumper(); });
     if (pauseForOutputLoss()) warnDisplayLoss(); publishBumper();
@@ -2426,50 +2441,44 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
   return work;
 }
 
-const photoInFlight = new Map<string, { fingerprint: string; work: Promise<Outcome> }>();
-function requestPhoto(singerId: string, commandId: string, showId: string, hostEpoch: string, expectedRevision: number,
-  dataUrl: string, stillAuthorized: () => boolean): Promise<Outcome> {
+async function requestPhoto(singerId: string, commandId: string, showId: string, hostEpoch: string, expectedRevision: number,
+  dataUrl: string, stillAuthorized: () => boolean, onDisplayed: () => void): Promise<Outcome> {
   const photoHash = createHash('sha256').update(dataUrl).digest('hex');
   const fingerprint = JSON.stringify([singerId, showId, hostEpoch, expectedRevision, photoHash]);
-  const existing = photoInFlight.get(commandId);
-  if (existing) return existing.fingerprint === fingerprint ? existing.work :
-    Promise.resolve({ ok: false, code: 'COMMAND_ID_REUSED', message: 'Command ID was reused with different content', revision: state.revision });
   const envelope = { commandId, showId, hostEpoch, expectedRevision, actor: { role: 'singer' as const, id: singerId },
     command: { type: 'photo' as const, photoHash } };
   const preview = applyCommand(state, envelope, settings, Date.now());
-  if (!preview.outcome.ok || state.receipts.some(receipt => receipt.id === commandId)) return Promise.resolve(preview.outcome);
-  const work = (async (): Promise<Outcome> => {
-    try {
-      if (shuttingDown || !stillAuthorized()) return { ok: false, code: 'UNAVAILABLE', message: 'Photo sharing is unavailable.', revision: state.revision };
-      // A photo earns points only when it is sent to an actual visible display.
+  if (!preview.outcome.ok || state.receipts.some(receipt => receipt.id === commandId)) return preview.outcome;
+  const originalFingerprint = preview.state.receipts.find(item => item.id === commandId)?.fingerprint;
+  const singer = state.singers.find(item => item.id === singerId)?.name;
+  if (!originalFingerprint || !singer)
+    return { ok: false, code: 'PHOTO', message: 'This photo could not be submitted.', revision: state.revision };
+  const authorized = () => !shuttingDown && state.showId === showId && state.hostEpoch === hostEpoch && stillAuthorized();
+  try {
+    photoReview.submit({ commandId, singerId, singer, dataUrl, fingerprint, authorized, present: async (clean, current) => {
       await ensureSingerDisplayReady();
-      if (!stillAuthorized() || state.showId !== showId || state.hostEpoch !== hostEpoch)
-        return { ok: false, code: 'UNAVAILABLE', message: 'The show is no longer available.', revision: state.revision };
-      const ready = applyCommand(state, { ...envelope, expectedRevision: state.revision }, settings, Date.now());
-      if (!ready.outcome.ok) return ready.outcome;
-      await photoOutput.show(dataUrl);
-      if (!stillAuthorized() || state.showId !== showId || state.hostEpoch !== hostEpoch)
-        return { ok: false, code: 'UNAVAILABLE', message: 'The show is no longer available.', revision: state.revision };
-      const result = applyCommand(state, { ...envelope, expectedRevision: state.revision }, settings, Date.now());
-      if (!result.outcome.ok) return result.outcome;
+      if (!current()) throw new Error('The photo is no longer available for display.');
+      const command = { ...envelope, expectedRevision: state.revision };
+      const ready = applyCommand(state, command, settings, Date.now());
+      if (!ready.outcome.ok) throw new Error(ready.outcome.message);
+      await photoOutput.show(clean);
+      if (!current()) throw new Error('The photo is no longer available for display.');
+      const result = applyCommand(state, { ...command, expectedRevision: state.revision }, settings, Date.now());
+      if (!result.outcome.ok) throw new Error(result.outcome.message);
       const receipt = result.state.receipts.find(item => item.id === commandId);
-      const originalReceipt = preview.state.receipts.find(item => item.id === commandId);
-      if (!receipt || !originalReceipt) throw new Error('Could not record the photo.');
-      receipt.fingerprint = originalReceipt.fingerprint;
+      if (!receipt) throw new Error('Could not record the photo.');
+      receipt.fingerprint = originalFingerprint;
       store.save(result.state);
       installShowState(result.state);
+      try { onDisplayed(); } catch { /* The display and award are already committed. */ }
       writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
-      const sender = state.singers.find(singer => singer.id === singerId)?.name;
-      eventLog?.record('info', 'Show', sender ? '"' + sender + '" shared a photo on the singer display.' : 'A photo appeared on the singer display.');
+      eventLog?.record('info', 'Show', 'A reviewed photo appeared on the singer display.');
       try { broadcast(); } catch { /* The photo award is already committed. */ }
-      return result.outcome;
-    } catch (error) {
-      return { ok: false, code: 'PHOTO', message: error instanceof Error ? error.message : 'Could not show the photo.', revision: state.revision };
-    }
-  })();
-  photoInFlight.set(commandId, { fingerprint, work });
-  void work.finally(() => photoInFlight.delete(commandId)).catch(() => {});
-  return work;
+    } }, normalizeGuestPhoto);
+    return { ok: true, revision: state.revision };
+  } catch (error) {
+    return { ok: false, code: 'PHOTO', message: error instanceof Error ? error.message : 'Could not submit the photo.', revision: state.revision };
+  }
 }
 function hostPlayPause(authorized = () => true): Promise<TransportResult> {
   showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; autoStageSuspended = false;
@@ -3709,6 +3718,33 @@ else {
     authority.resolveModerationReport(reportId);
     return authority.listModerationReports();
   });
+  function guardPhotoReview(event: Electron.IpcMainInvokeEvent, showId: unknown): void {
+    guardHost(event.sender.id);
+    if (shuttingDown || event.senderFrame !== event.sender.mainFrame || showId !== state.showId)
+      throw new Error('Photo review is unavailable for this show.');
+  }
+  ipcMain.handle('host:photo-review-list', (event, showId: unknown) => {
+    guardPhotoReview(event, showId);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-show', async (event, showId: unknown, id: unknown) => {
+    guardPhotoReview(event, showId);
+    if (typeof id !== 'string' || id.length !== 36) throw new Error('Invalid photo.');
+    await photoReview.show(id);
+    guardPhotoReview(event, showId);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-discard', (event, showId: unknown, id: unknown) => {
+    guardPhotoReview(event, showId);
+    if (typeof id !== 'string' || id.length !== 36) throw new Error('Invalid photo.');
+    photoReview.discard(id);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-clear', (event, showId: unknown) => {
+    guardPhotoReview(event, showId);
+    photoReview.clearDisplay();
+    return photoReview.snapshot();
+  });
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
   ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });
   ipcMain.handle('host:youtube-download-status', event => { guardHost(event.sender.id); return downloadStatus(); });
@@ -4394,7 +4430,14 @@ else {
   });
   ipcMain.on('display:bumper-ack', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) bumperOutput?.acknowledge(value); });
   ipcMain.on('display:applause-result', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) applauseOutput.acknowledge(value); });
-  ipcMain.on('display:photo-result', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) photoOutput.acknowledge(value); });
+  ipcMain.on('display:photo-result', (event, value: unknown) => {
+    if (senderIsDisplay(event.sender.id) && event.senderFrame === event.sender.mainFrame) photoOutput.acknowledge(value);
+  });
+  ipcMain.on('display:photo-cleared', (event, id: unknown) => {
+    if (!photoClearId || id !== photoClearId || !senderIsDisplay(event.sender.id) || event.senderFrame !== event.sender.mainFrame) return;
+    photoClearId = undefined;
+    singerCapture.invalidate();
+  });
   ipcMain.on('display:bumper-event', (event, value: unknown) => {
     if (!senderIsDisplay(event.sender.id) || !bumper || !isRecord(value) || typeof value.generation !== 'string') return;
     if (value.type === 'ended') void bumper.ended(value.generation).catch(error => { bumperError = String(error); publishBumper(); });
@@ -4579,7 +4622,7 @@ app.on('before-quit', event => {
   showReports = undefined;
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
-  shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
+  shuttingDown = true; photoReview.reset(); desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   queueDisplay.close();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });

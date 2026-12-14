@@ -67,6 +67,7 @@ import type { QueueDisplayBridge } from '../shared/singer-queue-display';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
 import { RoomReportsInbox, type RoomReportsBridge } from './RoomReportsInbox';
+import { RoomPhotoReviewPanel, useHostPhotoReview, type HostPhotoReviewBridge } from './RoomPhotoReviewPanel';
 import type { InternetSessionBridge, InternetSessionStatus } from '../remote/internet-session-control';
 import type { CoHostChange } from '../domain/cohost';
 import type { LocalShowPresenceBridge } from './LocalShowPresenceSettings';
@@ -266,6 +267,7 @@ declare global {
       remote: HostRemoteBridge;
       internetSessions: InternetSessionBridge;
       roomReports: RoomReportsBridge;
+      photoReview?: HostPhotoReviewBridge;
       localShowPresence?: LocalShowPresenceBridge;
     };
   }
@@ -298,8 +300,13 @@ function App() {
   useEffect(() => { let alive = true; void window.tpv.getAppVersion().then(value => {if(alive)setAppVersion(value);}).catch(() => {});return()=>{alive=false;}; }, []);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
-  const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports'>('room');
+  const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports' | 'photos'>('room');
   const showId = state?.showId;
+  const photoReview = useHostPhotoReview(showId, window.tpv.photoReview);
+  const waitingPhotos = photoReview.review?.photos?.pending.length ?? 0;
+  const photoReviewMessage = waitingPhotos > 0
+    ? `${waitingPhotos} ${waitingPhotos === 1 ? 'photo is' : 'photos are'} waiting for review in Live Queue.`
+    : '';
   const [activityNow, setActivityNow] = useState(Date.now);
   const [connectedSingers, setConnectedSingers] = useState<ReadonlyMap<string, number>>(() => new Map());
   useEffect(() => {
@@ -1304,8 +1311,19 @@ function App() {
           <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
       </div>
       <RoomShareCard bridge={window.tpv.internetSessions} override={settings.roomQrUrl} enabled={settings.showRoomQr} theme={theme} onError={setNotice} />
-      <div className="sidebar__host"><div className="eyebrow">Host Workspace</div>{([['requests', 'Requests', 'inbox'], ['singers', 'Singers', 'singers'], ['remote', 'Live Queue', 'remote']] as const).map(([id, label, icon]) => <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span>{id === 'requests' && pending.length > 0 && <span className="nav-item__count" aria-hidden="true">{pending.length}</span>}</button>)}</div>
+      <div className="sidebar__host">
+        <div className="eyebrow">Host Workspace</div>
+        {([['requests', 'Requests', 'inbox'], ['singers', 'Singers', 'singers'], ['remote', 'Live Queue', 'remote']] as const).map(([id, label, icon]) =>
+          <button key={id} className={`nav-item ${screen === id ? 'active' : ''}${id === 'remote' && waitingPhotos ? ' nav-item--photo-review' : ''}`} aria-label={label}
+            aria-current={screen === id ? 'page' : undefined} aria-describedby={id === 'remote' && waitingPhotos ? 'photo-review-announcement' : undefined}
+            onClick={() => navigateWorkspace(id)}>
+            <Icon name={icon} /><span>{label}</span>
+            {id === 'requests' && pending.length > 0 && <span className="nav-item__count" aria-hidden="true">{pending.length}</span>}
+            {id === 'remote' && waitingPhotos > 0 && <span className="nav-item__count" aria-hidden="true" title={photoReviewMessage}>{waitingPhotos}</span>}
+          </button>)}
+      </div>
     </nav>}
+    <span id="photo-review-announcement" className="room-photo-review__announcement" aria-live="polite" aria-atomic="true">{photoReviewMessage}</span>
     {hostVisiblePanels.navigation && (hostVisiblePanels.library || hasRightPanels) && <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />}
     <main ref={mainWorkspace} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
       onScroll={event => {
@@ -1316,6 +1334,10 @@ function App() {
         <div className="live-queue-views" role="group" aria-label="Live Queue views">
           <button type="button" aria-pressed={liveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
           <button type="button" aria-pressed={liveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>
+          {window.tpv.photoReview && <button type="button" aria-pressed={liveQueueView === 'photos'}
+            aria-describedby={waitingPhotos ? 'photo-review-announcement' : undefined} onClick={() => setLiveQueueView('photos')}>
+            Photos{waitingPhotos > 0 && <span className="room-photo-review__count" aria-hidden="true">{waitingPhotos}</span>}
+          </button>}
         </div>
         <div hidden={liveQueueView !== 'room'}>
           <InternetSessionPanel bridge={window.tpv.internetSessions} />
@@ -1323,6 +1345,7 @@ function App() {
             onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
         </div>
         {liveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} showId={state.showId} bridge={window.tpv.roomReports} />}
+        {liveQueueView === 'photos' && state && window.tpv.photoReview && <RoomPhotoReviewPanel key={state.showId} controller={photoReview} />}
       </>}
       <ImportPanel bridge={window.tpv.imports} onActiveChange={setImportActive} />
       <CdgImportPanel bridge={window.tpv.cdg} showStart={false} />

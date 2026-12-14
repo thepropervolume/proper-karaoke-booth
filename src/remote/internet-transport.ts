@@ -1,5 +1,6 @@
 import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
+import { PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
@@ -91,7 +92,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       if (operation === 'snapshot' || operation === 'catalog') headers[GUEST_CATALOG_ORDER_HEADER] = '1';
       if (operation === 'snapshot') {
         headers[ROOM_RULES_CLIENT_HEADER] = '1';
-        headers['x-tpv-photo-review'] = '1';
+        headers[PHOTO_REVIEW_HEADER] = '1';
         if (options.catalogSources !== false) headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
         if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';
         headers[SONG_OFFERS_HEADER] = '1';

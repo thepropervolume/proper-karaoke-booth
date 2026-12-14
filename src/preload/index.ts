@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ImportSelection } from '../domain/import-job';
 import type { RoomModerationReport } from '../domain/room-moderation';
+import type { HostPhotoReviewState } from '../domain/photo';
 import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { HomeAssistantMqttSettingsInput, HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/track-adjustments';
@@ -110,11 +111,22 @@ contextBridge.exposeInMainWorld('tpv', {
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
   getConnectedSingers: () => ipcRenderer.invoke('host:connected-singers'),
-  // The singer display shares this preload, so expose this private inbox only to the host window.
+  // The singer display shares this preload. Only the host workspace can review reports and photos.
   ...(process.isMainFrame && process.argv.includes('--tpv-host-workspace') ? {
     roomReports: {
       list: (showId: string): Promise<RoomModerationReport[]> => ipcRenderer.invoke('host:room-reports-list', showId),
       resolve: (showId: string, reportId: string): Promise<RoomModerationReport[]> => ipcRenderer.invoke('host:room-report-resolve', showId, reportId),
+    },
+    photoReview: {
+      list: (showId: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-list', showId),
+      show: (showId: string, id: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-show', showId, id),
+      discard: (showId: string, id: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-discard', showId, id),
+      clear: (showId: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-clear', showId),
+      subscribe: (callback: () => void) => {
+        const listener = () => callback();
+        ipcRenderer.on('host:photo-review-changed', listener);
+        return () => ipcRenderer.removeListener('host:photo-review-changed', listener);
+      },
     },
   } : {}),
   showReports: {
@@ -369,6 +381,12 @@ contextBridge.exposeInMainWorld('tpvDisplay', {
   bumperEvent: (value: unknown) => ipcRenderer.send('display:bumper-event', value),
   applauseResult: (value: unknown) => ipcRenderer.send('display:applause-result', value),
   photoResult: (value: unknown) => ipcRenderer.send('display:photo-result', value),
+  photoCleared: (id: string) => ipcRenderer.send('display:photo-cleared', id),
+  onPhotoClear: (callback: (id: string) => void) => {
+    const listener = (_event: unknown, id: string) => callback(id);
+    ipcRenderer.on('display:photo-clear', listener);
+    return () => ipcRenderer.removeListener('display:photo-clear', listener);
+  },
   onPhoto: (callback: (request: unknown) => void) => {
     const listener = (_event: unknown, request: unknown) => callback(request);
     ipcRenderer.on('display:photo', listener);

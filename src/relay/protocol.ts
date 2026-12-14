@@ -266,6 +266,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.requestsTruncated !== undefined && typeof input.requestsTruncated !== 'boolean') ||
             (input.applauseEnabled !== undefined && typeof input.applauseEnabled !== 'boolean') ||
             (input.photoEnabled !== undefined && typeof input.photoEnabled !== 'boolean') ||
+            (input.photoReviewRequired !== undefined && (input.photoReviewRequired !== true || input.photoEnabled !== true)) ||
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
             (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
