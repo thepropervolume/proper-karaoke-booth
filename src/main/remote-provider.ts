@@ -170,6 +170,10 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
           submit: (token, command) => { requireActive(); return queue!.requireRoomRules(token) ?? queue!.submit(token, command); },
           setAvailability: (token, command) => { requireActive(); return queue!.setAvailability(token, command); },
           applaud: (token, command) => { requireActive(); return queue!.applaud(token, command); },
+          submitPhoto: async (token, command) => {
+            requireActive();
+            return queue!.requireRoomRules(token) ?? queue!.submitPhoto(token, command);
+          },
           withdraw: (token, command) => { requireActive(); return queue!.withdraw(token, command); },
           submitMissing: (token, command) => {
             requireActive();

@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
+import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
 import { createLanHostProvider } from '../../src/main/remote-provider';
+import type { RemotePhoto } from '../../src/main/remote-queue';
 import { Store } from '../../src/main/store';
 import type { LanTransportOptions } from '../../src/main/remote-https';
 import { HostRemoteLifecycle } from '../../src/main/remote-host-lifecycle';
@@ -21,11 +23,13 @@ async function selected(provider: ReturnType<typeof createLanHostProvider>) {
   assert.ok(cert && key);
   return { certificate: cert.handle, privateKey: key.handle };
 }
-function setup(extra: Partial<Parameters<typeof createLanHostProvider>[0]> = {}) {
+function setup(extra: Partial<Parameters<typeof createLanHostProvider>[0]> = {}, onPhoto?: RemotePhoto) {
   const store = new Store<ShowState>(':memory:');
   let state = createInitialState('show-00001', 'epoch-0001'); store.save(state);
+  const installCommitted = (value: ShowState) => { state = value; };
+  const coordinator = onPhoto ? new RemoteAuthorityCoordinator(store, () => DEFAULT_SETTINGS, installCommitted, undefined, onPhoto) : undefined;
   let options: LanTransportOptions | undefined, closes = 0, starts = 0;
-  const provider = createLanHostProvider({ store, settings: () => DEFAULT_SETTINGS, installCommitted: value => { state = value; },
+  const provider = createLanHostProvider({ store, settings: () => DEFAULT_SETTINGS, installCommitted, coordinator,
     interfaces: devices, pickFile: async kind => resolve(`tests/fixtures/tls/test-only.${kind === 'certificate' ? 'crt' : 'key'}`),
     staticHandler, verifyHost: async () => {}, verifyTrust: async () => {},
     startTransport: async value => { options = value; starts++; return { origin: `https://${value.hostname}:${value.port}`, close: async () => { closes++; } }; }, ...extra });
@@ -63,6 +67,35 @@ test('opt-in provider keeps selected paths private and reuses one authority whil
     await Promise.all([nextRoom.revokeAll(), nextRoom.stop()]);
     assert.equal(s.starts, 2);
   } finally { s.store.close(); }
+});
+
+test('LAN rooms with a photo reviewer require rules acceptance and hand off the photo privately', async () => {
+  let received = 0;
+  const s = setup({}, async (_singer, _command, _show, _epoch, revision, _data, authorized) => {
+    assert.equal(authorized(), true);
+    received++;
+    return { ok: true, revision };
+  });
+  const files = await selected(s.provider), id = s.provider.interfaces()[0].id;
+  const room = await s.provider.open({ interfaceId: id, hostname: 'karaoke.example', port: 4433, ...files, ...callbacks });
+  try {
+    const authority = s.options.authority;
+    const guest = authority.join(room.createInvitation(60000), 'join-id-0001', secret(), 'Alice', 0);
+    const snapshot = authority.snapshot(guest.session);
+    assert.equal(snapshot.photoReviewRequired, true);
+    const command = { commandId: 'photo-00001', showId: snapshot.showId, hostEpoch: snapshot.hostEpoch,
+      expectedRevision: snapshot.revision, dataUrl: 'data:image/jpeg;base64,/9j/2Q==' };
+    const denied = await authority.submitPhoto?.(guest.session, command);
+    assert.ok(denied && !denied.ok);
+    assert.equal(denied.code, 'ROOM_RULES_REQUIRED');
+    assert.equal(received, 0);
+    authority.guestRoomRules?.(guest.session, undefined, ROOM_RULES_VERSION);
+    assert.equal((await authority.submitPhoto?.(guest.session, command))?.ok, true);
+    assert.equal(received, 1);
+  } finally {
+    await Promise.all([room.revokeAll(), room.stop()]);
+    s.store.close();
+  }
 });
 
 test('forged selections and a disappeared or non-private interface cannot start a room', async () => {
