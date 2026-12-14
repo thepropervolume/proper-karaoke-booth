@@ -1,0 +1,47 @@
+name: Verify staged KaraBooth Intel package
+
+on:
+  push:
+    branches: [qa/native-intel-release-recovery-327e5859]
+    paths: [.github/workflows/qa-native-intel-release-recovery.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  native-intel:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    env:
+      RELEASE_SOURCE: '327e5859b9b30e042196460c396384fe2f7c7f47'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.RELEASE_SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Verify source and native Intel runner
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          test "$(node -p process.arch)" = x64
+      - name: Download and hash the exact draft assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release
+          gh api "repos/thepropervolume/proper-karaoke-booth/releases/assets/881164549" -H 'Accept: application/octet-stream' > release/Proper-Karaoke-Booth-0.10.45-mac-x64.zip
+          gh api "repos/thepropervolume/proper-karaoke-booth/releases/assets/881168492" -H 'Accept: application/octet-stream' > release/Proper-Karaoke-Booth-0.10.45-mac-build.json
+          printf '%s\n' \
+            '1daeae9b6f5a7c456498e97cc0c2243408f517d0c211d6258ccaac0635f09ab3  release/Proper-Karaoke-Booth-0.10.45-mac-x64.zip' \
+            '70755a8d6b07556b61263eb14099e9b695e0a904b2d9d14bb2795ea973584a30  release/Proper-Karaoke-Booth-0.10.45-mac-build.json' \
+            | shasum -a 256 -c
+      - run: npm ci --no-audit --no-fund
+      - name: Verify and launch the exact Intel package
+        run: node scripts/verify-mac-package.mjs --native-intel-zip
