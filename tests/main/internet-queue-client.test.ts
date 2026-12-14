@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
-import { parseRoomModerationReply } from '../../src/domain/room-moderation';
+import { parseRoomModerationReply, ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, InternetQueueClient, type InternetGuestCall, type InternetGuestReply } from '../../src/main/internet-queue-client';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
@@ -130,6 +130,7 @@ class RelayFixture {
     const url = new URL(String(input));
     assert.equal(url.origin, INTERNET_QUEUE_ORIGIN); assert.equal(init?.redirect, 'error'); assert.equal(init?.credentials, 'omit');
     assert.match((init?.headers as Record<string, string>).Authorization, /^Bearer /);
+    assert.equal(new Headers(init?.headers).get(ROOM_MODERATION_HOST_HEADER), url.pathname === '/v1/relay/host/poll' ? '1' : null);
     const body = JSON.parse(init!.body as string) as Record<string, any>;
     switch (url.pathname) {
       case '/v1/relay/host/open': {

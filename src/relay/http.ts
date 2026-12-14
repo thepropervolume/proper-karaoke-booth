@@ -1,5 +1,6 @@
 import { isRoomEmailAction } from '../domain/cohost';
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
 /** Exact-origin, guest-only relay boundary. The desktop remains the show authority. */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -332,7 +333,10 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (mode !== undefined && (headerCount(request, 'x-tpv-cohost-mode') !== 1 || mode !== 'open' && mode !== 'closed'))
           throw new HttpError(400, 'INVALID_COHOST_MODE');
         const coHostMode = mode === 'open' || mode === 'closed' ? mode : undefined;
-        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode);
+        const roomModeration = request.headers[ROOM_MODERATION_HOST_HEADER];
+        if (roomModeration !== undefined && (headerCount(request, ROOM_MODERATION_HOST_HEADER) !== 1 || roomModeration !== '1'))
+          throw new HttpError(400, 'INVALID_ROOM_MODERATION_CAPABILITY');
+        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1');
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
