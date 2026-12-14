@@ -203,7 +203,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
-  includeSingerIdentity = true, includeCatalogOrder = true): GuestResponse | null {
+  includeSingerIdentity = true, includeCatalogOrder = true, includePhotoReview = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -255,6 +255,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.requestsTruncated !== undefined && typeof input.requestsTruncated !== 'boolean') ||
             (input.applauseEnabled !== undefined && typeof input.applauseEnabled !== 'boolean') ||
             (input.photoEnabled !== undefined && typeof input.photoEnabled !== 'boolean') ||
+            (input.photoReviewRequired !== undefined && (input.photoReviewRequired !== true || input.photoEnabled !== true)) ||
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
             (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
@@ -281,6 +282,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),
           ...(input.applauseEnabled === undefined ? {} : { applauseEnabled: input.applauseEnabled }),
           ...(input.photoEnabled === undefined ? {} : { photoEnabled: input.photoEnabled }),
+          ...(includePhotoReview && input.photoReviewRequired === true ? { photoReviewRequired: true } : {}),
           ...(includeSources && input.sources !== undefined ? { sources: input.sources } : {}),
           ...(includeSources && includeSubscribedSources && input.subscribedSources !== undefined ? { subscribedSources: input.subscribedSources } : {}),
           ...(input.applauseCredits === undefined ? {} : { applauseCredits: input.applauseCredits }),

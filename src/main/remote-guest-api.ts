@@ -5,7 +5,7 @@ import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, RemoteSingerNameConflict, type RemoteQueue } from './remote-queue';
-import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
+import { MAX_PHOTO_BODY_BYTES, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { isRelaySecret } from '../relay/protocol';
@@ -85,11 +85,12 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           result = authority.resume(payload.resumeSecret); break;
         case '/api/v1/snapshot': {
           if (!exact(payload, []) || !bearer) throw new Error();
-          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, ...snapshot } = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, photoReviewRequired, ...snapshot } = authority.snapshot(bearer);
           result = { ...snapshot,
             ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),
             ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
+            ...(photoReviewRequired && request.headers[PHOTO_REVIEW_HEADER] === '1' ? { photoReviewRequired } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
           break;
         }

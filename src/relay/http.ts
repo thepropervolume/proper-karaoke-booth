@@ -15,7 +15,7 @@ import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
-import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
+import { MAX_PHOTO_BODY_BYTES, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { MAX_PROFILE_DETAILS_BODY } from '../domain/singer-profile-details';
 import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
@@ -400,14 +400,15 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeCatalogOrder = request.headers[GUEST_CATALOG_ORDER_HEADER] === '1';
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
       const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
+      const includePhotoReview = request.headers[PHOTO_REVIEW_HEADER] === '1' && headerCount(request, PHOTO_REVIEW_HEADER) === 1;
       const legacyIdentity = !singerIdentity &&
         (parsed.operation === 'admission' && result.status === 200 || parsed.operation === 'join' && result.status === 409);
       const legacyRoomData = result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
         (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || !includeCatalogOrder ||
-          parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources));
+          parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources || !includePhotoReview && result.body?.photoReviewRequired === true));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
-          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder);
+          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includePhotoReview);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

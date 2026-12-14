@@ -12,6 +12,7 @@ import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
 import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
+import { PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, type InternetGuestCall } from '../../src/main/internet-queue-client';
@@ -36,7 +37,8 @@ test('internet rooms deliver singer reports to capable hosts and preserve older 
     const initial = createInitialState('show-00001', 'epoch-0001');
     initial.versions.push({ id: 'version-example', title: 'Example song', artist: 'Example artist', rating: 'clean' });
     store.save(initial);
-    const authority = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {});
+    const authority = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {}, undefined, undefined, undefined,
+      async () => ({ ok: true, revision: store.load()!.revision }));
     const room = new RemoteRelayScope(authority);
     const invitation = room.createInvitation(60_000);
     const join = (name: string) => room.authority.join(invitation, randomUUID(),
@@ -51,8 +53,8 @@ test('internet rooms deliver singer reports to capable hosts and preserve older 
     const signedIn = { origin, token: sender.session };
     const command = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
       action: 'report', target: { kind: 'singer', id: subject.singerId }, reason: 'harassment' } as const;
-    const forward = async (operation: string, payload: unknown, headers?: Record<string, string>) => {
-      const pending = call(guest + operation, payload, signedIn);
+    const forward = async (operation: string, payload: unknown, headers?: Record<string, string>, guestHeaders?: Record<string, string>) => {
+      const pending = call(guest + operation, payload, { ...signedIn, headers: guestHeaders });
       const delivery = await poll(headers);
       assert.equal(delivery.status, 200);
       const batch = await delivery.json() as { roomId: string; generation: string; requests: InternetGuestCall[] };
@@ -78,6 +80,10 @@ test('internet rooms deliver singer reports to capable hosts and preserve older 
     assert.equal(snapshot.status, 200);
     const previous = await snapshot.json();
     assert.equal(previous.singerId, sender.singerId);
+    assert.equal(previous.photoEnabled, true);
+    assert.equal(previous.photoReviewRequired, undefined);
+    const screened = await forward('snapshot', {}, undefined, { [PHOTO_REVIEW_HEADER]: '1' });
+    assert.equal((await screened.json()).photoReviewRequired, true);
     const queueCommand = { commandId: randomUUID(), showId: previous.showId, hostEpoch: previous.hostEpoch,
       expectedRevision: previous.revision, versionId: 'version-example' };
     assert.equal((await forward('request', { command: queueCommand })).status, 200);
