@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { SingerClient } from './client';
 import { SingerPage } from './SingerPage';
-import { internetGuestTransport, lookupInternetSingerRoom } from './internet-transport';
+import { InternetSessionEnded, SHOW_UNAVAILABLE_MESSAGE, internetGuestTransport, lookupInternetSingerRoom } from './internet-transport';
 
 /** No credentials are persisted. A changed generation creates a new, explicitly joined page. */
 export function InternetSingerEntry({ slug }: { slug: string }) {
@@ -12,12 +12,15 @@ export function InternetSingerEntry({ slug }: { slug: string }) {
     let active = true; setLoading(true); setClient(null); setMessage('Connecting to the show…');
     void lookupInternetSingerRoom(slug).then(room => {
       if (!active) return;
-      if (!room.online) { setMessage('The host is offline. Keep this link and try again when the show is connected.'); return; }
+      if (!room.online) { setMessage(SHOW_UNAVAILABLE_MESSAGE); return; }
       const transport = internetGuestTransport(room, { onEnded: () => {
-        if (active) { setClient(null); setMessage('This session ended or changed. Check with the host before joining again.'); }
+        if (active) { setClient(null); setMessage(SHOW_UNAVAILABLE_MESSAGE); }
       } });
       setClient(new SingerClient(transport, ''));
-    }).catch(() => { if (active) setMessage('This session is unavailable. Check the link with your host and try again.'); })
+    }).catch(error => {
+      if (active) setMessage(error instanceof InternetSessionEnded ? SHOW_UNAVAILABLE_MESSAGE :
+        'Could not check this show. Try again or check the link with your host.');
+    })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [slug, attempt]);

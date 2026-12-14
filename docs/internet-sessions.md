@@ -39,7 +39,7 @@ Remote singer names are unique within a show. Capitalization, extra spaces and e
 
 An anonymous join from a different device replaces the earlier anonymous seat and clears its future requests. Completed performances and saved playlists stay with the previous singer. A new join cannot take a host-created or account-linked name. If the previous singer is on stage, wait for their performance to finish or enter a different name. A browser that clears its saved site data is treated as a new device.
 
-When the room reports that a name is in use, enter a different singer name to join. Older room connections can return the same conflict for a name refusal and a change to the show. In that case the browser offers both retrying and choosing another name.
+When the room reports that a name is in use, enter a different singer name to join. Older room connections can return the same conflict for a name refusal and a change to the show. In that case the browser offers both retrying and choosing another name. When the show is confirmed unavailable, the join prompt displays “This show is no longer available.” and removes the singer name field.
 
 ## Developer verification
 

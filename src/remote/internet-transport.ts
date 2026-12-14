@@ -14,7 +14,10 @@ export type InternetSingerRoom = { roomId: string; generation: string; slug: str
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-export class InternetSessionEnded extends Error {}
+export const SHOW_UNAVAILABLE_MESSAGE = 'This show is no longer available.';
+export class InternetSessionEnded extends Error {
+  constructor() { super(SHOW_UNAVAILABLE_MESSAGE); }
+}
 
 async function json(response: Response, maxBytes: number): Promise<unknown> {
   if (!response.body || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') || Number(response.headers.get('content-length') ?? 0) > maxBytes) throw new Error('Invalid session response.');
@@ -44,13 +47,14 @@ export async function lookupInternetSingerRoom(slug: string, fetcher: Fetcher = 
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      if (response.status === 404 || response.status === 410) throw new Error('No open room found for this code. Check the code, or ask your host to start their internet session.');
+      if (response.status === 404 || response.status === 410) throw new InternetSessionEnded();
       if (response.status === 429) throw new Error('Too many attempts. Wait a moment, then try again.');
       throw new Error('Couldn’t check this room. Check your internet connection and try again.');
     }
     const value = await json(response, 8192);
     if (!record(value) || typeof value.roomId !== 'string' || !UUID.test(value.roomId) || typeof value.generation !== 'string' || !UUID.test(value.generation) ||
-        value.slug !== slug || !Number.isSafeInteger(value.expiresAt) || (value.expiresAt as number) <= Date.now() || typeof value.online !== 'boolean') throw new Error('This session is unavailable.');
+        value.slug !== slug || !Number.isSafeInteger(value.expiresAt) || typeof value.online !== 'boolean') throw new Error('This session is unavailable.');
+    if ((value.expiresAt as number) <= Date.now()) throw new InternetSessionEnded();
     return { roomId: value.roomId, generation: value.generation, slug, expiresAt: value.expiresAt as number, online: value.online };
   }, 10000);
 }
@@ -60,8 +64,12 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
   if (!UUID.test(room.roomId) || !UUID.test(room.generation) || validateSessionSlug(room.slug)) throw new Error('Invalid session.');
   const base = `${INTERNET_QUEUE_ORIGIN}/v1/relay/rooms/${room.roomId}/${room.generation}/guest/`;
   let ended = false;
+  const endSession = () => {
+    if (!ended) { ended = true; options.onEnded?.(); }
+    return new InternetSessionEnded();
+  };
   const post = async <T,>(operation: string, payload: unknown, parse: (value: unknown) => T, session?: string, accountToken?: string, identity?: GuestJoinIdentity): Promise<T> => {
-    if (ended || room.expiresAt <= Date.now()) throw new InternetSessionEnded();
+    if (ended || room.expiresAt <= Date.now()) throw endSession();
     if (identity?.accountToken && !/^[A-Za-z0-9_-]{43}$/.test(identity.accountToken)) throw new JoinIdentityRejected('SIGN_IN_REQUIRED');
     const body = JSON.stringify(payload);
     if (new TextEncoder().encode(body).byteLength > (operation === 'photo' ? MAX_PHOTO_BODY_BYTES : 8192) || session !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(session)) throw new Error('Invalid singer request.');
@@ -87,7 +95,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',
         cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
       if (response.status === 410) {
-        void response.body?.cancel().catch(() => {}); ended = true; options.onEnded?.(); throw new InternetSessionEnded();
+        void response.body?.cancel().catch(() => {}); throw endSession();
       }
       if (!response.ok) {
         if (operation === 'cohost' && response.status === 404) {

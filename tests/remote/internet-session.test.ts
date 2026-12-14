@@ -63,6 +63,17 @@ test('stale generation permanently stops the adapter rather than looking up a re
   assert.equal(calls, 1); assert.equal(ended, 1);
 });
 
+test('an expired room notifies the UI only once without sending a join', async () => {
+  let ended = 0;
+  const transport = internetGuestTransport({ ...room(), expiresAt: Date.now() - 1 }, {
+    fetch: async () => assert.fail('An expired room must not receive a request'),
+    onEnded: () => { ended++; },
+  });
+  await assert.rejects(transport.admission(''), { message: 'This show is no longer available.' });
+  await assert.rejects(transport.join('', 'join', 'resume', 'Sam', 1), InternetSessionEnded);
+  assert.equal(ended, 1);
+});
+
 test('only a negotiated join sends private identity headers and expired account proof does not fall back to a guest', async () => {
   const validToken = 'A'.repeat(43);
   for (const supported of [false, true]) {
@@ -108,6 +119,16 @@ test('lookup validates the exact requested slug and rejects an oversized respons
   assert.deepEqual(await lookupInternetSingerRoom(current.slug, async input => { assert.equal(String(input), `${INTERNET_QUEUE_ORIGIN}/v1/relay/lookup/${current.slug}`); return response(current); }), current);
   await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ ...current, slug: 'other-show' })));
   await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ ...current, extra: 'x'.repeat(9000) })));
+});
+
+test('lookup distinguishes unavailable shows from temporary service errors', async () => {
+  const current = room();
+  for (const status of [404, 410]) {
+    await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ error: 'ROOM_UNAVAILABLE' }, status)), InternetSessionEnded);
+  }
+  await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ ...current, expiresAt: Date.now() - 1 })), InternetSessionEnded);
+  await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ error: 'UNAVAILABLE' }, 503)),
+    error => !(error instanceof InternetSessionEnded));
 });
 
 test('malformed successful identity/snapshot/catalog responses are rejected before entering singer state', async () => {
