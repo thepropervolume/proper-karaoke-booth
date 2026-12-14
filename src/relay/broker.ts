@@ -14,7 +14,8 @@ type Options = { now?: () => number; pollTimeoutMs?: number; rpcTimeoutMs?: numb
 type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Rpc = { envelope: RpcEnvelope; delivered: boolean; resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
-  coHostMode?: 'open' | 'closed'; queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
+  coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean;
+  queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
   sessions: { id: string; lastHostPollAt: string; expiresAt: string }[]; truncated: boolean };
 export type ReportingShowSnapshot = { ok: true; version: 2; observedAt: string; scope: 'reporting-shows';
@@ -202,8 +203,15 @@ export class RelayBroker {
     if (!room.poll || !room.queue.length) return;
     const requests: RpcEnvelope[] = [];
     while (requests.length < 8 && room.queue.length) {
-      const rpc = room.pending.get(room.queue.shift()!);
+      const id = room.queue.shift()!;
+      const rpc = room.pending.get(id);
       if (!rpc) continue;
+      if (rpc.envelope.operation === 'moderation' && !room.roomModerationEnabled) {
+        // A queued call might outlast the poll that advertised support.
+        room.pending.delete(id); this.outstanding--;
+        rpc.cleanup(); rpc.reject(new RelayError(404, 'moderation-unavailable'));
+        continue;
+      }
       rpc.delivered = true; requests.push(rpc.envelope);
     }
     if (!requests.length) return;
@@ -232,7 +240,8 @@ export class RelayBroker {
       } catch (error) { fail(error); }
     });
   }
-  async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed'): Promise<{ requests: RpcEnvelope[] }> {
+  async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
+    roomModerationEnabled = false): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -241,6 +250,7 @@ export class RelayBroker {
     if (signal?.aborted) throw new RelayError(503, 'poll-cancelled');
     if (room.poll) throw new RelayError(409, 'poll-already-pending');
     room.coHostMode = coHostMode;
+    room.roomModerationEnabled = roomModerationEnabled;
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
@@ -269,6 +279,7 @@ export class RelayBroker {
     if (room.coHostMode === 'closed' && request.operation !== 'cohost' && request.operation !== 'resume' && !canWithdrawContact)
       throw new RelayError(403, 'live-queue-paused');
     if (request.operation === 'song-offers' && !room.songOffersEnabled) throw new RelayError(404, 'song-offers-unavailable');
+    if (request.operation === 'moderation' && !room.roomModerationEnabled) throw new RelayError(404, 'moderation-unavailable');
     if (room.pending.size >= 16 || this.outstanding >= 1000) throw new RelayError(503, 'request-capacity');
     // One photo per room and a small global cap bound large payloads in memory.
     if (request.operation === 'photo') {

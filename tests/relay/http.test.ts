@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { MobileAccounts } from '../../src/relay/mobile-accounts';
 import { RelayStore } from '../../src/relay/store';
@@ -10,6 +11,7 @@ import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
+import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, type InternetGuestCall } from '../../src/main/internet-queue-client';
@@ -28,10 +30,11 @@ test('mobile endpoints remain disabled unless explicitly enabled', async () => f
   assert.equal((await call('/')).status, 200);
 }));
 
-test('internet rooms deliver singer reports to the host and never return the private inbox', async () => fixture(async call => {
+test('internet rooms deliver singer reports to capable hosts and preserve older host polls', async () => fixture(async (call, broker) => {
   const store = new Store<ShowState>(':memory:');
   try {
     const initial = createInitialState('show-00001', 'epoch-0001');
+    initial.versions.push({ id: 'version-example', title: 'Example song', artist: 'Example artist', rating: 'clean' });
     store.save(initial);
     const authority = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {});
     const room = new RemoteRelayScope(authority);
@@ -41,26 +44,75 @@ test('internet rooms deliver singer reports to the host and never return the pri
     const sender = join('Example sender'), subject = join('Example partner');
     const opened = await (await call('/v1/relay/host/open', { slug: 'moderation-room', openId: randomUUID() }, { token })).json();
     const identity = { roomId: opened.roomId, generation: opened.generation };
-    const poll = () => call('/v1/relay/host/poll', identity, { token });
-    await poll();
-    const path = `/v1/relay/rooms/${identity.roomId}/${identity.generation}/guest/moderation`;
+    const poll = (headers?: Record<string, string | string[]>, ownerToken = token) =>
+      call('/v1/relay/host/poll', identity, { token: ownerToken, headers });
+    const capability = { [ROOM_MODERATION_HOST_HEADER]: '1', 'x-tpv-cohost-mode': 'open' };
+    const guest = `/v1/relay/rooms/${identity.roomId}/${identity.generation}/guest/`;
+    const signedIn = { origin, token: sender.session };
     const command = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
-      action: 'report', target: { kind: 'singer', id: subject.singerId }, reason: 'harassment' };
-    assert.equal((await call(path, { command }, { origin })).status, 400);
-    assert.equal((await call(path, { command: { ...command, reporterName: 'Spoofed name' } },
-      { origin, token: sender.session })).status, 400);
-    const pending = call(path, { command }, { origin, token: sender.session });
-    const { requests } = await (await poll()).json() as { requests: InternetGuestCall[] };
-    assert.equal(requests.length, 1);
-    const reply = dispatchInternetGuestCall(room.authority, requests[0], () => invitation);
-    assert.equal(reply.status, 200);
-    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token })).status, 200);
-    const delivered = await pending;
+      action: 'report', target: { kind: 'singer', id: subject.singerId }, reason: 'harassment' } as const;
+    const forward = async (operation: string, payload: unknown, headers?: Record<string, string>) => {
+      const pending = call(guest + operation, payload, signedIn);
+      const delivery = await poll(headers);
+      assert.equal(delivery.status, 200);
+      const batch = await delivery.json() as { roomId: string; generation: string; requests: InternetGuestCall[] };
+      assert.deepEqual({ roomId: batch.roomId, generation: batch.generation }, identity);
+      assert.equal(batch.requests.length, 1);
+      assert.equal(batch.requests[0].operation, operation);
+      const reply = dispatchInternetGuestCall(room.authority, batch.requests[0], () => invitation);
+      assert.equal(reply.status, 200);
+      assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token })).status, 200);
+      return pending;
+    };
+
+    assert.equal((await poll()).status, 200);
+    assert.equal((await poll({ [ROOM_MODERATION_HOST_HEADER]: '0' })).status, 400);
+    assert.equal((await poll({ [ROOM_MODERATION_HOST_HEADER]: ['1', '1'] })).status, 400);
+    assert.equal((await poll(capability, second)).status, 403);
+    const unavailable = await call(guest + 'moderation', { command }, { ...signedIn, headers: capability });
+    assert.equal(unavailable.status, 404);
+    assert.deepEqual(await unavailable.json(), { error: 'moderation-unavailable' });
+    assert.deepEqual(authority.listModerationReports(), []);
+
+    const snapshot = await forward('snapshot', {});
+    assert.equal(snapshot.status, 200);
+    const previous = await snapshot.json();
+    assert.equal(previous.singerId, sender.singerId);
+    const queueCommand = { commandId: randomUUID(), showId: previous.showId, hostEpoch: previous.hostEpoch,
+      expectedRevision: previous.revision, versionId: 'version-example' };
+    assert.equal((await forward('request', { command: queueCommand })).status, 200);
+    assert.equal(store.load()!.requests.length, 1);
+
+    assert.equal((await poll(capability)).status, 200);
+    assert.equal((await call(guest + 'moderation', { command }, { origin })).status, 400);
+    assert.equal((await call(guest + 'moderation', { command: { ...command, reporterName: 'Spoofed name' } }, signedIn)).status, 400);
+    const delivered = await forward('moderation', { command }, capability);
     assert.equal(delivered.status, 200);
     const body = await delivered.json();
     assert.equal(body.receipt.id, authority.listModerationReports()[0].id);
     assert.deepEqual(Object.keys(body).sort(), ['receipt', 'view']);
     assert.doesNotMatch(JSON.stringify(body), /Example sender|reporterName|harassment/);
+
+    // Queue a real moderation command after a capable poll ends but before a legacy poll starts.
+    const queued = broker.invoke(identity, { operation: 'moderation', session: sender.session,
+      payload: { command: { ...command, commandId: randomUUID() } } });
+    let settled = false;
+    const markSettled = () => { settled = true; };
+    void queued.then(markSettled, markSettled);
+    await setImmediate();
+    assert.equal(settled, false, 'a capable room accepted the command into its queue');
+    const [legacySnapshot] = await Promise.all([forward('snapshot', {}), assert.rejects(queued, { status: 404, code: 'moderation-unavailable' })]);
+    assert.equal(legacySnapshot.status, 200);
+    assert.equal(authority.listModerationReports().length, 1, 'the legacy poll never received the queued report');
+
+    assert.equal((await poll(capability)).status, 200);
+    const replacement = await (await call('/v1/relay/host/open', { slug: 'moderation-room', openId: randomUUID() }, { token })).json();
+    assert.notEqual(replacement.generation, identity.generation);
+    assert.equal((await poll(capability)).status, 410);
+    const replacementIdentity = { roomId: replacement.roomId, generation: replacement.generation };
+    assert.equal((await call('/v1/relay/host/poll', replacementIdentity, { token })).status, 200);
+    const replacementGuest = `/v1/relay/rooms/${replacement.roomId}/${replacement.generation}/guest/`;
+    assert.equal((await call(replacementGuest + 'moderation', {}, signedIn)).status, 404);
   } finally { store.close(); }
 }));
 test('co-host routing follows the authenticated desktop room mode and preserves the legacy join page', async () => fixture(async call => {
@@ -257,7 +309,7 @@ test('mobile catalog is bounded read-only search and never an arbitrary URL prox
   }
 }, false, true));
 
-async function fixture(run: (call: (path: string, value?: unknown, options?: { token?: string; origin?: string; host?: string; headers?: Record<string,string>; method?: string }) => Promise<Response>) => Promise<void>, trustProxy = false, mobileEnabled = false, screenOrigin?: string, mobileAccounts?: MobileAccounts) {
+async function fixture(run: (call: (path: string, value?: unknown, options?: { token?: string; origin?: string; host?: string; headers?: Record<string, string | string[]>; method?: string }) => Promise<Response>, broker: RelayBroker) => Promise<void>, trustProxy = false, mobileEnabled = false, screenOrigin?: string, mobileAccounts?: MobileAccounts) {
   const db = new DatabaseSync(':memory:');
   const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }), { pollTimeoutMs: 500, rpcTimeoutMs: 1000, offlineAfterMs: 2000 });
   const service = await startQueueRelayService({ publicOrigin: origin, screenOrigin, owners, broker, trustProxy, port: 0, mobileEnabled, mobileAccounts, mobileCatalog: async query => ({ items: [{ id: 'youtube_Video123456', title: query, artist: 'Artist', provider: 'karaokenerds', videoId: 'Video123456' }] }),
@@ -268,7 +320,7 @@ async function fixture(run: (call: (path: string, value?: unknown, options?: { t
     }, closeDependencies: () => db.close() });
   try {
     await run(async (path, value, options = {}) => {
-      const headers: Record<string,string> = { Host: options.host ?? 'queue.example.test', ...(value === undefined ? {} : { 'Content-Type': 'application/json' }),
+      const headers: Record<string, string | string[]> = { Host: options.host ?? 'queue.example.test', ...(value === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...(options.token ? { Authorization: 'Bearer ' + options.token } : {}), ...(options.origin ? { Origin: options.origin } : {}), ...options.headers };
       return new Promise<Response>((resolve, reject) => {
         const request = httpRequest({ hostname: '127.0.0.1', port: service.port, path,
@@ -280,7 +332,7 @@ async function fixture(run: (call: (path: string, value?: unknown, options?: { t
         });
         request.once('error', reject); request.end(value === undefined ? undefined : JSON.stringify(value));
       });
-    });
+    }, broker);
   } finally { await service.stop(); }
 }
 

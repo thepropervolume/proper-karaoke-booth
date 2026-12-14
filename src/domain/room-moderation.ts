@@ -8,6 +8,8 @@ export const ROOM_REPORT_REASONS = {
 
 export const MAX_MODERATION_MEMBERS = 200;
 export const MAX_MODERATION_PHOTOS = 12;
+/** Authenticated host polls opt in before the relay can forward moderation. */
+export const ROOM_MODERATION_HOST_HEADER = 'x-tpv-room-moderation';
 
 export type RoomReportReason = keyof typeof ROOM_REPORT_REASONS;
 export type RoomReportTarget = { kind: 'singer' | 'offer' | 'photo'; id: string };
