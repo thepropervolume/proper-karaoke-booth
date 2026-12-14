@@ -1310,8 +1310,8 @@ function App() {
           discoverScrollTop.current = event.currentTarget.scrollTop;
       }}>
       {screen==='remote' && <><InternetSessionPanel bridge={window.tpv.internetSessions} />
-        <details><summary>LAN Singer Screens</summary><SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
-          onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} /></details></>}
+        <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
+          onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} /></>}
       <ImportPanel bridge={window.tpv.imports} onActiveChange={setImportActive} />
       <CdgImportPanel bridge={window.tpv.cdg} showStart={false} />
       {!state ? <p className="empty">Loading your show…</p> : <>
@@ -1403,7 +1403,7 @@ function App() {
           <h2>Requests</h2><p className="muted">Review requests before they enter the rotation.</p>
           {pending.map(request => { const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small>{item.title}{item.artist ? ` · ${item.artist}` : ''}</small></div><div><button disabled={busy} onClick={() => void command({ type: 'accept', requestId: request.id })}>Accept</button> <button disabled={busy} onClick={() => void command({ type: 'rejectRequest', requestId: request.id })}>Reject</button></div></div>; })}
           {!pending.length && <p className="empty">No requests waiting for review.</p>}
-          <details><summary>Request history</summary>
+          <details className="workspace-disclosure"><summary>Request history</summary>
             {state.requests.filter(request => ['rejected', 'withdrawn', 'removed', 'completed', 'skipped'].includes(request.status)).slice(-50).reverse().map(request => {
               const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small>{item.title}{item.artist ? ` · ${item.artist}` : ''} · {request.status}</small></div></div>;
             })}

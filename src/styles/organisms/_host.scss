@@ -300,14 +300,14 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .singer-roster__heading, .cohost-manager h3, .cohost-manager h4 { font-size: 1.125rem; font-weight: 800; }
 .singer-roster h4 { margin-block: 12px 6px; }
 .singer-roster__count { margin-inline-start: 6px; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.singer-roster--inactive > summary {
+:is(.singer-roster--inactive, .workspace-disclosure) > summary {
   box-sizing: border-box;
   min-block-size: 42px;
   padding: 9px 8px;
   border-block: 1px solid var(--line);
   cursor: pointer;
 }
-.singer-roster--inactive > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.singer-roster--inactive, .workspace-disclosure) > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .singer-roster__row.track-row { grid-template-columns: minmax(0, 1fr) auto; }
 .singer-roster__row[data-account-linked] {
   background: var(--panel-selected);

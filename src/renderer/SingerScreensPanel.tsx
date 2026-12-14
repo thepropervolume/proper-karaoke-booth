@@ -27,26 +27,29 @@ export function SingerScreensPanel({ bridge, settings, onSave }: { bridge: Singe
     () => setMessage('Singer-screen link copied.'),
     () => setMessage('Could not copy the link. Refresh the addresses and try again.'),
   );
-  return <section className="lan-screen-panel" aria-label="LAN singer screens"><h2>LAN Singer Screens</h2>
-    <p className="muted">Share lyrics on this network. Audio stays on the host.</p>
-    <button type="button" className={sharing ? '' : 'primary'} disabled={busy || status === null} onClick={() => void toggle()}>{sharing ? 'Stop Singer-Screen Sharing' : 'Start Singer-Screen Sharing'}</button>
-    {status?.status === 'running' && <>
-      <p>{status.viewers} / {status.maximumViewers} browsers connected</p>
-      {status.localUrl ? <SingerScreenAddress url={status.localUrl} useHostname onCopy={copy} />
-        : <p className="muted">Local computer name unavailable. Use one of the addresses below.</p>}
-      <details className="lan-screen-addresses">
-        <summary>View All URLs</summary>
-        <div>
-          {status.urls.map(url => <SingerScreenAddress key={url} url={url} onCopy={copy} />)}
-          <p className="muted">Use a private address on the same network as the host.</p>
-          <button type="button" disabled={busy} onClick={() => void retry()}>Refresh Addresses</button>
-        </div>
-      </details>
-    </>}
-    {status?.status === 'error' && <><p role="alert">{status.message || 'Could not open the singer-screen port. Choose a different port in Preferences → Singer Display.'}</p><button type="button" disabled={busy} onClick={() => void retry()}>Retry Sharing</button></>}
-    {message && <p role="status">{message}</p>}
-    <p className="muted">Anyone who can reach this LAN port can view the singer screen while sharing is enabled. It does not expose host controls. Keep the port private to the venue; internet remote requests use a separate Remote Session link.</p>
-  </section>;
+  return <details className="workspace-disclosure">
+    <summary>LAN Singer Screens</summary>
+    <section className="lan-screen-panel" aria-label="LAN singer screens">
+      <p className="muted">Share lyrics on this network. Audio stays on the host.</p>
+      <button type="button" className={sharing ? '' : 'primary'} disabled={busy || status === null} onClick={() => void toggle()}>{sharing ? 'Stop Singer-Screen Sharing' : 'Start Singer-Screen Sharing'}</button>
+      {status?.status === 'running' && <>
+        <p>{status.viewers} / {status.maximumViewers} browsers connected</p>
+        {status.localUrl ? <SingerScreenAddress url={status.localUrl} useHostname onCopy={copy} />
+          : <p className="muted">Local computer name unavailable. Use one of the addresses below.</p>}
+        <details className="lan-screen-addresses">
+          <summary>View All URLs</summary>
+          <div>
+            {status.urls.map(url => <SingerScreenAddress key={url} url={url} onCopy={copy} />)}
+            <p className="muted">Use a private address on the same network as the host.</p>
+            <button type="button" disabled={busy} onClick={() => void retry()}>Refresh Addresses</button>
+          </div>
+        </details>
+      </>}
+      {status?.status === 'error' && <><p role="alert">{status.message || 'Could not open the singer-screen port. Choose a different port in Preferences → Singer Display.'}</p><button type="button" disabled={busy} onClick={() => void retry()}>Retry Sharing</button></>}
+      {message && <p role="status">{message}</p>}
+      <p className="muted">Anyone who can reach this LAN port can view the singer screen while sharing is enabled. It does not expose host controls. Keep the port private to the venue; internet remote requests use a separate Remote Session link.</p>
+    </section>
+  </details>;
 }
 
 function SingerScreenAddress({ url, useHostname, onCopy }: { url: string; useHostname?: boolean; onCopy(url: string): void }) {
