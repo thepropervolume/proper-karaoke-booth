@@ -25,11 +25,11 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.44 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 0.10.45 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-ac5e6f09cb11.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-80a52b415ff1.png)
 
 ### Singer Display
 
@@ -37,13 +37,13 @@ KaraBooth 0.10.44 on Windows and mobile web uses sample data. The native mobile 
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-d4925717d790.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-e0a54804c10a.png)
 
 ### Singer companion on mobile web
 
 | Search | Host Library | Song details |
 | --- | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-search-fe27781430db.png" width="240" alt="KaraBooth mobile Search in a sample room, showing the Browse Host Library option before any results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-library-9d8b197699c8.png" width="240" alt="KaraBooth mobile Search showing a sample room’s library after choosing to browse."> | <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-d962c5c256a8.png" width="240" alt="KaraBooth mobile song details with key and speed controls and queue and playlist actions."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-search-770c66d64df7.png" width="240" alt="KaraBooth mobile Search in a sample room with Host Library and Karaoke Nerds browse options before any results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-library-f632b818ef4f.png" width="240" alt="KaraBooth mobile Search showing a sample room’s library after choosing to browse."> | <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-6c697d896816.png" width="240" alt="KaraBooth mobile song details with key and speed controls and queue and playlist actions."> |
 
 ### Mobile companion on Android
 

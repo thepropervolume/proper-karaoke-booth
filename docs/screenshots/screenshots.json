@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.44",
-  "sourceCommit": "0b16bc397217f4a769a45e86efde1b4f7254f08a",
+  "version": "0.10.45",
+  "sourceCommit": "929ef37f0726958eb65ac0d6681cfb3917ac478a",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-ac5e6f09cb11.png",
+      "file": "screenshot-booth-desktop-host-80a52b415ff1.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194735,
-      "sha256": "ac5e6f09cb115577347dc5be07f2518dccfe107a6643f23a1066dbbf30e67402",
+      "bytes": 194927,
+      "sha256": "80a52b415ff14949f44a459d113242f5bfe01fb8c0c6bc6c0dc3b44ec59684b7",
       "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
@@ -27,49 +27,49 @@
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-d4925717d790.png",
+      "file": "screenshot-booth-desktop-preferences-e0a54804c10a.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115401,
-      "sha256": "d4925717d790663fc6999d5eb7e833c3bf0a3100a60926f58d33929695c8494f",
+      "bytes": 115420,
+      "sha256": "e0a54804c10a20afdf1aaab85d3b7f54f9644d396e15a06a465eee3f9ea781cc",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
       "caption": "Manage Live Queue from Preferences."
     },
     {
-      "file": "screenshot-booth-mobile-web-search-fe27781430db.png",
+      "file": "screenshot-booth-mobile-web-search-770c66d64df7.png",
       "platform": "mobile-web",
       "theme": "night",
-      "width": 390,
-      "height": 844,
-      "bytes": 40252,
-      "sha256": "fe27781430dbf6f636672cfdd4d574890722c2a2dce6637d8147ca0f74e99f7a",
-      "alt": "KaraBooth mobile Search in a sample room, showing the Browse Host Library option before any results.",
-      "caption": "Choose when to browse the host’s library."
+      "width": 320,
+      "height": 640,
+      "bytes": 38677,
+      "sha256": "770c66d64df705c994d67bfdf2271e7f53e384eb664e3a92466dfe6530ffdc45",
+      "alt": "KaraBooth mobile Search in a sample room with Host Library and Karaoke Nerds browse options before any results.",
+      "caption": "Search for a song or choose a library to browse."
     },
     {
-      "file": "screenshot-booth-mobile-web-library-9d8b197699c8.png",
+      "file": "screenshot-booth-mobile-web-library-f632b818ef4f.png",
       "platform": "mobile-web",
       "theme": "night",
-      "width": 390,
-      "height": 844,
-      "bytes": 81059,
-      "sha256": "9d8b197699c8aa685f48e33dd56b6e1fda67448e3476931d9fb024504ff01565",
+      "width": 320,
+      "height": 640,
+      "bytes": 55826,
+      "sha256": "f632b818ef4fb05648c2fe70e8a69580ea6bbe0b024ad3a6785a348543898084",
       "alt": "KaraBooth mobile Search showing a sample room’s library after choosing to browse.",
       "caption": "Browse the shared host catalog."
     },
     {
-      "file": "screenshot-booth-mobile-web-song-details-d962c5c256a8.png",
+      "file": "screenshot-booth-mobile-web-song-details-6c697d896816.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 29515,
-      "sha256": "d962c5c256a83cdb466436df3ce32181ba7966ea0e2212e13d8e114a0c02ff3b",
+      "bytes": 29502,
+      "sha256": "6c697d896816549344abb9eeb1c4c32f2654297fd4ef599499a30d5d95cf3ffe",
       "alt": "KaraBooth mobile song details with key and speed controls and queue and playlist actions.",
       "caption": "Open song details to queue or save a recording."
     }
   ],
-  "captureTree": "00b59f02b8fc5b442e93824b328bc5cd9672f121ff8352db3b004b03654f1ccb"
+  "captureTree": "09988595e3e9f00cd0cb276ce0f071691a8505a782f4961df012fe68067aa789"
 }
