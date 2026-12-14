@@ -68,12 +68,20 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     metadataFormat: draft.metadataFormat };
   const metadataSaved = JSON.stringify(metadataDraft.metadataTemplates) === JSON.stringify(value.metadataTemplates)
     && metadataDraft.metadataFormat === value.metadataFormat;
+  const [savingMetadata, setSavingMetadata] = useState(false);
+  const [metadataSaveError, setMetadataSaveError] = useState('');
+  const [metadataSaveConfirmed, setMetadataSaveConfirmed] = useState(false);
+  const editMetadataTemplates = (text: string) => {
+    setTemplates(text);
+    setMetadataSaveError('');
+    setMetadataSaveConfirmed(false);
+  };
   const insertMetadataField = (name: string) => {
     const input = templateInput.current;
     if (!input || !name) return;
     const { selectionStart, selectionEnd } = input;
     const field = '$' + '{' + name + '}';
-    setTemplates(templates.slice(0, selectionStart) + field + templates.slice(selectionEnd));
+    editMetadataTemplates(templates.slice(0, selectionStart) + field + templates.slice(selectionEnd));
     requestAnimationFrame(() => {
       input.focus();
       input.setSelectionRange(selectionStart + field.length, selectionStart + field.length);
@@ -81,6 +89,23 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
   };
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const savePending = saving || savingMetadata;
+  const saveMetadataPatterns = async () => {
+    if (savePending || metadataSaved) return;
+    setSavingMetadata(true);
+    setMetadataSaveError('');
+    try {
+      await onSave(metadataDraft);
+      Object.assign(baseline.current!, metadataDraft);
+      setMetadataSaveConfirmed(true);
+    } catch (reason) {
+      const detail = reason instanceof Error
+        ? reason.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : '';
+      setMetadataSaveError(detail ? `Could not save metadata patterns. ${detail}` : 'Could not save metadata patterns. Try again.');
+    } finally {
+      setSavingMetadata(false);
+    }
+  };
   const [query, setQuery] = useState('');
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const terms = preferenceSearchTerms(query);
@@ -114,17 +139,19 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     return () => cancelAnimationFrame(frame);
   }, [initialSection, focusRequest]);
   const draftPatch = (): Partial<Settings> => {
-    const next = { ...draft, metadataTemplates: templates.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+    const next = { ...draft, ...metadataDraft,
       karaokeNerdsBrands: cacheBrands.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
       karaokeNerdsArtists: cacheArtists.split(/\r?\n/).map(line => line.trim()).filter(Boolean) };
     return Object.fromEntries((Object.keys(next) as (keyof Settings)[])
       .filter(key => JSON.stringify(next[key]) !== JSON.stringify(baseline.current![key])).map(key => [key, next[key]]));
   };
   const leavePreferences = (navigate: () => void) => {
-    if (!saving && (!Object.keys(draftPatch()).length || window.confirm('Leave Preferences and discard unsaved changes?'))) navigate();
+    if (!savePending && (!Object.keys(draftPatch()).length || window.confirm('Leave Preferences and discard unsaved changes?'))) navigate();
   };
   const submit = async (event: React.FormEvent) => {
-    event.preventDefault(); setSaving(true); setError('');
+    event.preventDefault();
+    if (savePending) return;
+    setSaving(true); setError('');
     try { await onSave(draftPatch()); onClose(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setSaving(false); }
@@ -236,15 +263,26 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             }} />
           </div> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
-          <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} onChange={event => setTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
-            <div className="settings-control-help"><select aria-label="Insert metadata field" value="" onChange={event => insertMetadataField(event.currentTarget.value)}>
+          <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} disabled={savePending} onChange={event => editMetadataTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
+            <div className="settings-control-help"><select aria-label="Insert metadata field" value="" disabled={savePending} onChange={event => insertMetadataField(event.currentTarget.value)}>
               <option value="">Insert metadata field…</option>
               {METADATA_TEMPLATE_FIELDS.map(name => <option key={name} value={name}>{name}</option>)}
             </select><SettingsHelp label="Filename templates help" text={'Use ${Artist}, ${Title} (or ${Track Name}), ${DJ Code}, ${Track Number} and / for folders. Repeated fields must agree; name extra fields as variables. Put specific patterns first. Use the preview to check existing songs before applying changes.'} /></div>
-            <label>When no template matches<select value={draft.metadataFormat} onChange={event => setDraft({ ...draft, metadataFormat: event.target.value as Settings['metadataFormat'] })}>
+            <label>When no template matches<select value={draft.metadataFormat} disabled={savePending} onChange={event => {
+              const metadataFormat = event.currentTarget.value as Settings['metadataFormat'];
+              setDraft(current => ({ ...current, metadataFormat }));
+              setMetadataSaveError('');
+              setMetadataSaveConfirmed(false);
+            }}>
               <option value="artist-title">Artist - Title</option><option value="title-artist">Title - Artist</option><option value="filename">Full filename as title</option>
             </select></label>
-            <MetadataPreview draft={metadataDraft} canApply={metadataSaved} />
+            {!metadataSaved && <p role="status">Save the metadata patterns before previewing changes to imported songs.</p>}
+            <button type="button" disabled={savePending || metadataSaved} onClick={() => void saveMetadataPatterns()}>
+              {savingMetadata ? 'Saving metadata patterns…' : 'Save metadata patterns'}
+            </button>
+            {metadataSaveError && <p role="alert">{metadataSaveError}</p>}
+            {metadataSaved && metadataSaveConfirmed && <p role="status">Metadata patterns saved.</p>}
+            <MetadataPreview draft={metadataDraft} enabled={metadataSaved && !savePending} />
           </> },
         { title: 'Search Sources', keywords: 'My Sources Filesystem Dropbox cloud folder KaraFun Party Tyme YouTube Karaoke Nerds services source filters', controls: <>
           <SearchSourceCheckboxes value={searchSourceChoices(draft)} dropboxConfigured={!!dropboxStatus && dropboxStatus.state !== 'unconfigured'}
@@ -424,7 +462,10 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
   ];
   const hasMatches = groups.some(group => group.topics.some(topic => preferenceTopicMatches(terms, group.title, topic.title ?? '', topic.keywords)));
 
-  return <dialog ref={dialog} className="settings-dialog settings-dialog--preferences" aria-labelledby="settings-title" onCancel={onClose}>
+  return <dialog ref={dialog} className="settings-dialog settings-dialog--preferences" aria-labelledby="settings-title" onCancel={event => {
+    if (savePending) event.preventDefault();
+    else onClose();
+  }}>
     <form onSubmit={event => void submit(event)} onInvalid={event => {
       const field = event.target;
       if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)) return;
@@ -438,7 +479,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     }}>
       <div className="settings-dialog__header">
         <div className="settings-inline-help"><h2 id="settings-title">Preferences</h2><SettingsHelp label="Saving preferences help" hoverOnly text="Hold Alt or Option to open multiple sections. Select Save preferences to apply changes. Logo selection, keyboard shortcuts and Home Assistant save separately." /></div>
-        <button type="button" className="icon-button settings-dialog__close" aria-label="Close preferences" onClick={onClose} disabled={saving}><Icon name="close" /></button>
+        <button type="button" className="icon-button settings-dialog__close" aria-label="Close preferences" onClick={onClose} disabled={savePending}><Icon name="close" /></button>
       </div>
       <div className="settings-search">
         <div className="search-field">
@@ -466,7 +507,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
         {!hasMatches && <p role="status">No preferences match your search.</p>}
       </div>
       {error && <p role="alert">{error}</p>}
-      <div className="settings-actions"><button type="button" onClick={onClose} disabled={saving}>Cancel</button><button className="primary" type="submit" disabled={saving}>Save preferences</button></div>
+      <div className="settings-actions"><button type="button" onClick={onClose} disabled={savePending}>Cancel</button><button className="primary" type="submit" disabled={savePending}>Save preferences</button></div>
     </form>
   </dialog>;
 }
