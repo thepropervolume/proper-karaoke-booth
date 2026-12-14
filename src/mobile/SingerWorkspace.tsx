@@ -948,6 +948,10 @@ export function SingerWorkspace({
           {cohostRoom && accountSession && <RoomEmailSharing
             key={cohostRoom.number + ':' + accountSession.token}
             client={cohostRoom.client} accountToken={accountSession.token} />}
+          <IonItem className="singer-settings-row" href="https://thepropervolume.com/privacy/#karabooth"
+            target="_blank" rel="noopener noreferrer" detail detailIcon={chevronForwardOutline} lines="none">
+            <IonLabel>Privacy Policy</IonLabel>
+          </IonItem>
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
