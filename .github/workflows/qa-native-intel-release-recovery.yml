@@ -33,11 +33,14 @@ jobs:
           test "$(node -p process.arch)" = x64
       - name: Download and hash the exact draft assets
         env:
-          GH_TOKEN: ${{ github.token }}
+          QA_ZIP_URL: ${{ secrets.TPV_QA_INTEL_327E5859_ZIP_URL }}
+          QA_BUILD_URL: ${{ secrets.TPV_QA_INTEL_327E5859_BUILD_URL }}
         run: |
           mkdir -p release
-          gh api "repos/thepropervolume/proper-karaoke-booth/releases/assets/881164549" -H 'Accept: application/octet-stream' > release/Proper-Karaoke-Booth-0.10.45-mac-x64.zip
-          gh api "repos/thepropervolume/proper-karaoke-booth/releases/assets/881168492" -H 'Accept: application/octet-stream' > release/Proper-Karaoke-Booth-0.10.45-mac-build.json
+          case "$QA_ZIP_URL" in https://release-assets.githubusercontent.com/*) ;; *) exit 1 ;; esac
+          case "$QA_BUILD_URL" in https://release-assets.githubusercontent.com/*) ;; *) exit 1 ;; esac
+          curl --proto '=https' --fail --silent --show-error --max-time 300 --url "$QA_ZIP_URL" --output release/Proper-Karaoke-Booth-0.10.45-mac-x64.zip
+          curl --proto '=https' --fail --silent --show-error --max-time 30 --url "$QA_BUILD_URL" --output release/Proper-Karaoke-Booth-0.10.45-mac-build.json
           printf '%s\n' \
             '1daeae9b6f5a7c456498e97cc0c2243408f517d0c211d6258ccaac0635f09ab3  release/Proper-Karaoke-Booth-0.10.45-mac-x64.zip' \
             '70755a8d6b07556b61263eb14099e9b695e0a904b2d9d14bb2795ea973584a30  release/Proper-Karaoke-Booth-0.10.45-mac-build.json' \
