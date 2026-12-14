@@ -1,0 +1,36 @@
+.singer-room-rules {
+  margin-block: 1rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--line, #525a6e);
+  border-radius: .85rem;
+}
+
+.singer-room-rules p {
+  margin-block: 0 .4rem;
+}
+
+.singer-room-rules a {
+  color: var(--accent, inherit);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+.singer-room-rules label.singer-room-rules-agreement {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: .7rem;
+  min-height: 48px;
+  margin: .35rem 0 0;
+  cursor: pointer;
+}
+
+.singer-room-rules input[type='checkbox'] {
+  appearance: auto;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  min-block-size: 0;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent, #bc71ff);
+}

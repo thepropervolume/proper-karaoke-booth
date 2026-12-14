@@ -11,7 +11,9 @@ import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { GuestNowPlaying } from '../domain/guest-stage';
 import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
 import { SingerRoomModeration, type SingerOfferReport } from '../remote/SingerRoomModeration';
-import { SingerClient, type GuestView, type Song } from '../remote/client';
+import { SingerRoomRulesAgreement } from '../remote/SingerRoomRules';
+import { canSubmitGuestPhoto, SingerClient, type GuestView, type Song } from '../remote/client';
+import { ROOM_RULES_VERSION } from '../domain/room-rules';
 import { InternetSessionEnded, SHOW_UNAVAILABLE_MESSAGE, internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch } from './api';
 import { cohostUnavailable, type ConnectCohost } from './cohost-connection';
@@ -80,6 +82,7 @@ type Sheet =
   | { kind: 'name' }
   | { kind: 'profile' }
   | { kind: 'room-actions' }
+  | { kind: 'room-rules' }
   | { kind: 'room-safety'; offer?: SingerOfferReport }
   | { kind: 'cast-photo' };
 const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png', import.meta.url).href;
@@ -180,6 +183,7 @@ export function SingerWorkspace({
   const store = useSingerProfile();
   const kiosk = roomSlug(kioskRoom ?? '');
   const [sheetValue, setSheetValue] = useState('');
+  const [rulesAgreed, setRulesAgreed] = useState(false);
   const [sheetError, setSheetError] = useState('');
   const [joinUnavailable, setJoinUnavailable] = useState(false);
   const [requestKey, setRequestKey] = useState<number>();
@@ -258,6 +262,7 @@ export function SingerWorkspace({
   }, [joined, tab, navigate]);
   const roomLive = joined && guest?.connection === 'live';
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
+  const roomRules = snapshot?.roomRules;
   const incomingOffers = guest?.songOffers?.offers.filter(offer => offer.direction === 'incoming') ?? [];
   const notifications = useSingerNotifications({
     snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk,
@@ -408,6 +413,7 @@ export function SingerWorkspace({
     setSheetError('');
     setJoinUnavailable(false);
     setSheetValue(value);
+    setRulesAgreed(false);
     navigate({ ...route, sheet: next }, !!sheet);
   }
 
@@ -421,6 +427,7 @@ export function SingerWorkspace({
 
   async function join(slug: string, label: string, displayName: string) {
     if (connecting || joined || joinUnavailable) return;
+    if (!rulesAgreed) { setSheetError('Agree to the Room Rules to join.'); return; }
     const value = displayName.trim();
     if (!value) { setSheetError('Enter the name you want the host to use.'); return; }
     const number = room?.slug === slug ? room.number : ++connection.current;
@@ -449,7 +456,9 @@ export function SingerWorkspace({
         requestNames.current.clear();
         setRoom(target);
       }
-      await target.client.join(value, view => updateRoom(number, view), { accountToken: accountSession?.token, sharedDevice: !!kiosk });
+      await target.client.join(value, view => updateRoom(number, view), {
+        accountToken: accountSession?.token, sharedDevice: !!kiosk, roomRulesVersion: ROOM_RULES_VERSION,
+      });
       if (connection.current !== number) return;
       if (target.client.state().joined) {
         setRoomName(label);
@@ -685,6 +694,12 @@ export function SingerWorkspace({
       </header>
       {notice && <p role="status" className="singer-workspace-status">{notice}</p>}
       {guest?.message && !sheet && <p role="status" className="singer-workspace-status">{guest.message}</p>}
+      {joined && roomRules?.acceptedAt === null && <div className="singer-connection-notice">
+        <p>Accept the Room Rules before sharing in this room.</p>
+        <button type="button" className="singer-text-action" onClick={() => openSheet({ kind: 'room-rules' })}>
+          Review Room Rules
+        </button>
+      </div>}
       {roomLive && !kiosk && tab !== 'queue' && incomingOffers.length > 0 &&
         <div className="singer-connection-notice" role="status">
           <button type="button" className="singer-text-action" onClick={() => changeTab('queue')}>
@@ -1036,17 +1051,19 @@ export function SingerWorkspace({
 
     {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet title={sheet.kind === 'join' ? 'Join Room'
       : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
+      : sheet.kind === 'room-rules' ? 'Room Rules'
       : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
-      dismiss={dismissSheet} busy={connecting || saving}
+      dismiss={dismissSheet} busy={connecting || saving || sheet.kind === 'room-rules' && !!guest?.busy}
       focusField={sheet.kind === 'name' || sheet.kind === 'playlist' || (sheet.kind === 'join' && !guest?.joinUncertain && !joinUnavailable)}>
       {sheet.kind === 'room-actions' ? <div className="singer-room-menu">
         {room && guest && snapshot?.applauseEnabled && <ListLink icon={pulseOutline} title="Applause"
           subtitle={(snapshot.applauseCredits ?? 3) + ' remaining'}
           disabled={!roomLive || guest.busy || guest.uncertain || (snapshot.applauseCredits ?? 3) === 0}
           onClick={() => { void room.client.applaud(listener); dismissSheet(); }} />}
-        {snapshot?.photoEnabled && <ListLink icon={imagesOutline} title="Cast Photo"
-          disabled={!roomLive || !!guest?.busy || !!guest?.uncertain} onClick={() => openSheet({ kind: 'cast-photo' })} />}
+        {canSubmitGuestPhoto(snapshot) && <ListLink icon={imagesOutline} title="Cast Photo"
+          disabled={!roomLive || !!guest?.busy || !!guest?.uncertain || roomRules?.acceptedAt === null}
+          onClick={() => openSheet({ kind: 'cast-photo' })} />}
         {joined && <ListLink icon={shieldOutline} title="Room Safety" subtitle="Report or block in this room"
           onClick={() => openSheet({ kind: 'room-safety' })} />}
         <ListLink icon={listOutline} title="Room Details" onClick={() => changeTab('room')} />
@@ -1054,12 +1071,24 @@ export function SingerWorkspace({
         {account && onSignOut ? <ListLink icon={logOutOutline} title="Log Out" tone="danger"
           onClick={() => { dismissSheet(); void onSignOut(); }} /> : onSignIn && !accountStatus &&
           <ListLink icon={logInOutline} title="Log In" tone="success" onClick={() => { dismissSheet(); onSignIn(); }} />}
-      </div> : sheet.kind === 'room-safety' ? room && guest?.joined
+      </div> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
+        event.preventDefault();
+        if (!room || !rulesAgreed || !roomLive) return;
+        void room.client.acceptRoomRules(listener).then(accepted => {
+          if (accepted && activeSheet.current === sheet) dismissSheet();
+        });
+      }}>
+        <SingerRoomRulesAgreement checked={rulesAgreed} disabled={guest?.busy} onChange={setRulesAgreed} />
+        <IonButton type="submit" className="singer-ion-action" expand="block" shape="round"
+          disabled={!rulesAgreed || !roomLive || guest?.busy}>Agree to Room Rules</IonButton>
+        {guest?.message && <p role="status">{guest.message}</p>}
+      </form> : <p>{roomRules?.acceptedAt === null ? 'Update KaraBooth to accept the current Room Rules.' : 'Room Rules are up to date.'}</p>
+        : sheet.kind === 'room-safety' ? room && guest?.joined
         ? <SingerRoomModeration key={`${room.number}:${snapshot?.hostEpoch ?? ''}:${sheet.offer?.id ?? ''}`}
           client={room.client} view={guest} offer={sheet.offer} listen={listener} />
         : <p>Join a room to use Room Safety.</p> : sheet.kind === 'cast-photo' ? <>
-        {room && guest && snapshot?.photoEnabled ? <SingerPhotoSubmission client={room.client} view={guest} listen={listener} standalone />
-          : <p>The host hasn’t enabled photo casting in this room.</p>}
+        {room && guest && canSubmitGuestPhoto(snapshot) ? <SingerPhotoSubmission client={room.client} view={guest} listen={listener} standalone />
+          : <p>Photo review is unavailable in this room.</p>}
         {guest?.message && <p role="status">{guest.message}</p>}
       </> : sheet.kind === 'playlist-options' ? <>
         <p>Delete {currentPlaylist?.name} from this device?</p>
@@ -1081,9 +1110,10 @@ export function SingerWorkspace({
             onChange={event => setSheetValue(event.currentTarget.value)} />
         </label>
         {sheet.kind === 'join' && <p className="mobile-quiet">The host uses this name to call you up.</p>}
+        {sheet.kind === 'join' && <SingerRoomRulesAgreement checked={rulesAgreed} disabled={connecting} onChange={setRulesAgreed} />}
         {sheet.kind === 'name' && <p className="mobile-quiet">Used when you join a room.</p>}
         <IonButton type="submit" className="singer-ion-action" expand="block" shape="round"
-          disabled={connecting || saving || !sheetValue.trim()}>{sheet.kind === 'join'
+          disabled={connecting || saving || !sheetValue.trim() || (sheet.kind === 'join' && !rulesAgreed)}>{sheet.kind === 'join'
           ? connecting ? 'Connecting…' : guest?.joinUncertain ? 'Retry Joining' : 'Join Room' : 'Save'}</IonButton>
         {sheetError && <p role="alert">{sheetError}</p>}
       </form>}

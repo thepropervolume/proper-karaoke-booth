@@ -12,20 +12,22 @@ import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type Sing
 import type { GuestSongMetadata } from '../domain/guest-song-metadata';
 import type { CoHostCommand, CoHostReply } from '../domain/cohost';
 import { cleanRemoteSingerName, remoteSingerNameKey } from '../domain/remote-singer-identity';
+import { ROOM_RULES_VERSION, type GuestRoomRules } from '../domain/room-rules';
 
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
   stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
-  catalogOrder?: GuestCatalogOrder; catalogVersion?: string;
+  catalogOrder?: GuestCatalogOrder; catalogVersion?: string; roomRules?: GuestRoomRules; photoReviewRequired?: true;
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestAdmission = { showId: string; hostEpoch: string; revision: number; singerIdentity?: true };
 export type GuestJoinIdentity = { deviceProof?: string; accountToken?: string };
 export type GuestTransport = {
   admission(invitation: string): Promise<GuestAdmission>;
-  join(invitation: string, joinId: string, resumeSecret: string, name: string, revision: number, identity?: GuestJoinIdentity): Promise<{ session: string; singerId: string }>;
+  join(invitation: string, joinId: string, resumeSecret: string, name: string, revision: number,
+    identity?: GuestJoinIdentity, roomRulesVersion?: string): Promise<{ session: string; singerId: string }>;
   resume(resumeSecret: string): Promise<{ session: string; singerId: string }>;
-  snapshot(session: string): Promise<GuestSnapshot>;
+  snapshot(session: string, roomRulesVersion?: string): Promise<GuestSnapshot>;
   roomEmail?(session: string, accountToken: string, action: RoomEmailAction): Promise<boolean>;
   coHost?(session: string, accountToken?: string, command?: CoHostCommand): Promise<CoHostReply>;
   catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null; catalogVersion?: string }>;
@@ -45,11 +47,15 @@ export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs
   songOffers?: SongOfferBoard | null;
   message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean; catalogQuery?: string;
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null };
+
+export function canSubmitGuestPhoto(snapshot: GuestSnapshot | null | undefined): boolean {
+  return snapshot?.photoEnabled === true && snapshot.photoReviewRequired === true;
+}
 type CatalogPage = Awaited<ReturnType<GuestTransport['catalog']>>;
 const SONGS_PER_PAGE = 50;
 // Refresh active provider grants before the host's ten-minute receipt lifetime expires.
 const CATALOG_REFRESH_AGE_MS = 8 * 60_000;
-type PendingJoin = { name: string; id: string; secret: string; revision: number; identity?: GuestJoinIdentity };
+type PendingJoin = { name: string; id: string; secret: string; revision: number; identity?: GuestJoinIdentity; roomRulesVersion?: string };
 type PendingRequest =
   | { kind: 'song'; command: Parameters<GuestTransport['submit']>[1] }
   | { kind: 'withdraw'; command: Parameters<GuestTransport['withdraw']>[1] }
@@ -127,7 +133,9 @@ export class SingerClient {
     return reply;
   }
   /** A lost join response can be retried using the exact same identity and revision. */
-  async join(name: string, listener: (view: GuestView) => void, options: { accountToken?: string; sharedDevice?: boolean } = {}): Promise<void> {
+  async join(name: string, listener: (view: GuestView) => void, options: {
+    accountToken?: string; sharedDevice?: boolean; roomRulesVersion?: string;
+  } = {}): Promise<void> {
     if (this.view.busy || this.session) return;
     const cleaned = cleanRemoteSingerName(name);
     if (!cleaned || cleaned.length > 100 || /[\x00-\x1f\x7f]/u.test(cleaned)) { this.emit(listener, { message: 'Enter a name of up to 100 characters.' }); return; }
@@ -144,10 +152,12 @@ export class SingerClient {
           if (accountToken) identity.accountToken = accountToken;
           if (!options.sharedDevice) identity.deviceProof = await singerDeviceProof(info.showId, cleaned);
         }
-        this.pendingJoin = { name: cleaned, id: this.random(), secret: this.random(), revision: info.revision, identity };
+        this.pendingJoin = { name: cleaned, id: this.random(), secret: this.random(), revision: info.revision, identity,
+          roomRulesVersion: options.roomRulesVersion === ROOM_RULES_VERSION ? ROOM_RULES_VERSION : undefined };
       }
       const pending = this.pendingJoin;
-      const joined = await this.transport.join(this.invitation, pending.id, pending.secret, pending.name, pending.revision, pending.identity);
+      const joined = await this.transport.join(this.invitation, pending.id, pending.secret, pending.name, pending.revision,
+        pending.identity, pending.roomRulesVersion);
       if (typeof joined.session !== 'string' || !joined.session || typeof joined.singerId !== 'string' || !joined.singerId) throw new Error('Invalid singer identity.');
       this.session = joined.session; this.singerId = joined.singerId; this.resumeSecret = pending.secret;
       this.invitation = ''; this.pendingJoin = null;
@@ -164,11 +174,25 @@ export class SingerClient {
       } else this.emit(listener, { joinUncertain: !!this.pendingJoin, message: this.session ? 'Joined, but the show could not be loaded. Refresh to reconnect.' : this.pendingJoin ? 'Could not confirm joining. Retry with the same name.' : 'Could not reach the room. Check your connection or ask your host to confirm the room is open and share a current link.' });
     } finally { this.emit(listener, { busy: false }); }
   }
-  private async fetchSnapshot(listener: (view: GuestView) => void): Promise<GuestSnapshot | null> {
+  async acceptRoomRules(listener: (view: GuestView) => void): Promise<boolean> {
+    const rules = this.view.snapshot?.roomRules;
+    if (!this.session || this.view.busy || this.view.connection !== 'live' || rules?.version !== ROOM_RULES_VERSION) return false;
+    if (rules.acceptedAt !== null) return true;
+    this.emit(listener, { busy: true, message: '' });
+    try {
+      const confirmed = (await this.fetchSnapshot(listener, ROOM_RULES_VERSION))?.roomRules;
+      if (confirmed?.version === ROOM_RULES_VERSION && confirmed.acceptedAt !== null) return true;
+    } catch {
+      // A fresh snapshot or explicit retry can recover a lost acceptance reply.
+    } finally { this.emit(listener, { busy: false }); }
+    this.emit(listener, { message: 'Could not confirm acceptance. Check the connection and try again.' });
+    return false;
+  }
+  private async fetchSnapshot(listener: (view: GuestView) => void, roomRulesVersion?: string): Promise<GuestSnapshot | null> {
     const generation = ++this.snapshotGeneration, session = this.session;
     const current = () => generation === this.snapshotGeneration && session === this.session;
     try {
-      const snapshot = await this.transport.snapshot(session);
+      const snapshot = await this.transport.snapshot(session, roomRulesVersion);
       if (!current()) return null;
       const previous = this.view.snapshot;
       if (!snapshot || snapshot.singerId !== this.singerId || previous && snapshot.showId !== previous.showId) throw new Error('Singer identity changed.');
@@ -401,7 +425,8 @@ export class SingerClient {
   }
   async sendPhoto(dataUrl: string, listener: (view: GuestView) => void): Promise<void> {
     const snapshot = this.view.snapshot;
-    if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest || !this.transport.submitPhoto || !snapshot.photoEnabled) return;
+    if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest ||
+        !this.transport.submitPhoto || !canSubmitGuestPhoto(snapshot)) return;
     this.pendingRequest = { kind: 'photo', command: { commandId: this.random(), showId: snapshot.showId,
       hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, dataUrl } };
     await this.sendPending(listener);
@@ -471,12 +496,13 @@ export class SingerClient {
     const success = pending.kind === 'song-offer'
       ? pending.command.action === 'offer' ? 'Offer sent.' : pending.command.action === 'decline'
         ? 'Request opened to other singers.' : 'Song request added to your requests.'
-      : kind === 'photo' ? 'Photo sent to the host.' : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
+      : kind === 'photo' ? 'Photo sent to the host for review.' : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
     const unavailable = kind === 'song' && !result.ok && result.code === 'NOT_AVAILABLE';
     const failure = !result.ok ? (unavailable ? 'This recording is no longer available in this room.' : result.message) : '';
     try { await this.loadSnapshot(listener, unavailable); }
     catch { this.emit(listener, { message: result.ok ? `${success} Refresh when connected for status.` : `${failure} Refresh when connected.` }); return; }
-    this.emit(listener, { message: result.ok ? success : `${failure} Review the refreshed list before trying again.` });
+    this.emit(listener, { message: result.ok ? success : result.code === 'ROOM_RULES_REQUIRED'
+      ? failure : `${failure} Review the refreshed list before trying again.` });
   }
 }
 

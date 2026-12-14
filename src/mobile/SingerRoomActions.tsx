@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote } from '@ionic/react';
 import { chevronForwardOutline, imagesOutline, musicalNotesOutline, pulseOutline, starOutline, timeOutline } from 'ionicons/icons';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
-import type { GuestView, SingerClient, Song } from '../remote/client';
+import { canSubmitGuestPhoto, type GuestView, type SingerClient, type Song } from '../remote/client';
 import { prepareGuestPhoto } from '../remote/photo';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 
@@ -74,8 +74,8 @@ export function SingerRoomActions({ client, view, listen, openPhoto }: Props & {
         <button type="submit" className="singer-primary-action" disabled={locked}>Send Suggestion</button>
       </form>
     </SingerSettingsDisclosure>
-    {snapshot.photoEnabled && <IonItem className="singer-settings-row" button lines="none" detail detailIcon={chevronForwardOutline}
-      aria-haspopup="dialog" disabled={locked} onClick={openPhoto}>
+    {canSubmitGuestPhoto(snapshot) && <IonItem className="singer-settings-row" button lines="none" detail detailIcon={chevronForwardOutline}
+      aria-haspopup="dialog" disabled={locked || snapshot.roomRules?.acceptedAt === null} onClick={openPhoto}>
       <IonIcon icon={imagesOutline} slot="start" aria-hidden="true" /><IonLabel>Cast Photo</IonLabel>
     </IonItem>}
   </IonList>;
@@ -85,8 +85,8 @@ export function SingerPhotoSubmission({ client, view, listen, standalone = false
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
-  if (!view.snapshot?.photoEnabled) return null;
-  const locked = view.busy || view.uncertain || view.connection !== 'live';
+  if (!canSubmitGuestPhoto(view.snapshot)) return null;
+  const locked = view.busy || view.uncertain || view.connection !== 'live' || view.snapshot?.roomRules?.acceptedAt === null;
   const form = <form onSubmit={event => {
         event.preventDefault();
         if (!photo || photoBusy) return;
@@ -96,9 +96,11 @@ export function SingerPhotoSubmission({ client, view, listen, standalone = false
           .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
           .finally(() => setPhotoBusy(false));
       }}>
-        <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" onChange={event => setPhoto(event.currentTarget.files?.[0] ?? null)} /></label>
+        <p>The host reviews your photo before it can appear on the singer screen.</p>
+        <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={locked || photoBusy}
+          onChange={event => setPhoto(event.currentTarget.files?.[0] ?? null)} /></label>
         <IonButton type="submit" className="singer-ion-action" expand={standalone ? 'block' : undefined} shape="round"
-          disabled={locked || photoBusy || !photo}>{photoBusy ? 'Preparing…' : 'Send Photo'}</IonButton>
+          disabled={locked || photoBusy || !photo}>{photoBusy ? 'Preparing…' : 'Send for Review'}</IonButton>
         {photoError && <p role="alert">{photoError}</p>}
       </form>;
   return standalone ? form : <details><summary>Send a Photo to the Screen</summary>{form}</details>;
