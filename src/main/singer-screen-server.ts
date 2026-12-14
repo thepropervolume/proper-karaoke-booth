@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { hostname } from 'node:os';
 import { isIP, type Socket } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { discoverSingerScreenAddresses } from './singer-screen-network';
+import { discoverSingerScreenAddresses, isPrivateSingerScreenIPv4, resolveSingerScreenHostname, singerScreenHostnameCandidates } from './singer-screen-network';
 
 export type SingerScreenFrame = Readonly<{ jpeg: Buffer; width: number; height: number; sequence: number }>;
 type FrameListener = (frame: SingerScreenFrame | null) => void;
@@ -37,7 +37,7 @@ export class SingerScreenFrameHub {
 
 export type SingerScreenServerStatus = {
   state: 'stopped' | 'listening' | 'failed'; port: number | null; bind: string | null;
-  urls: string[]; viewers: number; maxViewers: number; frameAvailable: boolean;
+  urls: string[]; localUrl?: string; viewers: number; maxViewers: number; frameAvailable: boolean;
   error?: 'port-in-use' | 'listen-failed';
 };
 export type SingerScreenStartOptions = { port?: number; bind?: string };
@@ -84,13 +84,19 @@ export class SingerScreenServer {
   private readonly maxViewers: number;
   private readonly slowClientMs: number;
   private readonly discoverAddresses: () => Promise<string[]>;
+  private readonly computerName: () => string;
+  private readonly resolveHostname?: (name: string) => Promise<string[]>;
+  private localHost?: string;
   private readonly networkCheckMs: number;
   private networkTimer: ReturnType<typeof setTimeout> | null = null;
   constructor(private readonly hub: SingerScreenFrameHub, options: {
     maxViewers?: number; slowClientMs?: number; discoverAddresses?: () => Promise<string[]>; networkCheckMs?: number;
+    computerName?: () => string; resolveHostname?: (name: string) => Promise<string[]>;
   } = {}) {
     this.maxViewers = options.maxViewers ?? 64; this.slowClientMs = options.slowClientMs ?? 3000;
     this.discoverAddresses = options.discoverAddresses ?? discoverSingerScreenAddresses;
+    this.computerName = options.computerName ?? hostname;
+    this.resolveHostname = options.resolveHostname;
     this.networkCheckMs = options.networkCheckMs ?? 30_000;
     if (!Number.isInteger(this.maxViewers) || this.maxViewers < 1 || this.maxViewers > 256 ||
       !Number.isInteger(this.slowClientMs) || this.slowClientMs < 10 || this.slowClientMs > 30_000 ||
@@ -103,6 +109,7 @@ export class SingerScreenServer {
       .map(([address]) => address.includes(':') ? `[${address}]` : address);
     return { state: addresses.length ? 'listening' : this.failure ? 'failed' : 'stopped', port, bind: this.bind,
       urls: port === null ? [] : addresses.map(address => `http://${address}:${port}`), viewers: this.clients.size,
+      ...(this.localHost && port !== null ? { localUrl: `http://${this.localHost}:${port}` } : {}),
       maxViewers: this.maxViewers, frameAvailable: this.hub.current !== null, ...(this.failure ? { error: this.failure } : {}) };
   }
   start(options: SingerScreenStartOptions = {}): Promise<SingerScreenServerStatus> {
@@ -131,6 +138,7 @@ export class SingerScreenServer {
     const addresses = bind === 'private' ? [...new Set(['127.0.0.1', ...approved])] : [bind];
     if (this.servers.size && this.boundPort === port && this.bind === bind &&
       addresses.length === this.servers.size && addresses.every(address => this.servers.get(address)?.listening)) {
+      await this.refreshLocalHost(addresses);
       this.scheduleNetworkCheck(options); return this.status();
     }
     await this.stopNow(); this.failure = undefined;
@@ -139,12 +147,18 @@ export class SingerScreenServer {
       for (const address of addresses) await this.listen(address, this.boundPort ?? port);
       this.streamId = randomUUID();
       this.unsubscribe = this.hub.subscribe(frame => this.broadcast(frame));
+      await this.refreshLocalHost(addresses);
       this.scheduleNetworkCheck(options);
       return this.status();
     } catch (error) {
       await this.stopNow(); this.failure = (error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'port-in-use' : 'listen-failed';
       throw new Error(this.failure === 'port-in-use' ? 'Singer screen port is already in use. Choose another port.' : 'Singer screen could not start. Check the local network address and port.');
     }
+  }
+  private async refreshLocalHost(addresses: string[]): Promise<void> {
+    this.localHost = await resolveSingerScreenHostname(
+      singerScreenHostnameCandidates(this.computerName()), addresses.filter(isPrivateSingerScreenIPv4), this.resolveHostname,
+    );
   }
   private async listen(address: string, port: number): Promise<void> {
     const server = createServer({ maxHeaderSize: 8192 }, (request, response) => this.handle(request, response));
@@ -179,7 +193,7 @@ export class SingerScreenServer {
   }
   private async stopNow(): Promise<void> {
     if (this.networkTimer) clearTimeout(this.networkTimer); this.networkTimer = null;
-    const servers = [...this.servers.values()]; this.servers.clear(); this.boundPort = null; this.bind = null; this.failure = undefined;
+    const servers = [...this.servers.values()]; this.servers.clear(); this.boundPort = null; this.bind = null; this.failure = undefined; this.localHost = undefined;
     this.unsubscribe?.(); this.unsubscribe = null;
     for (const client of [...this.clients]) { this.removeClient(client); client.response.destroy(); }
     if (servers.length) {
@@ -193,8 +207,7 @@ export class SingerScreenServer {
     if (!raw || raw.length > 255 || raw !== raw.trim() || /[\s\\/?#@]/.test(raw)) return false;
     try {
       const url = new URL('http://' + raw), name = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-      const local = hostname().toLowerCase();
-      const allowed = new Set(['localhost', '127.0.0.1', '::1', local, `${local}.local`, ...this.servers.keys()]);
+      const allowed = new Set(['localhost', '127.0.0.1', '::1', ...singerScreenHostnameCandidates(this.computerName()), ...this.servers.keys()]);
       if (Number(url.port || 80) !== this.boundPort || !allowed.has(name)) return false;
       const origin = request.headers.origin;
       return !origin || origin === url.origin;

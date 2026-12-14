@@ -15,3 +15,19 @@ export function matchesCatalogQuery(song: { artist: string; title: string }, que
   const haystack = `${song.artist} ${song.title}`.toLocaleLowerCase();
   return terms.every(term => haystack.includes(term));
 }
+
+export const GUEST_CATALOG_ORDER_HEADER = 'x-tpv-guest-catalog-order';
+export type GuestCatalogOrder = 'recent' | 'title';
+export const isGuestCatalogVersion = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+type CatalogRecording = { id: string; title: string; artist: string };
+const byName = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+
+/** Dates are canonical YYYY-MM-DD library addition dates. Undated songs follow the dated ones. */
+export function orderGuestCatalog<Song extends CatalogRecording>(songs: readonly Song[], addedDate?: (song: Song) => string | undefined) {
+  const rows = songs.map(song => ({ song, date: addedDate?.(song) ?? '' }));
+  const order: GuestCatalogOrder = rows.some(row => row.date) ? 'recent' : 'title';
+  rows.sort((a, b) => b.date.localeCompare(a.date) || byName.compare(a.song.title, b.song.title) ||
+    byName.compare(a.song.artist, b.song.artist) || a.song.id.localeCompare(b.song.id));
+  return { order, songs: rows.map(row => row.song) };
+}

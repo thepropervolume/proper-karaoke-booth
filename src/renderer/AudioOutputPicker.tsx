@@ -19,7 +19,7 @@ export function AudioOutputPicker({ value, onChange }: { value: string; onChange
   }, []);
   const missing = value && !devices.some(device => device.deviceId === value);
   return <>
-    <div className="settings-inline-help"><label htmlFor="settings-audio-output">Output Device</label><SettingsHelp label="Output device help" text="Changing the output or unplugging a device pauses active playback. Resume when the output is ready. System default follows your operating system." /></div>
+    <div className="settings-inline-help"><label htmlFor="settings-audio-output">Output Device</label><SettingsHelp label="Output device help" text="System Default follows your operating system. If a selected device disconnects, playback uses System Default while that device is unavailable. Choosing a new output here pauses the current song." /></div>
     <select id="settings-audio-output" value={value} onChange={event => onChange(event.target.value)}>
       <option value="">System default</option>
       {missing && <option value={value}>Previously selected output unavailable</option>}

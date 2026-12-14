@@ -9,6 +9,7 @@ import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
+import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
 
 const origin = 'https://queue.example.test';
 const token = 'a'.repeat(43), second = 'b'.repeat(43);
@@ -75,6 +76,58 @@ test('room contact forwards only the authorized account email and projects a boo
     const responses = [{ requestId: request.requestId, status: 200, body: { shared: true, email } }];
     assert.equal((await call('/v1/relay/host/reply', { ...identity, responses }, { token })).status, 200);
     assert.deepEqual(await (await result).json(), { shared: true });
+  }, false, true, undefined, accounts);
+});
+
+test('singer identity negotiates per room and sends only relay-verified account keys to a capable host', async () => {
+  const proof = 'c'.repeat(43), proofHash = createHash('sha256').update(proof).digest('hex');
+  const deviceProof = 'd'.repeat(43), email = 'singer@example.test';
+  const accountKey = createHash('sha256').update('tpv-cohost-account-v1:2').digest('hex');
+  const empty = async () => null, noop = async () => {};
+  const accounts = new MobileAccounts({
+    account: empty, registerPassword: empty, link: empty, redeem: empty,
+    session: async hash => hash === proofHash ? { id: 2, name: 'Singer', passwordHash: 'test', email } : null,
+    addSession: async () => false, deleteAccount: async () => false,
+    addLink: noop, removeLink: noop, removeSession: noop,
+  }, noop);
+  await fixture(async call => {
+    const opened = await (await call('/v1/relay/host/open', { slug: 'identity-room', openId: randomUUID() }, { token })).json();
+    const identity = { roomId: opened.roomId, generation: opened.generation };
+    const poll = () => call('/v1/relay/host/poll', identity, { token });
+    await poll();
+    const path = `/v1/relay/rooms/${identity.roomId}/${identity.generation}/guest/`;
+    const identityHeaders = { [REMOTE_SINGER_IDENTITY_HEADER]: '1' };
+    const joinHeaders = { ...identityHeaders, [REMOTE_SINGER_DEVICE_HEADER]: deviceProof, 'x-tpv-cohost-account': proof };
+    const admission = { showId: randomUUID(), hostEpoch: randomUUID(), revision: 1 };
+    const join = { joinId: randomUUID(), resumeSecret: second, name: 'Singer', expectedRevision: 1 };
+    assert.equal((await call(path + 'join', { ...join, accountKey }, { origin, headers: joinHeaders })).status, 400);
+    assert.equal((await call(path + 'join', { ...join, deviceProof }, { origin, headers: joinHeaders })).status, 400);
+    assert.equal((await call(path + 'join', join, { origin, headers: { ...joinHeaders, 'x-tpv-cohost-account': token } })).status, 401);
+    for (const supportsIdentity of [false, true]) {
+      const pendingAdmission = call(path + 'admission', {}, { origin, headers: identityHeaders });
+      const { requests: [admissionCall] } = await (await poll()).json();
+      const responses = [{ requestId: admissionCall.requestId, status: 200,
+        body: { ...admission, ...(supportsIdentity ? { singerIdentity: true } : {}) } }];
+      assert.equal((await call('/v1/relay/host/reply', { ...identity, responses }, { token })).status, 200);
+      assert.deepEqual(await (await pendingAdmission).json(), responses[0].body);
+      const pendingJoin = call(path + 'join', join, { origin, headers: joinHeaders });
+      const { requests: [joinCall] } = await (await poll()).json();
+      const expected = supportsIdentity ? { ...join, singerIdentity: true, deviceProof, accountKey } : join;
+      assert.deepEqual(joinCall.payload, expected);
+      assert.equal(JSON.stringify(joinCall).includes(proof), false);
+      assert.equal(JSON.stringify(joinCall).includes(email), false);
+      const error = supportsIdentity ? 'NAME_TAKEN' : 'REVISION_CONFLICT';
+      const joinReplies = [{ requestId: joinCall.requestId, status: 409, body: { error, private: 'hidden' } }];
+      assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: joinReplies }, { token })).status, 200);
+      const rejected = await pendingJoin;
+      assert.equal(rejected.status, 409);
+      assert.deepEqual(await rejected.json(), { error });
+    }
+    const legacy = call(path + 'admission', {}, { origin });
+    const { requests: [legacyCall] } = await (await poll()).json();
+    const responses = [{ requestId: legacyCall.requestId, status: 200, body: { ...admission, singerIdentity: true } }];
+    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses }, { token })).status, 200);
+    assert.deepEqual(await (await legacy).json(), admission);
   }, false, true, undefined, accounts);
 });
 
@@ -150,6 +203,9 @@ test('mobile catalog is bounded read-only search and never an arbitrary URL prox
   assert.equal((await call('/v1/mobile/catalog', { query: 'Oasis' })).status, 403);
   assert.equal((await call('/v1/mobile/catalog', { query: 'Oasis', url: 'http://private.test' }, { origin })).status, 400);
   assert.equal((await call('/v1/mobile/catalog', { query: 'O' }, { origin })).status, 400);
+  assert.equal((await call('/v1/mobile/catalog', { query: '' }, { origin })).status, 400);
+  assert.equal((await call('/v1/mobile/catalog', { query: '', order: 'recent' }, { origin })).status, 200);
+  assert.equal((await call('/v1/mobile/catalog', { query: '', order: 'recent', source: 'karafun' }, { origin })).status, 400);
   const response = await call('/v1/mobile/catalog', { query: 'Oasis' }, { origin });
   assert.equal(response.status, 200); assert.equal((await response.json()).items[0].title, 'Oasis');
   assert.equal(response.headers.get('cache-control'), 'no-store');

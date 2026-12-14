@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { JoinRevisionConflict, SingerClient } from '../../src/remote/client';
+import { JoinIdentityRejected, JoinRevisionConflict, SingerClient } from '../../src/remote/client';
 import { INTERNET_QUEUE_ORIGIN, mobileCoHostRoomLink, validSessionLink, validateSessionSlug, type InternetSessionStatus } from '../../src/remote/internet-session-control';
 import { InternetSessionEnded, internetGuestTransport, lookupInternetSingerRoom } from '../../src/remote/internet-transport';
 
@@ -63,9 +63,53 @@ test('stale generation permanently stops the adapter rather than looking up a re
   assert.equal(calls, 1); assert.equal(ended, 1);
 });
 
+test('an expired room notifies the UI only once without sending a join', async () => {
+  let ended = 0;
+  const transport = internetGuestTransport({ ...room(), expiresAt: Date.now() - 1 }, {
+    fetch: async () => assert.fail('An expired room must not receive a request'),
+    onEnded: () => { ended++; },
+  });
+  await assert.rejects(transport.admission(''), { message: 'This show is no longer available.' });
+  await assert.rejects(transport.join('', 'join', 'resume', 'Sam', 1), InternetSessionEnded);
+  assert.equal(ended, 1);
+});
+
+test('only a negotiated join sends private identity headers and expired account proof does not fall back to a guest', async () => {
+  const validToken = 'A'.repeat(43);
+  for (const supported of [false, true]) {
+    const sent: { operation: string; headers: Headers; body: string }[] = [];
+    const transport = internetGuestTransport(room(), { fetch: async (input, init) => {
+      const operation = new URL(String(input)).pathname.split('/').at(-1)!;
+      const headers = new Headers(init?.headers);
+      sent.push({ operation, headers, body: String(init?.body) });
+      if (operation === 'admission') return response({
+        showId: 'show-00001', hostEpoch: 'epoch-0001', revision: 1, ...(supported ? { singerIdentity: true } : {})
+      });
+      if (operation === 'join') return supported ? response({ error: 'UNAUTHORIZED' }, 401) : response({ session: 'B'.repeat(43), singerId: 'singer-00001' });
+      return response(snapshot());
+    } });
+    const client = new SingerClient(transport, '', () => randomUUID());
+    await client.join('Sam', () => {}, { accountToken: validToken });
+    assert.equal(sent[0].headers.get('x-tpv-singer-identity'), '1');
+    assert.equal(sent[0].headers.get('x-tpv-cohost-account'), null);
+    assert.equal(sent[1].headers.get('x-tpv-singer-identity'), supported ? '1' : null);
+    assert.equal(sent[1].headers.get('x-tpv-cohost-account'), supported ? validToken : null);
+    assert.equal(sent[1].headers.get('x-tpv-singer-device'), null);
+    assert.ok(sent.every(request => !request.body.includes(validToken)));
+    assert.equal(client.state().joined, !supported);
+    assert.equal(client.state().joinUncertain, false);
+    if (supported) {
+      assert.equal(sent.filter(request => request.operation === 'join').length, 1);
+      assert.match(client.state().message, /sign-in has expired/);
+    }
+  }
+});
+
 test('relay join preserves the proven revision conflict while uncertain service responses stay errors', async () => {
   const conflict = internetGuestTransport(room(), { fetch: async () => response({ error: 'REVISION_CONFLICT' }, 409) });
   await assert.rejects(conflict.join('', 'join', 'resume', 'Sam', 0), JoinRevisionConflict);
+  const nameTaken = internetGuestTransport(room(), { fetch: async () => response({ error: 'NAME_TAKEN' }, 409) });
+  await assert.rejects(nameTaken.join('', 'join', 'resume', 'Sam', 0, {}), (error: unknown) => error instanceof JoinIdentityRejected && error.reason === 'NAME_TAKEN');
   const uncertain = internetGuestTransport(room(), { fetch: async () => response({ error: 'UNCERTAIN' }, 503) });
   await assert.rejects(uncertain.join('', 'join', 'resume', 'Sam', 0), error => !(error instanceof JoinRevisionConflict));
 });
@@ -75,6 +119,16 @@ test('lookup validates the exact requested slug and rejects an oversized respons
   assert.deepEqual(await lookupInternetSingerRoom(current.slug, async input => { assert.equal(String(input), `${INTERNET_QUEUE_ORIGIN}/v1/relay/lookup/${current.slug}`); return response(current); }), current);
   await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ ...current, slug: 'other-show' })));
   await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ ...current, extra: 'x'.repeat(9000) })));
+});
+
+test('lookup distinguishes unavailable shows from temporary service errors', async () => {
+  const current = room();
+  for (const status of [404, 410]) {
+    await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ error: 'ROOM_UNAVAILABLE' }, status)), InternetSessionEnded);
+  }
+  await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ ...current, expiresAt: Date.now() - 1 })), InternetSessionEnded);
+  await assert.rejects(lookupInternetSingerRoom(current.slug, async () => response({ error: 'UNAVAILABLE' }, 503)),
+    error => !(error instanceof InternetSessionEnded));
 });
 
 test('malformed successful identity/snapshot/catalog responses are rejected before entering singer state', async () => {

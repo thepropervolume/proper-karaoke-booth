@@ -6,24 +6,28 @@ import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
 import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
 import type { GuestStage } from '../domain/guest-stage';
-import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { normalizeGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 import type { GuestSongMetadata } from '../domain/guest-song-metadata';
 import type { CoHostCommand, CoHostReply } from '../domain/cohost';
+import { cleanRemoteSingerName, remoteSingerNameKey } from '../domain/remote-singer-identity';
 
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
   stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
+  catalogOrder?: GuestCatalogOrder; catalogVersion?: string;
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
+export type GuestAdmission = { showId: string; hostEpoch: string; revision: number; singerIdentity?: true };
+export type GuestJoinIdentity = { deviceProof?: string; accountToken?: string };
 export type GuestTransport = {
-  admission(invitation: string): Promise<{ showId: string; hostEpoch: string; revision: number }>;
-  join(invitation: string, joinId: string, resumeSecret: string, name: string, revision: number): Promise<{ session: string; singerId: string }>;
+  admission(invitation: string): Promise<GuestAdmission>;
+  join(invitation: string, joinId: string, resumeSecret: string, name: string, revision: number, identity?: GuestJoinIdentity): Promise<{ session: string; singerId: string }>;
   resume(resumeSecret: string): Promise<{ session: string; singerId: string }>;
   snapshot(session: string): Promise<GuestSnapshot>;
   roomEmail?(session: string, accountToken: string, action: RoomEmailAction): Promise<boolean>;
   coHost?(session: string, accountToken?: string, command?: CoHostCommand): Promise<CoHostReply>;
-  catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null }>;
+  catalog(session: string, offset: number, limit: number, query?: string): Promise<{ revision: number; items: Song[]; nextOffset: number | null; catalogVersion?: string }>;
   submit(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments }): Promise<Outcome>;
   withdraw(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; requestId: string }): Promise<Outcome>;
   setAvailability?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; minutes: number }): Promise<Outcome>;
@@ -37,13 +41,13 @@ export type GuestTransport = {
 
 export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs: Song[]; nextOffset: number | null; busy: boolean;
   songOffers?: SongOfferBoard | null;
-  message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean;
+  message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean; catalogQuery?: string;
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null };
 type CatalogPage = Awaited<ReturnType<GuestTransport['catalog']>>;
 const SONGS_PER_PAGE = 50;
 // Refresh active provider grants before the host's ten-minute receipt lifetime expires.
 const CATALOG_REFRESH_AGE_MS = 8 * 60_000;
-type PendingJoin = { name: string; id: string; secret: string; revision: number };
+type PendingJoin = { name: string; id: string; secret: string; revision: number; identity?: GuestJoinIdentity };
 type PendingRequest =
   | { kind: 'song'; command: Parameters<GuestTransport['submit']>[1] }
   | { kind: 'withdraw'; command: Parameters<GuestTransport['withdraw']>[1] }
@@ -61,7 +65,18 @@ function validOutcome(value: unknown): value is Outcome {
 /** A specifically identified, rolled-back admission conflict; no guest was created. */
 export class JoinRevisionConflict extends Error {}
 
-/** All bearer credentials and invitation remain private to this object and live only in memory. */
+/** The authority refused the join before creating a session. */
+export class JoinIdentityRejected extends Error {
+  constructor(readonly reason: 'NAME_TAKEN' | 'SINGER_PERFORMING' | 'SIGN_IN_REQUIRED') { super(reason); }
+}
+
+const joinIdentityErrorMessages = {
+  NAME_TAKEN: 'That singer name is already in use. Choose a different name to join.',
+  SINGER_PERFORMING: 'A singer with that name is performing. Choose a different name or wait until the song ends.',
+  SIGN_IN_REQUIRED: 'Your account sign-in has expired. Sign in again, then return to the room.',
+} as const;
+
+/** The invitation, room session and account proof remain in memory. */
 export class SingerClient {
   private invitation: string;
   private catalogQuery = '';
@@ -100,28 +115,40 @@ export class SingerClient {
     return shared;
   }
   /** A lost join response can be retried using the exact same identity and revision. */
-  async join(name: string, listener: (view: GuestView) => void): Promise<void> {
+  async join(name: string, listener: (view: GuestView) => void, options: { accountToken?: string; sharedDevice?: boolean } = {}): Promise<void> {
     if (this.view.busy || this.session) return;
-    const cleaned = name.trim();
-    if (!cleaned || cleaned.length > 100) { this.emit(listener, { message: 'Enter a name of up to 100 characters.' }); return; }
+    const cleaned = cleanRemoteSingerName(name);
+    if (!cleaned || cleaned.length > 100 || /[\x00-\x1f\x7f]/u.test(cleaned)) { this.emit(listener, { message: 'Enter a name of up to 100 characters.' }); return; }
+    const accountToken = options.sharedDevice ? undefined : options.accountToken;
+    if (this.pendingJoin?.identity && this.pendingJoin.identity.accountToken !== accountToken) this.pendingJoin = null;
     if (this.pendingJoin && this.pendingJoin.name !== cleaned) { this.emit(listener, { message: 'Retry with the same name to recover your earlier join attempt.' }); return; }
     this.emit(listener, { busy: true, message: '' });
     try {
       if (!this.pendingJoin) {
         const info = await this.transport.admission(this.invitation);
-        this.pendingJoin = { name: cleaned, id: this.random(), secret: this.random(), revision: info.revision };
+        let identity: GuestJoinIdentity | undefined;
+        if (info.singerIdentity) {
+          identity = {};
+          if (accountToken) identity.accountToken = accountToken;
+          if (!options.sharedDevice) identity.deviceProof = await singerDeviceProof(info.showId, cleaned);
+        }
+        this.pendingJoin = { name: cleaned, id: this.random(), secret: this.random(), revision: info.revision, identity };
       }
       const pending = this.pendingJoin;
-      const joined = await this.transport.join(this.invitation, pending.id, pending.secret, pending.name, pending.revision);
+      const joined = await this.transport.join(this.invitation, pending.id, pending.secret, pending.name, pending.revision, pending.identity);
       if (typeof joined.session !== 'string' || !joined.session || typeof joined.singerId !== 'string' || !joined.singerId) throw new Error('Invalid singer identity.');
       this.session = joined.session; this.singerId = joined.singerId; this.resumeSecret = pending.secret;
       this.invitation = ''; this.pendingJoin = null;
       this.emit(listener, { joined: true, joinUncertain: false });
       await this.loadSnapshot(listener);
     } catch (error) {
-      if (!this.session && error instanceof JoinRevisionConflict) {
+      if (!this.session && (error instanceof JoinRevisionConflict || error instanceof JoinIdentityRejected)) {
+        // Older room connections also use the revision code for a refused name.
+        const conflictMessage = this.pendingJoin?.identity
+          ? 'The show changed while you joined. Please try again.'
+          : 'Could not join under that name. Try again or choose a different name.';
         this.pendingJoin = null;
-        this.emit(listener, { joinUncertain: false, message: 'The show changed while you joined. Please try again.' });
+        this.emit(listener, { joinUncertain: false, message: error instanceof JoinIdentityRejected ? joinIdentityErrorMessages[error.reason] : conflictMessage });
       } else this.emit(listener, { joinUncertain: !!this.pendingJoin, message: this.session ? 'Joined, but the show could not be loaded. Refresh to reconnect.' : this.pendingJoin ? 'Could not confirm joining. Retry with the same name.' : 'Could not reach the room. Check your connection or ask your host to confirm the room is open and share a current link.' });
     } finally { this.emit(listener, { busy: false }); }
   }
@@ -135,7 +162,7 @@ export class SingerClient {
       if (!snapshot || snapshot.singerId !== this.singerId || previous && snapshot.showId !== previous.showId) throw new Error('Singer identity changed.');
       const newEpoch = !!previous && previous.hostEpoch !== snapshot.hostEpoch;
       if (previous && !newEpoch && previous.revision > snapshot.revision) return null;
-      const catalogChanged = !previous || newEpoch || previous.catalogNextOffset !== snapshot.catalogNextOffset ||
+      const catalogChanged = !previous || newEpoch || previous.catalogNextOffset !== snapshot.catalogNextOffset || previous.catalogVersion !== snapshot.catalogVersion ||
         JSON.stringify(previous.sources) !== JSON.stringify(snapshot.sources) ||
         JSON.stringify(previous.subscribedSources) !== JSON.stringify(snapshot.subscribedSources) || JSON.stringify(previous.catalog) !== JSON.stringify(snapshot.catalog);
       if (catalogChanged) this.catalogNeedsRefresh = true;
@@ -182,7 +209,8 @@ export class SingerClient {
     for (let index = query ? 0 : 1; index < depth && nextOffset !== null; index++) {
       const page = await this.transport.catalog(this.session, nextOffset, SONGS_PER_PAGE, query);
       if (!valid()) return null;
-      if (page.revision !== snapshot.revision) throw new Error('Catalog changed while loading.');
+      if (page.revision !== snapshot.revision || (!query && page.catalogVersion !== snapshot.catalogVersion))
+        throw new Error('Catalog changed while loading.');
       items.push(...page.items);
       nextOffset = page.nextOffset;
     }
@@ -241,7 +269,7 @@ export class SingerClient {
     this.catalogQuery = normalized;
     this.catalogDepth = 1;
     this.catalogRevision = null;
-    this.emit(listener, { songs: [], nextOffset: null, searching: true, message: '' });
+    this.emit(listener, { catalogQuery: normalized, songs: [], nextOffset: null, searching: true, message: '' });
     await new Promise(resolve => setTimeout(resolve, 250));
     if (!valid()) return;
     if (!this.session || !this.view.snapshot) { this.emit(listener, { searching: false }); return; }
@@ -273,10 +301,11 @@ export class SingerClient {
     const valid = () => generation === this.catalogGeneration;
     this.emit(listener, { busy: true, message: this.view.uncertain ? this.view.message : '' });
     try {
-      if (this.catalogRevision === snapshot.revision) {
+      if (this.catalogRevision === snapshot.revision && (this.catalogQuery || !this.catalogNeedsRefresh)) {
         const page = await this.transport.catalog(this.session, offset, SONGS_PER_PAGE, this.catalogQuery).catch(() => null);
         if (!valid()) return;
-        if (page?.revision === snapshot.revision && this.view.snapshot?.revision === snapshot.revision && this.view.snapshot.hostEpoch === snapshot.hostEpoch) {
+        if (page?.revision === snapshot.revision && this.view.snapshot?.revision === snapshot.revision && this.view.snapshot.hostEpoch === snapshot.hostEpoch &&
+          (this.catalogQuery || page.catalogVersion === snapshot.catalogVersion && this.view.snapshot.catalogVersion === snapshot.catalogVersion)) {
           this.publishCatalog(listener, { ...page, items: [...this.view.songs, ...page.items] }, depth, this.catalogReadAt);
           return;
         }
@@ -439,9 +468,28 @@ export class SingerClient {
   }
 }
 
-function randomSecret(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
+function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function randomSecret(): string {
+  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+const singerDeviceStorageKey = 'tpv-singer-device-seed-v1';
+async function singerDeviceProof(showId: string, name: string): Promise<string | undefined> {
+  try {
+    let seed = localStorage.getItem(singerDeviceStorageKey) ?? '';
+    if (!/^[A-Za-z0-9_-]{43}$/.test(seed)) {
+      seed = randomSecret();
+      localStorage.setItem(singerDeviceStorageKey, seed);
+    }
+    // A new proof for every show and canonical name avoids sharing a browser identifier across rooms.
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', encoder.encode(seed), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const scope = encoder.encode(JSON.stringify([showId, remoteSingerNameKey(name)]));
+    return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, scope)));
+  } catch { return undefined; }
 }
 
 /** Read once and remove the invitation from the address bar and browser history immediately. */

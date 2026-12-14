@@ -3,9 +3,10 @@ import type { Outcome, RequestStatus } from '../domain';
 import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatalogSourceList, type SubscribedCatalogSource } from '../domain/guest-sources';
 import type { SourceId } from '../domain/settings';
 import type { RecordingKey } from '../domain/song-rating';
-import type { GuestSnapshot, Song } from './client';
+import type { GuestAdmission, GuestSnapshot, GuestTransport, Song } from './client';
 import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
+import { isGuestCatalogVersion } from '../domain/guest-catalog-search';
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const fields = (value: Record<string, unknown>, required: string[], optional: string[] = []) =>
@@ -31,9 +32,16 @@ function songs(value: unknown, limit: number): Song[] {
   return result;
 }
 
-export function parseGuestAdmission(value: unknown): { showId: string; hostEpoch: string; revision: number } {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision']) || !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision)) return invalid();
-  return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision };
+export function parseGuestAdmission(value: unknown): GuestAdmission {
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision'], ['singerIdentity']) || !id(value.showId) || !id(value.hostEpoch) ||
+      !integer(value.revision) || Object.hasOwn(value, 'singerIdentity') && value.singerIdentity !== true) return invalid();
+  return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision, ...(value.singerIdentity === true ? { singerIdentity: true } : {}) };
+}
+
+export function parseGuestJoinConflict(value: unknown): 'REVISION_CONFLICT' | 'NAME_TAKEN' | 'SINGER_PERFORMING' | undefined {
+  if (!record(value) || !fields(value, ['error'])) return;
+  const { error } = value;
+  if (error === 'REVISION_CONFLICT' || error === 'NAME_TAKEN' || error === 'SINGER_PERFORMING') return error;
 }
 
 export function parseGuestJoin(value: unknown): { session: string; singerId: string } {
@@ -41,16 +49,17 @@ export function parseGuestJoin(value: unknown): { session: string; singerId: str
   return { session: value.session, singerId: value.singerId };
 }
 
-export function parseGuestCatalog(value: unknown, offset: number, limit: number): { revision: number; items: Song[]; nextOffset: number | null } {
-  if (!record(value) || !fields(value, ['revision', 'items', 'nextOffset']) || !integer(value.revision) || !integer(offset) || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+export function parseGuestCatalog(value: unknown, offset: number, limit: number): Awaited<ReturnType<GuestTransport['catalog']>> {
+  if (!record(value) || !fields(value, ['revision', 'items', 'nextOffset'], ['catalogVersion']) || !integer(value.revision) || !integer(offset) || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+      (value.catalogVersion !== undefined && !isGuestCatalogVersion(value.catalogVersion)) ||
       !(value.nextOffset === null || integer(value.nextOffset) && value.nextOffset === offset + limit)) return invalid();
   const items = songs(value.items, limit);
   if (value.nextOffset !== null && items.length !== limit) return invalid();
-  return { revision: value.revision, items, nextOffset: value.nextOffset };
+  return { revision: value.revision, items, nextOffset: value.nextOffset, ...(value.catalogVersion ? { catalogVersion: value.catalogVersion } : {}) };
 }
 
 export function parseGuestSnapshot(value: unknown): GuestSnapshot {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled', 'requestAdjustments', 'subscribedSources']) ||
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled', 'requestAdjustments', 'subscribedSources', 'catalogOrder', 'catalogVersion']) ||
       !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision) || !id(value.singerId) || !text(value.singerName, 100) ||
       value.unavailableUntilMs !== undefined && !integer(value.unavailableUntilMs) || value.serverNowMs !== undefined && !integer(value.serverNowMs) ||
       value.requestsTruncated !== undefined && typeof value.requestsTruncated !== 'boolean' ||
@@ -58,6 +67,8 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
       value.photoEnabled !== undefined && typeof value.photoEnabled !== 'boolean' ||
       value.songOffersEnabled !== undefined && value.songOffersEnabled !== true ||
       value.requestAdjustments !== undefined && value.requestAdjustments !== true ||
+      value.catalogOrder !== undefined && value.catalogOrder !== 'recent' && value.catalogOrder !== 'title' ||
+      value.catalogVersion !== undefined && !isGuestCatalogVersion(value.catalogVersion) ||
       value.sources !== undefined && !isGuestSourceList(value.sources) ||
       value.subscribedSources !== undefined && !isSubscribedCatalogSourceList(value.subscribedSources, value.sources) ||
       value.applauseCredits !== undefined && (!integer(value.applauseCredits) || value.applauseCredits > 5) ||
@@ -76,6 +87,8 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
   if (stage === null) return invalid();
   return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision, singerId: value.singerId, singerName: value.singerName,
     catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requests, ...(stage ? { stage } : {}),
+    ...(value.catalogOrder ? { catalogOrder: value.catalogOrder } : {}),
+    ...(value.catalogVersion ? { catalogVersion: value.catalogVersion } : {}),
     ...(value.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
     ...(value.requestAdjustments === true ? { requestAdjustments: true } : {}),
     ...(value.unavailableUntilMs !== undefined ? { unavailableUntilMs: value.unavailableUntilMs as number } : {}),

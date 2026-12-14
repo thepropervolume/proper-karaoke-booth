@@ -1,3 +1,5 @@
+import { AudioOutputRouter, type AudioRoute } from './audio-output';
+
 type AudioWithSink = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 type Start = { id: string; action: 'start'; generation: string; src: string; volume: number; deviceId: string; fadeMs?: number };
 export type BumperRequest = Start | { id: string; action: 'stop' };
@@ -6,8 +8,10 @@ const fadeClock: BumperFadeClock = { now: () => performance.now(), every(callbac
 
 /** One active audio element; host must serialize karaoke start behind the stop acknowledgement. */
 export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error?: string }) => void,
-  event: (value: { type: 'ended' | 'error'; generation: string }) => void, clock: BumperFadeClock = fadeClock) {
-  let active: { audio: AudioWithSink; generation: string | null; targetVolume: number; fraction: number } | null = null;
+  event: (value: { type: 'ended' | 'error'; generation: string }) => void, clock: BumperFadeClock = fadeClock,
+  reportFallback?: () => void) {
+  const output = new AudioOutputRouter(async () => navigator.mediaDevices.enumerateDevices());
+  let active: { audio: AudioWithSink; generation: string | null; targetVolume: number; fraction: number; deviceId: string } | null = null;
   let cancelFade: (() => void) | null = null;
   let cancellation = 0;
   let tail: Promise<unknown> = Promise.resolve();
@@ -36,17 +40,16 @@ export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error
         else {
           silence();
           const audio = new Audio() as AudioWithSink;
-          const player = { audio, generation: null as string | null, targetVolume: Math.max(0, Math.min(1, request.volume)), fraction: 1 };
+          const player = { audio, generation: null as string | null, targetVolume: Math.max(0, Math.min(1, request.volume)), fraction: 1, deviceId: request.deviceId };
           active = player;
           // Native media events can arrive after replacing a track. Bind the
           // callback to this element instead of reading a newer generation.
           for (const type of ['ended', 'error'] as const) audio.addEventListener(type, () => {
             if (active === player && player.generation === request.generation) event({ type, generation: request.generation });
           });
-          const deviceId = request.deviceId === 'default' ? '' : request.deviceId;
-          if (deviceId && !audio.setSinkId) throw new Error('This audio output cannot be selected on this device.');
-          if (audio.setSinkId) await audio.setSinkId(deviceId);
+          const routed = await output.follow(audio, player.deviceId, () => active === player && startToken === cancellation);
           if (startToken !== cancellation) throw new Error('Bumper playback was cancelled.');
+          if (routed === 'fallback') reportFallback?.();
           player.generation = request.generation;
           const fadeMs = Number.isFinite(request.fadeMs) ? Math.max(0, Math.min(1700, request.fadeMs!)) : 0;
           player.fraction = fadeMs ? 0 : 1;
@@ -76,15 +79,15 @@ export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error
   return {
     handle,
     setVolume(value: number) { if (active && Number.isFinite(value)) { active.targetVolume = Math.max(0, Math.min(1, value)); active.audio.volume = active.targetVolume * active.fraction; } },
-    // Call on devicechange immediately, before asynchronously validating the output.
-    muteForOutputChange() {
-      cancellation++;
-      cancelFade?.(); cancelFade = null;
-      if (active) {
-        active.audio.muted = true;
-        const generation = active.generation;
-        active.generation = null;
-        if (generation) event({ type: 'error', generation });
+    async refreshOutput(): Promise<AudioRoute | null> {
+      const player = active, generation = player?.generation;
+      if (!player || !generation) return null;
+      const stillCurrent = () => active === player && player.generation === generation;
+      try {
+        return await output.follow(player.audio, player.deviceId, stillCurrent);
+      } catch {
+        if (stillCurrent()) { silence(); event({ type: 'error', generation }); }
+        return null;
       }
     },
   };

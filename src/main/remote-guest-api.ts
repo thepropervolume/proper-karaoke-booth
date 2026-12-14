@@ -1,10 +1,13 @@
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
+import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { JoinRevisionConflict, type RemoteQueue } from './remote-queue';
+import { JoinRevisionConflict, RemoteSingerNameConflict, type RemoteQueue } from './remote-queue';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
+import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
+import { isRelaySecret } from '../relay/protocol';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
   Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer'>> &
@@ -61,32 +64,43 @@ export function createGuestApiHandler(authority: GuestAuthority) {
     try { payload = await body(request, maximum); } catch (error) { if (error instanceof BodyLimitError) refuseLarge(request, response); else fail(response, 400); return true; }
     finally { if (photo) photoReading = false; }
     if (!object(payload)) { fail(response, 400); return true; }
+    const singerIdentity = request.headers[REMOTE_SINGER_IDENTITY_HEADER] === '1';
     try {
       let result: unknown;
       switch (request.url) {
         case '/api/v1/admission':
           if (!exact(payload, ['invitation']) || bearer) throw new Error();
-          result = authority.admissionInfo(payload.invitation); break;
-        case '/api/v1/join':
+          result = { ...authority.admissionInfo(payload.invitation), ...(singerIdentity ? { singerIdentity: true } : {}) }; break;
+        case '/api/v1/join': {
           if (!exact(payload, ['invitation', 'joinId', 'resumeSecret', 'name', 'expectedRevision']) || bearer) throw new Error();
-          result = authority.join(payload.invitation, payload.joinId, payload.resumeSecret, payload.name, payload.expectedRevision); break;
+          const deviceProof = singerIdentity ? request.headers[REMOTE_SINGER_DEVICE_HEADER] : undefined;
+          if (deviceProof !== undefined && !isRelaySecret(deviceProof)) throw new Error();
+          result = authority.join(payload.invitation, payload.joinId, payload.resumeSecret, payload.name, payload.expectedRevision,
+            undefined, deviceProof ? { deviceProof } : undefined);
+          break;
+        }
         case '/api/v1/resume':
           if (!exact(payload, ['resumeSecret']) || bearer) throw new Error();
           result = authority.resume(payload.resumeSecret); break;
         case '/api/v1/snapshot': {
           if (!exact(payload, []) || !bearer) throw new Error();
-          const { requestAdjustments, subscribedSources, ...snapshot } = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, ...snapshot } = authority.snapshot(bearer);
           result = { ...snapshot,
+            ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),
             ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
           break;
         }
-        case '/api/v1/catalog':
+        case '/api/v1/catalog': {
           if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || !bearer || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') throw new Error();
-          result = authority.searchCatalog && payload.query
+          const page = authority.searchCatalog && payload.query
             ? await authority.searchCatalog(bearer, payload.offset, payload.limit, payload.query as string)
-            : authority.catalog(bearer, payload.offset, payload.limit, payload.query as string | undefined); break;
+            : authority.catalog(bearer, payload.offset, payload.limit, payload.query as string | undefined);
+          if (request.headers[GUEST_CATALOG_ORDER_HEADER] === '1') result = page;
+          else result = { revision: page.revision, items: page.items, nextOffset: page.nextOffset };
+          break;
+        }
         case '/api/v1/song-offers':
           if (!bearer) throw new Error();
           if (exact(payload, []) && authority.songOffers) result = authority.songOffers(bearer);
@@ -119,6 +133,8 @@ export function createGuestApiHandler(authority: GuestAuthority) {
       reply(response, 200, result);
     } catch (error) {
       if (request.url === '/api/v1/join' && error instanceof JoinRevisionConflict) reply(response, 409, { error: 'REVISION_CONFLICT' });
+      else if (request.url === '/api/v1/join' && error instanceof RemoteSingerNameConflict)
+        reply(response, 409, { error: singerIdentity ? error.code : 'REVISION_CONFLICT' });
       else fail(response, 400);
     }
     return true;

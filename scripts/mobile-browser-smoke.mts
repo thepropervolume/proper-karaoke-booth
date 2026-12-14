@@ -24,7 +24,12 @@ const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }), { p
 const token = 'x'.repeat(43), slug = 'singer-rehearsal';
 const relay = await startQueueRelayService({ publicOrigin: origin, owners: [{ id: crypto.randomUUID(), tokenSha256: createHash('sha256').update(token).digest('hex') }],
   broker, staticHandler: createSingerStaticHandler(resolve('dist/ui')), port: 0, closeDependencies: () => db.close(), mobileEnabled: true,
-  mobileCatalog: async (_query, _signal, _fetch, cursor) => {
+  mobileCatalog: async (query, _signal, _fetch, cursor, recent) => {
+    if (!query && recent) return cursor
+      ? { items: [{ id: 'youtube_Catalog1234', provider: 'karaokenerds', videoId: 'Catalog1234', title: 'Older Public Arrangement', artist: 'Oasis',
+        metadata: { dateAdded: '2025-01-02' } }], nextCursor: null, order: 'recent' }
+      : { items: [{ id: 'youtube_Video123456', provider: 'karaokenerds', videoId: 'Video123456', title: 'Wonderwall', artist: 'Oasis',
+        metadata: { dateAdded: '2026-12-01' } }], nextCursor: 'page_two', order: 'recent' };
     return cursor ? { items: [{ id: 'youtube_Catalog1234', title: 'Second Catalog Page', artist: 'Oasis' }], nextCursor: null } :
       { items: [{ id: 'youtube_Video123456', title: 'Wonderwall', artist: 'Oasis', metadata: {
         djCode: 'TPV', brand: 'The Proper Volume', durationSeconds: 252, catalogNumber: 'TPV-08',
@@ -73,6 +78,7 @@ show.add([
 let recordedApplause = 0;
 let recordedPhotos = 0;
 let recordedAdjustments: unknown;
+const songOffers: unknown[] = [];
 const authority = new MobileRoomAuthority(show, undefined, async () => { recordedApplause++; }, {
   submit: () => { recordedPhotos++; }, clear: () => {},
 });
@@ -90,10 +96,17 @@ const polling = (async () => {
       const responses = await Promise.all((batch.requests as InternetGuestCall[]).map(async call => {
         if (call.operation === 'applause') return authority.dispatchApplause(call);
         if (call.operation === 'photo') return authority.dispatchPhoto(call);
-        if (call.operation === 'song-offers') return {
-          requestId: call.requestId, status: 200, body: { revision: show.revision, pointsEnabled: false,
-            singers: [{ id: 'fixture-singer', name: 'House Singer' }], offers: [] },
-        };
+        if (call.operation === 'song-offers') {
+          const { command } = call.payload as { command?: { action: string; versionId: string; targetId: string } };
+          if (command) {
+            songOffers.push({ action: command.action, versionId: command.versionId, targetId: command.targetId });
+            return { requestId: call.requestId, status: 200, body: songOffers.length === 1
+              ? { ok: false, revision: show.revision, code: 'FIXTURE_RETRY', message: 'The host could not accept the offer. Try again.' }
+              : { ok: true, revision: show.revision } };
+          }
+          return { requestId: call.requestId, status: 200, body: { revision: show.revision, pointsEnabled: false,
+            singers: [{ id: 'fixture-singer', name: 'House Singer' }], offers: [] } };
+        }
         if (call.operation === 'request') {
           const { adjustments, ...command } = (call.payload as { command: Record<string, unknown> }).command;
           recordedAdjustments = adjustments;
@@ -399,7 +412,7 @@ try {
   await singer.getByLabel('New playlist name').fill('At the Show');
   await exactButton('Save Song').click();
   await singer.getByText('Song saved.', { exact: true }).waitFor();
-  await exactButton('Close').click();
+  await exactButton('Back to Search').click();
   checks.push('Disconnected Karaoke Nerds search pages, and results save without playback or a queue action.');
   await tab('Account');
   const settings = singer.locator('ion-list.singer-settings-list');
@@ -452,7 +465,7 @@ try {
   assert.equal(await singer.getByRole('textbox', { name: 'Singer name', exact: true }).inputValue(), 'Alex');
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
-  await songOptions('Wonderwall').waitFor();
+  await nav.getByRole('tab', { name: 'Queue', exact: true }).waitFor();
   assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'Playlists', 'Account', 'Search']);
 
   const refreshSearchRoom = async () => {
@@ -460,6 +473,52 @@ try {
     await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await response;
   };
+  const idleRoomSearch = async () => {
+    await exactButton('Browse Host Library').waitFor();
+    assert.equal(await singer.locator('.singer-result-count').textContent(), '');
+    assert.equal(await singer.getByRole('group', { name: 'Filter by source' }).count(), 0);
+    assert.equal(await singer.locator('.singer-result-row').count(), 0);
+    assert.equal(await exactButton('Load More Songs').count(), 0);
+  };
+  await idleRoomSearch();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), '');
+  await refreshSearchRoom();
+  await idleRoomSearch();
+  await singer.setViewportSize({ width: 320, height: 640 });
+  await singer.screenshot({ path: resolve(evidence, 'room-search-idle-320.png') });
+  await singer.getByRole('searchbox').fill('..');
+  await idleRoomSearch();
+  await exactButton('Browse Host Library').click();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), '');
+  await songOptions('Room Match 0').waitFor();
+  await singer.getByText('Host Library · A–Z by title', { exact: true }).waitFor();
+  assert.equal(await exactButton('Browse Host Library').getAttribute('aria-pressed'), 'true');
+  await singer.screenshot({ path: resolve(evidence, 'room-search-host-library-320.png') });
+  const lastSavedSong = songOptions('Room Match 54');
+  assert.equal(await lastSavedSong.count(), 0);
+  await exactButton('Load More Songs').click();
+  await lastSavedSong.waitFor();
+  await tab('Queue');
+  await tab('Search');
+  await lastSavedSong.waitFor();
+  await exactButton('Browse Host Library').click();
+  await idleRoomSearch();
+  await exactButton('Browse Karaoke Nerds').click();
+  await songOptions('Wonderwall').waitFor();
+  await singer.getByText('Karaoke Nerds · Recently added', { exact: true }).waitFor();
+  assert.equal(await exactButton('Browse Karaoke Nerds').getAttribute('aria-pressed'), 'true');
+  await singer.screenshot({ path: resolve(evidence, 'room-search-karaoke-nerds-320.png') });
+  await exactButton('More Karaoke Nerds Results').click();
+  await songOptions('Older Public Arrangement').waitFor();
+  await songOptions('Wonderwall').click();
+  await exactButton('Find in This Room').click();
+  await songOptions('Wonderwall').waitFor();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), 'Wonderwall');
+  await exactButton('Clear search').click();
+  await idleRoomSearch();
+  await singer.setViewportSize({ width: 390, height: 844 });
+  checks.push('Joined Search starts empty and stays empty when cleared or refreshed. Explicit host and Karaoke Nerds browse choices have correct sort labels, paginate, and lead into room search.');
+
   await singer.getByRole('searchbox').fill('Catalog Fixture');
   await songOptions('Catalog Fixture').waitFor();
   assert.equal(await songOptions('KaraFun Recording').count(), 0);
@@ -473,25 +532,38 @@ try {
   assert.equal(await songOptions('Party Tyme Recording').count(), 0);
   await singer.screenshot({ path: resolve(evidence, 'room-karafun-subscription.png') });
   await songOptions('KaraFun Recording').click();
-  const paidSongSheet = singer.getByRole('dialog', { name: 'KaraFun Recording', exact: true });
-  await paidSongSheet.waitFor();
+  const paidSongDetails = singer.getByRole('region', { name: 'KaraFun Recording', exact: true });
+  await paidSongDetails.waitFor();
   await exactButton('Add to Queue').waitFor();
   subscribedSources = ['partytyme'];
   await refreshSearchRoom();
-  await paidSongSheet.waitFor({ state: 'hidden' });
+  await paidSongDetails.waitFor({ state: 'hidden' });
   assert.equal(await exactButton('KaraFun').count(), 0);
   assert.equal(await songOptions('KaraFun Recording').count(), 0);
   await exactButton('Party Tyme Karaoke').waitFor();
   await songOptions('Party Tyme Recording').waitFor();
   await singer.getByRole('searchbox').fill('Oasis');
-  await songOptions('Wonderwall').waitFor();
-  checks.push('Legacy hosts hide both providers. Each paid access flag unlocks only its own provider and revoking access closes an already-open paid song sheet.');
+  await songOptions('Room Match 0').waitFor();
+  checks.push('Legacy hosts hide both providers. Each paid access flag unlocks only its own provider and revoking access closes an already-open paid song screen.');
 
   await exactButton('Room and account actions').click();
   await singer.getByRole('button', { name: /^Applause/ }).click();
   await singer.getByText('Applause sent.', { exact: true }).waitFor();
   assert.equal(recordedApplause, 1);
-  await exactButton('Room and account actions').click();
+  await openRoomDetails();
+  const roomOptions = singer.getByRole('region', { name: 'Room Options' });
+  await roomOptions.getByRole('button', { name: 'Copy Invitation', exact: true }).waitFor();
+  await roomOptions.getByRole('button', { name: 'Availability', exact: true }).press('Enter');
+  await roomOptions.getByRole('spinbutton', { name: 'Minutes away' }).waitFor();
+  await roomOptions.getByRole('button', { name: 'Availability', exact: true }).press('Enter');
+  await roomOptions.getByRole('spinbutton', { name: 'Minutes away' }).waitFor({ state: 'hidden' });
+  await exactButton('Leave Room').focus();
+  await exactButton('Leave Room').scrollIntoViewIfNeeded();
+  const joinedMain = await singer.locator('.singer-workspace-main').boundingBox();
+  const roomDock = await singer.locator('.singer-workspace-dock').boundingBox();
+  const leaveRoom = await exactButton('Leave Room').boundingBox();
+  assert.ok(joinedMain && roomDock && leaveRoom && joinedMain.y + joinedMain.height <= roomDock.y + 1 &&
+    leaveRoom.y + leaveRoom.height <= joinedMain.y + joinedMain.height, 'The last room option scrolls fully clear of the mini-player.');
   await exactButton('Cast Photo').click();
   await singer.getByLabel('JPEG or PNG', { exact: true }).setInputFiles({
     name: 'fixture.png', mimeType: 'image/png',
@@ -501,101 +573,119 @@ try {
   await singer.getByText('Photo sent to the host.', { exact: true }).waitFor();
   assert.equal(recordedPhotos, 1);
   await exactButton('Close').click();
+  await tab('Search');
+  checks.push('Joined Rooms groups the options, supports keyboard disclosure and reaches Leave Room above the mini-player. Cast Photo opens the working photo sheet.');
   assert.equal(await singer.getByText('Party Tyme Recording').count(), 0);
   const roomLaterResult = songOptions('Room Match 54');
   assert.equal(await roomLaterResult.count(), 0);
   await exactButton('Load More Songs').click();
   await roomLaterResult.waitFor();
   await songOptions('Wonderwall').click();
-  const songSheet = singer.locator('ion-modal.singer-song-sheet');
-  const songIdentity = songSheet.locator('.singer-song-identity');
+  const songDetails = singer.locator('.singer-song-screen');
+  const songIdentity = songDetails.locator('.singer-song-identity');
   await songIdentity.getByText('Oasis', { exact: true }).waitFor();
   await songIdentity.getByText('Karaoke Nerds', { exact: true }).waitFor();
   await songIdentity.locator('.singer-artwork').waitFor();
-  const queueTrack = songSheet.getByRole('button', { name: 'Add to Queue', exact: true });
-  const requestForSinger = songSheet.getByRole('button', { name: 'Request for a singer', exact: true });
-  const starTrack = songSheet.getByRole('button', { name: 'Star Wonderwall', exact: true });
-  const saveTrack = songSheet.getByRole('button', { name: 'Save to Playlist for Wonderwall', exact: true });
+  const queueTrack = songDetails.getByRole('button', { name: 'Add to Queue', exact: true });
+  const requestForSinger = songDetails.getByRole('button', { name: 'Request for a singer', exact: true });
+  const starTrack = songDetails.getByRole('button', { name: 'Star Wonderwall', exact: true });
+  const saveTrack = songDetails.getByRole('button', { name: 'Save to Playlist for Wonderwall', exact: true });
   await queueTrack.waitFor();
   await requestForSinger.waitFor();
+  await songDetails.getByRole('heading', { name: 'Wonderwall', exact: true }).and(singer.locator(':focus')).waitFor();
+  assert.equal(await singer.locator('ion-modal').count(), 0, 'Song actions do not depend on presenting an overlay.');
+  assert.equal(await singer.getByRole('searchbox').count(), 0, 'Search is hidden on the details screen.');
   await singer.screenshot({ path: resolve(evidence, 'song-actions.png') });
   const [queueRect, offerRect, starRect, saveRect] = await Promise.all([
     queueTrack.boundingBox(), requestForSinger.boundingBox(), starTrack.boundingBox(), saveTrack.boundingBox(),
   ]);
   assert.ok(queueRect && offerRect && starRect && saveRect);
-  assert.ok(offerRect.y - queueRect.y - queueRect.height >= 8, 'The queue and audience request buttons need a visible vertical gap.');
+  assert.ok(offerRect.y - queueRect.y - queueRect.height >= 12, 'The queue and audience request buttons need a visible vertical gap.');
+  assert.ok(Math.abs(offerRect.width - queueRect.width) <= 1 && Math.abs(offerRect.x - queueRect.x) <= 1,
+    'Request for a singer is a full-width secondary action aligned with Add to Queue.');
   assert.ok(starRect.y - offerRect.y - offerRect.height >= 8, 'Save actions need room below the audience request.');
   assert.ok(saveRect.x - starRect.x - starRect.width >= 8 && Math.abs(starRect.height - saveRect.height) <= 2,
     'Star and Save to Playlist need matching heights and a visible horizontal gap.');
-  const compactSongSheet = await songSheet.evaluate(dialog => {
-    const content = dialog.shadowRoot?.querySelector('[part~="content"]');
-    return { height: content?.getBoundingClientRect().height ?? 0, viewport: innerHeight };
-  });
-  assert.ok(compactSongSheet.height > 0 && compactSongSheet.height < compactSongSheet.viewport * .82,
-    'A simple song sheet should use content height instead of opening to 82% of the viewport: ' + JSON.stringify(compactSongSheet));
+  const roomScroll = singer.locator('.singer-workspace-main');
   const originalViewport = singer.viewportSize();
   assert.ok(originalViewport);
   await singer.setViewportSize({ width: 320, height: 400 });
-  const shortSongSheet = await songSheet.evaluate(dialog => {
-    const content = dialog.shadowRoot?.querySelector('[part~="content"]');
-    const scroll = dialog.querySelector('.ion-content-scroll-host');
-    return {
-      height: content?.getBoundingClientRect().height ?? 0, viewport: innerHeight,
-      clientHeight: scroll?.clientHeight ?? 0, scrollHeight: scroll?.scrollHeight ?? 0,
-    };
-  });
-  assert.ok(shortSongSheet.height > 0 && shortSongSheet.height < shortSongSheet.viewport &&
-    shortSongSheet.clientHeight > 0 && shortSongSheet.scrollHeight > shortSongSheet.clientHeight,
-  'The song sheet should fit a short viewport and let the actions scroll into view: ' + JSON.stringify(shortSongSheet));
+  await queueTrack.scrollIntoViewIfNeeded();
+  assert.ok(await queueTrack.isEnabled());
   await saveTrack.scrollIntoViewIfNeeded();
   const lastAction = await saveTrack.boundingBox();
-  assert.ok(lastAction && lastAction.y >= 0 && lastAction.y + lastAction.height <= shortSongSheet.viewport);
+  assert.ok(lastAction && lastAction.y >= 0 && lastAction.y + lastAction.height <= 401,
+    'The details screen should scroll its actions into a short viewport.');
   await singer.screenshot({ path: resolve(evidence, 'song-actions-short.png') });
   await singer.setViewportSize(originalViewport);
-  checks.push('The joined song sheet groups the source with the artist and artwork, separates the actions, and fits the content.');
+  checks.push('The joined song details screen opens without a modal, focuses its heading, and scrolls the actions into a short viewport.');
+  await requestForSinger.click();
+  assert.equal(await requestForSinger.getAttribute('aria-expanded'), 'true');
+  const singerPicker = songDetails.getByRole('combobox', { name: 'Choose a singer' });
+  const sendOffer = songDetails.getByRole('button', { name: 'Send offer', exact: true });
+  await singerPicker.selectOption({ label: 'House Singer' });
+  await sendOffer.scrollIntoViewIfNeeded();
+  await singer.screenshot({ path: resolve(evidence, 'song-offer-expanded.png') });
+  await songDetails.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await requestForSinger.and(singer.locator(':focus')).waitFor();
+  assert.equal(await requestForSinger.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(songOffers, []);
+  await requestForSinger.click();
+  await singerPicker.selectOption({ label: 'House Singer' });
+  await sendOffer.click();
+  await songDetails.getByRole('alert').filter({ hasText: 'The host could not accept the offer.' }).waitFor();
+  assert.equal(await singerPicker.inputValue(), 'fixture-singer');
+  await sendOffer.click();
+  await songDetails.getByRole('status').filter({ hasText: 'Offer sent to House Singer.' }).waitFor();
+  assert.deepEqual(songOffers, Array.from({ length: 2 }, () => ({
+    action: 'offer', versionId: 'youtube_Video123456', targetId: 'fixture-singer',
+  })));
+  checks.push('The full-width singer offer expands in place, cancels back to the opener, and preserves the selected singer through a rejected offer and retry.');
   await exactButton('Star Wonderwall').click();
   await singer.getByRole('button', { name: 'Remove Wonderwall from starred songs', pressed: true }).waitFor();
   assert.equal(show.state().queue.length, 0);
-  await exactButton('Close').click();
+  await exactButton('Back to Search').click();
+  await songOptions('Wonderwall').and(singer.locator(':focus')).waitFor();
   await singer.getByRole('searchbox').focus();
   await roomLaterResult.scrollIntoViewIfNeeded();
-  const roomScroll = singer.locator('.singer-workspace-main');
   const laterScroll = await roomScroll.evaluate(element => element.scrollTop);
   assert.ok(laterScroll > 0);
   await roomLaterResult.click();
-  const laterSheet = singer.getByRole('dialog', { name: 'Room Match 54', exact: true });
-  await laterSheet.waitFor();
+  const laterDetails = singer.getByRole('region', { name: 'Room Match 54', exact: true });
+  await laterDetails.waitFor();
   await singer.setViewportSize({ width: 390, height: 540 });
-  // A WebView resize during keyboard dismissal must not leave the panel
-  // offscreen if the compositor drops its presentation animation.
-  const recoveredPanel = await songSheet.evaluate(modal => {
-    const panel = modal.shadowRoot?.querySelector('[part~="content"]');
-    panel?.getAnimations().forEach(animation => animation.cancel());
-    const bounds = panel?.getBoundingClientRect();
-    return panel && bounds && { top: bounds.top, bottom: bounds.bottom, viewport: innerHeight, opacity: getComputedStyle(panel).opacity };
-  });
-  assert.ok(recoveredPanel && recoveredPanel.top >= 0 && recoveredPanel.top < recoveredPanel.viewport &&
-    recoveredPanel.bottom <= recoveredPanel.viewport + 1 && recoveredPanel.opacity === '1',
-  'The song panel stays visible independently of its entrance animation.');
-  await songSheet.getByRole('button', { name: 'Close', exact: true }).click();
-  await laterSheet.waitFor({ state: 'hidden' });
+  const laterQueue = laterDetails.getByRole('button', { name: 'Add to Queue', exact: true });
+  await laterQueue.scrollIntoViewIfNeeded();
+  const resizedQueue = await laterQueue.boundingBox();
+  assert.ok(resizedQueue && resizedQueue.y >= 0 && resizedQueue.y + resizedQueue.height <= 541,
+    'Queue remains reachable after a simulated keyboard resize.');
   await singer.setViewportSize(originalViewport);
+  await singer.keyboard.press('Escape');
+  await laterDetails.waitFor({ state: 'hidden' });
+  await roomLaterResult.and(singer.locator(':focus')).waitFor();
+  assert.ok(Math.abs(await roomScroll.evaluate(element => element.scrollTop) - laterScroll) <= 2,
+    'Returning from song details restores the Search scroll position.');
   await roomLaterResult.click();
-  await laterSheet.waitFor();
+  await laterDetails.waitFor();
   await singer.screenshot({ path: resolve(evidence, 'song-actions-scrolled.png') });
-  await exactButton('Add to Queue').waitFor();
+  show.registerSinger(crypto.randomUUID(), 'Another Rehearsal Singer');
+  const refreshed = singer.waitForResponse(response => response.url().endsWith('/guest/snapshot') && response.ok());
+  await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await refreshed;
+  await laterDetails.waitFor();
+  assert.ok(await exactButton('Add to Queue').isEnabled(), 'The page-two song remains queueable after a background refresh.');
+  await exactButton('Back to Search').click();
+  await roomLaterResult.and(singer.locator(':focus')).waitFor();
+  assert.equal(await roomScroll.locator('.singer-result-row').count(), 56);
+  assert.ok(Math.abs(await roomScroll.evaluate(element => element.scrollTop) - laterScroll) <= 2,
+    'Room refresh keeps the loaded pages and Search scroll anchor.');
+  await roomLaterResult.click();
+  await laterDetails.waitFor();
   await exactButton('Increase key').click();
   await exactButton('Increase key').click();
   await exactButton('Decrease speed').click();
   await singer.getByText('+2 st', { exact: true }).waitFor();
   await singer.getByText('95%', { exact: true }).waitFor();
-  show.registerSinger(crypto.randomUUID(), 'Another Rehearsal Singer');
-  const refreshed = singer.waitForResponse(response => response.url().endsWith('/guest/snapshot') && response.ok());
-  await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await refreshed;
-  await singer.waitForFunction(() => document.querySelector('.singer-workspace-main')!.querySelectorAll('.singer-result-row').length === 56);
-  assert.ok(await roomScroll.evaluate(element => element.scrollTop) >= laterScroll - 80, 'Room refresh keeps the loaded pages and scroll anchor.');
-  assert.ok(await exactButton('Add to Queue').isEnabled(), 'The page-two song remains queueable after a background refresh.');
   await exactButton('Add to Queue').click();
   await singer.getByText('Request received.', { exact: true }).waitFor();
   assert.equal(show.state().queue.length, 1);
@@ -658,6 +748,8 @@ try {
   await roomPage.getByLabel('Your name').fill('Browser Guest');
   await roomPage.getByRole('button', { name: 'Join the show', exact: true }).click();
   await roomPage.getByText('Hello, Browser Guest!', { exact: true }).waitFor();
+  assert.equal(await roomPage.locator('.singer-songs').first().count(), 0);
+  await roomPage.getByLabel('Search host library').fill('Wonderwall');
   const requestsBeforeStar = show.state().queue;
   await roomPage.getByRole('button', { name: 'Star Wonderwall', exact: true }).click();
   await roomPage.getByText("Browser Guest's Starred Songs (1)", { exact: true }).waitFor();
@@ -667,11 +759,13 @@ try {
   await openRoomDetails();
   await exactButton('Leave Room').click();
   await tab('Search');
+  assert.equal(await singer.getByRole('searchbox').inputValue(), '');
+  await singer.getByRole('searchbox').fill('Oasis');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
   assert.equal(await exactButton('KaraFun').count(), 0);
   assert.equal(await exactButton('Party Tyme Karaoke').count(), 0);
   checks.push('Nearby suggestion requires explicit join, match 56 is available after loading more, real relay requests reach the host, and public search resumes after leaving without inheriting room sources.');
-  checks.push('Room actions send applause and photos through the relay, and the song sheet forwards key and speed with the selected recording.');
+  checks.push('Room actions send applause and photos through the relay, and the song screen forwards key and speed with the selected recording.');
   await singer.reload();
   await tab('Playlists');
   await singer.getByRole('button', { name: 'Starred Songs 1 song', exact: true }).waitFor();
@@ -778,13 +872,14 @@ try {
   assert.equal(await singer.getByRole('textbox', { name: 'Singer name', exact: true }).inputValue(), 'Alex');
   await singer.getByRole('dialog', { name: 'Join Room', exact: true }).waitFor();
   await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
-  await songOptions('Wonderwall').waitFor();
+  await tab('Search');
+  await idleRoomSearch();
   await openRoomDetails();
   stopPolling.abort();
   await polling;
   await hostPost('close', room);
   await exactButton('Refresh').click();
-  await singer.getByText(/This room ended/).waitFor();
+  await singer.getByText('This show is no longer available.', { exact: true }).waitFor();
   checks.push('Mobile and browser guests star songs without queueing. Starred playlists are scoped to the singer and persist across reload.');
   checks.push('Profile and playlists survive reload, a manual HTTPS room link works, and closed rooms return to browse mode.');
   assert.deepEqual(errors, []);

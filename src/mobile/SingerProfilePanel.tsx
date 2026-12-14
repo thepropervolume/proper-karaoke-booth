@@ -96,7 +96,7 @@ export function SaveToSingerPlaylist({ store, recording }: { store: SingerProfil
       </select></label>
       {selected === 'new' && <label><span className="singer-visually-hidden">New playlist name</span><input placeholder="New playlist name"
         maxLength={100} value={name} disabled={working} onChange={event => setName(event.target.value)} /></label>}
-      <button type="button" disabled={working || selected === 'new' && !name.trim()} onClick={() => void run(async () => {
+      <button type="button" className="singer-primary-action" disabled={working || selected === 'new' && !name.trim()} onClick={() => void run(async () => {
         if (selected === 'new') await store.createPlaylist(name, recording);
         else await store.addRecording(selected, recording);
         setName(''); setOpen(false);

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyCommand, createInitialState, orderedFuture, type Command } from '../../src/domain/index';
 import { DEFAULT_SETTINGS, parseSettings } from '../../src/domain/settings';
+import { effectiveBumperVolume } from '../../src/domain/bumper-settings';
 import { searchSourceChoices, sourceSearchPatch } from '../../src/domain/source-visibility';
 
 test('bumper volume inherits the saved song volume once and then validates independently', () => {
@@ -11,6 +12,20 @@ test('bumper volume inherits the saved song volume once and then validates indep
   assert.equal(parseSettings({ ...configured, masterVolume: 0.8 }).bumperVolume, 0);
   for (const bumperVolume of [-0.1, 1.01, Infinity, '0.5', null]) {
     assert.throws(() => parseSettings({ bumperVolume }), /Bumper volume/);
+  }
+});
+
+test('bumper mute preserves the saved level and affects only bumper output', () => {
+  const settings = parseSettings({ masterVolume: 0.64, bumperVolume: 0.27 });
+  assert.equal(settings.bumperMuted, false);
+  assert.equal(effectiveBumperVolume(settings), 0.27);
+  const muted = parseSettings({ ...settings, bumperMuted: true });
+  assert.equal(effectiveBumperVolume(muted), 0);
+  assert.equal(muted.bumperVolume, 0.27);
+  assert.equal(muted.masterVolume, 0.64);
+  assert.equal(effectiveBumperVolume(parseSettings({ ...muted, bumperMuted: false })), 0.27);
+  for (const bumperMuted of ['false', 0, null]) {
+    assert.throws(() => parseSettings({ bumperMuted }), /Bumper mute/);
   }
 });
 

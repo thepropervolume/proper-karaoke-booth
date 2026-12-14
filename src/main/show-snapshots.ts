@@ -59,7 +59,10 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
   if (!record(value.policy) || typeof value.policy.ageRestricted !== 'boolean' ||
       !(value.policy.includeVersionIds === null || (Array.isArray(value.policy.includeVersionIds) && value.policy.includeVersionIds.every(id))) ||
       !Array.isArray(value.policy.excludeVersionIds) || !value.policy.excludeVersionIds.every(id)) return false;
-  if (!value.singers.every(singer => record(singer) && id(singer.id) && id(singer.name) && (singer.archived === undefined || typeof singer.archived === 'boolean') && (singer.unavailableUntilMs === undefined || whole(singer.unavailableUntilMs))) ||
+  if (!value.singers.every(singer => record(singer) && id(singer.id) && id(singer.name) && (singer.archived === undefined || typeof singer.archived === 'boolean') &&
+      (singer.accountLinked === undefined || singer.accountLinked === true) &&
+      (singer.remoteReplaced === undefined || singer.remoteReplaced === true && singer.archived === true && !singer.accountLinked) &&
+      (singer.unavailableUntilMs === undefined || whole(singer.unavailableUntilMs))) ||
       !value.versions.every(version => record(version) && id(version.id) && id(version.title) && typeof version.artist === 'string' &&
         ['clean', 'explicit', 'unrated', 'uncertain'].includes(String(version.rating)) && (version.isDuet === undefined || typeof version.isDuet === 'boolean') &&
         (version.source === undefined || validStreamingSource(version.source)) &&

@@ -3,8 +3,8 @@ import type { BumperInfo } from './BumperPanel';
 import { Icon } from './Icon';
 import './bumper-toolbar.css';
 
-export function BumperToolbar({ volume, trackId, includeBuiltIn, onError }: {
-  volume: number; trackId: string; includeBuiltIn: boolean; onError(message: string): void;
+export function BumperToolbar({ volume, muted, trackId, includeBuiltIn, onError }: {
+  volume: number; muted: boolean; trackId: string; includeBuiltIn: boolean; onError(message: string): void;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -12,11 +12,12 @@ export function BumperToolbar({ volume, trackId, includeBuiltIn, onError }: {
   const popup = useRef<HTMLDivElement>(null);
   const slider = useRef<HTMLInputElement>(null);
   const hideTimer = useRef<number | undefined>(undefined);
-  const saveTimer = useRef<number | undefined>(undefined);
   const saveIntent = useRef(0);
+  const muteIntent = useRef(0);
   const savingVolume = useRef(false);
   const persistedVolume = useRef(volume);
   const [draft, setDraft] = useState(volume);
+  const [pendingMute, setPendingMute] = useState<boolean | null>(null);
   const [info, setInfo] = useState<BumperInfo | null>(null);
   const [switching, setSwitching] = useState(false);
 
@@ -28,7 +29,6 @@ export function BumperToolbar({ volume, trackId, includeBuiltIn, onError }: {
       alive = false;
       stop();
       window.clearTimeout(hideTimer.current);
-      window.clearTimeout(saveTimer.current);
     };
   }, []);
   useEffect(() => {
@@ -88,20 +88,30 @@ export function BumperToolbar({ volume, trackId, includeBuiltIn, onError }: {
     setDraft(value);
     savingVolume.current = true;
     const intent = ++saveIntent.current;
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void window.tpv.setBumperVolume(value).then(saved => {
-        if (intent === saveIntent.current) { savingVolume.current = false; setDraft(saved); }
-      }).catch(() => {
-        if (intent !== saveIntent.current) return;
-        savingVolume.current = false;
-        setDraft(persistedVolume.current);
-        onError('Bumper volume could not be saved. Try again.');
+    void window.tpv.setBumperVolume(value).then(saved => {
+      if (intent === saveIntent.current) { savingVolume.current = false; setDraft(saved); }
+    }).catch(() => {
+      if (intent !== saveIntent.current) return;
+      savingVolume.current = false;
+      setDraft(persistedVolume.current);
+      onError('Bumper volume could not be saved. Try again.');
+    });
+  }
+
+  function setMute(value: boolean) {
+    const intent = ++muteIntent.current;
+    setPendingMute(value);
+    void window.tpv.saveSettings({ bumperMuted: value })
+      .catch(() => {
+        if (intent === muteIntent.current) onError('Bumper mute could not be saved. Try again.');
+      })
+      .finally(() => {
+        if (intent === muteIntent.current) setPendingMute(null);
       });
-    }, 80);
   }
 
   const configured = info?.tracks.find(track => track.id === trackId && (includeBuiltIn || !track.builtIn));
+  const showingMuted = pendingMute ?? muted;
   const playing = info?.status.status === 'playing';
   const starting = info?.status.status === 'starting';
   const blocked = !info || (!playing && !starting && (!configured || !info.canStart));
@@ -134,11 +144,13 @@ export function BumperToolbar({ volume, trackId, includeBuiltIn, onError }: {
     <div id={id} ref={popup} popover="manual" className="bumper-volume-popover">
       <div className="bumper-volume-status">
         <strong>Bumper music</strong>
-        <span id={id + '-status'} role="status">{description}</span>
+        <span id={id + '-status'} role="status">{description}{showingMuted ? ' · Muted' : ''}</span>
       </div>
       <label htmlFor={id + '-volume'}>Bumper volume <output aria-hidden="true">{Math.round(draft * 100)}%</output></label>
       <input id={id + '-volume'} ref={slider} type="range" min="0" max="100" value={Math.round(draft * 100)}
         onChange={event => setVolume(event.currentTarget.valueAsNumber / 100)} />
+      <label className="bumper-volume-mute"><input type="checkbox" checked={showingMuted}
+        onChange={event => setMute(event.currentTarget.checked)} /> Mute bumper music</label>
     </div>
   </div>;
 }

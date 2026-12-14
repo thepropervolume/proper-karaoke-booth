@@ -47,10 +47,10 @@ test('metadata updates preserve an in-flight current output route and apply the 
       next: ['First singer'], logo: null, shortcuts: DEFAULT_SHORTCUTS, bumperVolume: .5 };
     pending = publish(view);
     const playing = video;
-    assert.equal(enumerateCalls, 1); assert.equal(playing.muted, true);
+    assert.equal(enumerateCalls, 2); assert.equal(playing.muted, true);
     await publish({ ...view, adjustment: { ...view.adjustment, revision: 2, tempo: 105 }, next: ['New singer'],
       playback: { ...playback, title: 'Corrected Song', volume: .3, position: 12 } });
-    assert.equal(enumerateCalls, 1, 'metadata refresh cannot supersede device enumeration');
+    assert.equal(enumerateCalls, 2, 'metadata refresh cannot supersede device enumeration');
     assert.equal(playing.volume, .3); assert.equal(caption.textContent, 'Singer · Corrected Song');
     assert.equal(next.textContent, 'Coming up: New singer');
     release(); await pending; pending = undefined;

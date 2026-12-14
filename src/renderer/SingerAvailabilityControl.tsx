@@ -73,10 +73,12 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
     return () => { window.removeEventListener('mousedown', dismiss); window.removeEventListener('keydown', escape); };
   }, [menu, singer.id]);
   const open = (x:number, y:number) => setMenu({x: Math.max(0, Math.min(x, window.innerWidth - 280)), y: Math.max(0, Math.min(y, window.innerHeight - 320))});
-  return <div className="track-row" onContextMenu={event => {event.preventDefault(); open(event.clientX, event.clientY);}}>
-    <div><strong className="singer-roster__name">{singer.name}
-      {registered && <span className="singer-roster__account" role="img" aria-label="Registered account" title="Registered account"><Icon name="account" /></span>}
-    </strong><small>{singer.archived ? 'Removed from this show' : held ? 'On hold' : remaining ? `Unavailable · back in ${remaining} min` : 'Available'}</small>
+  const linked = singer.accountLinked || registered;
+  return <div className="track-row singer-roster__row" data-account-linked={linked || undefined}
+    onContextMenu={event => {event.preventDefault(); open(event.clientX, event.clientY);}}>
+    <div><div className="singer-roster__name"><strong>{singer.name}</strong>
+      {linked && <span className="badge singer-roster__account"><Icon name="account" />Account linked</span>}
+    </div><small>{singer.archived ? 'Removed from this show' : held ? 'On hold' : remaining ? `Unavailable · back in ${remaining} min` : 'Available'}</small>
       {!singer.archived && activity?.connected && <small>Using Live Queue</small>}
       {!singer.archived && activity?.recentPerformance && <small>Sang in the last 3 hours</small>}
       {coHost?.scope && <small>{coHost.scope === 'permanent' ? 'Permanent co-host' : 'Room co-host'}</small>}

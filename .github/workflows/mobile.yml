@@ -5,6 +5,9 @@ on:
       commit:
         required: true
         type: string
+      apple_hosted_fallback:
+        type: boolean
+        default: false
     outputs:
       android-attempt:
         value: ${{ jobs.android.outputs.stage-attempt }}
@@ -69,7 +72,7 @@ jobs:
           BOOTH_RELEASE_KNOWN_HOST: ${{ vars.BOOTH_RELEASE_KNOWN_HOST }}
         run: node scripts/upload-booth-release.mjs upload android
   ios:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.apple_hosted_fallback && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 35
     outputs:
       stage-attempt: ${{ steps.upload.outputs.attempt }}
@@ -85,6 +88,16 @@ jobs:
       - run: npm run build:mobile
       - run: npx cap sync ios
         working-directory: mobile
+      - name: Verify macOS 26 simulator build environment
+        if: inputs.apple_hosted_fallback
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          test "$(printf '%s\n' "$xcode_version" | awk 'NR == 1 && $1 == "Xcode" { print $2 }' | cut -d. -f1)" = 26
+          xcrun --sdk iphonesimulator --show-sdk-path
       - name: Compile unsigned iOS Simulator app
         run: xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath release/mobile-ios CODE_SIGNING_ALLOWED=NO build
       - name: Archive simulator app

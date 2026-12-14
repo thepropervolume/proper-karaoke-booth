@@ -7,6 +7,11 @@ on:
     paths: [package.json, package-lock.json]
   # Seed the current version once, or retry an unpublished version without a bump.
   workflow_dispatch:
+    inputs:
+      apple_hosted_fallback:
+        description: Use GitHub's macOS 26 images for the Apple release jobs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +68,7 @@ jobs:
     uses: ./.github/workflows/release-build.yml
     with:
       platform: mac
-      runner: xcode-27
+      runner: ${{ github.event_name == 'workflow_dispatch' && inputs.apple_hosted_fallback && 'macos-26' || 'xcode-27' }}
       commit: ${{ needs.plan.outputs.commit }}
     secrets:
       BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
@@ -76,7 +81,7 @@ jobs:
   macos-intel:
     needs: [plan, macos]
     if: needs.plan.outputs.publish == 'true'
-    runs-on: macos-15-intel
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.apple_hosted_fallback && 'macos-26-intel' || 'macos-15-intel' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -87,7 +92,13 @@ jobs:
         with:
           node-version: '24.15.0'
           package-manager-cache: false
-      - run: test "$(uname -m)" = x86_64
+      - name: Verify native Intel runner
+        env:
+          EXPECTED_MACOS_MAJOR: ${{ github.event_name == 'workflow_dispatch' && inputs.apple_hosted_fallback && '26' || '15' }}
+        run: |
+          sw_vers
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = "$EXPECTED_MACOS_MAJOR"
       - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -114,6 +125,7 @@ jobs:
     uses: ./.github/workflows/mobile.yml
     with:
       commit: ${{ needs.plan.outputs.commit }}
+      apple_hosted_fallback: ${{ github.event_name == 'workflow_dispatch' && inputs.apple_hosted_fallback }}
     secrets:
       BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
 
@@ -123,6 +135,7 @@ jobs:
     uses: ./.github/workflows/cli-distribution.yml
     with:
       commit: ${{ needs.plan.outputs.commit }}
+      apple_hosted_fallback: ${{ github.event_name == 'workflow_dispatch' && inputs.apple_hosted_fallback }}
 
   planning:
     needs: plan

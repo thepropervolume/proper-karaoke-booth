@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Icon } from './Icon';
 
 export type SingerPreviewFrame = { image: string; width: number; height: number } | null;
-export type SingerScreenUiStatus = { status: 'running' | 'stopped' | 'error'; port: number | null; urls: string[]; viewers: number; maximumViewers: number; message?: string };
+export type SingerScreenUiStatus = { status: 'running' | 'stopped' | 'error'; port: number | null; urls: string[]; localUrl?: string; viewers: number; maximumViewers: number; message?: string };
 export type SingerScreenBridge = { preview(): Promise<SingerPreviewFrame>; onPreview(callback: (frame: SingerPreviewFrame) => void): () => void; status(): Promise<SingerScreenUiStatus>; retry(): Promise<SingerScreenUiStatus>; copyUrl(url: string): Promise<void> };
 
 /** Displays the actual singer window; never creates another player or audio sink. */

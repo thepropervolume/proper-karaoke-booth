@@ -62,10 +62,12 @@ test('ending a room revokes its singer credentials and epoch while preserving th
 test('mobile host searches beyond its initial page, with bounded authenticated catalog queries', async () => {
   const {show, transport, call} = fixture();
   show.add(Array.from({length:60}, (_, i) => ({ id:`youtube_${String(i).padStart(11,'0')}`, title:`Song ${i}`, artist:'Artist', provider:'karaokenerds' as const, videoId:String(i).padStart(11,'0') })));
-  show.add([{ id:'youtube_LastSong123', title:'Rare Title', artist:'Oasis', provider:'karaokenerds', videoId:'LastSong123' }]);
+  show.add([{ id:'youtube_LastSong123', title:'Zebra Title', artist:'Oasis', provider:'karaokenerds', videoId:'LastSong123' }]);
   const client=new SingerClient(transport,''); await client.join('Alice',()=>{});
-  assert.equal(client.state().songs.some(song=>song.title==='Rare Title'),false);
-  await client.search('oasis rare title',()=>{}); assert.deepEqual(client.state().songs.map(song=>song.title),['Rare Title']);
+  assert.equal(client.state().snapshot?.catalogOrder, 'title');
+  assert.equal(client.state().songs[0]?.title, 'Song 0');
+  assert.equal(client.state().songs.some(song=>song.title==='Zebra Title'),false);
+  await client.search('oasis zebra title',()=>{}); assert.deepEqual(client.state().songs.map(song=>song.title),['Zebra Title']);
   assert.throws(()=>call('catalog',{offset:0,limit:50,query:'x'.repeat(201)},mobileSecret()));
   assert.throws(()=>call('catalog',{offset:0,limit:50,query:'Rare'}));
 });

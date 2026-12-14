@@ -1,18 +1,23 @@
-import { JoinRevisionConflict, type GuestTransport } from './client';
+import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
+import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
-import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestOutcome, parseGuestOutcomeLookup, parseGuestSnapshot } from './guest-response';
+import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestJoinConflict, parseGuestOutcome, parseGuestOutcomeLookup, parseGuestSnapshot } from './guest-response';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { projectCoHostReply } from '../domain/cohost';
+import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 
 export type InternetSingerRoom = { roomId: string; generation: string; slug: string; expiresAt: number; online: boolean };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-export class InternetSessionEnded extends Error {}
+export const SHOW_UNAVAILABLE_MESSAGE = 'This show is no longer available.';
+export class InternetSessionEnded extends Error {
+  constructor() { super(SHOW_UNAVAILABLE_MESSAGE); }
+}
 
 async function json(response: Response, maxBytes: number): Promise<unknown> {
   if (!response.body || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') || Number(response.headers.get('content-length') ?? 0) > maxBytes) throw new Error('Invalid session response.');
@@ -42,13 +47,14 @@ export async function lookupInternetSingerRoom(slug: string, fetcher: Fetcher = 
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      if (response.status === 404 || response.status === 410) throw new Error('No open room found for this code. Check the code, or ask your host to start their internet session.');
+      if (response.status === 404 || response.status === 410) throw new InternetSessionEnded();
       if (response.status === 429) throw new Error('Too many attempts. Wait a moment, then try again.');
       throw new Error('Couldn’t check this room. Check your internet connection and try again.');
     }
     const value = await json(response, 8192);
     if (!record(value) || typeof value.roomId !== 'string' || !UUID.test(value.roomId) || typeof value.generation !== 'string' || !UUID.test(value.generation) ||
-        value.slug !== slug || !Number.isSafeInteger(value.expiresAt) || (value.expiresAt as number) <= Date.now() || typeof value.online !== 'boolean') throw new Error('This session is unavailable.');
+        value.slug !== slug || !Number.isSafeInteger(value.expiresAt) || typeof value.online !== 'boolean') throw new Error('This session is unavailable.');
+    if ((value.expiresAt as number) <= Date.now()) throw new InternetSessionEnded();
     return { roomId: value.roomId, generation: value.generation, slug, expiresAt: value.expiresAt as number, online: value.online };
   }, 10000);
 }
@@ -58,18 +64,27 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
   if (!UUID.test(room.roomId) || !UUID.test(room.generation) || validateSessionSlug(room.slug)) throw new Error('Invalid session.');
   const base = `${INTERNET_QUEUE_ORIGIN}/v1/relay/rooms/${room.roomId}/${room.generation}/guest/`;
   let ended = false;
-  const post = async <T,>(operation: string, payload: unknown, parse: (value: unknown) => T, session?: string, accountToken?: string): Promise<T> => {
-    if (ended || room.expiresAt <= Date.now()) throw new InternetSessionEnded();
+  const endSession = () => {
+    if (!ended) { ended = true; options.onEnded?.(); }
+    return new InternetSessionEnded();
+  };
+  const post = async <T,>(operation: string, payload: unknown, parse: (value: unknown) => T, session?: string, accountToken?: string, identity?: GuestJoinIdentity): Promise<T> => {
+    if (ended || room.expiresAt <= Date.now()) throw endSession();
+    if (identity?.accountToken && !/^[A-Za-z0-9_-]{43}$/.test(identity.accountToken)) throw new JoinIdentityRejected('SIGN_IN_REQUIRED');
     const body = JSON.stringify(payload);
     if (new TextEncoder().encode(body).byteLength > (operation === 'photo' ? MAX_PHOTO_BODY_BYTES : 8192) || session !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(session)) throw new Error('Invalid singer request.');
     return await bounded(async signal => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (session) headers.Authorization = `Bearer ${session}`;
       if ((operation === 'cohost' || operation === 'account-contact') && accountToken && /^[A-Za-z0-9_-]{43}$/.test(accountToken)) headers['X-TPV-CoHost-Account'] = accountToken;
+      if (operation === 'admission' || identity) headers[REMOTE_SINGER_IDENTITY_HEADER] = '1';
+      if (identity?.deviceProof) headers[REMOTE_SINGER_DEVICE_HEADER] = identity.deviceProof;
+      if (identity?.accountToken) headers['X-TPV-CoHost-Account'] = identity.accountToken;
       if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) {
         headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
         headers[GUEST_SONG_METADATA_HEADER] = '1';
       }
+      if (operation === 'snapshot' || operation === 'catalog') headers[GUEST_CATALOG_ORDER_HEADER] = '1';
       if (operation === 'snapshot') {
         if (options.catalogSources !== false) headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
         if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';
@@ -80,7 +95,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',
         cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
       if (response.status === 410) {
-        void response.body?.cancel().catch(() => {}); ended = true; options.onEnded?.(); throw new InternetSessionEnded();
+        void response.body?.cancel().catch(() => {}); throw endSession();
       }
       if (!response.ok) {
         if (operation === 'cohost' && response.status === 404) {
@@ -88,9 +103,11 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
           return parse({ role: 'guest' });
         }
         if (operation === 'join' && response.status === 409) {
-          const value = await json(response, 8192);
-          if (record(value) && Object.keys(value).length === 1 && value.error === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
+          const conflict = parseGuestJoinConflict(await json(response, 8192));
+          if (conflict === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
+          if (identity && conflict) throw new JoinIdentityRejected(conflict);
         } else void response.body?.cancel().catch(() => {});
+        if (identity?.accountToken && response.status === 401) throw new JoinIdentityRejected('SIGN_IN_REQUIRED');
         throw new Error('The show could not confirm this request.');
       }
       return parse(await json(response, 2 * 1024 * 1024));
@@ -98,7 +115,8 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
   };
   return {
     admission: () => post('admission', {}, parseGuestAdmission),
-    join: (_invitation, joinId, resumeSecret, name, expectedRevision) => post('join', { joinId, resumeSecret, name, expectedRevision }, parseGuestJoin),
+    join: (_invitation, joinId, resumeSecret, name, expectedRevision, identity) =>
+      post('join', { joinId, resumeSecret, name, expectedRevision }, parseGuestJoin, undefined, undefined, identity),
     resume: resumeSecret => post('resume', { resumeSecret }, parseGuestJoin),
     snapshot: session => post('snapshot', {}, parseGuestSnapshot, session),
     roomEmail: (session, accountToken, action) => post('account-contact', { action }, value => {

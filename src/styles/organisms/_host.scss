@@ -73,6 +73,26 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .room-share-card__button img { display: block; width: 100%; height: auto; }
 .sources-panel { display: grid; gap: 1.25rem; }
 .sources-panel > section { padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
+.sources-panel > .provider-catalog[data-connected] {
+  border-color: color-mix(in srgb, var(--success) 70%, var(--line));
+  background: linear-gradient(var(--success-soft), var(--success-soft)), var(--panel);
+  box-shadow: 0 0 0 1px var(--success-soft), 0 0 13px var(--success-soft);
+}
+.provider-catalog__header { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.provider-catalog__check {
+  display: inline-grid; place-items: center; flex: 0 0 30px; height: 30px;
+  border: 1px solid color-mix(in srgb, var(--success) 55%, transparent); border-radius: 50%;
+  color: var(--success); background: var(--success-soft);
+}
+.provider-catalog__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-catalog__actions button:disabled { opacity: .6; }
+.provider-catalog__actions .provider-catalog__sign-out {
+  color: var(--danger); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 60%, var(--line));
+}
+.provider-catalog__actions .provider-catalog__sign-out:hover:not(:disabled) {
+  border-color: var(--danger); background: color-mix(in srgb, var(--panel-raised) 82%, var(--danger));
+}
+.provider-catalog__reconnect { margin-top: 6px; }
 .source-toggles__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .65rem 1rem; }
 .source-toggles__list:has(.dropbox-settings) { align-items: start; }
 .source-toggles__group { min-width: 0; margin: 0; border: 1px solid var(--line); padding: .45rem .65rem; }
@@ -277,10 +297,25 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .cohost-manager h4, .cohost-manager p { margin-block: 8px; }
 .singer-roster__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .singer-roster + .singer-roster { margin-top: 20px; }
+.singer-roster__heading, .cohost-manager h3, .cohost-manager h4 { font-size: 1.125rem; font-weight: 800; }
 .singer-roster h4 { margin-block: 12px 6px; }
-.singer-roster__name { display: inline-flex; align-items: center; gap: 6px; }
-.singer-roster__account { color: var(--accent); display: inline-flex; }
-.singer-roster__account svg { width: 16px; height: 16px; }
+.singer-roster__count { margin-inline-start: 6px; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+:is(.singer-roster--inactive, .workspace-disclosure) > summary {
+  box-sizing: border-box;
+  min-block-size: 42px;
+  padding: 9px 8px;
+  border-block: 1px solid var(--line);
+  cursor: pointer;
+}
+:is(.singer-roster--inactive, .workspace-disclosure) > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.singer-roster__row.track-row { grid-template-columns: minmax(0, 1fr) auto; }
+.singer-roster__row[data-account-linked] {
+  background: var(--panel-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.singer-roster__name { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; overflow-wrap: anywhere; }
+.singer-roster__account { gap: 4px; }
+.singer-roster__account svg { width: 14px; height: 14px; }
 .settings-dialog.singer-account-dialog { width: min(28rem, calc(100vw - 2rem)); }
 .singer-account-dialog dt { color: var(--muted); font-size: .875rem; }
 .singer-account-dialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-import { AudioOutputRouter } from './audio-output';
+import { AudioOutputRouter, type AudioRoute } from './audio-output';
 import { DEFAULT_KARAFUN_MIX, validStemVolume, type KaraFunStemRole, type KaraFunMix, type KaraFunStemVolumes } from '../domain/karafun-mix';
 
 export type { KaraFunStemRole, KaraFunMix } from '../domain/karafun-mix';
@@ -14,7 +14,8 @@ export type KaraFunPlayerSnapshot = {
 export type KaraFunPlayerEvent =
   | { type: 'timeline'; generation: string; position: number; duration: number; seekable: true }
   | { type: 'ended'; generation: string; position: number }
-  | { type: 'output-error'; generation: string; position: number; revision: number; message: string }
+  | { type: 'audio-route'; generation: string; route: AudioRoute }
+  | { type: 'output-error'; generation: string; position: number; revision: number; message: string; preferenceChanged?: true }
   | { type: 'error'; generation: string; position: number; code: 'decode' | 'requires-premix'; message: string };
 
 type DecodedAudio = Pick<AudioBuffer, 'duration' | 'length' | 'numberOfChannels'>;
@@ -199,15 +200,16 @@ export class KaraFunPlayer {
         current.duration = Math.max(current.duration, buffer.duration);
       }
       current.savedPosition = Math.min(current.duration, current.savedPosition);
-      current.ready = true; current.status = 'paused';
       const outputRevision = current.outputRevision;
       try {
-        await this.output.prepare(this.sink, input.outputId, () => this.current === current && epoch === this.epoch &&
-          !current.outputBlocked && current.outputRevision === outputRevision);
+        const route = await this.output.follow(this.sink, input.outputId, () => this.current === current && epoch === this.epoch &&
+          !current.outputBlocked && current.outputRevision === outputRevision, () => false);
+        if (route === 'fallback') this.options.onEvent({ type: 'audio-route', generation: input.generation, route });
       } catch {
-        if (this.current === current) this.invalidateOutput('The selected audio output is unavailable. Choose an output and resume deliberately.');
+        if (this.current === current) this.invalidateOutput('Audio output is unavailable. Check Preferences before playing.');
       }
       if (epoch !== this.epoch || controller.signal.aborted) throw replaced();
+      current.ready = true; current.status = 'paused';
       if (this.options.autoTick !== false && !this.timer) this.timer = setInterval(() => this.tick(), 250);
       this.report();
     } catch (error) {
@@ -304,12 +306,26 @@ export class KaraFunPlayer {
     }
   }
 
-  invalidateOutput(message = 'Audio devices changed. Check the output and resume deliberately.'): number {
+  async refreshOutput(generation: string): Promise<AudioRoute | null> {
+    const current = this.matches(generation);
+    if (!current?.ready || current.outputBlocked) return null;
+    const revision = current.outputRevision;
+    const stillCurrent = () => this.current === current && !current.outputBlocked && current.outputRevision === revision;
+    try {
+      return await this.output.follow(this.sink, current.outputId, stillCurrent, () => current.status === 'playing');
+    } catch {
+      if (stillCurrent()) this.invalidateOutput();
+      return null;
+    }
+  }
+
+  invalidateOutput(message = 'Audio output is unavailable. Check Preferences before playing.', preferenceChanged?: true): number {
     const current = this.current;
     if (!current) return 0;
     current.outputBlocked = true; ++current.outputRevision;
     this.output.invalidate(this.sink);
-    this.options.onEvent({ type: 'output-error', generation: current.generation, position: this.position(current), revision: current.outputRevision, message });
+    this.options.onEvent({ type: 'output-error', generation: current.generation, position: this.position(current),
+      revision: current.outputRevision, message, ...(preferenceChanged ? { preferenceChanged } : {}) });
     return current.outputRevision;
   }
 
@@ -318,9 +334,10 @@ export class KaraFunPlayer {
     if (!current?.ready || !current.outputBlocked || current.outputRevision !== revision || typeof outputId !== 'string') return false;
     const epoch = this.epoch;
     try {
-      const routed = await this.output.prepare(this.sink, outputId, () => this.current === current && epoch === this.epoch && current.outputRevision === revision);
+      const routed = await this.output.follow(this.sink, outputId, () => this.current === current && epoch === this.epoch && current.outputRevision === revision, () => false);
       if (!routed || this.current !== current || current.outputRevision !== revision) return false;
       current.outputId = outputId; current.outputBlocked = false;
+      this.options.onEvent({ type: 'audio-route', generation, route: routed });
       // Routing authorizes a future Play; it must not itself resume audio.
       this.muted = true; this.applyVolume(); this.report(); return true;
     } catch { if (this.current === current) { this.muted = true; this.applyVolume(); } return false; }

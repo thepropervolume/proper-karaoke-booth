@@ -27,6 +27,31 @@ test('returns safe mapped and unmapped records in deterministic snapshot-paginat
   assert.equal(third.nextCursor, null);
 });
 
+test('explicit recent browsing orders the full catalog by addition date before slicing', async () => {
+  const data = snapshot();
+  data.catalog.Items = [
+    { ...entry('Artist', 'A Song', 'A', 'abcdefghij1'), Created: '2025-07-02' },
+    { ...entry('Artist', 'Z Song', 'B', 'abcdefghij2'), Created: '2026-12-09' },
+    entry('Other artist', 'B Song', 'A', 'abcdefghij4'),
+    entry('Other artist', 'C Song', 'A', 'abcdefghij6'),
+  ];
+  const reader = createMySqlCatalogReader({ async searchSnapshot() { return data; } });
+  const recent = { ...request, order: 'recent' as const };
+  const first = await reader.search(recent);
+  assert.equal(first.order, 'recent');
+  assert.equal(first.items[0]?.title, 'Z Song');
+  const second = await reader.search({ ...recent, cursor: first.nextCursor });
+  assert.equal(second.order, 'recent');
+  assert.equal(second.items[0]?.title, 'A Song');
+  const third = await reader.search({ ...recent, cursor: second.nextCursor });
+  assert.equal(third.order, 'recent');
+  assert.equal(third.items[0]?.title, 'B Song');
+  await assert.rejects(reader.search({ ...request, cursor: first.nextCursor }), /stale/);
+  const undated = await reader.search({ ...recent, artist: 'Other artist', limit: 2 });
+  assert.equal(undated.order, 'title');
+  assert.deepEqual(undated.items.map(song => song.title), ['B Song', 'C Song']);
+});
+
 test('projects a verified brand name by code without authorizing a video slug, and uses the catalog addition date', async () => {
   const data = snapshot();
   data.brandMappings = [{ slug: 'BrandA', upstreamBrand: 'A', name: 'Friendly Brand' }, { slug: 'BrandB', upstreamBrand: 'B' }];

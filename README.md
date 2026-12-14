@@ -25,33 +25,25 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.43 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 0.10.45 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-![KaraBooth Night host workspace with search results, singer preview, and a sample singer rotation.](docs/screenshots/screenshot-booth-desktop-host-2acce0b7fff5.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-6c6baa28b2ae.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, a current singer, upcoming turns, and a show banner.](docs/screenshots/screenshot-booth-desktop-singer-aa26472f1e0d.png)
+![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-0e63507abeea.png)
 
-### Queue Display settings · light mode
+### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with the separate Queue Display settings and controls.](docs/screenshots/screenshot-booth-desktop-preferences-3d98c5e0efcb.png)
-
-### Independent bumper volume
-
-![KaraBooth host toolbar with the Bumper Music volume control open.](docs/screenshots/screenshot-booth-desktop-bumper-d5702766cc55.png)
-
-### YouTube download settings
-
-Choose a local cookie file or use the app data folder. This example uses a synthetic file.
-
-![KaraBooth Preferences showing the YouTube cookie-file controls with a synthetic file selected.](docs/screenshots/screenshot-booth-desktop-youtube-cookies-05bd56f7f31c.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-5ca2300495ff.png)
 
 ### Singer companion on mobile web
 
-<img src="docs/screenshots/screenshot-booth-mobile-web-search-497455883c65.png" width="240" alt="KaraBooth singer web search on a phone-sized browser with five sample results.">
+| Search | Host Library | Song details |
+| --- | --- | --- |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-search-770c66d64df7.png" width="240" alt="KaraBooth mobile Search in a sample room with Host Library and Karaoke Nerds browse options before any results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-library-f632b818ef4f.png" width="240" alt="KaraBooth mobile Search showing a sample room’s library after choosing to browse."> | <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-6c697d896816.png" width="240" alt="KaraBooth mobile song details with key and speed controls and queue and playlist actions."> |
 
 ### Mobile companion on Android
 
