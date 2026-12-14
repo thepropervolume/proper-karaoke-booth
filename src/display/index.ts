@@ -168,9 +168,18 @@ window.addEventListener('beforeunload', () => {
   stopApplauseEvents?.();
   applauseOverlay.clear();
 });
-const photoDisplay = window.tpvDisplay as typeof window.tpvDisplay & { onPhoto?: (callback: (request: { id: string; dataUrl: string }) => void) => () => void; photoResult?: (value: unknown) => void };
+const photoDisplay = window.tpvDisplay as typeof window.tpvDisplay & {
+  onPhoto?: (callback: (request: { id: string; dataUrl: string }) => void) => () => void;
+  onPhotoClear?: (callback: (id: string) => void) => () => void;
+  photoResult?: (value: unknown) => void;
+  photoCleared?: (id: string) => void;
+};
 const photoOverlay = createPhotoOverlay(result => photoDisplay.photoResult?.(result));
 photoDisplay.onPhoto?.(request => photoOverlay.show(request));
+photoDisplay.onPhotoClear?.(id => {
+  photoOverlay.clear();
+  photoDisplay.photoCleared?.(id);
+});
 window.addEventListener('beforeunload', () => photoOverlay.clear());
 function videoOutput(player: HTMLVideoElement) {
   const graph = player === video ? pitch : null;

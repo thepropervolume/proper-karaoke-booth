@@ -9,6 +9,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { createInitialState, type ShowState } from '../src/domain';
 import { DEFAULT_SETTINGS } from '../src/domain/settings';
+import { ROOM_RULES_VERSION } from '../src/domain/room-rules';
 import { Store } from '../src/main/store';
 import { RemoteAuthorityCoordinator } from '../src/main/remote-authority-coordinator';
 import { InternetQueueClient } from '../src/main/internet-queue-client';
@@ -47,7 +48,8 @@ if (!args.length) {
     const guestFetch: typeof fetch = (input, init) => fetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Origin: INTERNET_QUEUE_ORIGIN } });
     const guest = internetGuestTransport(room, { fetch: guestFetch });
     const admission = await guest.admission('');
-    const joined = await guest.join('', randomUUID(), randomBytes(32).toString('base64url'), 'Synthetic Guest', admission.revision);
+    const joined = await guest.join('', randomUUID(), randomBytes(32).toString('base64url'), 'Synthetic Guest', admission.revision,
+      { roomRulesVersion: ROOM_RULES_VERSION });
     const snapshot = await guest.snapshot(joined.session);
     assert.equal(snapshot.catalog.length, 50); assert.equal(snapshot.catalogNextOffset, 50);
     assert.ok(!snapshot.catalog.some(song => song.id === 'qa-song-0062'), 'Target must be beyond first page');

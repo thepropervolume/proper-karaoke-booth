@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { startQuickTunnelLoopback } from '../../src/main/quick-tunnel-loopback';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { createRelayGuestHandler } from '../../src/main/remote-relay-http';
@@ -74,6 +75,13 @@ test('real relay guest router enforces scope, origin, authorization and durable 
     assert.equal(snap.requestAdjustments, true);
     const song = { commandId: 'relay-command-1', showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision,
       versionId: 'version-clean', adjustments: { key: 2, tempo: 95 } };
+    assert.equal(JSON.parse((await call('/api/v1/request', { command: song }, auth)).text).code, 'ROOM_RULES_REQUIRED');
+    const rulesHeaders = { ...auth, [ROOM_RULES_CLIENT_HEADER]: '1' };
+    assert.deepEqual(JSON.parse((await call('/api/v1/snapshot', {}, rulesHeaders)).text).roomRules,
+      { version: ROOM_RULES_VERSION, acceptedAt: null });
+    const accepted = await call('/api/v1/snapshot', {}, { ...rulesHeaders, [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION });
+    assert.equal(JSON.parse(accepted.text).roomRules.version, ROOM_RULES_VERSION);
+    assert.equal(typeof JSON.parse(accepted.text).roomRules.acceptedAt, 'number');
     assert.equal((await call('/api/v1/request', { command: song }, auth)).status, 200);
     assert.equal(state.requests.length, 1);
     assert.deepEqual(state.requests[0].adjustments, { key: 2, tempo: 95 });

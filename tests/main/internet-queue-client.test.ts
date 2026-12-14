@@ -6,8 +6,9 @@ import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { parseRoomModerationReply, ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
+import { ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION, type GuestRoomRules } from '../../src/domain/room-rules';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
-import { dispatchInternetGuestCall, InternetQueueClient, type InternetGuestCall, type InternetGuestReply } from '../../src/main/internet-queue-client';
+import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, InternetQueueClient, type InternetGuestCall, type InternetGuestReply } from '../../src/main/internet-queue-client';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
@@ -24,7 +25,7 @@ function show() {
   return { store, coordinator, state: () => state };
 }
 
-test('internet dispatch injects private admission, preserves receipts and rejects host-shaped calls', () => {
+test('internet dispatch injects private admission, enforces room rules, and preserves receipts', async () => {
   const f = show();
   try {
     const scope = new RemoteRelayScope(f.coordinator.getAuthority()), invitation = scope.createInvitation(60000);
@@ -33,7 +34,8 @@ test('internet dispatch injects private admission, preserves receipts and reject
     assert.equal(admission.status, 200);
     assert.deepEqual(admission.body, { showId: 'show-00001', hostEpoch: 'epoch-0001', revision: 0, singerIdentity: true });
     assert.equal(send('admission', { invitation: token() }).status, 400);
-    const joined = send('join', { joinId: randomUUID(), resumeSecret: token(), name: 'Sam', expectedRevision: 0 });
+    const resumeSecret = token();
+    const joined = send('join', { joinId: randomUUID(), resumeSecret, name: 'Sam', expectedRevision: 0 });
     assert.equal(joined.status, 200);
     const guest = joined.body as { session: string; singerId: string };
     assert.equal(send('join', { joinId: randomUUID(), resumeSecret: token(), name: 'Other', expectedRevision: 0 }).status, 409);
@@ -42,6 +44,26 @@ test('internet dispatch injects private admission, preserves receipts and reject
     assert.equal(send('catalog', {offset: 0, limit: 50, query: 'x'.repeat(201)}, guest.session).status, 400);
     const snapshot = send('snapshot', {}, guest.session).body as { showId: string; hostEpoch: string; revision: number };
     const command = { commandId: randomUUID(), showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, versionId: 'version-clean' };
+    assert.equal(Object.hasOwn(snapshot, 'roomRules'), false);
+    const refused = { ok: false, code: 'ROOM_RULES_REQUIRED', message: 'Accept the current room rules to share in this room.', revision: snapshot.revision };
+    assert.deepEqual(send('request', { command }, guest.session).body, refused);
+    assert.deepEqual(send('missing-request', { command: { commandId: randomUUID(), title: 'New song', artist: 'Artist' } }, guest.session).body, refused);
+    assert.deepEqual(send('song-offers', { command: { ...command, action: 'offer', targetId: randomUUID() } }, guest.session).body, refused);
+    assert.deepEqual((await dispatchInternetGuestCallAsync(scope.authority, { requestId: randomUUID(), operation: 'photo',
+      session: guest.session, payload: { command: { ...command, dataUrl: 'data:image/jpeg;base64,/9j/3w==' } } }, () => invitation)).body, refused);
+    assert.equal(f.state().requests.length, 0);
+    assert.equal(send('snapshot', { roomRulesVersion: ROOM_RULES_VERSION }, guest.session).status, 400);
+    assert.equal(send('snapshot', { roomRules: true, roomRulesVersion: ROOM_RULES_VERSION }, token()).status, 400);
+    const versionState = { version: ROOM_RULES_VERSION, acceptedAt: null };
+    assert.deepEqual((send('snapshot', { roomRules: true }, guest.session).body as { roomRules: GuestRoomRules }).roomRules, versionState);
+    assert.deepEqual((send('snapshot', { roomRules: true, roomRulesVersion: '2025-01-01' }, guest.session).body as { roomRules: GuestRoomRules }).roomRules, versionState);
+    const accepted = (send('snapshot', { roomRules: true, roomRulesVersion: ROOM_RULES_VERSION }, guest.session).body as { roomRules: GuestRoomRules }).roomRules;
+    assert.equal(accepted.version, ROOM_RULES_VERSION);
+    assert.equal(typeof accepted.acceptedAt, 'number');
+    assert.deepEqual((send('snapshot', { roomRules: true, roomRulesVersion: ROOM_RULES_VERSION }, guest.session).body as { roomRules: GuestRoomRules }).roomRules, accepted);
+    const resumed = send('resume', { resumeSecret }).body as typeof guest;
+    assert.equal(resumed.singerId, guest.singerId);
+    assert.deepEqual((send('snapshot', { roomRules: true }, resumed.session).body as { roomRules: GuestRoomRules }).roomRules, accepted);
     assert.equal(send('request', { command }, guest.session).status, 200);
     assert.deepEqual(send('request', { command }, guest.session).body, send('outcome', { commandId: command.commandId }, guest.session).body);
     assert.equal(f.state().requests.length, 1);
@@ -131,6 +153,7 @@ class RelayFixture {
     assert.equal(url.origin, INTERNET_QUEUE_ORIGIN); assert.equal(init?.redirect, 'error'); assert.equal(init?.credentials, 'omit');
     assert.match((init?.headers as Record<string, string>).Authorization, /^Bearer /);
     assert.equal(new Headers(init?.headers).get(ROOM_MODERATION_HOST_HEADER), url.pathname === '/v1/relay/host/poll' ? '1' : null);
+    assert.equal(new Headers(init?.headers).get(ROOM_RULES_HOST_HEADER), url.pathname === '/v1/relay/host/poll' ? '1' : null);
     const body = JSON.parse(init!.body as string) as Record<string, any>;
     switch (url.pathname) {
       case '/v1/relay/host/open': {
@@ -280,7 +303,7 @@ test('explicit internet session dispatches guests through one show authority and
     await f.client.start({ slug: 'proper-volume' });
     assert.equal(f.client.status().state, 'online'); f.client.copyLink(); assert.equal(f.copied(), `${INTERNET_QUEUE_ORIGIN}/proper-volume`);
     assert.doesNotMatch(JSON.stringify(f.client.status()), new RegExp(f.owner));
-    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join', payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join', payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision, roomRulesVersion: ROOM_RULES_VERSION } }]);
     const guest = joined.body as { session: string; singerId: string };
     assert.equal(joined.status, 200); assert.deepEqual(f.client.status().guests.map(item => item.name), ['Internet']);
     const [snapshot] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'snapshot', payload: {}, session: guest.session }]);
@@ -325,7 +348,7 @@ test('a committed request remains recoverable by its original guest after every 
     const queue = f.coordinator.getAuthority(), lan = queue.join(queue.createInvitation(60000), randomUUID(), token(), 'LAN', 0);
     await f.client.start({ slug: 'proper-volume' });
     const generation = f.relay.generation;
-    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join', payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join', payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision, roomRulesVersion: ROOM_RULES_VERSION } }]);
     const session = (joined.body as { session: string }).session, snap = f.state();
     const commandId = randomUUID(), before = f.relay.replies.length;
     f.relay.replyFailures = 3;

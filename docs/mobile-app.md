@@ -22,6 +22,8 @@ Open **Account → Privacy Policy** to read [KaraBooth’s privacy policy](https
 - **Room code or invitation.** Use your host's code or paste the internet invitation from any network. Enter the name the host should use when calling you up. **Invite to Room** opens the share sheet, and **Copy Invitation** copies the room link. Signed-in singers can return to their last still-active room on this device. Admission is confirmed again after restarting.
 - **LAN-only invitation.** Connect to the host's Wi-Fi and open its trusted local HTTPS link in your device browser.
 
+Read and accept the [Room Rules](https://thepropervolume.com/room-rules/) before joining with the current app. If a compatible room asks again while you are connected, choose **Review Room Rules** and confirm the current version before sharing.
+
 ## Delete a Booth Account
 
 When the account service supports deletion, sign in and open **Account → Manage Account → Delete Booth Account**. Review the account email, type **DELETE**, and confirm. Booth removes its profile and ends its sign-in sessions. Manage the separate The Proper Volume website account on the website. Device playlists and show records are managed on the device where they were saved.
@@ -53,6 +55,8 @@ Queue the exact version from your search results. For supported local and YouTub
 Room actions such as applause, attendance, unavailable-song requests, and photo submission depend on what the host enables. If the connection drops, the app keeps the last room view and marks it stale. Reconnect while the room is open to send new requests. **Leave Room** returns to public catalog browsing.
 
 When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. Tap the top-right Booth mark to open your profile or, in a room, the room and account menu. The menu includes **Room Details** and **View Profile**, plus **Applause** and **Cast Photo** when the host enables them.
+
+**Cast Photo** requires a host that supports photo review. Choose a JPEG or PNG, then tap **Send for Review**. The host checks the photo before it can appear on the singer screen. A sent confirmation means the host received it for review. Display and points depend on the host choosing to show it.
 
 The installed app offers alerts when it first finds a nearby show or you join a room. Choose **Turn On Notifications** to ask the device for permission, or **Not Now** to continue. You can opt in later from **Account → Notifications** and choose how many songs away to get an alert, whether to hear about nearby Wi-Fi rooms, and whether to hear when a song becomes available. These alerts require Booth to receive live updates. Android can also show the host’s current song on the lock screen and hides old status when updates stop.
 

@@ -27,6 +27,7 @@ import { isNumberedSingerNameFor } from '../domain/singer-names';
 import { MAX_MODERATION_MEMBERS, parseRoomModerationCommand, type RoomModerationMember, type RoomModerationReply,
   type RoomModerationReport, type RoomReportTarget } from '../domain/room-moderation';
 import { RemoteModerationStore } from './remote-moderation-store';
+import { ROOM_RULES_VERSION, type GuestRoomRules } from '../domain/room-rules';
 
 type Guest = { id: string; singerId: string; showId: string };
 type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | null };
@@ -38,7 +39,7 @@ export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' 
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   stillAuthorized: () => boolean) => Promise<Outcome>;
 export type RemotePhoto = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
-  dataUrl: string, stillAuthorized: () => boolean) => Promise<Outcome>;
+  dataUrl: string, stillAuthorized: () => boolean, onDisplayed: () => void) => Promise<Outcome>;
 export type RemoteStageTelemetry = () => { timeline: PlaybackTimelineState; preparingVersionIds: ReadonlySet<string>; applause?: { id: string; atMs: number; generation: string } };
 /** Host lookup returns a saved local version only for a verified recording match. */
 export type RemoteQueueLocalRecording = (remote: Version, state: ShowState) => string | undefined;
@@ -88,6 +89,7 @@ export class RemoteQueue {
   private authorityFault = false;
   private readonly guestFulfillments?: StatementSync;
   private readonly moderation: RemoteModerationStore;
+  private readonly photoSubmissions = new Map<string, { fingerprint: string; work: Promise<Outcome> }>();
   private readonly catalogContinuations = new Map<string, SearchContinuation>();
   private savedLibraryOrder?: { key: string; version: string; order: GuestCatalogOrder; ids: string[] };
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
@@ -102,6 +104,8 @@ export class RemoteQueue {
       CREATE INDEX IF NOT EXISTS remote_guests_show_singer ON remote_guests (show_id, singer_id);
       CREATE TABLE IF NOT EXISTS remote_invitation_scopes (token_hash TEXT PRIMARY KEY, scope_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS remote_guest_scopes (guest_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS remote_guest_room_rules (guest_id TEXT PRIMARY KEY, version TEXT NOT NULL, accepted_at INTEGER NOT NULL,
+        FOREIGN KEY (guest_id) REFERENCES remote_guests(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS remote_sessions (token_hash TEXT PRIMARY KEY, guest_id TEXT NOT NULL, run_id TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS remote_singer_identities (show_id TEXT NOT NULL, singer_id TEXT NOT NULL, device_hash TEXT, account_hash TEXT, PRIMARY KEY (show_id, singer_id));
       CREATE TABLE IF NOT EXISTS remote_receipts (guest_id TEXT NOT NULL, command_id TEXT NOT NULL, fingerprint TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY (guest_id, command_id));
@@ -308,6 +312,7 @@ export class RemoteQueue {
       const prior = this.db.prepare('SELECT id, singer_id AS singerId, show_id AS showId, resume_hash AS resumeHash, resume_expires AS resumeExpires, join_name AS joinName, join_revision AS joinRevision, revoked FROM remote_guests WHERE join_id = ?').get(joinId) as { id: string; singerId: string; showId: string; resumeHash: string; resumeExpires: number; joinName: string; joinRevision: number; revoked: number } | undefined;
       if (prior) {
         if (prior.revoked || prior.resumeExpires <= this.now() || prior.resumeHash !== hash || cleanRemoteSingerName(prior.joinName) !== displayName || prior.joinRevision !== expectedRevision || prior.showId !== state.showId || !state.singers.some(s => s.id === prior.singerId && !s.archived) || this.guestScope(prior.id) !== scope) throw denied();
+        if (identity?.roomRulesVersion === ROOM_RULES_VERSION) this.recordRoomRules(prior.id);
         return { session: this.issueSession(prior.id), singerId: prior.singerId };
       }
       const invite = this.db.prepare('SELECT show_id AS showId, expires, revoked FROM remote_invitations WHERE token_hash = ?').get(digest(invitation)) as { showId: string; expires: number; revoked: number } | undefined;
@@ -335,6 +340,7 @@ export class RemoteQueue {
       this.save(state);
       this.db.prepare('INSERT INTO remote_guests (id, singer_id, show_id, resume_hash, resume_expires, join_id, join_name, join_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(guestId, singerId, state.showId, hash, this.now() + 24 * 3600000, joinId, displayName, expectedRevision as number);
       if (scope) this.db.prepare('INSERT INTO remote_guest_scopes (guest_id, scope_id) VALUES (?, ?)').run(guestId, scope);
+      if (identity?.roomRulesVersion === ROOM_RULES_VERSION) this.recordRoomRules(guestId);
       const session = this.issueSession(guestId);
       committed = state;
       return { session, singerId };
@@ -357,6 +363,29 @@ export class RemoteQueue {
       JOIN remote_guests g ON g.id = s.guest_id WHERE s.token_hash = ? AND s.run_id = ? AND s.expires > ? AND s.revoked = 0 AND g.revoked = 0 AND g.resume_expires > ?`).get(digest(token), this.runId, this.now(), this.now()) as Guest | undefined;
     if (!row || row.showId !== this.state().showId || !this.state().singers.some(s => s.id === row.singerId && !s.archived) || this.guestScope(row.id) !== scope) throw denied();
     return row;
+  }
+  private recordRoomRules(guestId: string): void {
+    this.db.prepare(`DELETE FROM remote_guest_room_rules WHERE guest_id IN (
+      SELECT id FROM remote_guests WHERE revoked = 1 OR resume_expires <= ?)`).run(this.now());
+    this.db.prepare(`INSERT INTO remote_guest_room_rules (guest_id, version, accepted_at) VALUES (?, ?, ?)
+      ON CONFLICT(guest_id) DO UPDATE SET version = excluded.version, accepted_at = excluded.accepted_at
+      WHERE version <> excluded.version`).run(guestId, ROOM_RULES_VERSION, this.now());
+  }
+  private roomRulesReceipt(guest: Guest): GuestRoomRules {
+    const receipt = this.db.prepare('SELECT accepted_at AS acceptedAt FROM remote_guest_room_rules WHERE guest_id = ? AND version = ?')
+      .get(guest.id, ROOM_RULES_VERSION) as { acceptedAt: number } | undefined;
+    return { version: ROOM_RULES_VERSION, acceptedAt: receipt?.acceptedAt ?? null };
+  }
+  /** Caller supplies the version only after a deliberate agreement from this guest. */
+  guestRoomRules(token: unknown, scope = '', acceptedVersion?: string): GuestRoomRules {
+    const guest = this.authenticate(token, scope);
+    if (acceptedVersion === ROOM_RULES_VERSION && this.roomRulesReceipt(guest).acceptedAt === null)
+      this.transaction(() => this.recordRoomRules(guest.id));
+    return this.roomRulesReceipt(guest);
+  }
+  requireRoomRules(token: unknown, scope = ''): Outcome | undefined {
+    if (this.guestRoomRules(token, scope).acceptedAt !== null) return;
+    return { ok: false, code: 'ROOM_RULES_REQUIRED', message: 'Accept the current room rules to share in this room.', revision: this.state().revision };
   }
   coHostSinger(token: string, scope: string): string { return this.authenticate(token, scope).singerId; }
   /** Only the authenticated relay supplies this account key. A room token alone cannot assert it. */
@@ -468,7 +497,7 @@ export class RemoteQueue {
           ...(metadata ? { title: version.title, artist: version.artist } : {}) };
       }),
       requestsTruncated: visibleCount > selected.length,
-      ...(this.onPhoto ? { photoEnabled: true } : {}),
+      ...(this.onPhoto ? { photoEnabled: true, photoReviewRequired: true as const } : {}),
       ...(this.onApplause ? { applauseEnabled: preferences.applauseEnabled !== false, applauseCredits: account?.credits ?? 3,
         ...(preferences.pointsEnabled !== false ? { points: account?.points ?? 0 } : {}) } : {}) };
   }
@@ -727,7 +756,7 @@ export class RemoteQueue {
       return result;
     });
   }
-  /** Photo bytes are delivered only to the display callback, never saved in receipts. */
+  /** A receipt acknowledges delivery to the host's memory-only review queue. */
   async submitPhoto(token: unknown, input: unknown, scope = ''): Promise<Outcome> {
     const guest = this.authenticate(token, scope);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw denied();
@@ -735,34 +764,62 @@ export class RemoteQueue {
     if (Object.keys(value).length !== 5 || Object.keys(value).some(k => !['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'dataUrl'].includes(k)) ||
         !validId(value.commandId) || !validId(value.showId) || !validId(value.hostEpoch) ||
         !Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0 || !validPhotoDataUrl(value.dataUrl)) throw denied();
-    const command = value as { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; dataUrl: string };
-    const fingerprint = digest(JSON.stringify(['photo', command.showId, command.hostEpoch, command.expectedRevision, digest(command.dataUrl)]));
-    const existing = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?').get(guest.id, command.commandId) as Receipt | undefined;
-    if (existing) return existing.fingerprint === fingerprint ? JSON.parse(existing.outcome) as Outcome :
-      { ok: false, code: 'COMMAND_ID_REUSED', message: 'Command ID was reused with different content', revision: this.state().revision };
-    if (!this.onPhoto) return { ok: false, code: 'UNAVAILABLE', message: 'Photo sharing is unavailable.', revision: this.state().revision };
+    const { commandId, showId, hostEpoch, expectedRevision, dataUrl } = value as {
+      commandId: string; showId: string; hostEpoch: string; expectedRevision: number; dataUrl: string;
+    };
+    const eventId = `remote-photo-${guest.id}-${commandId}`;
+    const fingerprint = digest(JSON.stringify(['photo', showId, hostEpoch, expectedRevision, digest(dataUrl)]));
+    const findReceipt = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?');
+    const reused = (): Outcome => ({ ok: false, code: 'COMMAND_ID_REUSED',
+      message: 'Command ID was reused with different content', revision: this.state().revision });
+    const existing = findReceipt.get(guest.id, commandId) as Receipt | undefined;
+    if (existing) return existing.fingerprint === fingerprint ? JSON.parse(existing.outcome) as Outcome : reused();
+    const pending = this.photoSubmissions.get(eventId);
+    if (pending) return pending.fingerprint === fingerprint ? pending.work : reused();
+    const onPhoto = this.onPhoto;
+    if (!onPhoto) return { ok: false, code: 'UNAVAILABLE', message: 'Photo sharing is unavailable.', revision: this.state().revision };
+    const room = this.moderationRoom(this.state(), scope);
+    let accepted: boolean | undefined;
+    let recorded = false;
     const stillAuthorized = () => {
-      try { return this.authenticate(token, scope).id === guest.id; }
+      if (accepted === false) return false;
+      try {
+        if (this.authenticate(token, scope).id !== guest.id) return false;
+        const state = this.state();
+        return state.showId === showId && state.hostEpoch === hostEpoch && this.moderationRoom(state, scope) === room;
+      }
       catch { return false; }
     };
-    const result = await this.onPhoto(guest.singerId, `remote-photo-${guest.id}-${command.commandId}`,
-      command.showId, command.hostEpoch, command.expectedRevision, command.dataUrl, stillAuthorized);
-    return this.transaction(() => {
-      const prior = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?').get(guest.id, command.commandId) as Receipt | undefined;
-      if (prior) return prior.fingerprint === fingerprint ? JSON.parse(prior.outcome) as Outcome :
-        { ok: false, code: 'COMMAND_ID_REUSED', message: 'Command ID was reused with different content', revision: this.state().revision };
-      this.db.prepare('INSERT INTO remote_receipts (guest_id, command_id, fingerprint, outcome) VALUES (?, ?, ?, ?)')
-        .run(guest.id, command.commandId, fingerprint, JSON.stringify(result));
-      if (result.ok && stillAuthorized()) {
+    const onDisplayed = () => {
+      if (!accepted || recorded || !stillAuthorized()) return;
+      this.transaction(() => {
         const state = this.state();
         const singer = state.singers.find(item => item.id === guest.singerId);
-        if (singer && command.showId === state.showId && command.hostEpoch === state.hostEpoch &&
-            validSongOfferLabel(singer.name, 100)) {
-          this.moderation.recordPhoto(this.moderationRoom(state, scope), randomUUID(), singer.id, singer.name, this.now());
+        if (singer && validSongOfferLabel(singer.name, 100)) {
+          this.moderation.recordPhoto(room, randomUUID(), singer.id, singer.name, this.now());
         }
+      });
+      recorded = true;
+    };
+    const work = Promise.resolve().then(async () => {
+      try {
+        const result = await onPhoto(guest.singerId, eventId, showId, hostEpoch, expectedRevision, dataUrl, stillAuthorized, onDisplayed);
+        const saved = this.transaction(() => {
+          const prior = findReceipt.get(guest.id, commandId) as Receipt | undefined;
+          if (prior) return prior.fingerprint === fingerprint ? JSON.parse(prior.outcome) as Outcome : reused();
+          this.db.prepare('INSERT INTO remote_receipts (guest_id, command_id, fingerprint, outcome) VALUES (?, ?, ?, ?)')
+            .run(guest.id, commandId, fingerprint, JSON.stringify(result));
+          return result;
+        });
+        accepted = saved.ok;
+        return saved;
+      } finally {
+        accepted ??= false;
+        this.photoSubmissions.delete(eventId);
       }
-      return result;
     });
+    this.photoSubmissions.set(eventId, { fingerprint, work });
+    return work;
   }
   /** A guest can ask for a missing song only under their authenticated singer name. */
   submitMissing(token: unknown, input: unknown, scope = ''): Outcome {

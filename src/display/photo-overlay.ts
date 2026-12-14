@@ -5,13 +5,18 @@ type PhotoReply = { id: string; ok: boolean };
 export function createPhotoOverlay(reply: (value: PhotoReply) => void) {
   let current: HTMLImageElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let loading = false;
+  let loading: HTMLImageElement | null = null;
   function clear() {
     if (timer) clearTimeout(timer);
     timer = undefined;
+    if (loading) {
+      loading.onload = null;
+      loading.onerror = null;
+      loading.removeAttribute('src');
+    }
     current?.remove();
     current = null;
-    loading = false;
+    loading = null;
   }
   function show(request: PhotoRequest) {
     if (!request || typeof request.id !== 'string' || !request.id ||
@@ -20,21 +25,27 @@ export function createPhotoOverlay(reply: (value: PhotoReply) => void) {
       if (request && typeof request.id === 'string') reply({ id: request.id, ok: false });
       return;
     }
-    loading = true;
     const image = document.createElement('img');
+    loading = image;
     image.alt = 'Photo shared by a singer';
     image.className = 'shared-singer-photo';
-    const abort = setTimeout(() => { clear(); reply({ id: request.id, ok: false }); }, 5000);
+    const fail = () => {
+      if (loading !== image) return;
+      clear(); reply({ id: request.id, ok: false });
+    };
+    timer = setTimeout(fail, 5000);
     image.onload = () => {
-      clearTimeout(abort);
-      if (!loading) return;
-      loading = false;
+      if (loading !== image) return;
+      clearTimeout(timer);
+      image.onload = null;
+      image.onerror = null;
+      loading = null;
       current = image;
       document.body.append(image);
       reply({ id: request.id, ok: true });
       timer = setTimeout(clear, 10000);
     };
-    image.onerror = () => { clearTimeout(abort); clear(); reply({ id: request.id, ok: false }); };
+    image.onerror = fail;
     image.src = request.dataUrl;
   }
   return { show, clear };

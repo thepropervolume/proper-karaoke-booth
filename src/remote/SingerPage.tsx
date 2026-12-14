@@ -1,7 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { SingerClient, takeInvitation, type GuestView } from './client';
+import { canSubmitGuestPhoto, SingerClient, takeInvitation, type GuestView } from './client';
+import { ROOM_RULES_VERSION } from '../domain/room-rules';
 import { SingerSongOfferComposer, SingerSongOffers } from './SingerSongOffers';
 import { SingerRoomModeration, type SingerOfferReport } from './SingerRoomModeration';
+import { SingerRoomRulesAgreement } from './SingerRoomRules';
 import { httpsGuestTransport } from './transport';
 import './singer-page.css';
 import { prepareGuestPhoto } from './photo';
@@ -14,6 +16,7 @@ import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
 export function SingerPage({ client }: { client: SingerClient }) {
   const [view, setView] = useState<GuestView>(() => client.state());
   const [name, setName] = useState('');
+  const [rulesAgreed, setRulesAgreed] = useState(false);
   const [query, setQuery] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const [awayMinutes, setAwayMinutes] = useState(5);
@@ -42,15 +45,22 @@ export function SingerPage({ client }: { client: SingerClient }) {
   const catalogActive = browsing || searchQuery.length >= 2;
   const catalogPending = view.searching || (view.catalogQuery ?? '') !== (browsing ? '' : searchQuery);
   const locked = view.busy || view.uncertain || view.connection !== 'live';
+  const roomRules = view.snapshot?.roomRules;
   const starred = singerProfile.ready ? starredPlaylist(singerProfile.profile) : undefined;
   const held = view.snapshot?.unavailableUntilMs === SINGER_ON_HOLD;
   const availableIn = Math.ceil(((view.snapshot?.unavailableUntilMs ?? 0) - (view.snapshot?.serverNowMs ?? Date.now())) / 60000);
   return <main className="singer-page">
     <header><h1>The Proper Volume Karaoke</h1><p>Find a song and join the rotation.</p></header>
     {view.message && <p role="status" className="singer-message">{view.message}</p>}
-    {!view.joined ? <form onSubmit={event => { event.preventDefault(); void client.join(name, setView); }}>
+    {!view.joined ? <form onSubmit={event => {
+      event.preventDefault();
+      if (rulesAgreed) void client.join(name, setView, { roomRulesVersion: ROOM_RULES_VERSION }).then(() => {
+        if (client.state().joined) setRulesAgreed(false);
+      });
+    }}>
       <label>Your name<input autoComplete="nickname" maxLength={100} value={name} onChange={event => setName(event.target.value)} required /></label>
-      <button disabled={view.busy}>{view.joinUncertain ? 'Retry joining' : 'Join the show'}</button>
+      <SingerRoomRulesAgreement checked={rulesAgreed} disabled={view.busy} onChange={setRulesAgreed} />
+      <button disabled={view.busy || !rulesAgreed}>{view.joinUncertain ? 'Retry joining' : 'Join the show'}</button>
       <p>Your access lasts only for this open page. Ask the host for a new link if you close it.</p>
     </form> : <>
       <div className="singer-toolbar"><strong>{view.snapshot ? `Hello, ${view.snapshot.singerName}!` : 'Connecting to the show…'}</strong>
@@ -59,6 +69,16 @@ export function SingerPage({ client }: { client: SingerClient }) {
         {view.snapshot && <button type="button" aria-expanded={!!safety} aria-controls={safety ? safetyRegion : undefined}
           onClick={() => setSafety(safety ? null : true)}>Room Safety</button>}
       </div>
+      {roomRules?.acceptedAt === null && <section>
+        <h2>Room Rules</h2>
+        {roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
+          event.preventDefault();
+          if (rulesAgreed) void client.acceptRoomRules(setView);
+        }}>
+          <SingerRoomRulesAgreement checked={rulesAgreed} disabled={view.busy} onChange={setRulesAgreed} />
+          <button disabled={locked || !rulesAgreed}>Agree to Room Rules</button>
+        </form> : <p>Update KaraBooth to accept the current Room Rules.</p>}
+      </section>}
       {safety && view.snapshot && <section id={safetyRegion} aria-labelledby={safetyTitle}>
         <h2 id={safetyTitle} ref={safetyHeading} tabIndex={-1}>Room Safety</h2>
         <SingerRoomModeration key={`${view.snapshot.showId}:${view.snapshot.hostEpoch}:${safety === true ? '' : safety.id}`}
@@ -71,7 +91,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
         {view.retryAvailable && <><p>No outcome was found. You can retry the original action with its existing request ID.</p>
           <button disabled={view.busy} onClick={() => void client.retryPending(setView)}>Retry original action</button></>}</section>}
       {view.snapshot && <>
-        {view.snapshot.photoEnabled && <section>
+        {canSubmitGuestPhoto(view.snapshot) && <section>
           <h2>Share a photo</h2>
           <form onSubmit={event => {
             event.preventDefault();
@@ -81,8 +101,10 @@ export function SingerPage({ client }: { client: SingerClient }) {
               .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
               .finally(() => setPhotoBusy(false));
           }}>
-            <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
-            <button disabled={!photo || photoBusy || locked}>{photoBusy ? 'Preparing photo…' : 'Send to singer display'}</button>
+            <p>The host reviews your photo before it can appear on the singer screen.</p>
+            <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={locked || photoBusy || roomRules?.acceptedAt === null}
+              onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
+            <button disabled={!photo || photoBusy || locked || roomRules?.acceptedAt === null}>{photoBusy ? 'Preparing photo…' : 'Send for Review'}</button>
             {photoError && <p role="alert">{photoError}</p>}
           </form>
         </section>}

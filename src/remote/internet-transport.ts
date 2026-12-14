@@ -1,4 +1,6 @@
 import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
+import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
+import { PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
@@ -69,7 +71,8 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     if (!ended) { ended = true; options.onEnded?.(); }
     return new InternetSessionEnded();
   };
-  const post = async <T,>(operation: string, payload: unknown, parse: (value: unknown) => T, session?: string, accountToken?: string, identity?: GuestJoinIdentity): Promise<T> => {
+  const post = async <T,>(operation: string, payload: unknown, parse: (value: unknown) => T, session?: string, accountToken?: string,
+    identity?: GuestJoinIdentity, roomRulesVersion?: string): Promise<T> => {
     if (ended || room.expiresAt <= Date.now()) throw endSession();
     if (identity?.accountToken && !/^[A-Za-z0-9_-]{43}$/.test(identity.accountToken)) throw new JoinIdentityRejected('SIGN_IN_REQUIRED');
     const body = JSON.stringify(payload);
@@ -81,12 +84,15 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       if (operation === 'admission' || identity) headers[REMOTE_SINGER_IDENTITY_HEADER] = '1';
       if (identity?.deviceProof) headers[REMOTE_SINGER_DEVICE_HEADER] = identity.deviceProof;
       if (identity?.accountToken) headers['X-TPV-CoHost-Account'] = identity.accountToken;
+      if (roomRulesVersion) headers[ROOM_RULES_ACCEPTED_HEADER] = roomRulesVersion;
       if (options.catalogSources !== false && (operation === 'snapshot' || operation === 'catalog')) {
         headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
         headers[GUEST_SONG_METADATA_HEADER] = '1';
       }
       if (operation === 'snapshot' || operation === 'catalog') headers[GUEST_CATALOG_ORDER_HEADER] = '1';
       if (operation === 'snapshot') {
+        headers[ROOM_RULES_CLIENT_HEADER] = '1';
+        headers[PHOTO_REVIEW_HEADER] = '1';
         if (options.catalogSources !== false) headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
         if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';
         headers[SONG_OFFERS_HEADER] = '1';
@@ -116,10 +122,10 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
   };
   return {
     admission: () => post('admission', {}, parseGuestAdmission),
-    join: (_invitation, joinId, resumeSecret, name, expectedRevision, identity) =>
-      post('join', { joinId, resumeSecret, name, expectedRevision }, parseGuestJoin, undefined, undefined, identity),
+    join: (_invitation, joinId, resumeSecret, name, expectedRevision, identity, roomRulesVersion) =>
+      post('join', { joinId, resumeSecret, name, expectedRevision }, parseGuestJoin, undefined, undefined, identity, roomRulesVersion),
     resume: resumeSecret => post('resume', { resumeSecret }, parseGuestJoin),
-    snapshot: session => post('snapshot', {}, parseGuestSnapshot, session),
+    snapshot: (session, roomRulesVersion) => post('snapshot', {}, parseGuestSnapshot, session, undefined, undefined, roomRulesVersion),
     roomEmail: (session, accountToken, action) => post('account-contact', { action }, value => {
       if (!record(value) || typeof value.shared !== 'boolean') throw new Error('Email sharing is unavailable in this room.');
       return value.shared;

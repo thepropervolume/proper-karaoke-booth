@@ -14,6 +14,7 @@ import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { isCoHostAccountKey } from '../domain/cohost';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
+import { isRoomRulesVersion, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type Connection = { baseUrl: typeof INTERNET_QUEUE_ORIGIN; ownerToken: string };
@@ -51,19 +52,26 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
         if (session !== undefined) return denied();
         const parsed = parseGuestRequest('join', payload, session, true);
         if (!parsed) return denied();
-        const { joinId, resumeSecret, name, expectedRevision, deviceProof, accountKey } = parsed.payload;
+        const { joinId, resumeSecret, name, expectedRevision, deviceProof, accountKey, roomRulesVersion } = parsed.payload;
         body = authority.join(invitation(), joinId, resumeSecret, name, expectedRevision, undefined, {
           ...(typeof deviceProof === 'string' ? { deviceProof } : {}),
           ...(isCoHostAccountKey(accountKey) ? { accountKey } : {}),
+          ...(isRoomRulesVersion(roomRulesVersion) ? { roomRulesVersion } : {}),
         });
         break;
       }
       case 'resume':
         if (!exact(payload, ['resumeSecret']) || session !== undefined) return denied();
         body = authority.resume(payload.resumeSecret); break;
-      case 'snapshot':
-        if (!exact(payload, [])) return denied();
-        body = authority.snapshot(guest()); break;
+      case 'snapshot': {
+        const token = guest(), parsed = parseGuestRequest('snapshot', payload, token, true);
+        if (!parsed || parsed.payload.roomRules && !authority.guestRoomRules) return denied();
+        const version = parsed.payload.roomRulesVersion;
+        const roomRules = parsed.payload.roomRules
+          ? authority.guestRoomRules?.(token, undefined, isRoomRulesVersion(version) ? version : undefined) : undefined;
+        body = { ...authority.snapshot(token), ...(roomRules ? { roomRules } : {}) };
+        break;
+      }
       case 'catalog':
         if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') return denied();
         body = authority.catalog(guest(), payload.offset, payload.limit, payload.query as string | undefined); break;
@@ -220,6 +228,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
       const response = await fetcher(INTERNET_QUEUE_ORIGIN + path, {
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
+          ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1' } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}) },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       });

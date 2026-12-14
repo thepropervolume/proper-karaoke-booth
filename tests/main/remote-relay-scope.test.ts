@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { RemoteQueue } from '../../src/main/remote-queue';
 import { Store } from '../../src/main/store';
@@ -29,7 +30,8 @@ test('relay and LAN credentials are isolated while sharing one show authority', 
     const relay = new RemoteRelayScope(f.queue), invite = relay.createInvitation(60000), relayResume = secret();
     assert.throws(() => relay.authority.admissionInfo(lanInvite));
     assert.throws(() => f.queue.admissionInfo(invite));
-    const guest = relay.authority.join(invite, 'relay-join-0001', relayResume, 'Relay Singer', f.state().revision);
+    const guest = relay.authority.join(invite, 'relay-join-0001', relayResume, 'Relay Singer', f.state().revision,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     assert.throws(() => f.queue.snapshot(guest.session));
     assert.throws(() => relay.authority.snapshot(lan.session));
     assert.throws(() => f.queue.resume(relayResume));

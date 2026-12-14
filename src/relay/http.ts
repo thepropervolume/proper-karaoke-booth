@@ -1,6 +1,7 @@
 import { isRoomEmailAction } from '../domain/cohost';
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
+import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
 /** Exact-origin, guest-only relay boundary. The desktop remains the show authority. */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -15,7 +16,7 @@ import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
-import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
+import { MAX_PHOTO_BODY_BYTES, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { MAX_PROFILE_DETAILS_BODY } from '../domain/singer-profile-details';
 import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
@@ -336,7 +337,10 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const roomModeration = request.headers[ROOM_MODERATION_HOST_HEADER];
         if (roomModeration !== undefined && (headerCount(request, ROOM_MODERATION_HOST_HEADER) !== 1 || roomModeration !== '1'))
           throw new HttpError(400, 'INVALID_ROOM_MODERATION_CAPABILITY');
-        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1');
+        const roomRules = request.headers[ROOM_RULES_HOST_HEADER];
+        if (roomRules !== undefined && (headerCount(request, ROOM_RULES_HOST_HEADER) !== 1 || roomRules !== '1'))
+          throw new HttpError(400, 'INVALID_ROOM_RULES_CAPABILITY');
+        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1', roomRules === '1');
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
@@ -372,6 +376,17 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       }
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
+      const includeRoomRules = parsed.operation === 'snapshot' && request.headers[ROOM_RULES_CLIENT_HEADER] === '1' &&
+        headerCount(request, ROOM_RULES_CLIENT_HEADER) === 1;
+      if (includeRoomRules) parsed.payload.roomRules = true;
+      if (parsed.operation === 'join' || includeRoomRules) {
+        const version = request.headers[ROOM_RULES_ACCEPTED_HEADER];
+        if (version !== undefined) {
+          if (!isRoomRulesVersion(version) || headerCount(request, ROOM_RULES_ACCEPTED_HEADER) !== 1)
+            throw new HttpError(400, 'INVALID_ROOM_RULES_VERSION');
+          parsed.payload.roomRulesVersion = version;
+        }
+      }
       const singerIdentity = request.headers[REMOTE_SINGER_IDENTITY_HEADER] === '1';
       if (parsed.operation === 'join' && singerIdentity) {
         parsed.payload.singerIdentity = true;
@@ -400,14 +415,16 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeCatalogOrder = request.headers[GUEST_CATALOG_ORDER_HEADER] === '1';
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
       const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
+      const includePhotoReview = request.headers[PHOTO_REVIEW_HEADER] === '1' && headerCount(request, PHOTO_REVIEW_HEADER) === 1;
       const legacyIdentity = !singerIdentity &&
         (parsed.operation === 'admission' && result.status === 200 || parsed.operation === 'join' && result.status === 409);
       const legacyRoomData = result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
         (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || !includeCatalogOrder ||
-          parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources));
+          parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources ||
+            !includeRoomRules && result.body?.roomRules !== undefined || !includePhotoReview && result.body?.photoReviewRequired === true));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
-          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder);
+          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

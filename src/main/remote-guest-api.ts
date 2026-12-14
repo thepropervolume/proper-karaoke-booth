@@ -5,13 +5,14 @@ import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, RemoteSingerNameConflict, type RemoteQueue } from './remote-queue';
-import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
+import { MAX_PHOTO_BODY_BYTES, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { isRelaySecret } from '../relay/protocol';
+import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
-  Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' | 'roomModeration'>> &
+  Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' | 'roomModeration' | 'guestRoomRules'>> &
   {
     coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply>;
     accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
@@ -76,8 +77,10 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (!exact(payload, ['invitation', 'joinId', 'resumeSecret', 'name', 'expectedRevision']) || bearer) throw new Error();
           const deviceProof = singerIdentity ? request.headers[REMOTE_SINGER_DEVICE_HEADER] : undefined;
           if (deviceProof !== undefined && !isRelaySecret(deviceProof)) throw new Error();
+          const roomRulesVersion = request.headers[ROOM_RULES_ACCEPTED_HEADER];
+          if (roomRulesVersion !== undefined && !isRoomRulesVersion(roomRulesVersion)) throw new Error();
           result = authority.join(payload.invitation, payload.joinId, payload.resumeSecret, payload.name, payload.expectedRevision,
-            undefined, deviceProof ? { deviceProof } : undefined);
+            undefined, deviceProof || roomRulesVersion ? { deviceProof, roomRulesVersion } : undefined);
           break;
         }
         case '/api/v1/resume':
@@ -85,11 +88,17 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           result = authority.resume(payload.resumeSecret); break;
         case '/api/v1/snapshot': {
           if (!exact(payload, []) || !bearer) throw new Error();
-          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, ...snapshot } = authority.snapshot(bearer);
+          const roomRulesVersion = request.headers[ROOM_RULES_ACCEPTED_HEADER];
+          if (roomRulesVersion !== undefined && !isRoomRulesVersion(roomRulesVersion)) throw new Error();
+          const roomRules = request.headers[ROOM_RULES_CLIENT_HEADER] === '1'
+            ? authority.guestRoomRules?.(bearer, undefined, roomRulesVersion) : undefined;
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, photoReviewRequired, ...snapshot } = authority.snapshot(bearer);
           result = { ...snapshot,
+            ...(roomRules ? { roomRules } : {}),
             ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),
             ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
+            ...(photoReviewRequired && request.headers[PHOTO_REVIEW_HEADER] === '1' ? { photoReviewRequired } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
           break;
         }

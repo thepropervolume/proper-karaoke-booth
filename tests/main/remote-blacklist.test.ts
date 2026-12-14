@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { parseSettings } from '../../src/domain/settings';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
 import { createGuestApiHandler } from '../../src/main/remote-guest-api';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
@@ -34,7 +35,8 @@ test('LAN HTTP and relay authority hide blacklisted metadata and reject stale gu
     const queue = coordinator.getAuthority();
     const lanGuest = queue.join(queue.createInvitation(60_000), 'lan-join-0001', secret(), 'LAN Singer', state.revision);
     relay = new RemoteRelayScope(queue);
-    const relayGuest = relay.authority.join(relay.createInvitation(60_000), 'relay-join-0001', secret(), 'Remote Singer', state.revision);
+    const relayGuest = relay.authority.join(relay.createInvitation(60_000), 'relay-join-0001', secret(), 'Remote Singer', state.revision,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     lan = await http(queue); internet = await http(relay.authority);
     const before = queue.snapshot(lanGuest.session), oldRequest = { commandId: 'old-request-0001', showId: before.showId,
       hostEpoch: before.hostEpoch, expectedRevision: before.revision, versionId: 'version-first' };
