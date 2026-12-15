@@ -50,12 +50,6 @@ export function accountLinkToken(value: string): string | null {
   } catch { return null; }
 }
 
-export async function lookupAccount(email: string): Promise<boolean> {
-  const answer = await mobileJson(passwordRoot + 'lookup', { email }) as { registered?: unknown } | null;
-  if (typeof answer?.registered !== 'boolean') throw new Error('Invalid account lookup response.');
-  return answer.registered;
-}
-
 export async function signIn(email: string, password: string): Promise<SignedInAccount> {
   return parseSession(await mobileJson(passwordRoot + 'login', { email, password }));
 }

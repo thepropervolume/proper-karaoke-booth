@@ -168,9 +168,7 @@ try {
   const login = await context.newPage();
   login.on('pageerror', error => errors.push(error.message));
   let checksForEmail = 0;
-  let releaseLookup: (() => void) | undefined;
-  let lookupStarted!: () => void;
-  const lookupPending = new Promise<void>(resolve => { lookupStarted = resolve; });
+  let loginAttempts = 0;
   const accountFixture = { email: 'new@example.test', name: 'Test Singer' };
   const returningAccount = { email: 'registered@example.test', name: 'Returning Singer' };
   const enrollmentPassword = 'fixture-only long password';
@@ -184,16 +182,17 @@ try {
     await route.abort();
   });
   await login.route('**/v1/mobile/account/password/lookup', async route => {
-    const observed: { email: string } = route.request().postDataJSON();
-    assert.deepEqual(Object.keys(observed), ['email']);
-    if (++checksForEmail === 1) { await route.fulfill({ status: 404, json: { error: 'NOT_FOUND' } }); return; }
-    if (checksForEmail === 2) await new Promise<void>(resolve => { releaseLookup = resolve; lookupStarted(); });
-    await route.fulfill({ json: { registered: observed.email === returningAccount.email } });
+    checksForEmail++;
+    await route.fulfill({ status: 404, json: { error: 'NOT_FOUND' } });
   });
   await login.route('**/v1/mobile/account/password/login', async route => {
     const body = route.request().postDataJSON();
     assert.deepEqual(Object.keys(body), ['email', 'password']);
     assert.equal(body.email, returningAccount.email);
+    if (++loginAttempts === 1) {
+      await route.fulfill({ status: 404, json: { error: 'NOT_FOUND' } });
+      return;
+    }
     if (body.password !== enrollmentPassword) {
       await route.fulfill({ status: 401, json: { error: 'INVALID_CREDENTIALS' } });
       return;
@@ -219,24 +218,29 @@ try {
   await login.goto(origin + '/app/');
   await authButton('Sign In / Create Account').click();
   const email = login.getByRole('textbox', { name: 'Email address', exact: true });
-  await email.fill(returningAccount.email);
-  assert.equal(checksForEmail, 0, 'Typing an email must not make account lookups.');
-  await authButton('Continue').click();
-  await login.getByText(/In-app sign-in is not available on this server yet/).waitFor();
-  await authButton('Continue').click();
-  await lookupPending;
-  try {
-    await login.waitForFunction(() => document.querySelector('.intro-form')?.getAttribute('aria-busy') === 'true');
-  } finally { releaseLookup?.(); }
   const passwordField = login.getByLabel('Password', { exact: true });
   await passwordField.waitFor();
-  assert.equal(await passwordField.evaluate(input => input === document.activeElement), true);
+  assert.equal(await email.getAttribute('autocomplete'), 'username');
+  assert.equal(await passwordField.getAttribute('autocomplete'), 'current-password');
+  await login.screenshot({ path: resolve(evidence, 'sign-in-autofill-ready.png') });
+  const fillCredentials = async (password: string) => {
+    // Credential providers may fill both DOM inputs without React input events.
+    await login.locator('form.intro-form').evaluate((form, credentials) => {
+      (form.querySelector('input[name=email]') as HTMLInputElement).value = credentials.email;
+      (form.querySelector('input[name=password]') as HTMLInputElement).value = credentials.password;
+    }, { email: returningAccount.email, password });
+  };
+  await fillCredentials('incorrect test password');
+  await authButton('Sign In').click();
+  await login.getByText(/In-app sign-in is not available on this server yet/).waitFor();
+  assert.equal(await email.inputValue(), returningAccount.email);
+  assert.equal(await passwordField.inputValue(), '');
   assert.equal(await authButton('Email me a sign-in link').count(), 0);
   assert.equal(await authButton('Open in Browser').count(), 0);
   await passwordField.fill('incorrect test password');
   await authButton('Sign In').click();
   await login.getByText(/sign-in details didn’t match/).waitFor();
-  await passwordField.fill(enrollmentPassword);
+  await fillCredentials(enrollmentPassword);
   await authButton('Sign In').click();
   await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, existingSession);
   await Promise.all([
@@ -245,6 +249,7 @@ try {
   ]);
   await login.waitForFunction(token => localStorage.getItem('tpv-mobile-account-session') === token, existingSession);
   assert.equal(restoredSessions, 1);
+  assert.equal(checksForEmail, 0, 'A manager can fill both fields without an account lookup or second screen.');
   assert.equal(new URL(login.url()).pathname, '/app/');
 
   await login.evaluate(() => {
@@ -253,7 +258,7 @@ try {
   });
   await login.goto(origin + '/app/?account=1&website=1');
   await email.fill(accountFixture.email);
-  await authButton('Continue').click();
+  await authButton('Create an Account').click();
   await login.getByRole('heading', { name: 'Create Account', exact: true }).waitFor();
   await login.getByLabel('Singer name', { exact: true }).fill(accountFixture.name);
   await login.getByLabel('Create a password', { exact: true }).fill(enrollmentPassword);
@@ -473,6 +478,16 @@ try {
   await joinRoom.click();
   await nav.getByRole('tab', { name: 'Queue', exact: true }).waitFor();
   assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'Playlists', 'Account', 'Search']);
+  const firstRoomTip = singer.getByText('Tap the microphone in the header to open Room & Account.', { exact: true });
+  await firstRoomTip.waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'first-room-tip.png') });
+  await exactButton('Got it').press('Enter');
+  await firstRoomTip.waitFor({ state: 'hidden' });
+  assert.ok(await exactButton('Room and account actions').evaluate(button => button === document.activeElement));
+  await tab('Account');
+  await settings.getByRole('button', { name: 'Room Tips', exact: true }).click();
+  await singer.getByText('Use Queue to see who’s singing and where your request stands.').waitFor();
+  await tab('Search');
 
   const refreshSearchRoom = async () => {
     const response = singer.waitForResponse(result => result.url().endsWith('/guest/snapshot') && result.ok());

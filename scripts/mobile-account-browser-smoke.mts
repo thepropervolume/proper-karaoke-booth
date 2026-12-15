@@ -8,9 +8,9 @@ const origin = 'https://queue.thepropervolume.com';
 const accountPath = '/v1/mobile/account/';
 const root = resolve('dist/mobile');
 const apacheMobileConfig = await readFile('deploy/queue-relay/mobile.conf', 'utf8');
-const mobileFiles = apacheMobileConfig.match(/<FilesMatch "([^"]+)">/)?.[1];
 const mobileCsp = apacheMobileConfig.match(/Header always set Content-Security-Policy "([^"]+)"/)?.[1];
-assert(mobileFiles && new RegExp(mobileFiles).test('account-deletion.html'));
+assert([...apacheMobileConfig.matchAll(/<FilesMatch "([^"]+)">/g)]
+  .some(([, pattern]) => new RegExp(pattern).test('account-deletion.html')));
 assert(mobileCsp);
 const mediaType: Record<string, string> = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
@@ -88,6 +88,12 @@ try {
         }
         return respond(200, { profile: profiles.get(active.email) ?? { pronouns: '', bio: '', avatar: null } });
       }
+      if (operation === 'name') {
+        assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
+        assert.deepEqual(input, { name: 'Updated Singer' });
+        active.name = input.name;
+        return respond(200, { account: active });
+      }
       if (operation === 'delete') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
         assert.deepEqual(input, { confirmation: 'DELETE' });
@@ -123,11 +129,17 @@ try {
   await page.goto(origin + '/app/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const accountTab = () => page.getByRole('navigation', { name: 'Singer workspace' }).getByRole('tab', { name: 'Account', exact: true }).click();
+  const nameRow = page.getByRole('button', { name: /^Singer Name\b/ });
+  await button('Continue as Guest').click();
+  await accountTab();
+  await nameRow.click();
+  await page.getByRole('dialog', { name: 'Singer Name' }).getByLabel('Singer name', { exact: true }).fill('Guest Alias');
+  await button('Save').click();
+  await page.getByRole('heading', { name: 'Guest Alias', exact: true }).waitFor();
   await button('Sign In / Create Account').click();
-  assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
   await page.getByLabel('Email address').fill(existing.email);
-  await button('Continue').click();
   const passwordField = page.getByLabel('Password', { exact: true });
+  await passwordField.waitFor();
   await passwordField.fill(incorrectPassword);
   await button('Show password').click();
   assert.equal(await passwordField.getAttribute('type'), 'text');
@@ -160,6 +172,13 @@ try {
   await finishAccountReads(() => button('Sign In').click());
   await accountTab();
   await page.getByText(existing.email, { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Test Member', exact: true }).waitFor();
+  await nameRow.click();
+  const savedName = page.getByRole('dialog', { name: 'Singer Name' }).getByLabel('Singer name', { exact: true });
+  assert.equal(await savedName.inputValue(), 'Test Member');
+  await savedName.fill('Updated Singer');
+  await button('Save').click();
+  await page.getByRole('heading', { name: 'Updated Singer', exact: true }).waitFor();
 
   // Simulate another browser tab replacing the persistent token before this editor opens.
   await page.evaluate(() => localStorage.setItem('tpv-mobile-account-session', 'b'.repeat(43)));
@@ -235,7 +254,7 @@ try {
   await button('Sign Out').click();
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(newEmail);
-  await button('Continue').click();
+  await button('Create an Account').click();
   await page.getByLabel('Singer name', { exact: true }).fill('New Singer');
   await page.getByLabel('Create a password').fill(password);
   await finishAccountReads(() => button('Create Account').click());
@@ -254,7 +273,6 @@ try {
 
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(existing.email);
-  await button('Continue').click();
   await page.getByLabel('Password', { exact: true }).fill(password);
   await finishAccountReads(() => button('Sign In').click());
   await page.getByText(existing.email, { exact: true }).waitFor();
@@ -283,7 +301,6 @@ try {
 
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(existing.email);
-  await button('Continue').click();
   await page.getByLabel('Password', { exact: true }).fill(password);
   await finishAccountReads(() => button('Sign In').click());
   await accountTab();

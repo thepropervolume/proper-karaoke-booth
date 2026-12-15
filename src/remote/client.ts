@@ -46,6 +46,7 @@ export type GuestTransport = {
 export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs: Song[]; nextOffset: number | null; busy: boolean;
   songOffers?: SongOfferBoard | null;
   message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean; catalogQuery?: string;
+  joinError?: JoinIdentityRejected['reason'];
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null };
 
 export function canSubmitGuestPhoto(snapshot: GuestSnapshot | null | undefined): boolean {
@@ -142,7 +143,7 @@ export class SingerClient {
     const accountToken = options.sharedDevice ? undefined : options.accountToken;
     if (this.pendingJoin?.identity && this.pendingJoin.identity.accountToken !== accountToken) this.pendingJoin = null;
     if (this.pendingJoin && this.pendingJoin.name !== cleaned) { this.emit(listener, { message: 'Retry with the same name to recover your earlier join attempt.' }); return; }
-    this.emit(listener, { busy: true, message: '' });
+    this.emit(listener, { busy: true, message: '', joinError: undefined });
     try {
       if (!this.pendingJoin) {
         const info = await this.transport.admission(this.invitation);
@@ -170,7 +171,8 @@ export class SingerClient {
           ? 'The show changed while you joined. Please try again.'
           : 'Could not join under that name. Try again or choose a different name.';
         this.pendingJoin = null;
-        this.emit(listener, { joinUncertain: false, message: error instanceof JoinIdentityRejected ? joinIdentityErrorMessages[error.reason] : conflictMessage });
+        const reason = error instanceof JoinIdentityRejected ? error.reason : undefined;
+        this.emit(listener, { joinUncertain: false, joinError: reason, message: reason ? joinIdentityErrorMessages[reason] : conflictMessage });
       } else this.emit(listener, { joinUncertain: !!this.pendingJoin, message: this.session ? 'Joined, but the show could not be loaded. Refresh to reconnect.' : this.pendingJoin ? 'Could not confirm joining. Retry with the same name.' : 'Could not reach the room. Check your connection or ask your host to confirm the room is open and share a current link.' });
     } finally { this.emit(listener, { busy: false }); }
   }
