@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { mobileFetch, mobileJson, MOBILE_ORIGIN } from './api';
 import { lookupInternetSingerRoom } from '../remote/internet-transport';
-import { validateSessionSlug } from '../remote/internet-session-control';
+import { mobileRoomInviteSlug, validateSessionSlug } from '../remote/internet-session-control';
 export type DiscoveredRoom = { slug: string; name: string; instance: string; method: 'bonjour' | 'same-egress' };
 interface DiscoveryPlugin { discover(): Promise<{ rooms: { url: string; name: string }[] }>; advertise(options: { url: string; name: string }): Promise<void>; stop(): Promise<void> }
 const native = registerPlugin<DiscoveryPlugin>('TPVRoomDiscovery');
@@ -9,6 +9,8 @@ const native = registerPlugin<DiscoveryPlugin>('TPVRoomDiscovery');
 export function roomSlug(value: string): string | null {
   const input = value.trim(), code = input.toLowerCase();
   if (!validateSessionSlug(code)) return code;
+  const invite = mobileRoomInviteSlug(input);
+  if (invite) return invite;
   try {
     const u = new URL(input);
     if (u.origin !== MOBILE_ORIGIN || u.username || u.password || u.hash) return null;

@@ -25,6 +25,7 @@ import type { MobileAccounts } from './mobile-accounts';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
 import type { LocalShowPresence } from './local-presence';
+import { mobileRoomInvitePath } from '../remote/internet-session-control';
 
 export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
@@ -248,6 +249,12 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
             return;
           }
           respond(response, 200, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Proper Volume Karaoke Queue</title><main><h1>The Proper Volume Karaoke Queue</h1><p>Open the session link shared by your karaoke host to choose a song and join the queue.</p><p>Hosts create a session in The Proper Volume Karaoke Booth application.</p></main></html>', true); return;
+        }
+        const invitedRoom = mobileRoomInvitePath(path);
+        if (invitedRoom) {
+          const destination = options.mobileEnabled ? '/app/?room=' + invitedRoom : '/' + invitedRoom;
+          response.writeHead(302, { Location: destination, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).end();
+          return;
         }
         if (/^\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2?)$/.test(path)) {
           if (await options.staticHandler(request, response)) return;

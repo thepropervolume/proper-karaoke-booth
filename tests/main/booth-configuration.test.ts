@@ -42,7 +42,7 @@ test('QRs only share a live public room and validated custom destinations', () =
     available: true, state: 'online', suggestedSlug: 'test-show', slug: 'test-show',
     joinUrl: 'https://queue.thepropervolume.com/test-show', guests: [], message: '',
   };
-  assert.equal(roomShareUrl(online, ''), online.joinUrl);
+  assert.equal(roomShareUrl(online, ''), 'https://queue.thepropervolume.com/join/test-show');
   assert.equal(roomShareUrl(online, 'https://example.com/karaoke'), 'https://example.com/karaoke');
   assert.equal(roomShareUrl({ ...online, state: 'reconnecting' }, ''), null);
   assert.throws(() => parseSettings({ roomQrUrl: 'https://user:private@example.com' }), /public HTTP/i);
