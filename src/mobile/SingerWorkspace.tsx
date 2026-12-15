@@ -589,12 +589,6 @@ export function SingerWorkspace({
     chooseRoom(roomInvite.slug, undefined, roomInvite);
   }, [accountStatus, connecting, kiosk, roomInvite, saving, store.ready, store.storageError]);
 
-  useEffect(() => {
-    if (sheet?.kind !== 'join' || !sheet.automatic || automaticJoins.current.has(sheet)) return;
-    automaticJoins.current.add(sheet);
-    void join(sheet.slug, sheet.label, sheetValue);
-  }, [sheet, sheetValue]);
-
   function search(value: string) {
     if (value === query) return;
     setQuery(value);
@@ -1177,12 +1171,19 @@ export function SingerWorkspace({
         changeTab(next, next === 'library' && (tab === 'library' || !scrollOffsets.current.get('library')))} />
     </footer>}
 
-    {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet title={sheet.kind === 'join' ? 'Join Room'
+    {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet
+      key={sheet.kind === 'join' ? 'join:' + sheet.slug + ':' + !!sheet.automatic : 'singer-sheet'}
+      title={sheet.kind === 'join' ? 'Join Room'
       : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
       : sheet.kind === 'room-rules' ? 'Room Rules'
       : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving || sheet.kind === 'room-rules' && !!guest?.busy}
+      onPresented={() => {
+        if (sheet.kind !== 'join' || !sheet.automatic || activeSheet.current !== sheet || automaticJoins.current.has(sheet)) return;
+        automaticJoins.current.add(sheet);
+        void join(sheet.slug, sheet.label, sheetValue);
+      }}
       focusField={sheet.kind === 'name' || sheet.kind === 'playlist' ||
         (sheet.kind === 'join' && !sheet.automatic && !joinView?.joinUncertain && !joinUnavailable)}>
       {sheet.kind === 'room-actions' ? <div className="singer-room-menu">

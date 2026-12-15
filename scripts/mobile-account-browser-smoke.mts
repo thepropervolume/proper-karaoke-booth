@@ -133,7 +133,8 @@ try {
   await button('Continue as Guest').click();
   await accountTab();
   await nameRow.click();
-  await page.getByRole('dialog', { name: 'Singer Name' }).getByLabel('Singer name', { exact: true }).fill('Guest Alias');
+  const nameField = page.locator('ion-modal.singer-sheet').getByPlaceholder('Singer name', { exact: true });
+  await nameField.fill('Guest Alias');
   await button('Save').click();
   await page.getByRole('heading', { name: 'Guest Alias', exact: true }).waitFor();
   await button('Sign In / Create Account').click();
@@ -174,9 +175,8 @@ try {
   await page.getByText(existing.email, { exact: true }).waitFor();
   await page.getByRole('heading', { name: 'Test Member', exact: true }).waitFor();
   await nameRow.click();
-  const savedName = page.getByRole('dialog', { name: 'Singer Name' }).getByLabel('Singer name', { exact: true });
-  assert.equal(await savedName.inputValue(), 'Test Member');
-  await savedName.fill('Updated Singer');
+  assert.equal(await nameField.inputValue(), 'Test Member');
+  await nameField.fill('Updated Singer');
   await button('Save').click();
   await page.getByRole('heading', { name: 'Updated Singer', exact: true }).waitFor();
 
