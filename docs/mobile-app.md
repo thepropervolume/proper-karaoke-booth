@@ -14,6 +14,8 @@ Sign-in and account creation happen inside KaraBooth. Keep your password for you
 
 The dark interface starts with Pink. Use **Account → Theme** to choose Blue, Purple, or Pink. The choice is saved on this device.
 
+Booth remembers your sign-in in the app or browser where you signed in. If the current session expires, Booth restores it using that device’s saved key. Sign out to forget this device. Clearing the app or browser’s saved data also removes the key. When signed in, **Singer Name** is saved to your Booth account and used the next time you join. Guests save their singer name on this device.
+
 Open **Account → Privacy Policy** to read [KaraBooth’s privacy policy](https://thepropervolume.com/privacy/#karabooth). Guests and signed-in users can open it.
 
 ## Discover a room

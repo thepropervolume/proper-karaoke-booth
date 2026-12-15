@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, webcrypto } from 'node:crypto';
 import { request } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -9,6 +9,7 @@ import { MobileAccounts, SITE_ONLY_PASSWORD, type AccountLink, type AccountSessi
 import { createSiteAccountAuthority, type VerifiedSiteAccount } from '../../src/relay/site-account-proof';
 import type { SingerProfileDetails } from '../../src/domain/singer-profile-details';
 import { RelayStore } from '../../src/relay/store';
+import { boothDeviceMessage } from '../../src/domain/booth-device-proof';
 
 class MemoryAccounts implements AccountStore {
   redeemSite?: AccountStore['redeemSite'];
@@ -22,6 +23,21 @@ class MemoryAccounts implements AccountStore {
   async session(tokenHash: string, now: number) {
     const session = this.sessions.get(tokenHash);
     return session && session.expires > now ? this.account(session.email) : null;
+  }
+  async saveName(tokenHash: string, name: string, now: number) {
+    const account = await this.session(tokenHash, now);
+    if (!account) return null;
+    const renamed = { ...account, name };
+    this.accounts.set(account.email, renamed);
+    return renamed;
+  }
+  async issueFromSession(authorizerHash: string, session: AccountSession, now: number) {
+    const account = await this.session(authorizerHash, now);
+    if (!account) return null;
+    const existing = await this.session(session.tokenHash, now);
+    if (existing && existing.id !== account.id) return null;
+    await this.addSession(account, session);
+    return account;
   }
   async addSession(account: BoothAccount, session: AccountSession) {
     this.sessions.set(session.tokenHash, { ...session, email: account.email });
@@ -66,6 +82,66 @@ class MemoryAccounts implements AccountStore {
     return account;
   }
 }
+
+test('an authenticated name edit becomes the account name returned on later devices', async () => {
+  const email = 'name@example.test', name = 'Before', password = 'synthetic fixture password';
+  const service = new MobileAccounts(new MemoryAccounts(), async () => {});
+  const call = (action: string, input: unknown, token?: string) =>
+    service.handle(action, input === undefined ? 'GET' : 'POST', input, token, 'loopback', () => true);
+  const signup = (await call('password/register', { email, name, password })).body as { token: string };
+  assert.equal((await call('name', { name: 'Evening Singer' })).status, 401);
+  assert.equal((await call('name', { name: '   ' }, signup.token)).status, 400);
+  assert.deepEqual((await call('name', { name: ' Evening Singer ' }, signup.token)).body,
+    { account: { email, name: 'Evening Singer' } });
+  assert.deepEqual((await call('session', undefined, signup.token)).body, { account: { email, name: 'Evening Singer' } });
+  const next = (await call('password/login', { email, password })).body as { account: unknown };
+  assert.deepEqual(next.account, { email, name: 'Evening Singer' });
+  await call('logout', {}, signup.token);
+  assert.equal((await call('name', { name: 'After Logout' }, signup.token)).status, 401);
+});
+
+test('one device proof restores an expired bearer and forgetting the device revokes restoration', async () => {
+  const email = 'device@example.test', name = 'Festival Singer', password = 'synthetic fixture password';
+  let now = Date.now();
+  const store = new MemoryAccounts();
+  let service = new MobileAccounts(store, async () => {}, () => now);
+  const call = (action: string, input: unknown, token?: string) =>
+    service.handle(action, input === undefined ? 'GET' : 'POST', input, token, 'loopback', () => true);
+  const signup = (await call('password/register', { email, name, password })).body as { token: string };
+  const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const key = Buffer.from(await webcrypto.subtle.exportKey('spki', pair.publicKey)).toString('base64url');
+  const device = { id: randomBytes(32).toString('base64url'), key };
+  const sign = async (challenge: string, purpose: 'restore' | 'forget') => ({ ...device, challenge,
+    signature: Buffer.from(await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey,
+      Buffer.from(boothDeviceMessage(purpose, challenge)))).toString('base64url') });
+  const challenge = async () => ((await call('device/challenge', device)).body as { challenge: string }).challenge;
+  assert.equal((await call('device/remember', device)).status, 401);
+  assert.equal((await call('device/remember', device, signup.token)).status, 200);
+  assert.equal((await call('device/remember', device, signup.token)).status, 200, 'retry preserves the same enrolled key');
+  now += 5 * 365 * 24 * 60 * 60_000;
+  service = new MobileAccounts(store, async () => {}, () => now);
+  assert.equal((await call('session', undefined, signup.token)).status, 401);
+  assert.equal((await call('device/remember', { ...device, id: randomBytes(32).toString('base64url') }, signup.token)).status, 401);
+
+  const expiredProof = await sign(await challenge(), 'restore');
+  now += 3 * 60_000;
+  assert.equal((await call('device/restore', expiredProof)).status, 409);
+  const proof = await sign(await challenge(), 'restore');
+  assert.equal((await call('device/forget', proof)).status, 401, 'a restore proof cannot authorize revocation');
+  const attempts = await Promise.all([call('device/restore', proof), call('device/restore', proof)]);
+  assert.deepEqual(attempts.map(item => item.status).sort(), [200, 409]);
+  const renewed = attempts.find(item => item.status === 200)!.body as { token: string; account: unknown };
+  assert.deepEqual(renewed.account, { name, email });
+  assert.notEqual(renewed.token, signup.token);
+  assert.equal((await call('session', undefined, renewed.token)).status, 200);
+
+  const outstanding = await sign(await challenge(), 'restore');
+  assert.equal((await call('device/forget', await sign(await challenge(), 'forget'))).status, 200);
+  assert.equal((await call('device/restore', outstanding)).status, 401, 'revocation fences outstanding challenges');
+  assert.equal((await call('device/challenge', device)).status, 401);
+  assert.equal((await call('logout', {}, renewed.token)).status, 200);
+  assert.equal((await call('session', undefined, renewed.token)).status, 401);
+});
 
 test('website routing preserves legacy accounts and rejects unknown signups when its lookup is unavailable', async () => {
   const email = 'legacy@example.test', website = 'site@example.test';

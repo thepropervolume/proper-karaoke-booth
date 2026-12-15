@@ -202,6 +202,7 @@ test('room contact forwards only the authorized account email and projects a boo
   const empty = async () => null, noop = async () => {};
   const accounts = new MobileAccounts({
     account: empty, registerPassword: empty, link: empty, redeem: empty,
+    saveName: empty, issueFromSession: empty,
     session: async hash => hash === proofHash ? account : null,
     addSession: async () => false, deleteAccount: async () => false,
     addLink: noop, removeLink: noop, removeSession: noop,
@@ -231,6 +232,7 @@ test('singer identity negotiates per room and sends only relay-verified account 
   const empty = async () => null, noop = async () => {};
   const accounts = new MobileAccounts({
     account: empty, registerPassword: empty, link: empty, redeem: empty,
+    saveName: empty, issueFromSession: empty,
     session: async hash => hash === proofHash ? { id: 2, name: 'Singer', passwordHash: 'test', email } : null,
     addSession: async () => false, deleteAccount: async () => false,
     addLink: noop, removeLink: noop, removeSession: noop,
