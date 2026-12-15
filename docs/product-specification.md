@@ -264,7 +264,7 @@ Android/iOS wrappers use native DNS-SD to find advertised relay rooms when permi
 
 Tap a mobile search result or its options button to open the song details screen. It contains the recording’s metadata, request controls and playlist actions. Back restores the current query, loaded results, and scroll position.
 
-**Mobile settings and discovery.** Account uses grouped Ionic settings rows. Singer Name shows the saved join name next to its edit affordance. Theme changes the dark interface’s accent on this device. Notifications and Browse Sources expand to show their controls. Rooms uses The Proper Volume’s stage-light artwork. Recent Searches lists full-width rows that run the saved query against the current catalog.
+**Mobile settings and discovery.** Account uses grouped Ionic settings rows. Singer Name shows the saved join name next to its edit affordance. Theme changes the dark interface’s accent on this device. The header’s Booth mark uses that color and a steady glow after the joined host confirms the connection. It shows the standard artwork when disconnected or awaiting a fresh update after reconnecting. Notifications and Browse Sources expand to show their controls. Rooms uses The Proper Volume’s stage-light artwork. Recent Searches lists full-width rows that run the saved query against the current catalog.
 
 **Mobile co-host controls in development.** In the host's Singers view, joined internet-room participants have an explicit Grant Co-Host action. Permanent grants require a linked account. The active roster uses recent authenticated guest refreshes or a completed performance within three hours, independent of queue availability. An authorized participant in a compatible internet room gets a leading Playback tab in the shared native and web singer workspace. Playback and mixing controls address the host’s active performance attempt. Skipping requires confirmation for that attempt. Queue edits use stable request and singer identities, and song swaps select an exact version from the host’s library. Changing the lineup during an active performance remains planned. Live Queue Off closes singer admission and guest operations while connected co-hosts retain control. The desktop authority confirms changes and can revoke access. On reconnect, the last confirmed state is read-only until a fresh grant and state arrive. Release requires a combined desktop, relay and mobile rehearsal.
 
@@ -1327,7 +1327,7 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
       "Rooms · Search · Queue · Playlists · Account"
     ]
   ],
-  "detail": "The available provider list depends on whether the singer is browsing or connected. Only a joined desktop host can queue requests. Starred and named lists remain on the device."
+  "detail": "The available provider list depends on whether the singer is browsing or connected. The header mark glows in the selected theme during a confirmed connection. Only a joined desktop host can queue requests. Starred and named lists remain on the device."
 }
 ```
 

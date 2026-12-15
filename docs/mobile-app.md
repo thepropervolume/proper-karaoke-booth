@@ -54,7 +54,7 @@ Queue the exact version from your search results. For supported local and YouTub
 
 Room actions such as applause, attendance, unavailable-song requests, and photo submission depend on what the host enables. If the connection drops, the app keeps the last room view and marks it stale. Reconnect while the room is open to send new requests. **Leave Room** returns to public catalog browsing.
 
-When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. Tap the top-right Booth mark to open your profile or, in a room, the room and account menu. The menu includes **Room Details** and **View Profile**, plus **Applause** and **Cast Photo** when the host enables them.
+When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. Tap the top-right Booth mark to open your profile or, in a room, the room and account menu. The mark glows in your Theme color while Booth is connected to the host. It returns to its usual colors while reconnecting. The menu includes **Room Details** and **View Profile**, plus **Applause** and **Cast Photo** when the host enables them.
 
 **Cast Photo** requires a host that supports photo review. Choose a JPEG or PNG, then tap **Send for Review**. The host checks the photo before it can appear on the singer screen. A sent confirmation means the host received it for review. Display and points depend on the host choosing to show it.
 

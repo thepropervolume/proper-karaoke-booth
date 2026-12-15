@@ -444,6 +444,7 @@ try {
   await notificationsRow.click();
   await tab('Search');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
+  await exactButton('View profile').locator('img').waitFor();
   assert.equal(await singer.getByRole('group', { name: 'Filter by source' }).count(), 0);
   await singer.screenshot({ path: resolve(evidence, 'browse.png') });
   await exactButton('Clear search').click();
@@ -489,6 +490,24 @@ try {
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
   await idleRoomSearch();
+  const connectedMark = exactButton('Room and account actions').locator('.singer-connected-mark');
+  await connectedMark.waitFor();
+  for (const [name, accent] of [['Purple', 'rgb(172, 131, 255)'], ['Blue', 'rgb(14, 183, 255)'], ['Pink', 'rgb(255, 128, 186)']]) {
+    await tab('Account');
+    const theme = singer.getByRole('radiogroup', { name: 'Theme color' });
+    if (!await theme.isVisible()) await settings.getByRole('button', { name: /^Theme\b/ }).click();
+    await theme.getByRole('radio', { name }).click();
+    await tab('Search');
+    await singer.getByRole('heading', { name: 'Search', exact: true }).click();
+    const style = await connectedMark.evaluate(mark => {
+      const glyph = getComputedStyle(mark, '::before');
+      return { accent: glyph.backgroundColor, mask: glyph.maskImage, glow: getComputedStyle(mark).filter };
+    });
+    assert.equal(style.accent, accent);
+    assert.match(style.mask, /data:image\/svg\+xml/);
+    assert.match(style.glow, /drop-shadow/);
+    await singer.screenshot({ path: resolve(evidence, 'connected-mark-' + name.toLowerCase() + '.png') });
+  }
   await singer.setViewportSize({ width: 320, height: 640 });
   await singer.screenshot({ path: resolve(evidence, 'room-search-idle-320.png') });
   await singer.getByRole('searchbox').fill('..');
@@ -726,10 +745,16 @@ try {
   await singer.getByText(/Room connection interrupted/).waitFor();
   assert.equal(await singer.getByText('Connected', { exact: true }).count(), 0);
   assert.equal(await singer.locator('.singer-badge-live').count(), 0);
+  await connectedMark.waitFor({ state: 'detached' });
+  await exactButton('Room and account actions').locator('img').waitFor();
+  await singer.locator('.singer-workspace-main').evaluate(main => main.scrollTo(0, 0));
+  await singer.screenshot({ path: resolve(evidence, 'reconnecting-mark.png') });
   await singer.getByText(/Last updated at/).waitFor();
   await singer.unroute(snapshotRoute, offlineSnapshot);
   await exactButton('Reconnect').click();
   await singer.getByText('Connected', { exact: true }).waitFor();
+  await connectedMark.waitFor();
+  checks.push('The header mark uses the selected accent while connected, restores the full-color mark while stale, and glows again after reconnecting.');
   assert.equal(show.state().queue.filter(entry => ['accepted', 'playing'].includes(entry.status)).length, 0);
   checks.push('Foreground refresh preserves page-two scroll and the open song grant. Snapshot loss shows stale status and reconnect does not replay requests.');
   announceStage = false;

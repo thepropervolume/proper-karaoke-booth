@@ -260,7 +260,9 @@ export function SingerWorkspace({
   useEffect(() => {
     if (!joined && tab === 'queue') navigate({ tab: 'room', playlist: null, sheet: null }, true);
   }, [joined, tab, navigate]);
-  const roomLive = joined && guest?.connection === 'live';
+  // After the network returns, wait for a fresh snapshot from this host.
+  const hostSnapshotCurrent = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
+  const roomLive = joined && guest?.connection === 'live' && hostSnapshotCurrent;
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
   const roomRules = snapshot?.roomRules;
   const incomingOffers = guest?.songOffers?.offers.filter(offer => offer.direction === 'incoming') ?? [];
@@ -588,16 +590,14 @@ export function SingerWorkspace({
 
   const manualLan = lanLink(roomInput);
   const listener = (view: GuestView) => { if (room) updateRoom(room.number, view); };
-  // When the network returns, wait for the current host to reconfirm paid access.
-  const catalogOnline = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
   const availableSources: SourceId[] = joined
-    ? (snapshot?.sources ?? []).filter(source => canShowRoomCatalogSource(source, guest, catalogOnline))
+    ? (snapshot?.sources ?? []).filter(source => canShowRoomCatalogSource(source, guest, hostSnapshotCurrent))
     : sources;
   const activeFilter = sourceFilter !== 'all' && availableSources.includes(sourceFilter) ? sourceFilter : 'all';
   useEffect(() => {
     if (sourceFilter !== activeFilter) setSourceFilter(activeFilter);
   }, [sourceFilter, activeFilter]);
-  const roomSongs = guest?.songs.filter(song => canShowRoomCatalogSource(song.source, guest, catalogOnline)) ?? [];
+  const roomSongs = guest?.songs.filter(song => canShowRoomCatalogSource(song.source, guest, hostSnapshotCurrent)) ?? [];
   const roomSearchActive = joined && (queryReady || browsingHost);
   const roomSearchPending = roomSearchActive && (guest?.searching ||
     (guest?.catalogQuery ?? '') !== (queryReady ? normalizedQuery : ''));
@@ -641,7 +641,7 @@ export function SingerWorkspace({
         : 'No matching songs in this room.' : '';
   const revokedSongSheet = sheet?.kind === 'song' && isSubscribedCatalogSource(sheet.song.source) &&
     (sheet.roomNumber !== room?.number || sheet.hostEpoch !== snapshot?.hostEpoch ||
-      !canShowRoomCatalogSource(sheet.song.source, guest, catalogOnline));
+      !canShowRoomCatalogSource(sheet.song.source, guest, hostSnapshotCurrent));
   useLayoutEffect(() => {
     if (revokedSongSheet) navigate({ ...route, sheet: null }, true);
   }, [revokedSongSheet, route, navigate]);
@@ -688,7 +688,7 @@ export function SingerWorkspace({
         {!kiosk && <button type="button" className="singer-brand-action"
           aria-label={joined ? 'Room and account actions' : 'View profile'} aria-haspopup={joined ? 'dialog' : undefined}
           onClick={() => joined ? openSheet({ kind: 'room-actions' }) : changeTab('profile')}>
-          <img src={boothMark} alt="" />
+          {roomLive ? <span className="singer-connected-mark" aria-hidden="true" /> : <img src={boothMark} alt="" />}
         </button>}
         {kiosk && joined && <button type="button" onClick={finishKiosk}>Done</button>}
       </header>

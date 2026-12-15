@@ -799,6 +799,23 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   background: transparent;
 }
 .singer-brand-action img { display: block; inline-size: 52px; block-size: 48px; object-fit: contain; }
+.singer-connected-mark {
+  display: grid;
+  inline-size: 48px;
+  block-size: 48px;
+  filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), .65));
+}
+.singer-connected-mark::before {
+  content: '';
+  background: var(--accent);
+  --mark-mask: url('../../assets/branding/mobile/connected-header-mark.svg?inline') center / contain no-repeat;
+  -webkit-mask: var(--mark-mask);
+  mask: var(--mark-mask);
+}
+@media (forced-colors: active) {
+  .singer-connected-mark { filter: none; }
+  .singer-connected-mark::before { background: ButtonText; forced-color-adjust: none; }
+}
 .singer-subheading { margin: 1.2rem 0 .65rem; color: var(--text); font-size: 1.25rem; font-weight: 900; letter-spacing: -.02em; }
 .singer-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem 1rem; flex-wrap: wrap; margin: 1.2rem 0 .65rem; }
 .singer-section-heading .singer-subheading { margin: 0; }
