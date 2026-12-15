@@ -3,9 +3,10 @@ import { resolve } from 'node:path';
 
 const [output] = process.argv.slice(2);
 const applePrefix = process.env.KARABOOTH_APPLE_APP_ID_PREFIX;
-const androidFingerprint = process.env.KARABOOTH_ANDROID_APP_SIGNING_SHA256;
+const androidFingerprints = (process.env.KARABOOTH_ANDROID_APP_SIGNING_SHA256 ?? '').trim().split(/[,\s]+/);
+const isSha256Fingerprint = value => /^(?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$/.test(value);
 if (!output || !/^[A-Z0-9]{10}$/.test(applePrefix ?? '') ||
-    !/^(?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$/.test(androidFingerprint ?? '')) {
+    !androidFingerprints.every(isSha256Fingerprint)) {
   throw new Error('Pass an output directory and set KARABOOTH_APPLE_APP_ID_PREFIX and KARABOOTH_ANDROID_APP_SIGNING_SHA256 to the confirmed public signing identifiers.');
 }
 
@@ -14,7 +15,7 @@ const appleAppId = `${applePrefix}.${appId}`;
 const androidTarget = {
   namespace: 'android_app',
   package_name: appId,
-  sha256_cert_fingerprints: [androidFingerprint.toUpperCase()],
+  sha256_cert_fingerprints: [...new Set(androidFingerprints.map(fingerprint => fingerprint.toUpperCase()))],
 };
 
 const hosts = {
