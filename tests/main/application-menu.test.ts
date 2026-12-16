@@ -22,7 +22,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
     ['View', ['Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Rewind 10 Seconds', 'Forward 10 Seconds']],
     ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
-    ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'About', 'About The Proper Volume']],
+    ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'Get KaraBooth for Mobile…', 'About', 'About The Proper Volume']],
   ] as const) {
     for (const label of labels) {
       const item = named(children(named(menu, top)), label);
@@ -34,7 +34,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
   assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
     'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'seekBackward', 'seekForward', 'showHostWindow', 'toggleHostFullscreen',
-    'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about', 'aboutPublisher']);
+    'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'getMobileApp', 'about', 'aboutPublisher']);
 
   const view = children(named(menu, 'View'));
   for (const [submenu, selection, action] of [
@@ -62,6 +62,7 @@ test('native menus respect the picker, modal, transport and singer window availa
   assert.equal(item('Window', 'Toggle Singer Display Full Screen').enabled, false);
   assert.notEqual(item('Window', 'Toggle Host Full Screen').enabled, false);
   assert.equal(item('Help', 'Check for Updates').enabled, false);
+  assert.equal(item('Help', 'Get KaraBooth for Mobile…').enabled, false);
   assert.equal(item('Help', 'About').enabled, false);
   assert.equal(item('Help', 'About The Proper Volume').enabled, false);
 

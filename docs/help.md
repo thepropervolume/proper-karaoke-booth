@@ -6,6 +6,8 @@ Start with the [Installation Guide](installation.md) for desktop packages, media
 
 Choose **Help → About** to see the product name, running version and publisher. **Help → About The Proper Volume** introduces the publisher and includes a **Visit Website** button. **Help → What's New** opens the latest release notes in your browser.
 
+Choose **Help → Get KaraBooth for Mobile…** to open the mobile download and browser options for singers.
+
 ## Run a Show
 
 - [Host Workspace](host-workspace.md) covers setup, library search, playlists, preferences and the singer display.

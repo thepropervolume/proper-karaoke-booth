@@ -221,8 +221,10 @@ try {
   await check(() => globalThis.menuQa.external.length === 1);
 
   await click(['Help', "What's New"]);
+  await click(['Help', 'Get KaraBooth for Mobile…']);
   assert.deepEqual(await app.evaluate(() => globalThis.menuQa.external), [
     'https://thepropervolume.com/', 'https://release.thepropervolume.com/booth/latest/RELEASE_NOTES.md',
+    'https://release.thepropervolume.com/booth/#mobile',
   ]);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
   phase = 'saved view after a restart';
@@ -240,7 +242,7 @@ try {
   await restarted.locator('.app[data-sidebar-hidden][data-library-hidden][data-right-hidden]').waitFor();
   assert.equal(await restarted.locator('.transport').count(), 0);
   assert.equal((await restarted.evaluate(() => window.tpv.getState())).playback, null);
-  console.log('Native File, Edit, font, panel toggles, saved views across launch, separate host/singer fullscreen, F11, offline Help, both About dialogs and What’s New passed.');
+  console.log('Native File, Edit, font, panel toggles, saved views across launch, separate host/singer fullscreen, F11, offline Help, both About dialogs, release notes and the mobile link passed.');
 } catch (error) {
   const child = app?.process();
   console.error(`Menu rehearsal failed during ${phase}. Electron exit status: ${child?.exitCode ?? child?.signalCode ?? 'unavailable'}.`);

@@ -86,9 +86,16 @@ class ReleaseIndexTest(unittest.TestCase):
             mirror.release_body("Broken body " + mirror.START, "", revised)
 
     def test_download_block_escapes_markdown_labels(self):
-        block = mirror.download_block("https://example.com/v1.0.0/", False,
+        block = mirror.download_block("booth", "https://example.com/v1.0.0/", False,
                                       [("Windows", "Special [build]", "https://example.com/build.exe", 47)])
         self.assertIn(r"[Special \[build\]](https://example.com/build.exe)", block)
+
+    def test_mobile_download_link_appears_only_on_current_booth_downloads(self):
+        page = "https://example.com/v1.0.0/"
+        mobile = "[KaraBooth Mobile](https://thepropervolume.com/apps/karabooth/#/mobile)"
+        self.assertIn(mobile, mirror.download_block("booth", page, False, []))
+        self.assertNotIn(mobile, mirror.download_block("booth", page, True, []))
+        self.assertNotIn(mobile, mirror.download_block("studio", page, False, []))
 
     def test_gallery_verifies_images_and_preserves_the_existing_release_prose(self):
         version, product = "0.26.3", "studio"

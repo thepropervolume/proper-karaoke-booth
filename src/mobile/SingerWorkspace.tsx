@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { flushSync } from 'react-dom';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
 import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
-  ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, personOutline, pulseOutline,
+  ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, openOutline, personOutline, pulseOutline,
   optionsOutline, refreshOutline, searchOutline, serverOutline, shieldOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
@@ -1085,6 +1085,12 @@ export function SingerWorkspace({
               <li>Use Queue to see who’s singing and where your request stands.</li>
             </ul>
           </SingerSettingsDisclosure>
+          <IonItem className="singer-settings-row" href="https://release.thepropervolume.com/booth/"
+            target="_blank" rel="noopener noreferrer" detail detailIcon={openOutline} lines="none">
+            <IonLabel>Get KaraBooth for Desktop<span className="singer-visually-hidden"> (opens in a new page)</span>
+              <p>Host shows from your computer.</p>
+            </IonLabel>
+          </IonItem>
           <IonItem className="singer-settings-row" href="https://thepropervolume.com/privacy/#karabooth"
             target="_blank" rel="noopener noreferrer" detail detailIcon={chevronForwardOutline} lines="none">
             <IonLabel>Privacy Policy</IonLabel>
