@@ -9,7 +9,8 @@ import { karaFunCatalogNumber } from '../domain/karafun';
 import { karaokeBrand, karaokeTrackCode } from '../domain/karaoke-brand';
 import { libraryDate, libraryDuration, type LibraryResultMetadata } from '../domain/library-result-fields';
 import { capturedMetadataValue } from '../domain/metadata';
-import { projectSongMetadata, PROVIDER_RECORDING_METADATA, type GuestSongMetadata } from '../domain/guest-song-metadata';
+import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA, type GuestSongMetadata } from '../domain/guest-song-metadata';
+import type { LocalCatalogResult } from './karaokenerds-local-browser';
 
 export type RemoteCatalogSource = 'karaokenerds' | 'youtube' | 'karafun' | 'partytyme';
 export type RemoteCatalogTrack = Pick<Version, 'artist' | 'title' | 'rating' | 'discoveryOrigin'> & {
@@ -25,6 +26,22 @@ export type RemoteCatalogProviders = {
   localMetadata?(id: string): LibraryResultMetadata | undefined;
   localAddedDates?(): { revision: number; get(id: string): string | undefined };
 };
+
+export function guestKaraokeNerdsPage(result: LocalCatalogResult, cursor: string | null): { tracks: RemoteCatalogTrack[]; nextCursor: string | null } {
+  // A fresh search can skip an absent local catalog. Losing a catalog while
+  // paging must still fail so callers cannot append to an invalid result set.
+  if (cursor === null && (result.status === 'missing' || result.status === 'uninitialized')) {
+    return { tracks: [], nextCursor: null };
+  }
+  if (result.status !== 'ready') throw new Error('Karaoke Nerds search is unavailable.');
+  const tracks: RemoteCatalogTrack[] = result.tracks.flatMap(track => track.youtubeId
+    ? [{ title: track.title, artist: track.artist, rating: 'unrated', discoveryOrigin: 'karaokenerds',
+      metadata: karaokeNerdsSongMetadata(track),
+      source: { provider: 'youtube', videoId: track.youtubeId,
+        ...(track.brandSlug && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(track.brandSlug) ? { brandSlug: track.brandSlug } : {}) } }]
+    : []);
+  return { tracks, nextCursor: result.nextCursor ?? null };
+}
 
 const SEARCH_SOURCES: RemoteCatalogSource[] = ['karaokenerds', 'karafun', 'partytyme', 'youtube'];
 const SEARCH_DEADLINE_MS = 5_000;
