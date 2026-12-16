@@ -187,11 +187,13 @@ def escape_label(text):
     return re.sub(r"([\\\[\]<>*_])", r"\\\1", text)
 
 
-def download_block(page, archived, links):
+def download_block(product, page, archived, links):
     title = "Release archive" if archived else "Downloads"
     lines = [START, f"## {title}", "", f"[Official release page]({page})"]
     if archived:
         lines += ["", ARCHIVED]
+    elif product == "booth":
+        lines += ["", "[KaraBooth Mobile](https://thepropervolume.com/apps/karabooth/#/mobile)"]
     group = None
     for heading, label, url, _ in links:
         if heading != group:
@@ -359,7 +361,7 @@ def sync(product, apply, expected_version, expected_commit, token):
                 raise ValueError(f"The hosted source commit for {version} does not match the release job.")
             tag = f"v{version}"
             existing = releases.get(tag)
-            block = download_block(entries[version], archived, links)
+            block = download_block(product, entries[version], archived, links)
             body = release_body(existing.get("body") if existing else None, notes, block)
             if not archived:
                 body = with_gallery(body, load_gallery(product, version, commit))

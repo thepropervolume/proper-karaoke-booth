@@ -2,6 +2,13 @@
 
 KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotation, accept requests and play karaoke on a separate singer display.
 
+## Downloads
+
+- [KaraBooth Desktop for Windows, Linux and macOS](https://release.thepropervolume.com/booth/)
+- [KaraBooth Mobile Karaoke for iPhone and iPad](https://apps.apple.com/app/id6838505810)
+
+## Hosting features
+
 - Search local files, Karaoke Nerds, YouTube and service catalogs from one library.
 - Manage singer rotation and optional singer assignments, save playlists, and star host picks.
 - A host preview, customizable singer screen and bumper music between songs.
@@ -9,11 +16,9 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 
 Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. A configured Dropbox connection can index an account’s cloud folder and play its MP4s on demand. See the [source status](docs/source-status.md) for availability and limitations.
 
-## Install or Run
+## Run from source
 
-Download the available Windows, Linux and macOS packages from the [KaraBooth downloads page](https://release.thepropervolume.com/booth/). See the [installation guide](docs/installation.md) for prerequisites.
-
-To run from source, use the Node.js version pinned in the [build workflow](.github/workflows/release-build.yml).
+See the [installation guide](docs/installation.md) for prerequisites. Use the Node.js version pinned in the [build workflow](.github/workflows/release-build.yml).
 
 ```sh
 npm ci
