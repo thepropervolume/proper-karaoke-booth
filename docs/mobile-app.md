@@ -24,7 +24,7 @@ Open **Account → Privacy Policy** to read [KaraBooth’s privacy policy](https
 - **Room code or invitation.** Use your host's code or paste the internet invitation from any network. Enter the name the host should use when calling you up. **Invite to Room** opens the share sheet, and **Copy Invitation** copies the room link. Signed-in singers can return to their last still-active room on this device. Admission is confirmed again after restarting.
 - **LAN-only invitation.** Connect to the host's Wi-Fi and open its trusted local HTTPS link in your device browser.
 
-Read and accept the [Room Rules](https://thepropervolume.com/room-rules/) before joining with the current app. If a compatible room asks again while you are connected, choose **Review Room Rules** and confirm the current version before sharing.
+Read and accept the [Room Rules](https://thepropervolume.com/room-rules/) before joining for the first time. KaraBooth remembers your agreement to the current rules on this device when you return as the same singer. If a compatible room asks again while you are connected, choose **Review Room Rules** and confirm the current version before sharing.
 
 Scan the host’s QR code and open the detected link. On supported installed builds KaraBooth opens and joins with your saved singer name when you’ve already accepted the current Room Rules on that device. If either is missing, complete the Join Room form. The link can also open the browser join screen.
 
