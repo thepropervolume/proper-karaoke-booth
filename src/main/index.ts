@@ -74,8 +74,8 @@ import { serveBumper } from './bumper-media';
 import { HostRemoteLifecycle } from './remote-host-lifecycle';
 import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
-import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
-import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
+import { guestKaraokeNerdsPage, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
+import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
@@ -405,12 +405,6 @@ const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabl
 const youtubeSearch = new YouTubeSearchService(() => ({ ...settings, youtubeSearchEnabled: settings.youtubeSearchEnabled && settings.sourceVisibility.youtube, policy: state.policy }), { resolveExecutable: resolveMediaDownloader });
 // In-flight discovery replies must not reappear after a source is toggled.
 let sourceVisibilityRevision = 0;
-function guestCommunityTracks(tracks: LocalCatalogTrack[]): RemoteCatalogTrack[] {
-  return tracks.flatMap(track => track.youtubeId ? [{ title: track.title, artist: track.artist, rating: 'unrated', discoveryOrigin: 'karaokenerds',
-    metadata: karaokeNerdsSongMetadata(track),
-    source: { provider: 'youtube', videoId: track.youtubeId,
-      ...(track.brandSlug && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(track.brandSlug) ? { brandSlug: track.brandSlug } : {}) } }] : []);
-}
 const guestProviderCatalog: RemoteCatalogProviders = {
   localMetadata: id => libraryMediaMetadata.cachedFor(id, () => store.media(id)),
   localAddedDates: () => libraryMediaMetadata.guestAddedDates(),
@@ -452,8 +446,7 @@ const guestProviderCatalog: RemoteCatalogProviders = {
   },
   async pageKaraokeNerds(query, cursor, signal) {
     const result = await searchKaraokeNerds(query, cursor ?? undefined, signal);
-    if (result.status !== 'ready') throw new Error('Karaoke Nerds search is unavailable.');
-    return { tracks: guestCommunityTracks(result.tracks), nextCursor: result.nextCursor ?? null };
+    return guestKaraokeNerdsPage(result, cursor);
   },
 };
 const singerFrames = new SingerScreenFrameHub();

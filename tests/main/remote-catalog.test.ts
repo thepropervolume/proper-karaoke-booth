@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
@@ -8,7 +11,8 @@ import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../../src/domain/guest-sources'
 import { projectGuestResponse } from '../../src/relay/protocol';
 import { parseGuestCatalog, parseGuestSnapshot } from '../../src/remote/guest-response';
 import { dispatchInternetGuestCallAsync } from '../../src/main/internet-queue-client';
-import { guestCatalogSong, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from '../../src/main/remote-catalog';
+import { LocalCommunityBrowser } from '../../src/main/karaokenerds-local-browser';
+import { guestCatalogSong, guestKaraokeNerdsPage, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from '../../src/main/remote-catalog';
 import { createGuestApiHandler } from '../../src/main/remote-guest-api';
 import type { RemoteStageTelemetry } from '../../src/main/remote-queue';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
@@ -264,6 +268,46 @@ test('room search uses desktop song matching to keep generic YouTube as fallback
     ]);
     assert.ok(f.store.load()!.versions.some(version => version.id === 'saved-youtube'), 'filtering leaves the library recording intact');
   } finally { f.store.close(); }
+});
+
+test('an absent local Karaoke Nerds catalog leaves saved and other provider matches searchable', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'booth-guest-catalog-'));
+  const browser = new LocalCommunityBrowser(join(directory, 'community.sqlite'));
+  const youtube: RemoteCatalogTrack = { title: 'Wonderwall Live', artist: 'Oasis', rating: 'unrated',
+    source: { provider: 'youtube', videoId: 'abcdefghijk' } };
+  const f = fixture(async source => source === 'partytyme' ? [partyTyme] : source === 'youtube' ? [youtube] : [], true,
+    async (query, cursor) => guestKaraokeNerdsPage(browser.search(query, cursor), cursor));
+  f.settings.sharedCatalogEnabled = false;
+  const scope = new RemoteRelayScope(f.queue);
+  try {
+    const invitation = scope.createInvitation(30000);
+    const guest = scope.authority.join(invitation, randomUUID(), resumeSecret(), 'Singer', 0);
+    assert.ok(scope.authority.snapshot(guest.session).sources?.includes('karaokenerds'));
+    const catalog = (offset: number) => dispatchInternetGuestCallAsync(scope.authority, {
+      requestId: randomUUID(), operation: 'catalog', session: guest.session,
+      payload: { query: 'Wonderwall', offset, limit: 2 },
+    }, () => invitation);
+    const first = await catalog(0);
+    assert.equal(first.status, 200);
+    const parsedFirst = parseGuestCatalog(projectGuestResponse('catalog', first.status, first.body)?.body, 0, 2);
+    assert.deepEqual(parsedFirst.items.map(song => song.source), ['local', 'partytyme']);
+    assert.equal(parsedFirst.nextOffset, 2);
+    const last = await catalog(2);
+    assert.equal(last.status, 200);
+    const parsedLast = parseGuestCatalog(projectGuestResponse('catalog', last.status, last.body)?.body, 2, 2);
+    assert.deepEqual(parsedLast.items.map(song => song.source), ['youtube']);
+    assert.equal(parsedLast.nextOffset, null);
+    const missing = browser.search('Wonderwall');
+    assert.equal(missing.status, 'missing');
+    assert.throws(() => guestKaraokeNerdsPage(missing, 'local-previous-page'), /Karaoke Nerds search is unavailable/);
+    assert.throws(() => guestKaraokeNerdsPage({ status: 'timed-out', tracks: [], limited: false, lastSuccess: null }, null),
+      /Karaoke Nerds search is unavailable/);
+  } finally {
+    scope.close();
+    f.store.close();
+    browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 const pagedTrack = (index: number): RemoteCatalogTrack => ({
