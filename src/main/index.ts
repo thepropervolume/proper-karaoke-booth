@@ -1611,6 +1611,11 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
       .catch(() => dialog.showErrorBox('Release notes unavailable', 'Booth could not open the release notes in your browser.'));
     return;
   }
+  if (action === 'getMobileApp') {
+    void shell.openExternal(new URL('#mobile', boothReleasePage).href)
+      .catch(() => dialog.showErrorBox('Mobile page unavailable', 'KaraBooth could not open the mobile download page in your browser.'));
+    return;
+  }
   if (action === 'showHostWindow') { showHostWindow(); return; }
   if (action === 'zoomIn' || action === 'zoomOut' || action === 'resetZoom') {
     void settingsUpdates.run(() => {
