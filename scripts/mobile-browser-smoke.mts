@@ -914,11 +914,11 @@ try {
   const returningName = returningSheet.getByRole('textbox', { name: 'Singer name', exact: true });
   assert.equal(await returningName.inputValue(), 'Alex');
   assert.equal(await agreement.count(), 0);
-  assert.equal(await joinRoom.isEnabled(), true);
+  await returningSheet.locator('ion-button[type=submit] button:enabled').waitFor();
   await returningName.fill('Visiting Singer');
   await agreement.waitFor();
   assert.equal(await agreement.isChecked(), false);
-  assert.equal(await joinRoom.isEnabled(), false);
+  await returningSheet.locator('ion-button[type=submit] button:disabled').waitFor();
   await returningName.fill('Alex');
   await returningSheet.getByRole('link', { name: 'Room Rules', exact: true }).waitFor();
   await returningSheet.getByRole('button', { name: 'Close', exact: true }).click();
