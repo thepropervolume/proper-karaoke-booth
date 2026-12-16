@@ -29,6 +29,22 @@ test('hub and generated Booth page share accessible brand links and source links
   }
 });
 
+test('hub leads to the mobile section on latest and versioned Booth pages', async () => {
+  const hub = await readFile(new URL('../../deploy/booth-downloads/release-index.html', import.meta.url), 'utf8');
+  assert.match(hub, /href="\/booth\/#mobile">Get KaraBooth Mobile<\/a>/);
+  for (const versionPage of [false, true]) {
+    const html = await renderDownloads(manifest, { versionPage });
+    const mobile = html.match(/<section[^>]+id="mobile"[\s\S]*?<\/section>/)?.[0];
+    assert.ok(mobile, 'The mobile section must be available by anchor');
+    assert.match(mobile, /aria-labelledby="mobile-title"/);
+    assert.match(mobile, /<h2 id="mobile-title">Get KaraBooth Mobile<\/h2>/);
+    assert.match(mobile, /href="https:\/\/apps\.apple\.com\/app\/id6838505810">Download on the App Store<\/a>/);
+    assert.match(mobile, /href="https:\/\/queue\.thepropervolume\.com\/app\/">Open Live Queue in your browser<\/a>/);
+    assert.match(mobile, /Android is in Google Play review\./);
+    assert.doesNotMatch(mobile, /play\.google\.com/);
+  }
+});
+
 test('latest page displays five researched releases and retains history', async () => {
   const html = await renderDownloads(manifest, {earlierVersions:['0.10.20','0.10.19','0.10.18','0.10.17'],archivedVersions:['0.10.16']});
   const changelog = html.match(/<section class="card changelog"[\s\S]*?<\/section>/)[0];

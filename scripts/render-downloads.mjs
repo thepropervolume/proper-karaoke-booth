@@ -255,6 +255,19 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
       </div>
       <img class="product-icon" src="/assets/karaoke-booth.png" width="96" height="96" alt="">
     </section>
+    <section class="card mobile-downloads" id="mobile" aria-labelledby="mobile-title" tabindex="-1">
+      <div>
+        <h2 id="mobile-title">Get KaraBooth Mobile</h2>
+        <p class="muted">Join a show and request songs from your phone.</p>
+      </div>
+      <div>
+        <ul class="mobile-links">
+          <li><a href="https://apps.apple.com/app/id6838505810">Download on the App Store</a></li>
+          <li><a href="https://queue.thepropervolume.com/app/">Open Live Queue in your browser</a></li>
+        </ul>
+        <p class="mobile-status muted">Android is in Google Play review.</p>
+      </div>
+    </section>
     <div class="grid">${platformCards}</div>
     <p class="notice">Back up your show before upgrading. Windows and Linux development builds are unsigned. macOS development builds use ad hoc signing and have no Apple notarization.</p>
     ${planning ? `<section class="card documents"><h2>Planning documents</h2><ul class="files">${planning}</ul></section>` : ''}
