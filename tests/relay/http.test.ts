@@ -30,6 +30,7 @@ test('mobile endpoints remain disabled unless explicitly enabled', async () => f
   assert.equal((await call('/v1/mobile/hosts', {}, { origin })).status, 404);
   assert.equal((await call('/v1/mobile/nearby')).status, 404);
   assert.equal((await call('/')).status, 200);
+  assert.equal((await call('/join/legacy-room')).headers.get('location'), '/legacy-room');
 }));
 
 test('room rules acknowledgements and screening capability are projected only to supported peers', async () => fixture(async call => {
@@ -169,6 +170,11 @@ test('co-host routing follows the authenticated desktop room mode and preserves 
   const guest = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
   await poll();
   assert.equal((await call('/' + slug)).status, 200);
+  const qrLink = await call('/join/' + slug);
+  assert.equal(qrLink.status, 302);
+  assert.equal(qrLink.headers.get('location'), '/app/?room=' + slug);
+  assert.equal((await call('/join/' + slug + '?token=unexpected')).status, 400);
+  assert.equal((await call('/join/admin')).status, 404);
   assert.equal((await call(guest + 'cohost', {}, { token: second, origin })).status, 404);
   assert.equal((await poll('bogus')).status, 400);
   await poll('open');
@@ -196,6 +202,7 @@ test('room contact forwards only the authorized account email and projects a boo
   const empty = async () => null, noop = async () => {};
   const accounts = new MobileAccounts({
     account: empty, registerPassword: empty, link: empty, redeem: empty,
+    saveName: empty, issueFromSession: empty,
     session: async hash => hash === proofHash ? account : null,
     addSession: async () => false, deleteAccount: async () => false,
     addLink: noop, removeLink: noop, removeSession: noop,
@@ -225,6 +232,7 @@ test('singer identity negotiates per room and sends only relay-verified account 
   const empty = async () => null, noop = async () => {};
   const accounts = new MobileAccounts({
     account: empty, registerPassword: empty, link: empty, redeem: empty,
+    saveName: empty, issueFromSession: empty,
     session: async hash => hash === proofHash ? { id: 2, name: 'Singer', passwordHash: 'test', email } : null,
     addSession: async () => false, deleteAccount: async () => false,
     addLink: noop, removeLink: noop, removeSession: noop,

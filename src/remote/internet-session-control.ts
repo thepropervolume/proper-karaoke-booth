@@ -44,6 +44,23 @@ export function validSessionLink(value: unknown, slug: string | null): value is 
   return typeof value === 'string' && typeof slug === 'string' && !validateSessionSlug(slug) && value === `${INTERNET_QUEUE_ORIGIN}/${slug}`;
 }
 
+export function mobileRoomInvitePath(path: string): string | null {
+  const invite = /^\/join\/([a-z0-9-]{3,48})$/.exec(path);
+  return invite?.[0] === path && !validateSessionSlug(invite[1]) ? invite[1] : null;
+}
+
+/** Public join URL shared with phone cameras and browsers. */
+export function mobileRoomInviteUrl(slug: string | null): string | null {
+  if (!slug) return null;
+  const path = '/join/' + slug;
+  return mobileRoomInvitePath(path) ? INTERNET_QUEUE_ORIGIN + path : null;
+}
+
+export function mobileRoomInviteSlug(value: string): string | null {
+  if (!value.startsWith(INTERNET_QUEUE_ORIGIN + '/')) return null;
+  return mobileRoomInvitePath(value.slice(INTERNET_QUEUE_ORIGIN.length));
+}
+
 /** Enter the mobile workspace even before the first singer receives co-host access. */
 export function mobileCoHostRoomLink(status: InternetSessionStatus | null): string | null {
   if (status?.state !== 'online' || !status.available || status.admissionsOpen === false ||

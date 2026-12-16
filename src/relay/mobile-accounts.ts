@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
 import { EMPTY_SINGER_PROFILE, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-proof';
+import { MobileDeviceSessions } from './mobile-device-sessions';
 
 const MINUTE = 60_000;
 const LINK_LIFETIME = 30 * MINUTE;
@@ -25,6 +26,8 @@ export interface AccountStore {
   saveProfileChanges?(accountId: number, changes: SingerProfileChanges): Promise<void>;
   account(email: string): Promise<BoothAccount | null>;
   session(tokenHash: string, now: number): Promise<BoothAccount | null>;
+  saveName(tokenHash: string, name: string, now: number): Promise<BoothAccount | null>;
+  issueFromSession(authorizerHash: string, session: AccountSession, now: number): Promise<BoothAccount | null>;
   addSession(account: BoothAccount, session: AccountSession, now: number): Promise<boolean>;
   registerPassword(profile: Omit<BoothAccount, 'id'>, session: AccountSession): Promise<BoothAccount | null>;
   removeSession(tokenHash: string): Promise<void>;
@@ -65,6 +68,10 @@ const canonicalEmail = (input: unknown) => {
 const passwordUsable = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && [...value].length <= 128;
 const passwordValid = (value: unknown): value is string => passwordUsable(value) && [...value].length >= 12;
+function singerName(value: unknown): string | null {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name && [...name].length <= 60 && !/[\x00-\x1f\x7f]/.test(name) ? name : null;
+}
 const DUMMY = 'v1:' + randomBytes(16).toString('hex') + ':' + randomBytes(64).toString('hex');
 
 // Keep concurrent memory-hard operations within the relay's systemd memory budget.
@@ -97,8 +104,10 @@ function issueSession(now: number) {
 }
 
 export class MobileAccounts {
+  private readonly devices: MobileDeviceSessions;
+
   constructor(private readonly store: AccountStore, private readonly mail: AccountMailer, private readonly now = Date.now,
-    private readonly site?: SiteAccountAuthority) {}
+    private readonly site?: SiteAccountAuthority) { this.devices = new MobileDeviceSessions(store); }
 
   async coHostAccountKey(token: string): Promise<string | undefined> {
     return (await this.roomAccount(token))?.accountKey;
@@ -142,6 +151,10 @@ export class MobileAccounts {
     const input = body as Record<string, unknown>;
     const now = this.now();
     if (!take('booth-account-ip:' + ip, 36) || !take('booth-account-global', 360)) return fault(429, 'RATE_LIMITED');
+    if (action.startsWith('device/')) {
+      const parent = bearer && PROOF.test(bearer) ? hash(bearer) : undefined;
+      return this.devices.handle(action, input, parent, () => issueSession(now), now);
+    }
     if (action === 'logout') {
       if (!bearer || !sameKeys(input, '')) return fault(401, 'UNAUTHORIZED');
       await this.store.removeSession(hash(bearer));
@@ -152,6 +165,13 @@ export class MobileAccounts {
       if (!sameKeys(input, 'confirmation') || input.confirmation !== 'DELETE') return fault(400, 'INVALID_CONFIRMATION');
       return await this.store.deleteAccount(hash(bearer), () => this.now())
         ? reply(200, { ok: true }) : fault(401, 'UNAUTHORIZED');
+    }
+    if (action === 'name') {
+      if (!bearer || !PROOF.test(bearer)) return fault(401, 'UNAUTHORIZED');
+      const name = sameKeys(input, 'name') && singerName(input.name);
+      if (!name) return fault(400, 'INVALID_NAME');
+      const account = await this.store.saveName(hash(bearer), name, now);
+      return account ? reply(200, { account: profile(account) }) : fault(401, 'UNAUTHORIZED');
     }
     if (action === 'site/redeem') {
       if (!this.site || !this.store.redeemSite) return fault(503, 'ACCOUNT_UNAVAILABLE');
@@ -247,8 +267,8 @@ export class MobileAccounts {
       return reply(200, { token: session.token, account: profile(account) });
     }
     if (action === 'register' && sameKeys(input, 'email,name,password')) {
-      const name = typeof input.name === 'string' ? input.name.trim() : '';
-      if (!name || [...name].length > 60 || /[\x00-\x1f\x7f]/.test(name)) return fault(400, 'INVALID_NAME');
+      const name = singerName(input.name);
+      if (!name) return fault(400, 'INVALID_NAME');
       if (!passwordValid(input.password)) return fault(400, 'INVALID_PASSWORD');
       if (!this.canSend(ip, identity, take)) return fault(429, 'RATE_LIMITED');
       if (await this.store.account(email)) return fault(409, 'EMAIL_REGISTERED');
@@ -268,8 +288,8 @@ export class MobileAccounts {
   }
 
   private async registerPassword(input: Record<string, unknown>, email: string, identity: string, ip: string, take: Take) {
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (!name || [...name].length > 60 || /[\x00-\x1f\x7f]/.test(name)) return fault(400, 'INVALID_NAME');
+    const name = singerName(input.name);
+    if (!name) return fault(400, 'INVALID_NAME');
     const password = input.password;
     if (!passwordValid(password)) return fault(400, 'INVALID_PASSWORD');
     if (!take('booth-register-ip:' + ip, 8, 60 * MINUTE) ||

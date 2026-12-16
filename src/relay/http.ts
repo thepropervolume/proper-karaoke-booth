@@ -25,6 +25,7 @@ import type { MobileAccounts } from './mobile-accounts';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
 import type { LocalShowPresence } from './local-presence';
+import { mobileRoomInvitePath } from '../remote/internet-session-control';
 
 export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
@@ -35,7 +36,7 @@ const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
-const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|delete|link|link\/redeem|site\/(?:lookup|redeem)|password\/(?:lookup|login|register))$/;
+const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|delete|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
 const NATIVE_ACCOUNT_ORIGINS = new Set(['capacitor://localhost', 'https://localhost']);
 const SCREEN_ROUTE = /^\/([a-z0-9-]+)\/screen(?:\/(frame))?$/;
 const SCREEN_PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Singer display</title><style>html,body{margin:0;height:100%;background:#000;color:white;font:18px system-ui}img{width:100%;height:100%;object-fit:contain}p{position:fixed;inset:40% 1rem auto;text-align:center}</style><img alt="Live singer display" hidden><p>Waiting for the singer display. Audio plays at the venue.</p><script src="/v1/screen-viewer.js" defer></script></html>';
@@ -248,6 +249,12 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
             return;
           }
           respond(response, 200, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Proper Volume Karaoke Queue</title><main><h1>The Proper Volume Karaoke Queue</h1><p>Open the session link shared by your karaoke host to choose a song and join the queue.</p><p>Hosts create a session in The Proper Volume Karaoke Booth application.</p></main></html>', true); return;
+        }
+        const invitedRoom = mobileRoomInvitePath(path);
+        if (invitedRoom) {
+          const destination = options.mobileEnabled ? '/app/?room=' + invitedRoom : '/' + invitedRoom;
+          response.writeHead(302, { Location: destination, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).end();
+          return;
         }
         if (/^\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2?)$/.test(path)) {
           if (await options.staticHandler(request, response)) return;

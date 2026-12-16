@@ -1,5 +1,5 @@
 import type { Theme } from './settings';
-import { validateSessionSlug, validSessionLink, type InternetSessionStatus } from '../remote/internet-session-control';
+import { mobileRoomInviteUrl, validateSessionSlug, validSessionLink, type InternetSessionStatus } from '../remote/internet-session-control';
 
 export type BoothTheme = Exclude<Theme, 'system'>;
 export function resolveBoothTheme(appearance: Theme, prefersDark: boolean): BoothTheme {
@@ -43,5 +43,5 @@ export function validateBoothWorkspace(value: Record<string, unknown>): void {
 
 export function roomShareUrl(status: InternetSessionStatus | null, override: string): string | null {
   if (status?.state !== 'online' || !validSessionLink(status.joinUrl, status.slug)) return null;
-  return override ? publicRoomUrl(override) : status.joinUrl;
+  return override ? publicRoomUrl(override) : mobileRoomInviteUrl(status.slug);
 }

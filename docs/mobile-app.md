@@ -6,13 +6,15 @@ Booth for iPhone, Android, and the [mobile web app](https://queue.thepropervolum
 
 Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse, save tracks, and join rooms with a singer name. The queue website opens directly to **Rooms**. You can sign in from **Account** and keep the playlists on this device.
 
-Enter your email address and choose **Continue**. If KaraBooth recognizes the address, enter your Booth or Proper Volume password to sign in. Otherwise, enter the name you sing under and choose a password of at least 12 characters. KaraBooth signs you in as soon as it creates the account.
+Enter your Booth or Proper Volume email and password together, or fill both from your password manager. Choose **Create an Account** if you’re new, enter the name you sing under, and choose a password of at least 12 characters. KaraBooth signs you in when it creates your account.
 
 Use **Show password** to check what you typed. If sign-in fails, KaraBooth keeps your email, clears the password, restores masking, and shows the error in red.
 
 Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Help & Support** at the bottom of Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. The **Singer Name** row shows the name this device offers when joining a room. Tap the row to change it.
 
 The dark interface starts with Pink. Use **Account → Theme** to choose Blue, Purple, or Pink. The choice is saved on this device.
+
+Booth remembers your sign-in in the app or browser where you signed in. If the current session expires, Booth restores it using that device’s saved key. Sign out to forget this device. Clearing the app or browser’s saved data also removes the key. When signed in, **Singer Name** comes from your Booth account. Edits apply the next time you join. Guests save their singer name on this device. Supported installed builds share a password-manager association with [thepropervolume.com](https://thepropervolume.com/).
 
 Open **Account → Privacy Policy** to read [KaraBooth’s privacy policy](https://thepropervolume.com/privacy/#karabooth). Guests and signed-in users can open it.
 
@@ -23,6 +25,8 @@ Open **Account → Privacy Policy** to read [KaraBooth’s privacy policy](https
 - **LAN-only invitation.** Connect to the host's Wi-Fi and open its trusted local HTTPS link in your device browser.
 
 Read and accept the [Room Rules](https://thepropervolume.com/room-rules/) before joining with the current app. If a compatible room asks again while you are connected, choose **Review Room Rules** and confirm the current version before sharing.
+
+Scan the host’s QR code and open the detected link. On supported installed builds KaraBooth opens and joins with your saved singer name when you’ve already accepted the current Room Rules on that device. If either is missing, complete the Join Room form. The link can also open the browser join screen.
 
 ## Delete a Booth Account
 
@@ -54,7 +58,9 @@ Queue the exact version from your search results. For supported local and YouTub
 
 Room actions such as applause, attendance, unavailable-song requests, and photo submission depend on what the host enables. If the connection drops, the app keeps the last room view and marks it stale. Reconnect while the room is open to send new requests. **Leave Room** returns to public catalog browsing.
 
-When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. Tap the top-right Booth mark to open your profile or, in a room, the room and account menu. The menu includes **Room Details** and **View Profile**, plus **Applause** and **Cast Photo** when the host enables them.
+When a public search finds no matches, choose **Request a Custom Song** to open the website’s request form. Tap the top-right Booth mark to open your profile or, in a room, the room and account menu. The mark glows in your Theme color while Booth is connected to the host. It returns to its usual colors while reconnecting. The menu includes **Room Details** and **View Profile**, plus **Applause** and **Cast Photo** when the host enables them.
+
+On your first successful join, KaraBooth shows where to find the room menu. Tap the microphone to open it, or choose **Got it** to dismiss the tip. You can read it again with the Search and Queue tips under **Account → Room Tips**.
 
 **Cast Photo** requires a host that supports photo review. Choose a JPEG or PNG, then tap **Send for Review**. The host checks the photo before it can appear on the singer screen. A sent confirmation means the host received it for review. Display and points depend on the host choosing to show it.
 

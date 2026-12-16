@@ -90,6 +90,16 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     const created = await store.registerPassword(direct, directSession);
     assert.ok(created);
     assert.equal((await store.session(directSession.tokenHash, now))?.id, created.id);
+    assert.equal((await store.saveName(directSession.tokenHash, 'New Account Name', now))?.name, 'New Account Name');
+    assert.equal(await store.saveName(directSession.tokenHash, 'Expired session name', directSession.expires), null);
+    const grant = { tokenHash: hash(), expires: Number.MAX_SAFE_INTEGER };
+    assert.equal((await store.issueFromSession(directSession.tokenHash, grant, now))?.id, created.id);
+    assert.equal((await store.issueFromSession(directSession.tokenHash, grant, now))?.id, created.id);
+    const restored = { tokenHash: hash(), expires: directSession.expires + 10_000 };
+    assert.equal(await store.issueFromSession(directSession.tokenHash, restored, directSession.expires), null);
+    assert.equal((await store.issueFromSession(grant.tokenHash, restored, directSession.expires))?.id, created.id);
+    await store.removeSession(grant.tokenHash);
+    assert.equal(await store.issueFromSession(grant.tokenHash, { ...restored, tokenHash: hash() }, directSession.expires), null);
     const avatar = 'data:image/jpeg;base64,/9j/2Q==';
     await Promise.all([store.saveProfileChanges(created.id, { bio: 'First bio' }),
       store.saveProfileChanges(created.id, { avatar })]);

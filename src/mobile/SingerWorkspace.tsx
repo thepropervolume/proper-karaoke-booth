@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
 import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
@@ -39,7 +39,7 @@ import { SingerAccountProfile } from './SingerProfileDetailsEditor';
 import { SingerAccountDeletion } from './SingerAccountDeletion';
 import { SingerVibeSetting, type SingerVibe } from './SingerVibe';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
-import type { SignedInAccount } from './account';
+import { saveAccountName, type MobileAccount, type SignedInAccount } from './account';
 import { useSingerNavigation, type SingerScreen } from './singer-navigation';
 import { supportsSingerRequestAdjustments, TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
 import '@fontsource/nunito-sans/latin-400.css';
@@ -48,6 +48,7 @@ import '@fontsource/nunito-sans/latin-700.css';
 import '@fontsource/nunito-sans/latin-800.css';
 import '@fontsource/nunito-sans/latin-900.css';
 import './mobile.css';
+import './room-tips.css';
 
 const tabs = [
   { id: 'room', label: 'Rooms', icon: wifiOutline },
@@ -57,6 +58,7 @@ const tabs = [
 ] as const;
 type Tab = typeof tabs[number]['id'] | 'queue' | 'playback';
 type Screen = SingerScreen;
+export type RoomInviteRequest = { slug: string; autoJoin: boolean };
 const titles: Record<Screen, string> = { library: 'Search', room: 'Rooms', queue: 'Queue', playlists: 'Playlists',
   profile: 'Account', playing: 'Now Playing', playback: 'Playback' };
 type WorkspaceProps = {
@@ -68,6 +70,8 @@ type WorkspaceProps = {
   onSignIn?: () => void;
   onSignOut?: () => void | Promise<void>;
   onAccountSessionEnded?: (token: string) => void;
+  onAccountUpdated?: (token: string, account: MobileAccount) => void;
+  roomInvite?: RoomInviteRequest;
   vibe?: SingerVibe;
   onVibeChange?: (value: SingerVibe) => void;
   notificationInvitationBlocked?: boolean;
@@ -76,7 +80,7 @@ type WorkspaceProps = {
 };
 type Sheet =
   | { kind: 'song'; song: Song; browseSong?: BrowseSong; roomNumber?: number; hostEpoch?: string }
-  | { kind: 'join'; slug: string; label: string }
+  | { kind: 'join'; slug: string; label: string; automatic?: boolean }
   | { kind: 'playlist' }
   | { kind: 'playlist-options'; playlistId: string }
   | { kind: 'name' }
@@ -93,7 +97,9 @@ const elapsed = (seconds: number) => {
 
 const sourceKey = 'tpv-mobile-browse-sources-v1';
 const roomKey = 'tpv-mobile-last-room';
-const inviteRoom = () => roomSlug(new URLSearchParams(location.search).get('room') ?? '');
+const roomRulesConsentKey = 'tpv-mobile-room-rules-consent';
+const firstRoomTipKey = 'tpv-mobile-room-tip-v1';
+const roomMenuTip = 'Tap the microphone in the header to open Room & Account.';
 
 function savedValue(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -176,7 +182,8 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
 }
 
 export function SingerWorkspace({
-  accountSession, accountDashboardRequest, accountStatus, onRetryAccount, onSignIn, onSignOut, onAccountSessionEnded, kioskRoom, onKioskDone,
+  accountSession, accountDashboardRequest, accountStatus, onRetryAccount, onSignIn, onSignOut,
+  onAccountSessionEnded, onAccountUpdated, roomInvite, kioskRoom, onKioskDone,
   vibe = 'blue', onVibeChange, notificationInvitationBlocked, connectCohost,
 }: WorkspaceProps = {}) {
   const account = accountSession?.account;
@@ -185,16 +192,20 @@ export function SingerWorkspace({
   const [sheetValue, setSheetValue] = useState('');
   const [rulesAgreed, setRulesAgreed] = useState(false);
   const [sheetError, setSheetError] = useState('');
+  const joinErrorId = useId();
+  const joinFeedback = useRef<HTMLParagraphElement>(null);
   const [joinUnavailable, setJoinUnavailable] = useState(false);
+  const [roomTipSeen, setRoomTipSeen] = useState(() => savedValue(firstRoomTipKey) === 'yes');
+  const roomActionButton = useRef<HTMLButtonElement>(null);
+  const previousAccount = useRef(account?.email);
+  const handledInvite = useRef<RoomInviteRequest | undefined>(undefined);
+  const automaticJoins = useRef(new WeakSet<Sheet>());
   const [requestKey, setRequestKey] = useState<number>();
   const [requestTempo, setRequestTempo] = useState<number>();
   const [saving, setSaving] = useState(false);
   const lastPlaylist = useRef<string | null>(null);
   const dashboardSeen = useRef(0);
-  const { route, navigate, goBack } = useSingerNavigation<Sheet>(() => {
-    const slug = inviteRoom();
-    return slug && !kiosk ? { kind: 'join', slug, label: slug } : null;
-  }, !!kiosk, destination => {
+  const { route, navigate, goBack } = useSingerNavigation<Sheet>(() => null, !!kiosk, destination => {
     if (destination.tab === 'playlists') lastPlaylist.current = destination.playlist;
     setSheetValue('');
     setSheetError('');
@@ -221,18 +232,23 @@ export function SingerWorkspace({
   const [sources, setSources] = useState(loadSources);
   const [sourceFilter, setSourceFilter] = useState<SourceId | 'all'>('all');
   const [lastRoom, setLastRoom] = useState(() => roomSlug(savedValue(roomKey) ?? '') ?? '');
-  const [roomInput, setRoomInput] = useState(() => inviteRoom() ?? '');
+  const [roomInput, setRoomInput] = useState('');
   const [roomName, setRoomName] = useState('');
   const [name, setName] = useState<string | null>(null);
   const [nearby, setNearby] = useState<DiscoveredRoom[]>([]);
   const [accountRoom, setAccountRoom] = useState<{ email: string; slug: string } | null>(null);
   const [room, setRoom] = useState<CurrentRoom | null>(null);
   const [guest, setGuest] = useState<GuestView | null>(null);
+  const switchingTo = useRef<CurrentRoom | null>(null);
+  const [switchView, setSwitchView] = useState<GuestView | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [notice, setNotice] = useState('');
   const connection = useRef(0), workspace = useRef<HTMLElement>(null);
   const requestNames = useRef(new Map<string, Song>());
   const joined = !!room && !!guest?.joined;
+  const joinView = sheet?.kind === 'join' && joined && room.slug !== sheet.slug
+    ? switchingTo.current?.slug === sheet.slug ? switchView : null
+    : guest;
   const cohostRoom = joined && !kiosk ? room : null;
   const cohost = useMemo(() => {
     if (!cohostRoom) return undefined;
@@ -260,17 +276,22 @@ export function SingerWorkspace({
   useEffect(() => {
     if (!joined && tab === 'queue') navigate({ tab: 'room', playlist: null, sheet: null }, true);
   }, [joined, tab, navigate]);
-  const roomLive = joined && guest?.connection === 'live';
+  // After the network returns, wait for a fresh snapshot from this host.
+  const hostSnapshotCurrent = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
+  const roomLive = joined && guest?.connection === 'live' && hostSnapshotCurrent;
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
   const roomRules = snapshot?.roomRules;
+  const roomTipVisible = !roomTipSeen && !kiosk && roomLive && roomRules?.acceptedAt !== null && !sheet &&
+    !notificationInvitationBlocked && !connecting && (tab === 'room' || tab === 'library' || tab === 'queue');
   const incomingOffers = guest?.songOffers?.offers.filter(offer => offer.direction === 'incoming') ?? [];
   const notifications = useSingerNotifications({
     snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk,
-    invitationBlocked: notificationInvitationBlocked || !!sheet || connecting ||
+    invitationBlocked: notificationInvitationBlocked || !!sheet || connecting || roomTipVisible ||
+      roomRules?.acceptedAt === null ||
       (tab !== 'room' && tab !== 'library' && !(roomLive && tab === 'queue')),
   });
   const history = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : account?.email);
-  const connectName = name ?? (store.profile.displayName || account?.name || '');
+  const connectName = account ? account.name : name ?? store.profile.displayName;
   const canBrowseKaraokeNerds = !kiosk && sources.includes('karaokenerds') &&
     (!joined || guest?.snapshot?.sources?.includes('karaokenerds') === true);
   const browsingHost = joined && browseLibrary === 'host';
@@ -283,8 +304,26 @@ export function SingerWorkspace({
   useEffect(() => {
     if (!accountDashboardRequest || accountDashboardRequest === dashboardSeen.current) return;
     dashboardSeen.current = accountDashboardRequest;
-    if (tab !== 'profile') navigate({ tab: 'profile', playlist: null, sheet: null });
-  }, [accountDashboardRequest, navigate, tab]);
+    if (tab !== 'profile' || sheet) navigate({ tab: 'profile', playlist: null, sheet: null }, !!sheet);
+  }, [accountDashboardRequest, navigate, sheet, tab]);
+  useEffect(() => {
+    if (previousAccount.current === account?.email) return;
+    previousAccount.current = account?.email;
+    if (!joined && (room || connecting)) closeRoom();
+    if (switchingTo.current || joined && connecting) {
+      switchingTo.current = null;
+      setSwitchView(null);
+      setConnecting(false);
+    }
+    if (sheet?.kind === 'join') {
+      setSheetValue(connectName);
+      setRulesAgreed(false);
+    }
+    setSheetError('');
+  }, [account?.email, connectName, connecting, joined, room, sheet]);
+  useEffect(() => {
+    if (sheetError && sheet?.kind === 'join') joinFeedback.current?.scrollIntoView({ block: 'nearest' });
+  }, [sheet, sheetError]);
   useLayoutEffect(() => {
     if (workspace.current) workspace.current.scrollTop = scrollKey ? scrollOffsets.current.get(scrollKey) ?? 0 : 0;
   }, [scrollKey]);
@@ -374,6 +413,8 @@ export function SingerWorkspace({
 
   function closeRoom(message = '') {
     ++connection.current;
+    switchingTo.current = null;
+    setSwitchView(null);
     requestNames.current.clear();
     setBrowseLibrary(null);
     setQuery('');
@@ -409,58 +450,105 @@ export function SingerWorkspace({
     navigate({ tab: 'playlists', playlist: id, sheet: null });
   }
 
-  function openSheet(next: Sheet, value = '') {
+  function openSheet(next: Sheet, value = '', screen = tab) {
     setSheetError('');
     setJoinUnavailable(false);
     setSheetValue(value);
-    setRulesAgreed(false);
-    navigate({ ...route, sheet: next }, !!sheet);
+    setRulesAgreed(next.kind === 'join' && next.automatic === true);
+    navigate({ tab: screen, playlist: screen === 'playlists' ? playlist : null, sheet: next }, !!sheet);
   }
 
-  function chooseRoom(value: string, label?: string) {
+  function chooseRoom(value: string, label?: string, invitation?: RoomInviteRequest) {
     const slug = roomSlug(value);
     if (!slug) { setNotice('Enter the room code or invitation link from your host.'); return; }
-    if (room?.slug !== slug) closeRoom();
+    if (room?.slug !== slug && !joined) closeRoom();
     setNotice('');
-    openSheet({ kind: 'join', slug, label: label || slug }, kiosk && !guest?.joinUncertain ? '' : connectName);
+    const automatic = invitation?.autoJoin === true && !accountStatus && !!connectName.trim() &&
+      savedValue(roomRulesConsentKey) === rulesConsent(connectName);
+    openSheet({ kind: 'join', slug, label: label || slug, automatic },
+      kiosk && !guest?.joinUncertain ? '' : connectName, invitation ? 'room' : tab);
+  }
+
+  function rulesConsent(displayName: string) {
+    const owner = account ? ['account', account.email.toLowerCase()] : ['guest', displayName.trim()];
+    return JSON.stringify([ROOM_RULES_VERSION, ...owner]);
+  }
+
+  function dismissRoomTip(focus = false) {
+    setRoomTipSeen(true);
+    saveValue(firstRoomTipKey, 'yes');
+    if (focus) roomActionButton.current?.focus();
   }
 
   async function join(slug: string, label: string, displayName: string) {
-    if (connecting || joined || joinUnavailable) return;
+    if (connecting || joined && room?.slug === slug || joinUnavailable) return;
     if (!rulesAgreed) { setSheetError('Agree to the Room Rules to join.'); return; }
     const value = displayName.trim();
     if (!value) { setSheetError('Enter the name you want the host to use.'); return; }
-    const number = room?.slug === slug ? room.number : ++connection.current;
-    setQuery('');
-    setBrowseLibrary(null);
-    setSourceFilter('all');
-    scrollOffsets.current.delete('library');
-    setName(value);
+    const switching = joined;
+    const previous = connection.current;
+    const number = room?.slug === slug ? room.number : switching ? previous + 1 : ++connection.current;
+    const identity = previousAccount.current;
+    let switched = false;
+    const activeAttempt = () => connection.current === (switching && !switched ? previous : number) &&
+      previousAccount.current === identity;
     setConnecting(true);
     setNotice('');
     setSheetError('');
     const showUnavailable = () => {
-      if (connection.current !== number) return;
       const showInSheet = sheet?.kind === 'join' && activeSheet.current === sheet;
+      if (switching && !switched) {
+        if (!activeAttempt()) return;
+        switchingTo.current = null;
+        setSwitchView(null);
+        if (showInSheet) setJoinUnavailable(true);
+        else setNotice(SHOW_UNAVAILABLE_MESSAGE);
+        return;
+      }
+      if (connection.current !== number) return;
       closeRoom(showInSheet ? '' : SHOW_UNAVAILABLE_MESSAGE);
       if (showInSheet) setJoinUnavailable(true);
     };
     try {
-      let target = room?.slug === slug ? room : null;
+      let target = switching ? switchingTo.current : room;
+      if (target?.slug !== slug) target = null;
       if (!target) {
         const live = await lookupInternetSingerRoom(slug, mobileFetch);
-        if (connection.current !== number) return;
+        if (!activeAttempt()) return;
         if (!live.online) throw new InternetSessionEnded();
         const client = new SingerClient(internetGuestTransport(live, { fetch: mobileFetch, rotation: true, onEnded: showUnavailable }), '');
         target = { slug, client, number, id: live.roomId, generation: live.generation };
-        requestNames.current.clear();
-        setRoom(target);
+        if (switching) {
+          switchingTo.current = target;
+          setSwitchView(null);
+        } else {
+          requestNames.current.clear();
+          setRoom(target);
+        }
       }
-      await target.client.join(value, view => updateRoom(number, view), {
+      await target.client.join(value, view => {
+        if (!switching || switched) updateRoom(number, view);
+        else if (activeAttempt()) setSwitchView(view);
+      }, {
         accountToken: accountSession?.token, sharedDevice: !!kiosk, roomRulesVersion: ROOM_RULES_VERSION,
       });
-      if (connection.current !== number) return;
-      if (target.client.state().joined) {
+      if (!activeAttempt()) return;
+      const joinedView = target.client.state();
+      if (joinedView.joined) {
+        if (switching) {
+          switched = true;
+          connection.current = number;
+          switchingTo.current = null;
+          setSwitchView(null);
+          requestNames.current.clear();
+          setRoom(target);
+          updateRoom(number, joinedView);
+        }
+        setQuery('');
+        setBrowseLibrary(null);
+        setSourceFilter('all');
+        scrollOffsets.current.delete('library');
+        if (!account) setName(value);
         setRoomName(label);
         if (pendingSong) {
           setQuery(pendingSong.title.slice(0, 200));
@@ -469,24 +557,37 @@ export function SingerWorkspace({
           setPendingSong(null);
         }
         if (!kiosk) {
+          saveValue(roomRulesConsentKey, rulesConsent(value));
           setLastRoom(slug);
           saveValue(roomKey, slug);
           if (account?.email) {
             const identifier = JSON.stringify({ slug, id: target.id, generation: target.generation });
             void accountRoomKey(account.email).then(key => saveValue(key, identifier)).catch(() => {});
           }
-          if (store.ready && !store.profile.displayName) void store.saveIdentity(value, store.profile.email).catch(() => {});
+          if (!account && store.ready && !store.profile.displayName) void store.saveIdentity(value, store.profile.email).catch(() => {});
         }
         if (activeSheet.current === sheet) navigate({ tab: 'library', playlist: null, sheet: null }, true);
         else setNotice('Joined ' + label + '.');
-      } else setSheetError(target.client.state().message);
+      } else if (!switching || switchingTo.current === target) setSheetError(joinedView.message);
     } catch (error) {
       if (error instanceof InternetSessionEnded) showUnavailable();
-      else if (connection.current === number) setSheetError(error instanceof Error ? error.message : 'Could not connect to this room.');
+      else if (activeAttempt()) setSheetError(error instanceof Error ? error.message : 'Could not connect to this room.');
     } finally {
-      if (connection.current === number) setConnecting(false);
+      if (activeAttempt()) setConnecting(false);
     }
   }
+
+  useEffect(() => {
+    if (!roomInvite || handledInvite.current === roomInvite || kiosk ||
+        !store.ready && !store.storageError || connecting || saving) return;
+    handledInvite.current = roomInvite;
+    setRoomInput(roomInvite.slug);
+    if (joined && room?.slug === roomInvite.slug) {
+      changeTab('queue');
+      return;
+    }
+    chooseRoom(roomInvite.slug, undefined, roomInvite);
+  }, [accountStatus, connecting, kiosk, roomInvite, saving, store.ready, store.storageError]);
 
   function search(value: string) {
     if (value === query) return;
@@ -551,8 +652,13 @@ export function SingerWorkspace({
     setSheetError('');
     try {
       if (sheet.kind === 'name') {
-        await store.saveIdentity(value, store.profile.email);
-        setName(value);
+        if (accountSession) {
+          const saved = await saveAccountName(accountSession.token, value);
+          onAccountUpdated?.(accountSession.token, saved);
+        } else {
+          await store.saveIdentity(value, store.profile.email);
+          setName(value);
+        }
       } else if (sheet.kind === 'playlist') await store.createPlaylist(value);
       if (activeSheet.current === sheet) goBack({ ...route, sheet: null });
     } catch (error) { setSheetError(error instanceof Error ? error.message : 'Could not save the change.'); }
@@ -588,16 +694,14 @@ export function SingerWorkspace({
 
   const manualLan = lanLink(roomInput);
   const listener = (view: GuestView) => { if (room) updateRoom(room.number, view); };
-  // When the network returns, wait for the current host to reconfirm paid access.
-  const catalogOnline = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
   const availableSources: SourceId[] = joined
-    ? (snapshot?.sources ?? []).filter(source => canShowRoomCatalogSource(source, guest, catalogOnline))
+    ? (snapshot?.sources ?? []).filter(source => canShowRoomCatalogSource(source, guest, hostSnapshotCurrent))
     : sources;
   const activeFilter = sourceFilter !== 'all' && availableSources.includes(sourceFilter) ? sourceFilter : 'all';
   useEffect(() => {
     if (sourceFilter !== activeFilter) setSourceFilter(activeFilter);
   }, [sourceFilter, activeFilter]);
-  const roomSongs = guest?.songs.filter(song => canShowRoomCatalogSource(song.source, guest, catalogOnline)) ?? [];
+  const roomSongs = guest?.songs.filter(song => canShowRoomCatalogSource(song.source, guest, hostSnapshotCurrent)) ?? [];
   const roomSearchActive = joined && (queryReady || browsingHost);
   const roomSearchPending = roomSearchActive && (guest?.searching ||
     (guest?.catalogQuery ?? '') !== (queryReady ? normalizedQuery : ''));
@@ -641,7 +745,7 @@ export function SingerWorkspace({
         : 'No matching songs in this room.' : '';
   const revokedSongSheet = sheet?.kind === 'song' && isSubscribedCatalogSource(sheet.song.source) &&
     (sheet.roomNumber !== room?.number || sheet.hostEpoch !== snapshot?.hostEpoch ||
-      !canShowRoomCatalogSource(sheet.song.source, guest, catalogOnline));
+      !canShowRoomCatalogSource(sheet.song.source, guest, hostSnapshotCurrent));
   useLayoutEffect(() => {
     if (revokedSongSheet) navigate({ ...route, sheet: null }, true);
   }, [revokedSongSheet, route, navigate]);
@@ -658,6 +762,8 @@ export function SingerWorkspace({
   const showTabs = !kiosk && tab !== 'playing' && !songSelected;
   const selectedTab = tab === 'room' || tab === 'queue' ? joined ? 'queue' : 'room' : tab;
   const currentTabId = showTabs ? 'singer-tab-' + selectedTab : undefined;
+  const joinNameError = sheet?.kind === 'join' && !!sheetError &&
+    (joinView?.joinError === 'NAME_TAKEN' || joinView?.joinError === 'SINGER_PERFORMING');
 
   return <div className={'mobile-app singer-workspace' + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs}>
     <main className={'singer-workspace-main' + (tab === 'profile' ? ' singer-account-main' : '') +
@@ -685,15 +791,24 @@ export function SingerWorkspace({
         </span>}
         {tab === 'playlists' && !currentPlaylist && <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="New playlist" disabled={!store.ready}
           onClick={() => openSheet({ kind: 'playlist' })}><IonIcon icon={addOutline} aria-hidden="true" /></IonButton>}
-        {!kiosk && <button type="button" className="singer-brand-action"
+        {!kiosk && <button ref={roomActionButton} type="button" className="singer-brand-action"
           aria-label={joined ? 'Room and account actions' : 'View profile'} aria-haspopup={joined ? 'dialog' : undefined}
-          onClick={() => joined ? openSheet({ kind: 'room-actions' }) : changeTab('profile')}>
-          <img src={boothMark} alt="" />
+          onClick={() => {
+            if (!joined) { changeTab('profile'); return; }
+            if (roomTipVisible) dismissRoomTip();
+            openSheet({ kind: 'room-actions' });
+          }}>
+          {roomLive ? <span className="singer-connected-mark" aria-hidden="true" /> : <img src={boothMark} alt="" />}
         </button>}
         {kiosk && joined && <button type="button" onClick={finishKiosk}>Done</button>}
       </header>
+      <div className={roomTipVisible ? 'singer-first-room-tip' : undefined}>
+        <div role="status">{roomTipVisible && <p>{roomMenuTip}</p>}</div>
+        {roomTipVisible && <button type="button" className="singer-text-action"
+          onClick={() => dismissRoomTip(true)}>Got it</button>}
+      </div>
       {notice && <p role="status" className="singer-workspace-status">{notice}</p>}
-      {guest?.message && !sheet && <p role="status" className="singer-workspace-status">{guest.message}</p>}
+      {joined && guest?.message && !sheet && <p role="status" className="singer-workspace-status">{guest.message}</p>}
       {joined && roomRules?.acceptedAt === null && <div className="singer-connection-notice">
         <p>Accept the Room Rules before sharing in this room.</p>
         <button type="button" className="singer-text-action" onClick={() => openSheet({ kind: 'room-rules' })}>
@@ -963,6 +1078,13 @@ export function SingerWorkspace({
           {cohostRoom && accountSession && <RoomEmailSharing
             key={cohostRoom.number + ':' + accountSession.token}
             client={cohostRoom.client} accountToken={accountSession.token} />}
+          <SingerSettingsDisclosure title="Room Tips">
+            <ul className="singer-room-tips-list">
+              <li>When you’re in a room, tap the microphone in the header to open Room &amp; Account.</li>
+              <li>Use Search to find a song and send it to the host.</li>
+              <li>Use Queue to see who’s singing and where your request stands.</li>
+            </ul>
+          </SingerSettingsDisclosure>
           <IonItem className="singer-settings-row" href="https://thepropervolume.com/privacy/#karabooth"
             target="_blank" rel="noopener noreferrer" detail detailIcon={chevronForwardOutline} lines="none">
             <IonLabel>Privacy Policy</IonLabel>
@@ -1049,13 +1171,21 @@ export function SingerWorkspace({
         changeTab(next, next === 'library' && (tab === 'library' || !scrollOffsets.current.get('library')))} />
     </footer>}
 
-    {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet title={sheet.kind === 'join' ? 'Join Room'
+    {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet
+      key={sheet.kind === 'join' ? 'join:' + sheet.slug + ':' + !!sheet.automatic : 'singer-sheet'}
+      title={sheet.kind === 'join' ? 'Join Room'
       : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
       : sheet.kind === 'room-rules' ? 'Room Rules'
       : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving || sheet.kind === 'room-rules' && !!guest?.busy}
-      focusField={sheet.kind === 'name' || sheet.kind === 'playlist' || (sheet.kind === 'join' && !guest?.joinUncertain && !joinUnavailable)}>
+      onPresented={() => {
+        if (sheet.kind !== 'join' || !sheet.automatic || activeSheet.current !== sheet || automaticJoins.current.has(sheet)) return;
+        automaticJoins.current.add(sheet);
+        void join(sheet.slug, sheet.label, sheetValue);
+      }}
+      focusField={sheet.kind === 'name' || sheet.kind === 'playlist' ||
+        (sheet.kind === 'join' && !sheet.automatic && !joinView?.joinUncertain && !joinUnavailable)}>
       {sheet.kind === 'room-actions' ? <div className="singer-room-menu">
         {room && guest && snapshot?.applauseEnabled && <ListLink icon={pulseOutline} title="Applause"
           subtitle={(snapshot.applauseCredits ?? 3) + ' remaining'}
@@ -1075,10 +1205,13 @@ export function SingerWorkspace({
         event.preventDefault();
         if (!room || !rulesAgreed || !roomLive) return;
         void room.client.acceptRoomRules(listener).then(accepted => {
-          if (accepted && activeSheet.current === sheet) dismissSheet();
+          if (accepted && activeSheet.current === sheet) {
+            if (!kiosk) saveValue(roomRulesConsentKey, rulesConsent(snapshot?.singerName || connectName));
+            dismissSheet();
+          }
         });
       }}>
-        <SingerRoomRulesAgreement checked={rulesAgreed} disabled={guest?.busy} onChange={setRulesAgreed} />
+        <SingerRoomRulesAgreement checked={rulesAgreed} disabled={guest?.busy} onChange={setRulesAgreed} remember={!kiosk} />
         <IonButton type="submit" className="singer-ion-action" expand="block" shape="round"
           disabled={!rulesAgreed || !roomLive || guest?.busy}>Agree to Room Rules</IonButton>
         {guest?.message && <p role="status">{guest.message}</p>}
@@ -1105,17 +1238,22 @@ export function SingerWorkspace({
         {sheet.kind === 'join' && <p className="mobile-quiet">{sheet.label}</p>}
         <label><span className="singer-visually-hidden">{sheet.kind === 'playlist' ? 'Playlist name' : 'Singer name'}</span>
           <input value={sheetValue} placeholder={sheet.kind === 'playlist' ? 'Playlist name' : 'Singer name'}
-            maxLength={100} autoComplete={sheet.kind === 'playlist' || kiosk ? 'off' : 'nickname'} required
-            disabled={connecting || saving || (sheet.kind === 'join' && guest?.joinUncertain)}
-            onChange={event => setSheetValue(event.currentTarget.value)} />
+            maxLength={sheet.kind === 'name' && account ? 60 : 100} autoComplete={sheet.kind === 'playlist' || kiosk ? 'off' : 'nickname'} required
+            disabled={connecting || saving || (sheet.kind === 'join' && joinView?.joinUncertain)}
+            aria-invalid={joinNameError || undefined} aria-describedby={joinNameError ? joinErrorId : undefined}
+            onChange={event => {
+              setSheetValue(event.currentTarget.value);
+              if (sheet.kind === 'join' && sheetError) setSheetError('');
+            }} />
         </label>
         {sheet.kind === 'join' && <p className="mobile-quiet">The host uses this name to call you up.</p>}
-        {sheet.kind === 'join' && <SingerRoomRulesAgreement checked={rulesAgreed} disabled={connecting} onChange={setRulesAgreed} />}
+        {joinNameError && <p id={joinErrorId} ref={joinFeedback} role="alert">{sheetError}</p>}
+        {sheet.kind === 'join' && <SingerRoomRulesAgreement checked={rulesAgreed} disabled={connecting} onChange={setRulesAgreed} remember={!kiosk} />}
         {sheet.kind === 'name' && <p className="mobile-quiet">Used when you join a room.</p>}
         <IonButton type="submit" className="singer-ion-action" expand="block" shape="round"
           disabled={connecting || saving || !sheetValue.trim() || (sheet.kind === 'join' && !rulesAgreed)}>{sheet.kind === 'join'
-          ? connecting ? 'Connecting…' : guest?.joinUncertain ? 'Retry Joining' : 'Join Room' : 'Save'}</IonButton>
-        {sheetError && <p role="alert">{sheetError}</p>}
+          ? connecting ? 'Connecting…' : joinView?.joinUncertain ? 'Retry Joining' : 'Join Room' : 'Save'}</IonButton>
+        {sheetError && !joinNameError && <p ref={joinFeedback} role="alert">{sheetError}</p>}
       </form>}
     </SingerSheet>}
   </div>;

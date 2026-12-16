@@ -254,7 +254,7 @@ The singer video is bounded to the full window viewport (maximum 100vh/100vw) wi
 
 ## 8. Local and internet singer access
 
-**Mobile singer workspace in the 0.10.19 candidate.** The Ionic React and Capacitor app opens a branded launch on native platforms. The offset TPV blocks appear at launch. iOS recreates the homepage’s stage haze, while Android’s system splash uses solid navy. Welcome offers guest entry or email-first Booth sign-in. Rooms, Search, Queue, Account, Playlists, and Now Playing follow the approved mobile design. Search opens in Browse Mode outside a room. Karaoke Nerds is enabled by default and offers pages of matches from the shared catalog snapshot. The public KaraFun CSV and Party Tyme Pro songbook are optional sources. Browse Sources lets a singer choose public catalogs without provider credentials. A joined room supplies the defaults for the next Browse Mode session wherever a public equivalent exists. Local imported media and authenticated subscription catalogs remain available through the host. Party Tyme Pro and the host’s Party Tyme Consumer subscription have separate catalog identities. Browse Mode provides song information and playlist actions. Playback remains at the host.
+**Mobile singer workspace.** The Ionic React and Capacitor app opens a branded launch on native platforms. The offset TPV blocks appear at launch. iOS recreates the homepage’s stage haze, while Android’s system splash uses solid navy. Welcome offers guest entry or Booth sign-in with email and password in the same form. Rooms, Search, Queue, Account, Playlists, and Now Playing follow the approved mobile design. Search opens in Browse Mode outside a room. Karaoke Nerds is enabled by default and offers pages of matches from the shared catalog snapshot. The public KaraFun CSV and Party Tyme Pro songbook are optional sources. Browse Sources lets a singer choose public catalogs without provider credentials. A joined room supplies the defaults for the next Browse Mode session wherever a public equivalent exists. Local imported media and authenticated subscription catalogs remain available through the host. Party Tyme Pro and the host’s Party Tyme Consumer subscription have separate catalog identities. Browse Mode provides song information and playlist actions. Playback remains at the host.
 
 Android/iOS wrappers use native DNS-SD to find advertised relay rooms when permissions allow. The public queue homepage opens Rooms, where the browser suggests rooms sharing its IPv4 egress or IPv6 subnet with discovery enabled. The same relay suggestions serve as a native fallback. A singer confirms the room before joining. A room code or invitation link works from other networks. A signed-in singer can return to the last room joined on this device while its original room generation is active. A trusted LAN-only invitation opens in the device browser while on the host’s network. A host may disable discovery. Desktop announcements use verified private interfaces, bounded broadcasts and trust rechecks.
 
@@ -264,7 +264,11 @@ Android/iOS wrappers use native DNS-SD to find advertised relay rooms when permi
 
 Tap a mobile search result or its options button to open the song details screen. It contains the recording’s metadata, request controls and playlist actions. Back restores the current query, loaded results, and scroll position.
 
-**Mobile settings and discovery.** Account uses grouped Ionic settings rows. Singer Name shows the saved join name next to its edit affordance. Theme changes the dark interface’s accent on this device. Notifications and Browse Sources expand to show their controls. Rooms uses The Proper Volume’s stage-light artwork. Recent Searches lists full-width rows that run the saved query against the current catalog.
+**Mobile settings and discovery.** Account uses grouped Ionic settings rows. Singer Name shows the saved join name next to its edit affordance. Theme changes the dark interface’s accent on this device. The header’s Booth mark uses that color and a steady glow after the joined host confirms the connection. It shows the standard artwork when disconnected or awaiting a fresh update after reconnecting. Notifications and Browse Sources expand to show their controls. Rooms uses The Proper Volume’s stage-light artwork. Recent Searches lists full-width rows that run the saved query against the current catalog.
+
+**Room invitations and guidance.** A verified native room link starts admission with the saved singer name and prior explicit acceptance of the current Room Rules on this device. With either missing, it opens Join Room. The browser fallback displays the join form. The in-app route and the signed builds need matching website associations on the queue host. A conflicting name shows feedback beside the name field and stays in the join sheet. The first confirmed connection shows a brief tip explaining the header microphone, followed by the eligible notifications invitation. Account keeps the room menu, Search and Queue tips available for replay.
+
+**Mobile account continuity.** Sign-in and session restore return the stored Booth account name. Signed-in Singer Name edits update it for later joins and on other devices after their next account check. Guests keep a device-local name. Booth can restore an expired access token using a saved non-exportable device key and a single-use server challenge. The device grant has no fixed expiration and can be revoked by sign-out, Booth password reset, or account deletion. Device storage is required for restoration.
 
 **Mobile co-host controls in development.** In the host's Singers view, joined internet-room participants have an explicit Grant Co-Host action. Permanent grants require a linked account. The active roster uses recent authenticated guest refreshes or a completed performance within three hours, independent of queue availability. An authorized participant in a compatible internet room gets a leading Playback tab in the shared native and web singer workspace. Playback and mixing controls address the host’s active performance attempt. Skipping requires confirmation for that attempt. Queue edits use stable request and singer identities, and song swaps select an exact version from the host’s library. Changing the lineup during an active performance remains planned. Live Queue Off closes singer admission and guest operations while connected co-hosts retain control. The desktop authority confirms changes and can revoke access. On reconnect, the last confirmed state is read-only until a fresh grant and state arrive. Release requires a combined desktop, relay and mobile rehearsal.
 
@@ -1327,7 +1331,7 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
       "Rooms · Search · Queue · Playlists · Account"
     ]
   ],
-  "detail": "The available provider list depends on whether the singer is browsing or connected. Only a joined desktop host can queue requests. Starred and named lists remain on the device."
+  "detail": "The available provider list depends on whether the singer is browsing or connected. The header mark glows in the selected theme during a confirmed connection. Only a joined desktop host can queue requests. Starred and named lists remain on the device."
 }
 ```
 
@@ -1362,7 +1366,7 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
       "Rooms · Search · Queue · Playlists · Account"
     ]
   ],
-  "detail": "Network discovery can suggest rooms. A trusted LAN-only address opens in a browser. The booth account is separate from room admission."
+  "detail": "Network discovery can suggest rooms. A verified native QR invitation joins using a saved singer name and current rules agreement. A Room Tips setting explains the microphone menu, Search and Queue."
 }
 ```
 

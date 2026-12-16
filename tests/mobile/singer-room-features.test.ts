@@ -2,14 +2,26 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GuestSnapshot, Song } from '../../src/remote/client';
 import { invitationMessage, singerInvite } from '../../src/mobile/singer-invite';
+import { roomSlug } from '../../src/mobile/discovery';
+import { mobileRoomInviteSlug } from '../../src/remote/internet-session-control';
 import { mergePerformances } from '../../src/mobile/singer-performance-history';
 import { projectGuestStage } from '../../src/domain/guest-stage';
 
 test('a room invitation contains only a validated public join link and the message', () => {
   assert.equal(singerInvite('https://outside.test/', 'Invalid'), null);
   assert.equal(singerInvite('room?secret=yes', 'Invalid'), null);
+  assert.equal(singerInvite('friday-night\n', 'Invalid'), null);
   const invite = singerInvite('friday-night', 'Friday Night')!;
-  assert.equal(new URL(invite.url).searchParams.get('room'), 'friday-night');
+  assert.equal(invite.url, 'https://queue.thepropervolume.com/join/friday-night');
+  assert.equal(mobileRoomInviteSlug(invite.url), 'friday-night');
+  assert.equal(roomSlug(invite.url), 'friday-night');
+  assert.equal(roomSlug('https://queue.thepropervolume.com/friday-night'), 'friday-night');
+  assert.equal(roomSlug('https://queue.thepropervolume.com/app/?room=friday-night'), 'friday-night');
+  for (const url of [invite.url + '?token=x', invite.url + '#test', invite.url + '/extra', invite.url + '\n',
+    invite.url.replace('https:', 'http:'), invite.url.replace('queue.thepropervolume.com', 'outside.test'),
+    invite.url.replace('friday-night', 'admin'), invite.url.replace('friday-night', '%66riday-night')]) {
+    assert.equal(mobileRoomInviteSlug(url), null);
+  }
   assert.match(invitationMessage(invite), /^Join me for karaoke in Friday Night!\nhttps:/);
 });
 

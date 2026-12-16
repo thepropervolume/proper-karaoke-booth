@@ -57,6 +57,28 @@ export class MySqlMobileAccountStore implements AccountStore {
     return rows[0] ?? null;
   }
 
+  async saveName(tokenHash: string, name: string, now: number): Promise<BoothAccount | null> {
+    await this.pool.execute(`UPDATE booth_accounts a
+      INNER JOIN booth_account_sessions s ON a.id=s.account_id
+      SET a.name=? WHERE s.token_hash=? AND s.expires_at>?`, [name, tokenHash, now]);
+    return this.session(tokenHash, now);
+  }
+
+  async issueFromSession(authorizerHash: string, session: AccountSession, now: number): Promise<BoothAccount | null> {
+    try {
+      const [result] = await this.pool.execute<ResultSetHeader>(`INSERT INTO booth_account_sessions (token_hash,account_id,expires_at)
+        SELECT ?,account_id,? FROM booth_account_sessions WHERE token_hash=? AND expires_at>?`,
+        [session.tokenHash, session.expires, authorizerHash, now]);
+      if (result.affectedRows !== 1) return null;
+    } catch (error) {
+      if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'ER_DUP_ENTRY') throw error;
+      // A lost enrollment reply can be retried with the same device key.
+      const [authorizer, issued] = await Promise.all([this.session(authorizerHash, now), this.session(session.tokenHash, now)]);
+      return authorizer?.id === issued?.id ? issued : null;
+    }
+    return this.session(session.tokenHash, now);
+  }
+
   async addSession(account: BoothAccount, session: AccountSession, now: number): Promise<boolean> {
     await this.pool.execute('DELETE FROM booth_account_sessions WHERE expires_at<=? LIMIT 100', [now]);
     // The verifier comparison prevents an old password from minting a session after a concurrent reset.

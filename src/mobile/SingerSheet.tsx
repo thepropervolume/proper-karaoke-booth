@@ -5,12 +5,13 @@ import { closeOutline } from 'ionicons/icons';
 const detents = [0, 0.82, 1];
 const expandedDetents = [0, 1];
 
-export function SingerSheet({ title, dismiss, busy, focusField, fullHeight, children }: {
+export function SingerSheet({ title, dismiss, busy, focusField, fullHeight, onPresented, children }: {
   title: string;
   dismiss: () => void;
   busy: boolean;
   focusField?: boolean;
   fullHeight?: boolean;
+  onPresented?: () => void;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLIonModalElement>(null);
@@ -28,7 +29,10 @@ export function SingerSheet({ title, dismiss, busy, focusField, fullHeight, chil
   return <IonModal ref={ref} isOpen className={className} aria-label={title}
     breakpoints={fullHeight ? expandedDetents : detents} initialBreakpoint={fullHeight ? 1 : 0.82}
     handle canDismiss={!busy} onDidDismiss={dismiss}
-    onDidPresent={() => { if (focusField) ref.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus(); }}>
+    onDidPresent={() => {
+      if (focusField) ref.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus();
+      onPresented?.();
+    }}>
     <IonContent className="singer-sheet-scroll">{body}</IonContent>
   </IonModal>;
 }

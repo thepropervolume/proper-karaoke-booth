@@ -613,7 +613,7 @@ a { color: var(--accent); }
 .singer-inline-actions .singer-song-star { min-inline-size: 44px; font-size: 1.25rem; }
 .singer-inline-actions .singer-song-star[aria-pressed='true'] { color: var(--accent); }
 .mobile-save-playlist > button { padding-block: .35rem; background: var(--panel-soft); font-size: .84rem; }
-.mobile-save-playlist p { margin-block: .2rem; font-size: .86rem; }
+.mobile-save-playlist p { margin-block: .75rem 0; font-size: .86rem; }
 .singer-nearby-option { display: block; margin-block: .3rem; max-inline-size: 100%; overflow-wrap: anywhere; }
 .singer-request-status { text-transform: capitalize; }
 .singer-sources { min-inline-size: 0; margin: 1rem 0 .2rem; padding: .5rem .8rem; border: 1px solid var(--line); }
@@ -799,6 +799,23 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   background: transparent;
 }
 .singer-brand-action img { display: block; inline-size: 52px; block-size: 48px; object-fit: contain; }
+.singer-connected-mark {
+  display: grid;
+  inline-size: 48px;
+  block-size: 48px;
+  filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), .65));
+}
+.singer-connected-mark::before {
+  content: '';
+  background: var(--accent);
+  --mark-mask: url('../../assets/branding/mobile/connected-header-mark.svg?inline') center / contain no-repeat;
+  -webkit-mask: var(--mark-mask);
+  mask: var(--mark-mask);
+}
+@media (forced-colors: active) {
+  .singer-connected-mark { filter: none; }
+  .singer-connected-mark::before { background: ButtonText; forced-color-adjust: none; }
+}
 .singer-subheading { margin: 1.2rem 0 .65rem; color: var(--text); font-size: 1.25rem; font-weight: 900; letter-spacing: -.02em; }
 .singer-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem 1rem; flex-wrap: wrap; margin: 1.2rem 0 .65rem; }
 .singer-section-heading .singer-subheading { margin: 0; }
@@ -1257,11 +1274,21 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   overflow-wrap: anywhere;
 }
 .singer-settings-row ion-icon[slot='start'] { margin-inline-end: .65rem; color: var(--accent); font-size: 1.2rem; }
+@container (max-width: 18rem) {
+  .singer-settings-row {
+    --padding-start: .5rem;
+    --inner-padding-end: .4rem;
+  }
+  .singer-settings-row::part(detail-icon) { margin-inline-end: .15rem; }
+  .singer-settings-row ion-label { font-size: .9375rem; overflow-wrap: anywhere; }
+  .singer-settings-row ion-note { max-inline-size: 38%; margin-inline: .35rem 0; font-size: .875rem; }
+  .singer-settings-row ion-icon[slot='start'] { display: none; }
+}
 .singer-settings-disclosure .ion-accordion-toggle-icon { margin-inline: 0; color: var(--muted); font-size: 1rem; }
 .singer-settings-disclosure ion-accordion:is(.accordion-expanding, .accordion-expanded) .ion-accordion-toggle-icon {
   transform: rotate(90deg);
 }
-.singer-settings-content { padding: .2rem .75rem .7rem; }
+.singer-settings-content { padding: .65rem .75rem .75rem; }
 .singer-settings-content > :first-child { margin-block-start: 0; }
 .singer-settings-content > :last-child { margin-block-end: 0; }
 .singer-settings-toggle { inline-size: 100%; min-block-size: 44px; }
@@ -1364,8 +1391,14 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-sheet-heading { display: flex; align-items: center; gap: .7rem; margin-block-end: .6rem; }
 .singer-sheet-heading h2 { flex: 1; min-inline-size: 0; margin: 0; color: var(--text); font-size: 1.74rem; font-weight: 900; overflow-wrap: anywhere; }
 .singer-sheet p { color: var(--muted); }
-.singer-sheet-body form > [role='alert'] { margin-block: .75rem 0; }
-.singer-sheet .singer-photo-receipt { margin-block: .75rem 0; }
+:is(.singer-sheet-body, .singer-sheet-body > form)
+  > :is(ion-button, button, form, label) + :is([role='alert'], [role='status']) {
+  margin-block: 1rem 0;
+}
+:is(.singer-sheet-body, .singer-sheet-body > form)
+  > :is([role='alert'], [role='status']) + :is(ion-button, button) {
+  margin-block-start: 1rem;
+}
 .singer-song-actions {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
