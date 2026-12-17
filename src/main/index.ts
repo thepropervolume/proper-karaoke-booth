@@ -1350,8 +1350,13 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
         outcome: command.type === 'complete' ? 'completed' : 'skipped', at: new Date().toISOString() };
     }
   }
-  store.save(result.state, [], history);
+  const deletedSinger = result.outcome.ok && command.type === 'deleteSinger' ? command.singerId : null;
+  if (deletedSinger) store.deleteSinger(result.state, deletedSinger);
+  else store.save(result.state, [], history);
   installShowState(result.state);
+  if (deletedSinger) {
+    try { internetQueue?.forgetSinger(deletedSinger); } catch { /* The committed guest access is already revoked. */ }
+  }
   if (result.outcome.ok && (command.type === 'pause' || command.type === 'stop' || command.type === 'release')) { showAdvance.cancel(); cancelPendingPlayback(); }
   if (result.outcome.ok && command.type === 'stop') localShowPresence?.stopShow();
   if (result.outcome.ok && command.type === 'release') autoStageSuspended = true;
@@ -2638,6 +2643,8 @@ function validateCommand(value: unknown): Command | null {
       return shortString(value.singerId) && shortString(value.name) ? { type: 'renameSinger', singerId: value.singerId, name: value.name } : null;
     case 'removeSinger':
       return shortString(value.singerId) ? { type: 'removeSinger', singerId: value.singerId } : null;
+    case 'deleteSinger':
+      return shortString(value.singerId) ? { type: 'deleteSinger', singerId: value.singerId } : null;
     case 'request':
     case 'editRequest': {
       const { requestId, singerId, versionId, coSingerId, additionalSingerIds } = value;

@@ -39,6 +39,7 @@ export type Command =
   | { type: 'addSinger'; singer: Singer }
   | { type: 'renameSinger'; singerId: string; name: string }
   | { type: 'removeSinger'; singerId: string }
+  | { type: 'deleteSinger'; singerId: string }
   | { type: 'setSingerAvailability'; singerId: string; minutes: number; releaseStaged?: boolean }
   | { type: 'holdSinger'; singerId: string }
   | ({ type: 'request'; requestId: string; singerId: string | null; versionId: string; adjustments?: SingerRequestAdjustments } & SingerPartners)
@@ -80,6 +81,38 @@ export type ShowState = {
   receipts: Receipt[];
 };
 export type CommandResult = { state: ShowState; outcome: Outcome };
+
+function deleteSingerFromRoster(state: ShowState, singerId: string): void {
+  state.singers = state.singers.filter(singer => singer.id !== singerId);
+  const requestIds = new Set<string>();
+  state.requests = state.requests.filter(request => {
+    const performers = performerIds(request);
+    if (!performers.includes(singerId)) return true;
+    const remaining = performers.filter(id => id !== singerId);
+    if (!remaining.length) { requestIds.add(request.id); return false; }
+    request.singerId = remaining[0];
+    assignPartners(request, remaining.slice(1));
+    return true;
+  });
+  if (state.songOffers) state.songOffers = state.songOffers.filter(offer =>
+    offer.requesterId !== singerId && offer.targetId !== singerId && offer.claim?.singerId !== singerId);
+  const points = state.points;
+  if (!points) return;
+  points.accounts = points.accounts.filter(account => account.singerId !== singerId);
+  if (points.duetAwards) points.duetAwards = points.duetAwards.filter(award => award.singerId !== singerId);
+  if (points.queueAwards) points.queueAwards = points.queueAwards.filter(award => award.singerId !== singerId);
+  if (points.queueFacts) points.queueFacts = points.queueFacts.filter(fact => !requestIds.has(fact.requestId))
+    .map(fact => ({ ...fact, sungBy: fact.sungBy.filter(id => id !== singerId) }));
+  points.performances = points.performances.filter(turn => turn.performers.length !== 1 || turn.performers[0] !== singerId);
+  for (const turn of points.performances) {
+    turn.performers = turn.performers.filter(id => id !== singerId);
+    turn.eligibleListeners = turn.eligibleListeners.filter(id => id !== singerId);
+    turn.singerApplause = turn.singerApplause.filter(entry => entry.singerId !== singerId);
+    // Keep the active turn's distinct prior applause independent of roster membership.
+    if (turn.generationId !== state.playback?.generationId)
+      turn.applauders = turn.applauders.filter(key => key !== `singer:${singerId}`);
+  }
+}
 
 export function createInitialState(showId: string, hostEpoch: string): ShowState {
   return { showId, hostEpoch, revision: 0, singers: [], versions: [], requests: [],
@@ -319,12 +352,15 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else singer.name = availableSingerName(cmd.name, state.singers, singer.id);
       break;
     }
-    case 'removeSinger': {
-      const singer = state.singers.find(s => s.id === cmd.singerId && !s.archived);
+    case 'removeSinger': case 'deleteSinger': {
+      const deleting = cmd.type === 'deleteSinger';
+      const singer = state.singers.find(s => s.id === cmd.singerId && (deleting || !s.archived));
       if (!singer) reject('INVALID', 'Singer is not in this show');
-      else if (state.requests.some(request => ['pending', 'accepted', 'staged', 'playing'].includes(request.status) &&
+      else if (state.requests.some(request => (['pending', 'accepted', 'staged', 'playing'].includes(request.status) ||
+        request.id === state.stagedRequestId || request.id === state.playback?.requestId) &&
         performerIds(request).includes(singer.id)))
         reject('LOCKED', 'Remove or reassign this singer’s active and queued songs first');
+      else if (deleting) deleteSingerFromRoster(state, singer.id);
       else { singer.archived = true; delete singer.unavailableUntilMs; }
       break;
     }

@@ -351,6 +351,10 @@ export class InternetQueueClient {
     if (input.action === 'revoke') hosts.revoke(input.singerId);
     else hosts.promote(input.singerId, input.action === 'permanent' ? 'permanent' : 'session');
   }
+  forgetSinger(singerId: string): void {
+    this.scope?.coHosts?.forgetSinger(singerId);
+    this.changed();
+  }
   async startScreen(): Promise<void> {
     if (this.screen || this.state !== 'online' || !this.currentRoom || !this.config || !this.options.screenFrame) throw new Error('Start an internet session before sharing the singer screen.');
     const room = this.currentRoom, config = this.config, controller = new AbortController();
