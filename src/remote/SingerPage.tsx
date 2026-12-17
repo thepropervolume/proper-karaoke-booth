@@ -110,8 +110,10 @@ export function SingerPage({ client }: { client: SingerClient }) {
             <p>{guestPhotoInstruction(photoLive)}</p>
             <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={photoLocked}
               onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
-            {photoLive && <button type="button" disabled={!photo || photoLocked} onClick={() => sendPhoto(true)}>Show on Screen</button>}
-            <button type="submit" disabled={!photo || photoLocked}>Send for Review</button>
+            {photoLive && <button type="button" className="singer-photo-primary" disabled={!photo || photoLocked}
+              onClick={() => sendPhoto(true)}>Show on Screen</button>}
+            <button type="submit" className={photoLive ? 'singer-photo-secondary' : 'singer-photo-primary'}
+              disabled={!photo || photoLocked}>Send for Review</button>
             {photoBusy && <p role="status">Preparing and sending photo…</p>}
             {photoError && <p role="alert">{photoError}</p>}
           </form>
