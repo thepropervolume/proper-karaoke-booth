@@ -10,6 +10,7 @@ import brandLogoDark from '../../assets/branding/logo-dark.svg';
 import brandLogoLight from '../../assets/branding/logo-light.svg';
 import type { Command, ShowState, SongRequest, Version } from '../domain/index';
 import { isVersionAllowed, requestSingersAvailable, orderedFuture, remainingPauseSeconds, visibleVersions } from '../domain/index';
+import { supersededRecordingIds, SUPERSEDED_RECORDING } from '../domain/preferred-recordings';
 import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availability';
 import { DEFAULT_SETTINGS, SOURCE_IDS, nextAccentColor, type Settings } from '../domain/settings';
 import { appearanceFontStack } from '../domain/appearance-font';
@@ -625,13 +626,14 @@ function App() {
   }, [queueMenu]);
 
   const blacklist = useMemo(() => compileSongBlacklist(settings), [settings.songBlacklist, settings.artistBlacklist]);
+  const supersededVersions = useMemo(() => supersededRecordingIds(state?.versions ?? [], libraryFilenames), [state?.versions, libraryFilenames]);
   const versions = useMemo(() => {
     const availableDropbox = new Set(dropboxStatus.availableVersionIds);
     const availableManaged = new Set(managedLibraryStatus.availableVersionIds);
-    return state ? visibleVersions(state).filter(version => !blacklist.isBlocked(version) &&
+    return state ? visibleVersions(state).filter(version => !supersededVersions.has(version.id) && !blacklist.isBlocked(version) &&
       (version.source?.provider !== 'dropbox' || availableDropbox.has(version.id)) &&
       (!isManagedLibrarySource(version.source) || availableManaged.has(version.id))) : [];
-  }, [state, blacklist, dropboxStatus, managedLibraryStatus]);
+  }, [state, blacklist, dropboxStatus, managedLibraryStatus, supersededVersions]);
   const libraryTags = useMemo(() => libraryTagOptions(versions), [versions]);
   const activeLibraryTag = libraryTags.some(tag => tag.key === libraryTagFilter) ? libraryTagFilter : '';
   useEffect(() => {
@@ -1503,7 +1505,7 @@ function App() {
         {screen === 'playlists' && <CollectionsPanel view={collectionView} singerTarget={collectionSinger} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
           onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
           loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} singers={state.singers}
-          playlistAvailability={{ show: state, availableVersions: versions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
+          playlistAvailability={{ show: state, availableVersions: versions, superseded: supersededVersions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
           selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack,
             recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
@@ -1652,6 +1654,7 @@ function App() {
     </div>}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}
       singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds) => {
+      if (supersededVersions.has(queueVersion.id)) throw new Error(SUPERSEDED_RECORDING);
       if (missingLocalMedia.has(queueVersion.id)) throw new Error('The source file is unavailable. Relink it in Song Library before queueing.');
       let queueNotice = '';
       await requestWithSinger(choice, {

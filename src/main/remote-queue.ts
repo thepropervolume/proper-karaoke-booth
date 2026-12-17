@@ -4,8 +4,9 @@ import type { SubscribedCatalogSource } from '../domain/guest-sources';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { applyCommand, isVersionAllowed, orderedFuture, visibleVersions, type Command, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
+import { applyCommand, isVersionAllowed, orderedFuture, searchableVersions, visibleVersions, type Command, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
 import { normalizeMissingRequest } from '../domain/missing-request';
+import { isVersionSuperseded, type RecordingSelection } from '../domain/preferred-recordings';
 import type { Settings, SourceId } from '../domain/settings';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { applyPointsEvent, newPointsLedger } from '../domain/points';
@@ -36,7 +37,7 @@ type Receipt = { fingerprint: string; outcome: string };
 type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
   Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility'>> &
-  { versionAvailable?: (version: Version) => boolean };
+  { versionAvailable?: (version: Version) => boolean } & RecordingSelection;
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   stillAuthorized: () => boolean) => Promise<Outcome>;
 export type RemotePhoto = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
@@ -463,7 +464,7 @@ export class RemoteQueue {
     const sources = this.remoteCatalog?.sources();
     const subscribedSources = sources?.filter((source): source is SubscribedCatalogSource => source === 'karafun' || source === 'partytyme');
     const visible = new Map(visibleVersions(state, preferences).map(version => [version.id, version]));
-    const catalog = this.browseCatalog([...visible.values()].filter(version => this.catalogSourceAvailable(version, preferences, sources)), 0, 50, true);
+    const catalog = this.browseCatalog(searchableVersions(state, preferences).filter(version => this.catalogSourceAvailable(version, preferences, sources)), 0, 50, true);
     const singerName = state.singers.find(singer => singer.id === guest.singerId)?.name ?? '';
     // Preserve active requests even when they are older than recent completed or
     // removed requests. The bound also applies to malformed/legacy state with
@@ -548,7 +549,7 @@ export class RemoteQueue {
     return this.sourceAvailable(version, settings) && (sources?.includes(source) ?? (source !== 'karafun' && source !== 'partytyme'));
   }
   private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings, sources = this.remoteCatalog?.sources()) {
-    return visibleVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources) &&
+    return searchableVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources) &&
       matchesCatalogQuery(version, query));
   }
   private catalogSong(version: ShowState['versions'][number]): Song {
@@ -718,7 +719,7 @@ export class RemoteQueue {
   catalogItem(token: unknown, versionId: string, scope = '') {
     const state = this.state(); this.authenticate(token, scope);
     const settings = this.settings(), version = state.versions.find(v => v.id === versionId);
-    if (!version || !isVersionAllowed(state, versionId, settings) ||
+    if (!version || !isVersionAllowed(state, versionId, settings) || isVersionSuperseded(state.versions, versionId, settings) ||
       !this.catalogSourceAvailable(version, settings, this.remoteCatalog?.sources())) return null;
     return this.catalogSong(version);
   }
@@ -1049,7 +1050,7 @@ export class RemoteQueue {
     const blocked = this.blockedOfferContacts(state, guest.singerId, scope);
     const singers = [...members].filter(id => id !== guest.singerId && names.has(id) && !blocked(id)).map(id => ({ id, name: names.get(id)! }));
     const sources = this.remoteCatalog?.sources();
-    const versions = new Map(visibleVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources))
+    const versions = new Map(searchableVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources))
       .map(version => [version.id, version]));
     const offers: SongOfferBoard['offers'] = [];
     for (const offer of state.songOffers ?? []) {
@@ -1152,7 +1153,8 @@ export class RemoteQueue {
         ? this.localRecordingFor(selected, staged) : undefined;
       const local = localId ? staged.versions.find(item => item.id === localId) : undefined;
       const versionId = local && !local.source && sourceIsVisible(local, preferences.sourceVisibility) &&
-        (!this.remoteCatalog || this.remoteCatalog.sources().includes('local')) && isVersionAllowed(staged, local.id, preferences)
+        (!this.remoteCatalog || this.remoteCatalog.sources().includes('local')) && isVersionAllowed(staged, local.id, preferences) &&
+        !isVersionSuperseded(staged.versions, local.id, preferences)
         ? local.id : selected?.id ?? request.versionId;
       const applied = applyCommand(staged, { commandId, showId: request.showId, hostEpoch: request.hostEpoch,
         expectedRevision: online ? staged.revision : request.expectedRevision, actor: { role: 'singer', id: guest.singerId },

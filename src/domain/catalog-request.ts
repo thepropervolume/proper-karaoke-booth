@@ -1,6 +1,7 @@
 import { partnerIds, samePartners, validAdditionalSingers } from './performers';
 import { applyCommand, isVersionAllowed, type LocalRecordingFor, type PointsHistoryContext, type ShowState, type Version } from './index';
 import type { Settings } from './settings';
+import { isVersionSuperseded, type RecordingSelection } from './preferred-recordings';
 import { compileSongBlacklist } from './song-blacklist';
 import { libraryDate } from './library-result-fields';
 
@@ -33,7 +34,7 @@ export function catalogRecording(track: CatalogRequestTrack, id: string, discove
 }
 
 /** Plan the library addition and request together; the authority saves once. */
-export function catalogRequest(state: ShowState, value: unknown, settings: Settings, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext,
+export function catalogRequest(state: ShowState, value: unknown, settings: Settings & RecordingSelection, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext,
   discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds', localRecordingFor?: LocalRecordingFor): { state: ShowState; result: CatalogRequestResult } {
   const fail = (error: string) => ({state,result:{ok:false,error}});
   if (!record(value) || Object.keys(value).some(key => !['track','singerId','requestId','additionalSingerIds'].includes(key)) || value.singerId !== null && !text(value.singerId) || !text(value.requestId) || !record(value.track) ||
@@ -57,7 +58,7 @@ export function catalogRequest(state: ShowState, value: unknown, settings: Setti
     ? localRecordingFor(version, state) : undefined;
   const local = candidateId ? state.versions.find(item => item.id === candidateId && !item.source) : undefined;
   const substitute = local && (!value.additionalSingerIds?.length || !version.isDuet || local.isDuet) &&
-    isVersionAllowed(state, local.id, settings) ? local : undefined;
+    isVersionAllowed(state, local.id, settings) && !isVersionSuperseded(state.versions, local.id, settings) ? local : undefined;
   let next = state;
   const command = (input: Parameters<typeof applyCommand>[1]['command'], suffix: string) => applyCommand(next, {commandId:ids.commandId + suffix,showId:next.showId,hostEpoch:next.hostEpoch,expectedRevision:next.revision,actor:{role:'host',id:'host'},command:input},settings,now,history);
   if (!existing && !substitute) {

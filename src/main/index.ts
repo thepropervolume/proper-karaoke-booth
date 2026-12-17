@@ -13,7 +13,7 @@ import { unlink, readFile, lstat, mkdir, open, realpath, rm } from 'node:fs/prom
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
-import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
+import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, searchableVersions, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
 import { disambiguateSingerNames } from '../domain/singer-names';
@@ -24,6 +24,7 @@ import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
 import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
 import { Store, type StoredMedia, mediaPathKey } from './store';
+import { isVersionSuperseded, SUPERSEDED_RECORDING } from '../domain/preferred-recordings';
 import { readSettings, writeSettings } from './settings';
 import { nextAccentColor, type Settings } from '../domain/settings';
 import { SettingsUpdateQueue } from './settings-update-queue';
@@ -55,7 +56,7 @@ import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
-import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
+import { guestSourceForVersion, sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { LocalControlUiStatus } from '../renderer/LocalControlSettings';
 import { parseLaunchIntent, sessionLaunchFile, sessionSavePath } from './launch-intent';
@@ -846,10 +847,12 @@ function availableQueueVideo(id: string) {
     if (file?.isFile() && file.size > 0) return { ...media, ...libraryMediaMetadata.catalogTagFor(media, file) };
   } catch { /* Let an inaccessible file use the normal remote preparation path. */ }
 }
+const recordingFilenames = () => store.mediaFilenames();
+
 function preferExactLocalRecording(remote: Version, snapshot: ShowState): string | undefined {
   if (remote.source?.provider !== 'youtube') return;
   const number = confirmedCommunityRecordings.numberFor(communityRecordingScope(), remote, Date.now());
-  return exactLocalRecording(snapshot, remote, settings, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
+  return exactLocalRecording(snapshot, remote, { ...settings, recordingFilenames }, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
 }
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
@@ -1330,7 +1333,7 @@ function publishDisplay(): void {
 function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: ControlQueueEnvelope): ReturnType<typeof applyCommand>['outcome'] {
   const previousGeneration = state.playback?.generationId;
   const expected = control ?? { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision };
-  const result = applyCommand(state, { ...expected, actor: { role: actor, id: control ? 'local-cli' : actor }, command }, settings, Date.now(),
+  const result = applyCommand(state, { ...expected, actor: { role: actor, id: control ? 'local-cli' : actor }, command }, { ...settings, recordingFilenames }, Date.now(),
     { songSeenBefore: version => store.songSeenBefore(version) }, preferExactLocalRecording);
   // Returning a saved CLI receipt must not repeat any post-commit effects.
   if (result.state === state) return result.outcome;
@@ -1363,7 +1366,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
 
 function commitCatalogRequest(input: unknown, discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds') {
     if(shuttingDown)return {ok:false,error:'The application is closing.'};
-    const planned=catalogRequest(state,input,settings,{versionId:randomUUID(),commandId:randomUUID()},Date.now(),
+    const planned=catalogRequest(state,input,{ ...settings, recordingFilenames },{versionId:randomUUID(),commandId:randomUUID()},Date.now(),
       { songSeenBefore: version => store.songSeenBefore(version) }, discoveryOrigin, preferExactLocalRecording);
     if(!planned.result.ok)return planned.result;
     if(planned.state === state)return planned.result;
@@ -1896,7 +1899,7 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
   if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
   const savedLibrary = () => {
     const sources = guestProviderCatalog.sources();
-    return visibleVersions(state, settings).filter(version => {
+    return searchableVersions(state, { ...settings, recordingFilenames }).filter(version => {
       const provider = sourceForVersion(version);
       return sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (provider !== 'karafun' && provider !== 'partytyme' || sources.includes(provider));
@@ -1958,7 +1961,7 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
       const query = normalizeGuestCatalogQuery(command.query);
       const songs = query ? savedLibrary().filter(version => matchesCatalogQuery(version, query)).slice(0, 50).map(version => ({
         id: version.id, title: coHostText(version.title, 500, 'Unknown song'), artist: coHostText(version.artist, 500),
-        source: sourceForVersion(version),
+        source: guestSourceForVersion(version),
       })) : [];
       return { ...result(true), songs };
     }
@@ -2189,7 +2192,7 @@ async function reconcileLocalControl(): Promise<void> {
     applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);
-      const saved = visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
+      const saved = searchableVersions(state, { ...settings, recordingFilenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (version.source?.provider !== 'karafun' || karaFunAccount?.status().state === 'connected') &&
         (version.source?.provider !== 'partytyme' || partyTymeAccount?.status().state === 'connected'));
       return projectControlLibrary(state, saved, query);
@@ -2523,6 +2526,7 @@ function hostPlayNow(versionId: string): Promise<TransportResult> {
   if (shuttingDown || playbackTransition || hostTransport.busy() || playbackTimeline.snapshot().seeking)
     return Promise.resolve({ ok: false, error: 'Wait for the current playback action to finish.' });
   if (!isVersionAllowed(state, versionId, settings)) return Promise.resolve({ ok: false, error: 'The song is unavailable under the current show policy.' });
+  if (isVersionSuperseded(state.versions, versionId, { recordingFilenames })) return Promise.resolve({ ok: false, error: SUPERSEDED_RECORDING });
   if (!queueMediaReady(versionId)) {
     const version = state.versions.find(item => item.id === versionId);
     return Promise.resolve(fileProblem(versionId, version?.source?.provider === 'dropbox'
@@ -2558,6 +2562,7 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
     }
     if (!version || !isVersionAllowed(state, version.id, settings))
       return { ok: false, error: 'The song is unavailable under the current show policy.' };
+    if (isVersionSuperseded(state.versions, version.id, { recordingFilenames })) return { ok: false, error: SUPERSEDED_RECORDING };
     if (shortString(input)) {
       const localId = preferExactLocalRecording(version, state);
       if (localId) return hostPlayNow(localId);
@@ -2761,6 +2766,9 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
   const initialPolicyError = playbackPolicyError(command);
   if (initialPolicyError) return { ok: false, error: initialPolicyError };
   if (command.type === 'request' || command.type === 'editRequest') {
+    const existing = command.type === 'editRequest' && state.requests.find(request => request.id === command.requestId)?.versionId;
+    if (existing !== command.versionId && isVersionSuperseded(state.versions, command.versionId, { recordingFilenames }))
+      return { ok: false, error: SUPERSEDED_RECORDING };
     const { showId, hostEpoch } = state;
     const error = await localQueueMediaError(command.versionId);
     if (state.showId !== showId || state.hostEpoch !== hostEpoch) return { ok: false, error: 'The show changed. Add the song again in the current show.' };
@@ -3408,7 +3416,7 @@ else {
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
-    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, versionAvailable: connectedRecordingAvailable }), installCommitted,
+    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, recordingFilenames, versionAvailable: connectedRecordingAvailable }), installCommitted,
       (singerId, commandId, showId, hostEpoch, revision, authorized) => requestApplause({ role: 'singer', id: singerId }, commandId, showId, hostEpoch, revision, authorized),
       requestPhoto, new RemoteCatalog(guestProviderCatalog, Date.now), () => {
         const downloads = queuedDownloads.snapshot();
