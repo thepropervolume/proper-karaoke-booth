@@ -92,6 +92,9 @@ import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from 
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
 import { DropboxCloud } from './dropbox-cloud';
 import { DROPBOX_PUBLIC_APP_KEY, dropboxAppKey } from './dropbox-authorization';
+import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryProvider } from '../domain/managed-library';
+import { ManagedLibrary } from './managed-library';
+import { indexManagedLibrary, type ManagedLibraryEntry } from './managed-library-index';
 import { indexDropboxFolder } from './dropbox-library';
 import { isDropboxId } from '../domain/dropbox-cloud';
 import { DropboxMediaChanged, fingerprintDropboxPlayback } from './dropbox-media';
@@ -226,16 +229,22 @@ let karaFunHost: KaraFunHost;
 let activeKaraFun: { generation: string; versionId: string; media: KaraFunPreparedMedia; revision: number } | null = null;
 let hostRatings: HostSongRatings;
 let dropboxCloud: DropboxCloud | undefined;
-function dropboxAvailable(version: Version): boolean {
+let managedLibrary: ManagedLibrary | undefined;
+const managedPlaybackMedia = new Map<string, StoredMedia>();
+function connectedRecordingAvailable(version: Version): boolean {
+  if (isManagedLibrarySource(version.source)) return managedLibrary?.available(version.source) === true;
   return version.source?.provider !== 'dropbox' || dropboxCloud?.available(version.source) === true;
 }
 
 function playbackMedia(id: string): StoredMedia | undefined {
-  return dropboxCloud?.mediaFor(id) ?? store.media(id);
+  return managedPlaybackMedia.get(id) ?? dropboxCloud?.mediaFor(id) ?? store.media(id);
 }
 
-function pruneDropboxMedia(): void {
-  if (!playbackTransition) dropboxCloud?.prune(state.requests.find(request => request.id === state.playback?.requestId)?.versionId);
+function pruneConnectedMedia(): void {
+  if (playbackTransition) return;
+  const activeId = state.requests.find(request => request.id === state.playback?.requestId)?.versionId;
+  dropboxCloud?.prune(activeId);
+  for (const id of managedPlaybackMedia.keys()) if (id !== activeId) managedPlaybackMedia.delete(id);
 }
 
 let communityBrowser: LocalCommunityBrowser | null = null;
@@ -411,7 +420,8 @@ const guestProviderCatalog: RemoteCatalogProviders = {
   sources: () => {
     const { sourceVisibility } = settings;
     return [
-      ...(sourceVisibility.local ? ['local' as const] : []),
+      ...(sourceVisibility.local || sourceVisibility['google-drive'] && managedLibrary?.connected('google-drive') ||
+        sourceVisibility.ftp && managedLibrary?.connected('ftp') ? ['local' as const] : []),
       ...(sourceVisibility.dropbox && dropboxCloud?.hasSelection() ? ['dropbox' as const] : []),
       ...(sourceVisibility.karaokenerds ? ['karaokenerds' as const] : []),
       ...(sourceVisibility.partytyme && partyTymeAccount.guestPremiumAvailable() ? ['partytyme' as const] : []),
@@ -823,9 +833,9 @@ function mediaIsBeingTrashed(path: string): boolean {
 function queueMediaReady(versionId: string): boolean {
   const media = store.media(versionId);
   if (media) return !mediaIsBeingTrashed(media.path) && existsSync(media.path);
-  if (!dropboxCloud?.hasSelection()) return false;
   const version = state.versions.find(item => item.id === versionId);
-  return version?.source?.provider === 'dropbox' && !version.removedFromLibrary && dropboxAvailable(version);
+  return !!version && !version.removedFromLibrary &&
+    (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source)) && connectedRecordingAvailable(version);
 }
 function availableQueueVideo(id: string) {
   const media = store.media(id);
@@ -1238,7 +1248,7 @@ function broadcast(): void {
     if (prepared !== state) { store.save(prepared); installShowState(prepared); }
   }
   refreshAvailabilityDeadline();
-  pruneDropboxMedia();
+  pruneConnectedMedia();
   publishTimeline();
   if (host && !host.isDestroyed()) host.webContents.send('host:state', state);
   publishDisplay();
@@ -1276,7 +1286,7 @@ function publishDisplay(): void {
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
   const media = version && playbackMedia(version.id);
   const singer = request && singerNames(performerIds(request));
-  const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube' || version.source.provider === 'dropbox');
+  const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube' || version.source.provider === 'dropbox' || isManagedLibrarySource(version.source));
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
     trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint || version.id),
@@ -1299,8 +1309,8 @@ function publishDisplay(): void {
   const native = currentNativeKaraFun();
   const backdrop = native ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
   const partyReady = playback && activePartyTyme?.generation === playback.generationId && activePartyTyme.versionId === version?.id && activePartyTyme.revision === partyTymeAccount?.revision() && partyTymeAccount.status().state === 'connected';
-  const dropboxReady = !media?.dropbox || verifiedPlayback?.generation === playback?.generationId;
-  const current = playback && request && version && media && dropboxReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
+  const fileReady = !(media?.dropbox || isManagedLibrarySource(version?.source)) || verifiedPlayback?.generation === playback?.generationId;
+  const current = playback && request && version && media && fileReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
     kind: native ? 'karafun' : 'video',
     ...(native ? { karaFun: { timing: native.media.kit.timing, durationSeconds: native.media.kit.timing.durationSeconds,
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
@@ -1888,7 +1898,7 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
     const sources = guestProviderCatalog.sources();
     return visibleVersions(state, settings).filter(version => {
       const provider = sourceForVersion(version);
-      return sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
+      return sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (provider !== 'karafun' && provider !== 'partytyme' || sources.includes(provider));
     });
   };
@@ -2179,7 +2189,7 @@ async function reconcileLocalControl(): Promise<void> {
     applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);
-      const saved = visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
+      const saved = visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (version.source?.provider !== 'karafun' || karaFunAccount?.status().state === 'connected') &&
         (version.source?.provider !== 'partytyme' || partyTymeAccount?.status().state === 'connected'));
       return projectControlLibrary(state, saved, query);
@@ -2552,7 +2562,8 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
       const localId = preferExactLocalRecording(version, state);
       if (localId) return hostPlayNow(localId);
     }
-    if (queueMediaReady(version.id) || !version.source || version.source.provider === 'dropbox') return hostPlayNow(version.id);
+    if (queueMediaReady(version.id) || !version.source || version.source.provider === 'dropbox' || isManagedLibrarySource(version.source))
+      return hostPlayNow(version.id);
     const source = version.source.provider;
     let prepared: Promise<void>;
     if (source === 'youtube') {
@@ -2658,7 +2669,7 @@ function recoveryForMedia(versionId: string | undefined): MediaRecovery | undefi
   const filename = media?.path.split(/[\\/]/).pop();
   const recording = { versionId: version.id, ...(filename ? { filename } : {}) };
   if (provider === 'youtube') return { kind: 'retry-download', ...recording };
-  if (provider === 'karafun' || provider === 'partytyme' || provider === 'dropbox') return { kind: 'sources', ...recording };
+  if (provider === 'karafun' || provider === 'partytyme' || provider === 'dropbox' || isManagedLibraryProvider(provider)) return { kind: 'sources', ...recording };
   if (!provider && media) return { kind: 'relink', ...recording };
 }
 
@@ -2699,6 +2710,10 @@ function playbackBlocker(command: PlaybackCommand): TransportResult | null {
     if (dropboxCloud?.available(streaming)) return null;
     return fileProblem(versionId, 'Connect Dropbox and choose this recording’s folder in My Sources.');
   }
+  if (isManagedLibrarySource(streaming)) {
+    if (command.type === 'resume' && media && existsSync(media.path)) return null;
+    return managedLibrary?.available(streaming) ? null : fileProblem(versionId, 'Reconnect this recording’s source in My Sources.');
+  }
   if (streaming?.provider === 'partytyme' && partyTymeAccount?.status().state !== 'connected')
     return fileProblem(versionId, 'Sign in to Party Tyme in Sources before playing this recording.');
   if (streaming?.provider === 'youtube' && !media) return null;
@@ -2712,7 +2727,7 @@ function playbackPolicyError(command: Command, requestId?: string | null): strin
 }
 async function localQueueMediaError(versionId: string): Promise<TransportResult | null> {
   const version = state.versions.find(item => item.id === versionId);
-  if (version && !dropboxAvailable(version)) return { ok: false, error: 'Choose this recording’s Dropbox folder in My Sources.' };
+  if (version && !connectedRecordingAvailable(version)) return { ok: false, error: 'Reconnect this recording’s source in My Sources.' };
   if (!version || version.source) return null;
   const media = store.media(versionId);
   const reason = media ? await inspectMediaLocation(media.path) : 'missing';
@@ -2792,6 +2807,20 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         } finally { mediaChecks.delete(download); }
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
       }
+      const managedSource = isManagedLibrarySource(source) ? source : undefined;
+      if (managedSource && versionId && (!media || !existsSync(media.path))) {
+        const download = new AbortController();
+        mediaChecks.add(download);
+        try {
+          const path = await managedLibrary!.file(managedSource, download.signal);
+          if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+          media = { id: versionId, path, fingerprint: '' };
+        } catch (error) {
+          if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
+          const message = error instanceof Error && !('code' in error) ? error.message : 'This source could not open the video. Refresh it in My Sources and try again.';
+          return fileProblem(versionId, message);
+        } finally { mediaChecks.delete(download); }
+      }
       if (!media) return fileProblem(versionId, 'The song has no playable file linked.');
       const version = state.versions.find(version => version.id === versionId);
       const nativeVersion = version?.source?.provider === 'karafun';
@@ -2823,6 +2852,8 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
           if (indexedDropbox) {
             if (!cachedVideoIdentityMatches(media.path, checked.identity) || !store.bindDropboxFingerprint(media, checked.fingerprint))
               return fileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
+            media = { ...media, fingerprint: checked.fingerprint };
+          } else if (managedSource && !media.fingerprint) {
             media = { ...media, fingerprint: checked.fingerprint };
           } else if (checked.fingerprint !== media.fingerprint) {
             if (!version || version.source) return fileProblem(versionId, 'The saved song file has changed since it was added.');
@@ -2862,7 +2893,11 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (shuttingDown) return { ok: false, error: 'The application is closing.' };
       const policyBlock = playbackPolicyError(command, requestId);
       const blocked = policyBlock ? { ok: false, error: policyBlock } : playbackBlocker(command);
-      const currentMedia = versionId && playbackMedia(versionId);
+      const existingManagedMedia = managedSource && versionId ? managedPlaybackMedia.get(versionId) : undefined;
+      const currentVersion = state.versions.find(item => item.id === versionId);
+      const validManagedMedia = managedSource && currentVersion?.source === managedSource &&
+        (connectedRecordingAvailable(currentVersion) || existingManagedMedia === media);
+      const currentMedia = validManagedMedia ? media : !managedSource && versionId && playbackMedia(versionId);
       if (blocked || !currentMedia || !sameStoredMedia(media, currentMedia) || !stillMatches ||
           playbackSelection(command).versionId !== versionId || !current()) {
         if (!state.playback) bumper?.karaokeEnded();
@@ -2882,7 +2917,9 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       const previousParty = activePartyTyme;
       const generation = command.type === 'resume' ? state.playback!.generationId : command.generationId;
       const previousVerification = verifiedPlayback;
-      if (media.dropbox || source?.provider === 'dropbox' || revisedFile) verifiedPlayback = { ...media, generation, identity: sourceIdentity };
+      if (managedSource) managedPlaybackMedia.set(media.id, media);
+      if (media.dropbox || source?.provider === 'dropbox' || managedSource || revisedFile)
+        verifiedPlayback = { ...media, generation, identity: sourceIdentity };
       if(partyMedia)activePartyTyme={generation,versionId:versionId!,media:partyMedia,revision:partyRevision};
       else if (command.type === 'playNow') activePartyTyme = null;
       if (nativeMedia) activeKaraFun = { generation,
@@ -2891,7 +2928,13 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       let result: ReturnType<typeof perform> | undefined;
       try { result = perform(command); }
       finally {
-        if (!result?.ok) { activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification; }
+        if (!result?.ok) {
+          if (managedSource) {
+            if (existingManagedMedia) managedPlaybackMedia.set(media.id, existingManagedMedia);
+            else managedPlaybackMedia.delete(media.id);
+          }
+          activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification;
+        }
       }
       if (result.ok && state.playback) {
         verifiedPlayback = { ...media, generation: state.playback.generationId, identity: sourceIdentity }; reportedMediaError = ''; outputRecovery = null;
@@ -2908,7 +2951,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     } finally {
       playbackTransition = false;
-      pruneDropboxMedia();
+      pruneConnectedMedia();
       if (revisedFile) broadcast();
       else {
         publishBumper();
@@ -3064,7 +3107,7 @@ async function serveMedia(request: Request): Promise<Response> {
   try {
     let certificate = verifiedPlayback;
     if (!certificate || certificate.generation !== playback.generationId || certificate.id !== media.id || certificate.path !== media.path || certificate.fingerprint !== media.fingerprint) {
-      if (media.dropbox || dropboxCloud?.mediaFor(media.id)) return new Response(null, { status: 404 });
+      if (media.dropbox || dropboxCloud?.mediaFor(media.id) || managedPlaybackMedia.has(media.id)) return new Response(null, { status: 404 });
       // A restored paused generation can open its display before an explicit
       // resume verifies it. Verify once here as well, without starting audio.
       const key = JSON.stringify([playback.generationId, media.id, media.path, media.fingerprint]);
@@ -3365,7 +3408,7 @@ else {
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
-    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, versionAvailable: dropboxAvailable }), installCommitted,
+    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, versionAvailable: connectedRecordingAvailable }), installCommitted,
       (singerId, commandId, showId, hostEpoch, revision, authorized) => requestApplause({ role: 'singer', id: singerId }, commandId, showId, hostEpoch, revision, authorized),
       requestPhoto, new RemoteCatalog(guestProviderCatalog, Date.now), () => {
         const downloads = queuedDownloads.snapshot();
@@ -3436,6 +3479,64 @@ else {
     guardHost(sender);
     if (shuttingDown || restorePending || restoreRequest) throw new Error('Wait for the current show operation to finish.');
   }
+  const managed = managedLibrary = new ManagedLibrary(profile, () => {
+    if (shuttingDown || restorePending || restoreRequest) return;
+    sourceVisibilityRevision++;
+    if (host && !host.isDestroyed()) host.webContents.send('host:managed-library-status', managed.status(state.versions));
+    try { broadcast(); } catch { /* The source index has already been saved. */ }
+  }, path => shell.readShortcutLink(path).target);
+  function guardManaged(sender: number): void {
+    guardCloud(sender);
+    if (playbackTransition) throw new Error('Wait for the recording to finish preparing.');
+  }
+  function providerFromInput(value: unknown): ManagedLibraryProvider {
+    if (!isManagedLibraryProvider(value)) throw new Error('Choose a library source.');
+    return value;
+  }
+  const commitManaged = (sender: number, provider: ManagedLibraryProvider) => {
+    const { showId, hostEpoch } = state;
+    return (libraryId: string, files: readonly ManagedLibraryEntry[]) => {
+      guardManaged(sender);
+      if (state.showId !== showId || state.hostEpoch !== hostEpoch) throw new Error('The show changed. Refresh the source again.');
+      const next = indexManagedLibrary(state, provider, libraryId, files, settings);
+      store.save(next);
+      installShowState(next);
+    };
+  };
+  ipcMain.handle('host:managed-library-status', event => { guardHost(event.sender.id); return managed.status(state.versions); });
+  ipcMain.handle('host:managed-library-drive', async event => {
+    guardManaged(event.sender.id);
+    if (!host || !managed.status([]).sources['google-drive'].supported) throw new Error('Google Drive for desktop is unavailable.');
+    const commit = commitManaged(event.sender.id, 'google-drive');
+    const chosen = await dialog.showOpenDialog(host, { title: 'Choose a Google Drive Folder', properties: ['openDirectory'] });
+    guardManaged(event.sender.id);
+    if (!chosen.canceled && chosen.filePaths[0]) await managed.chooseDrive(chosen.filePaths[0], commit);
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-connect', async (event, input: unknown) => {
+    guardManaged(event.sender.id);
+    await managed.connect(input, commitManaged(event.sender.id, 'ftp'));
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-refresh', async (event, input: unknown) => {
+    guardManaged(event.sender.id);
+    const provider = providerFromInput(input);
+    await managed.refresh(provider, commitManaged(event.sender.id, provider));
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-disconnect', async (event, input: unknown) => {
+    guardManaged(event.sender.id);
+    await managed.disconnect(providerFromInput(input));
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-clear-cache', async event => {
+    guardManaged(event.sender.id);
+    const active = state.requests.find(request => request.id === state.playback?.requestId)?.versionId;
+    if (state.versions.some(version => version.id === active && version.source?.provider === 'ftp'))
+      throw new Error('Stop the current server video before clearing its cache.');
+    await managed.clearTransferCache();
+    return managed.status(state.versions);
+  });
   ipcMain.handle('host:dropbox-status', event => { guardHost(event.sender.id); return cloud.status(); });
   ipcMain.handle('host:dropbox-connect', event => { guardCloud(event.sender.id); return cloud.connect(); });
   ipcMain.handle('host:dropbox-disconnect', event => { guardCloud(event.sender.id); return cloud.disconnect(); });
@@ -4545,6 +4646,7 @@ else {
   void karaFunAccount.restore();
   void partyTymeAccount.restore();
   void dropboxCloud?.restore().catch(() => {});
+  void managedLibrary?.restore().catch(() => {});
   void ensureSingerDisplayReady(false).catch(error => { bumperError = error instanceof Error ? error.message : 'The preview player could not start.'; publishBumper(); });
   try { await reconcileLocalControl(); } catch { /* Core local show operation remains available. */ }
   void homeAssistantUpdates.run(reconcileHomeAssistant);
@@ -4602,7 +4704,8 @@ app.on('before-quit', event => {
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
   const dropboxPending = dropboxCloud?.hasShutdownWork() ?? false;
-  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), dropboxCloud?.shutdown()]);
+  const managedPending = managedLibrary?.hasWork() ?? false;
+  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), dropboxCloud?.shutdown(), managedLibrary?.shutdown()]);
   void karaFunAccount?.close(); activeKaraFun = null;
   partyTymeAccount?.close();activePartyTyme=null;
   youtubeSearch.cancel(); singerCapture.stop(); mobileRoomBeacon.close();
@@ -4618,7 +4721,7 @@ app.on('before-quit', event => {
   // Abort first, synchronously preventing guest calls even if startup is still in progress.
   const convertingCdg = !!cdgImport?.active();
   const cdgShutdown = cdgImport?.shutdown() ?? Promise.resolve();
-  const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || dropboxPending || !!cacheTrashWork;
+  const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || dropboxPending || managedPending || !!cacheTrashWork;
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
   const homeAssistantShutdown = homeAssistantMqtt.running() ? homeAssistantMqtt.stop() : undefined;
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);

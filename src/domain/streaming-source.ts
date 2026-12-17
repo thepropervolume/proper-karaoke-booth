@@ -1,14 +1,16 @@
 import { isDropboxId } from './dropbox-cloud';
+import { isManagedLibrarySource, MANAGED_LIBRARY_LABELS, type ManagedLibrarySource } from './managed-library';
 
 export type YouTubeSource = { provider: 'youtube'; videoId: string; brandSlug?: string };
 export type KaraFunSource = { provider: 'karafun'; catalog: 'catalog' | 'community'; songId: string };
 export type PartyTymeSource = { provider: 'partytyme'; catalog: 'consumer'; videoId: string };
 export type DropboxSource = { provider: 'dropbox'; fileId: string; folderId: string; accountScope: string };
-export type StreamingSource = YouTubeSource | KaraFunSource | PartyTymeSource | DropboxSource;
+export type StreamingSource = YouTubeSource | KaraFunSource | PartyTymeSource | DropboxSource | ManagedLibrarySource;
 
 export function validStreamingSource(value: unknown): value is StreamingSource {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const source = value as Record<string, unknown>;
+  if (isManagedLibrarySource(source)) return true;
   if (source.provider === 'dropbox') return Object.keys(source).every(key => ['provider', 'fileId', 'folderId', 'accountScope'].includes(key)) &&
     isDropboxId(source.fileId) && isDropboxId(source.folderId) && typeof source.accountScope === 'string' && /^[a-f0-9]{64}$/.test(source.accountScope);
   if (source.provider === 'partytyme') return Object.keys(source).every(key => ['provider', 'catalog', 'videoId'].includes(key)) &&
@@ -21,6 +23,7 @@ export function validStreamingSource(value: unknown): value is StreamingSource {
 }
 
 export function streamingSourceLabel(source?: StreamingSource): string {
+  if (isManagedLibrarySource(source)) return MANAGED_LIBRARY_LABELS[source.provider];
   if (source?.provider === 'dropbox') return 'Dropbox';
   return source?.provider === 'karafun' ? 'KaraFun' : source?.provider === 'partytyme' ? 'Party Tyme' : source?.provider === 'youtube' ? 'YouTube' : 'Local';
 }

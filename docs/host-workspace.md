@@ -213,6 +213,18 @@ Use **Relink File** when the song moved or disappeared. If you select a differen
 
 Library results mark a confirmed missing local file as **File missing** and disable queueing. Use **Relink File** from the row’s context menu to locate the original. If a cloud-synced file is still downloading or temporarily unreadable, let it finish syncing and press **Play** to retry.
 
+### Google Drive folders
+
+Open **Sources → Manage My Sources** and choose **Choose Google Drive Folder…**. On Windows and macOS, pick a folder from Google Drive for desktop with **Stream files** selected in Drive preferences. For a folder shared with you, add its Google Drive shortcut to My Drive before choosing a folder. KaraBooth follows nested Google-managed shortcuts on the same Drive mount. It skips unavailable targets and reports their count. Use **Refresh Google Drive** after files or sharing access change.
+
+KaraBooth indexes MP4 names without opening video contents. Google Drive manages on-demand downloads when you play a track.
+
+### FTP, FTPS and SFTP folders
+
+Open **Sources → Manage My Sources → Connect Server…**. Enter the hostname, optional port, username and password, and an absolute remote folder such as `/karaoke`. For SFTP, enter the `SHA256:` host key fingerprint from your server administrator. FTPS uses explicit TLS and the system's trusted certificates. FTP sends the password and media unencrypted. KaraBooth uses the system credential store for saved connections.
+
+The initial scan indexes MP4 files recursively. **Refresh Server Folder** updates the catalog. Playing an MP4 downloads it into a local cache and reuses the saved copy until the indexed file changes. The cache holds up to 24 GiB and videos can be up to 8 GiB each. **Clear Server Video Cache** removes cached copies, leaving server files, library entries and playlists in place.
+
 ### Dropbox cloud folders
 
 Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. This works with your Dropbox account directly. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
@@ -233,7 +245,7 @@ Choose **Filter → Duets** to show recordings marked with a **Duet** badge. Kar
 
 The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any result for the common menu. KaraFun and Party Tyme results appear when you have an eligible account connection.
 
-In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem and the configured Dropbox cloud connection. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
+In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem, Dropbox, Google Drive and FTP / SFTP. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The shared service schedules upstream refreshes centrally. The catalog status reports the latest successful refresh when known. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 

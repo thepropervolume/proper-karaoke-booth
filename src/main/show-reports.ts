@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fchmodSync, fstatSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { isManagedLibrarySource } from '../domain/managed-library';
 import type { Version } from '../domain';
 import type { ShowReportDetails, ShowReportPage, ShowReportPeriod, ShowReportSummary } from '../domain/show-reports';
 
@@ -15,7 +16,7 @@ type Observation = { generation: string; position: number; at: number };
 
 function trackIdentifier(version: Version): string {
   const source = version.source;
-  if (!source || source.provider === 'dropbox') return version.id;
+  if (!source || source.provider === 'dropbox' || isManagedLibrarySource(source)) return version.id;
   if (source.provider === 'karafun') return source.catalog === 'catalog' ? `KV-${source.songId}` : `karafun-community:${source.songId}`;
   return `${source.provider}:${source.videoId}`;
 }

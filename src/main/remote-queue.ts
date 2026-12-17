@@ -11,7 +11,8 @@ import { compileSongBlacklist } from '../domain/song-blacklist';
 import { applyPointsEvent, newPointsLedger } from '../domain/points';
 import { recordQueuedSongs, songSeenBefore } from './song-history';
 import { validPhotoDataUrl } from '../domain/photo';
-import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
+import { isManagedLibrarySource } from '../domain/managed-library';
+import { guestSourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { recordingKeyFor } from '../domain/song-rating';
 import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
@@ -523,7 +524,7 @@ export class RemoteQueue {
     const timeline = telemetry?.timeline;
     const playing = current && state.playback && /^[A-Za-z0-9_-]{8,128}$/.test(current.version.id) ? {
       title: current.title, artist: current.artist, singer: current.singer, versionId: current.version.id, status: state.playback.status,
-      source: sourceForVersion(current.version),
+      source: guestSourceForVersion(current.version),
       recordingId: recordingKeyFor(current.version.source) ?? undefined,
       ...(timeline && timeline.generation === state.playback.generationId && !timeline.seeking && timeline.duration > 0 && timeline.duration <= 86400 ? {
         timing: { position: timeline.position, duration: timeline.duration }
@@ -540,10 +541,10 @@ export class RemoteQueue {
   }
   private sourceAvailable(version: Version, settings: RemoteQueueSettings): boolean {
     return sourceIsVisible(version, settings.sourceVisibility) &&
-      (version.source?.provider !== 'dropbox' || settings.versionAvailable?.(version) === true);
+      (settings.versionAvailable?.(version) ?? (version.source?.provider !== 'dropbox' && !isManagedLibrarySource(version.source)));
   }
   private catalogSourceAvailable(version: Version, settings: RemoteQueueSettings, sources: SourceId[] | undefined): boolean {
-    const source = sourceForVersion(version);
+    const source = guestSourceForVersion(version);
     return this.sourceAvailable(version, settings) && (sources?.includes(source) ?? (source !== 'karafun' && source !== 'partytyme'));
   }
   private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings, sources = this.remoteCatalog?.sources()) {
@@ -612,7 +613,7 @@ export class RemoteQueue {
         if (seen.has(key)) return false;
         seen.add(key); return true;
       });
-    const saved = local.map(version => ({ source: sourceForVersion(version), row: { versionId: version.id } as CatalogRow, track: version }));
+    const saved = local.map(version => ({ source: guestSourceForVersion(version), row: { versionId: version.id } as CatalogRow, track: version }));
     const discovered = visible.map(candidate => ({ source: candidate.source, track: candidate.track, row: { candidate } as CatalogRow }));
     const otherVersions = new Set([...saved, ...discovered].filter(row => row.source !== 'youtube')
       .map(({ track }) => songSearchIdentity(track.artist, track.title)).filter(key => key !== null));

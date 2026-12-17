@@ -28,6 +28,7 @@ import { YouTubeCookieSettings } from './YouTubeCookieSettings';
 import { CacheUsageSettings } from './CacheUsageSettings';
 import { DesktopUpdateSettings } from './DesktopUpdateSettings';
 import { DropboxCloudSettings } from './DropboxCloudSettings';
+import type { ManagedLibraryStatus } from '../domain/managed-library';
 import type { DropboxStatus } from '../domain/dropbox-cloud';
 import { SearchSourceCheckboxes } from './SourceToggles';
 import { searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
@@ -50,10 +51,10 @@ const groupForSection: Partial<Record<SettingsSection, SettingsSection>> = {
 const homeAssistantKeywords = 'MQTT automation smart home discovery broker Mosquitto host port TLS username password bridge URL token device name connectivity live queue control key';
 
 
-export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, searchInput, dropboxStatus, onManageLiveQueue, onManageCoHosts, onSave, onClose }: {
+export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryColumns, onSaveShortcuts, initialSection = 'general', focusRequest = 0, searchInput, dropboxStatus, managedSources, onManageLiveQueue, onManageCoHosts, onSave, onClose }: {
   value: Settings; path: string; shortcutsPath: string; onSave: (value: Partial<Settings>) => Promise<void>; onClose: () => void;
   libraryColumns: readonly LibraryColumn[]; shortcuts: Shortcuts; onSaveShortcuts: (value: Shortcuts) => Promise<void>; initialSection?: SettingsSection; focusRequest?: number;
-  searchInput: React.Ref<HTMLInputElement>; dropboxStatus?: DropboxStatus;
+  searchInput: React.Ref<HTMLInputElement>; dropboxStatus?: DropboxStatus; managedSources?: ManagedLibraryStatus['sources'];
   onManageLiveQueue(): void; onManageCoHosts(): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -284,8 +285,8 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             {metadataSaved && metadataSaveConfirmed && <p role="status">Metadata patterns saved.</p>}
             <MetadataPreview draft={metadataDraft} enabled={metadataSaved && !savePending} />
           </> },
-        { title: 'Search Sources', keywords: 'My Sources Filesystem Dropbox cloud folder KaraFun Party Tyme YouTube Karaoke Nerds services source filters', controls: <>
-          <SearchSourceCheckboxes value={searchSourceChoices(draft)} dropboxConfigured={!!dropboxStatus && dropboxStatus.state !== 'unconfigured'}
+        { title: 'Search Sources', keywords: 'My Sources Filesystem Dropbox cloud folder Google Drive FTP SFTP FTPS KaraFun Party Tyme YouTube Karaoke Nerds services source filters', controls: <>
+          <SearchSourceCheckboxes value={searchSourceChoices(draft)} managedSources={managedSources} dropboxConfigured={!!dropboxStatus && dropboxStatus.state !== 'unconfigured'}
             dropboxControls={window.tpv.dropboxCloud && dropboxStatus && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onChange={(id, checked) => setDraft(current => ({
               ...current, ...sourceSearchPatch(current, { ...searchSourceChoices(current), [id]: checked }),
             }))} />
