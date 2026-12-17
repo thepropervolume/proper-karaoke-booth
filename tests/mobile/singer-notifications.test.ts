@@ -50,7 +50,7 @@ test('private playback deferral alerts are fresh, once per deferral, and opt in'
     current.stage!.playbackDeferrals = [{ requestId: 'my-request', revision: deferredAt }];
     return tracker.observe({ snapshot: current, joined: true, nearby: [], active: true }, { ...preferences, enabled });
   };
-  const notice = { title: 'Song Moved Later', body: 'Your song couldn’t play and was moved later in the rotation.' };
+  const notice = { title: 'Song Moved Later', body: 'Your song couldn’t play and was moved later in the rotation. You can choose another song.' };
   assert.deepEqual(observe(5, 4), []);
   assert.deepEqual(observe(6, 6), [notice]);
   assert.deepEqual(observe(7, 6), []);
