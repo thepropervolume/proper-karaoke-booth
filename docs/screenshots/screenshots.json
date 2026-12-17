@@ -1,75 +1,64 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.45",
-  "sourceCommit": "f85bc73972a255599bb2b3243863d27c0ac7d865",
+  "version": "0.10.46",
+  "sourceCommit": "113fc7bb42d49abca939d1c9152fc383db6d542f",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-6c6baa28b2ae.png",
+      "file": "screenshot-booth-desktop-host-9c865829de42.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194855,
-      "sha256": "6c6baa28b2ae044148a87591f3f26042ae04bb6646eebe02052f99d7427b89e2",
+      "bytes": 194882,
+      "sha256": "9c865829de420e9be072e0a7281880b2176f56654d634cbd19845fbd307d2528",
       "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-0e63507abeea.png",
+      "file": "screenshot-booth-desktop-singer-b3063478a13c.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145259,
-      "sha256": "0e63507abeea95a1b44b09ef29b514bec72425df82337b395afab2e8e9b5032e",
+      "bytes": 145197,
+      "sha256": "b3063478a13c4bc8a146dd160db76d197b6c01d501d5366e977bbe58aacd08b7",
       "alt": "KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.",
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-5ca2300495ff.png",
+      "file": "screenshot-booth-desktop-preferences-a7ae8ec58e97.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115344,
-      "sha256": "5ca2300495fffa216d3f0e09e5f5bbc1849e2848c3f9fe2ee6229ee7ee21a5ee",
+      "bytes": 115366,
+      "sha256": "a7ae8ec58e9780c7fe655e316134699516bccc2680d8900c1cb31d8b908148a2",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
-      "caption": "Manage Live Queue from Preferences."
+      "caption": "Set up the room and singer access."
     },
     {
-      "file": "screenshot-booth-mobile-web-search-770c66d64df7.png",
+      "file": "screenshot-booth-mobile-web-library-03d3933e1c36.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 320,
       "height": 640,
-      "bytes": 38677,
-      "sha256": "770c66d64df705c994d67bfdf2271e7f53e384eb664e3a92466dfe6530ffdc45",
-      "alt": "KaraBooth mobile Search in a sample room with Host Library and Karaoke Nerds browse options before any results.",
-      "caption": "Search for a song or choose a library to browse."
+      "bytes": 57278,
+      "sha256": "03d3933e1c3682bd9572739380da85f175b540f60269f33fe19b664cc0a87854",
+      "alt": "KaraBooth mobile Search showing fictional songs in the host library.",
+      "caption": "Browse the host’s library in a live room."
     },
     {
-      "file": "screenshot-booth-mobile-web-library-f632b818ef4f.png",
-      "platform": "mobile-web",
-      "theme": "night",
-      "width": 320,
-      "height": 640,
-      "bytes": 55826,
-      "sha256": "f632b818ef4fb05648c2fe70e8a69580ea6bbe0b024ad3a6785a348543898084",
-      "alt": "KaraBooth mobile Search showing a sample room’s library after choosing to browse.",
-      "caption": "Browse the shared host catalog."
-    },
-    {
-      "file": "screenshot-booth-mobile-web-song-details-6c697d896816.png",
+      "file": "screenshot-booth-mobile-web-queue-fd99a64eba76.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 29502,
-      "sha256": "6c697d896816549344abb9eeb1c4c32f2654297fd4ef599499a30d5d95cf3ffe",
-      "alt": "KaraBooth mobile song details with key and speed controls and queue and playlist actions.",
-      "caption": "Open song details to queue or save a recording."
+      "bytes": 53178,
+      "sha256": "fd99a64eba7627a89d7ebb4cfe0567f911cfb9037d2c536f99e24dadc11fc6ea",
+      "alt": "KaraBooth mobile Queue with sample singers and the current device’s request.",
+      "caption": "Follow the singer queue and your own request."
     }
   ],
-  "captureTree": "da7aab9d2d3b25d57ad63ddb5bdb166894dc1444c495ea08dfe4472048c8b320"
+  "captureTree": "0c236da69a2edb140838a90ead215252cf0e14b8f5e4a89e3bbd5a6de26c65f6"
 }
