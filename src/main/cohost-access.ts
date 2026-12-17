@@ -74,6 +74,11 @@ export class RoomCoHosts {
     this.sharedEmails.delete(singerId);
   }
 
+  forgetSinger(singerId: string): void {
+    this.sessions.delete(singerId);
+    this.forgetAccount(singerId);
+  }
+
   // The relay vouches for the account key and supplies the email only after an explicit share action.
   accountContact(token: string, { accountKey, action, email }: Record<string, unknown>): { shared: boolean } {
     const singer = this.identity(token);

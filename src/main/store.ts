@@ -78,6 +78,20 @@ export class Store<T> {
     this.writeTransaction(() => this.writeState(state, media, history));
   }
 
+  /** Commit roster, history and guest-access changes together. */
+  deleteSinger(this: Store<ShowState>, state: ShowState, singerId: string): void {
+    this.writeTransaction(() => {
+      this.collections.deleteSinger(singerId, state.singers);
+      // Keep admission receipts fenced: replaying an old join must not create a guest.
+      this.db.prepare('UPDATE remote_guests SET revoked = 1 WHERE singer_id = ?').run(singerId);
+      this.db.prepare('UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE singer_id = ?)').run(singerId);
+      this.db.prepare('DELETE FROM remote_missing_song_owners WHERE singer_id = ?').run(singerId);
+      if (this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'remote_singer_identities' AND type = 'table'").get())
+        this.db.prepare('DELETE FROM remote_singer_identities WHERE singer_id = ?').run(singerId);
+      this.writeState(state);
+    });
+  }
+
   saveImportedMedia(state: T, media: StoredMedia[], directory?: string): void {
     this.writeTransaction(() => {
       this.writeState(state, media);

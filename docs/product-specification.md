@@ -218,6 +218,8 @@ Authenticated singers may withdraw their own pending or queued request, includin
 
 **Host-only hold in 0.10.7:** In a desktop singer’s Actions menu, choose Hold until returned. Existing requests keep their place while other eligible singers continue through the rotation. A current performance keeps playing. Only the host can return a held singer. Any performer being held pauses eligibility for a queued group. Schema 8 preserves holds through restart and creates a verified schema 7 backup during upgrade.
 
+The desktop host can also permanently delete a local singer record from its Actions menu, including records under **Inactive Singers**. Delete requires confirmation and is blocked by active or queued assignments, including group turns. The local roster, personal playlists, performance history and guest access change in the same durable transaction. In shared history, KaraBooth keeps the other performers. Room safety records, member accounts and account-level co-host grants have their own controls and retention.
+
 **Desktop queue keyboard navigation in 0.10.8.** With focus on a queue row, Up and Down move between requests and Home and End jump to either end.
 
 **Planned:** skip-turn rules, actor/reason audit history, touch controls, own-song ordering without advancing one's turn, per-request key and tempo, private notes, duplicate handling, group invitations, and better wait estimates. A group performance belongs to one lead singer and consumes one turn. Invitees keep their own place. Wait estimates should use ranges where appropriate, recalculate after changes, and stay unavailable during unbounded pauses. Pre-arrival lists do not reserve a turn.

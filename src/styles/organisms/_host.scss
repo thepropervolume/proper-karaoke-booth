@@ -317,6 +317,12 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .singer-roster__account { gap: 4px; }
 .singer-roster__account svg { width: 14px; height: 14px; }
 .settings-dialog.singer-account-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.settings-dialog.singer-delete-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.singer-delete-dialog h2 { overflow-wrap: anywhere; }
+.singer-delete-dialog p + p { margin-top: 12px; }
+.singer-delete-dialog .singer-roster__actions { margin-top: 16px; }
+.singer-delete-dialog [role='alert'], .singer-actions-menu__delete:not(:disabled) { color: var(--danger); }
+.singer-actions-menu__delete:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); }
 .singer-account-dialog dt { color: var(--muted); font-size: .875rem; }
 .singer-account-dialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; }
 .singer-account-dialog button { align-self: flex-end; }

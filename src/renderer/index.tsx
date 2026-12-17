@@ -379,6 +379,8 @@ function App() {
   const kjPicks = useMemo(() => new Set(collections.items.filter(item => item.playlistId === KJ_PICKS_ID).map(item => item.versionId)), [collections.items]);
 
   const [singerName, setSingerName] = useState('');
+  const activeSingersHeading = useRef<HTMLHeadingElement>(null);
+  const inactiveSingersHeading = useRef<HTMLElement>(null);
 
   const [missingSinger, setMissingSinger] = useState('');
   const [missingTitle, setMissingTitle] = useState('');
@@ -1475,16 +1477,24 @@ function App() {
                 onRemove={() => {
                   if (window.confirm(`Remove ${singer.name} from this show? Their history, playlists and points will be kept, and their remote access will end.`))
                     void command({ type: 'removeSinger', singerId: singer.id }, 'Singer removed from this show.');
+                }}
+                onDelete={async () => {
+                  const result = await window.tpv.command({ type: 'deleteSinger', singerId: singer.id });
+                  if (result.ok) {
+                    setNotice('Singer deleted.', 'success');
+                    requestAnimationFrame(() => (active ? activeSingersHeading : inactiveSingersHeading).current?.focus());
+                  }
+                  return result;
                 }} />)}
               {singers.length === 0 && <p className="empty">{active ? 'No active singers.' : 'No inactive singers.'}</p>}
             </>;
             const count = <span className="singer-roster__count">{singers.length}</span>;
             return active ? <section className="singer-roster" key="active" aria-labelledby="active-singers-heading">
-              <h4 className="singer-roster__heading" id="active-singers-heading">Active Singers {count}</h4>
+              <h4 ref={activeSingersHeading} tabIndex={-1} className="singer-roster__heading" id="active-singers-heading">Active Singers {count}</h4>
               <p className="muted">Using Live Queue or sang in the last 3 hours. Most recent first.</p>
               {rows}
             </section> : <details className="singer-roster singer-roster--inactive" key={`inactive-${state.showId}`}>
-              <summary className="singer-roster__heading">Inactive Singers {count}</summary>
+              <summary ref={inactiveSingersHeading} className="singer-roster__heading">Inactive Singers {count}</summary>
               {rows}
             </details>;
           })}

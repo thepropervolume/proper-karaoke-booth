@@ -1,12 +1,15 @@
 import { strict as assert } from 'node:assert';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../src/main/store';
 import { normalizeMissingRequest } from '../../src/domain/missing-request';
-import { createInitialState, type ShowState } from '../../src/domain';
+import { applyCommand, createInitialState, type ShowState } from '../../src/domain';
 import { KJ_PICKS_ID } from '../../src/domain/collections';
+import { applyPointsEvent, newPointsLedger } from '../../src/domain/points';
+import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 
 test('persists show state and private media across a reopen', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tpv-store-'));
@@ -49,6 +52,84 @@ test('performance history and the show state commit or roll back together', () =
     assert.deepEqual(db.load(), { revision: 1 });
     assert.equal(db.collections.snapshot().history.length, 1);
   } finally { db.close(); }
+});
+
+test('deleting an inactive singer persists and preserves shared history, other playlists and saved recordings', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tpv-delete-singer-'));
+  const file = join(dir, 'show.sqlite');
+  let store: Store<ShowState> | undefined = new Store(file);
+  try {
+    let state = createInitialState('show-delete-test', 'epoch-delete-test');
+    const retained = { id: 'singer-keep', name: 'Remaining Singer' };
+    const version = { id: 'recording-1', title: 'Example Song', artist: 'Example Artist', rating: 'clean' as const };
+    state.singers.push(retained);
+    state.versions.push(version);
+    store.save(state, [{ id: version.id, path: '/synthetic/example.mp4', fingerprint: 'example' }]);
+    const guests = store.openRemoteQueue(() => DEFAULT_SETTINGS, next => { state = next; });
+    const resumeSecret = randomBytes(32).toString('base64url');
+    const invitation = guests.createInvitation(30_000);
+    const joinId = randomUUID();
+    const retired = guests.join(invitation, joinId, resumeSecret, 'Retired Singer', state.revision);
+    const deleteCommand = (current: ShowState, role: 'host' | 'singer' = 'host') =>
+      applyCommand(current, { commandId: randomUUID(), showId: current.showId, hostEpoch: current.hostEpoch, expectedRevision: current.revision,
+        actor: { role, id: retired.singerId }, command: { type: 'deleteSinger', singerId: retired.singerId } });
+    assert.equal(deleteCommand(state, 'singer').outcome.ok, false);
+    const solo = { id: 'solo-request', singerId: retired.singerId, versionId: version.id, status: 'completed' as const, round: 1, order: 1 };
+    const group = { ...solo, id: 'group-request', coSingerId: retained.id, order: 2 };
+    for (const status of ['pending', 'accepted', 'staged', 'playing'] as const) {
+      const outcome = deleteCommand({ ...state, requests: [{ ...group, singerId: retained.id, coSingerId: retired.singerId, status }] }).outcome;
+      assert.ok(!outcome.ok && outcome.code === 'LOCKED');
+    }
+    state.requests.push(solo, group);
+    state.singers.find(singer => singer.id === retired.singerId)!.archived = true;
+    const history = { versionId: version.id, title: version.title, artist: version.artist,
+      outcome: 'completed' as const, at: '2026-12-01T00:00:00.000Z' };
+    store.save(state, [], { ...history, generationId: 'solo-turn', singerId: retired.singerId, singer: 'Retired Singer' });
+    store.save(state, [], { ...history, generationId: 'group-turn', singerId: retired.singerId,
+      singerIds: [retired.singerId, retained.id], singer: 'Retired Singer & Remaining Singer' });
+    for (const singer of state.singers) {
+      store.collections.mutate({ type: 'create', id: singer.id, name: singer.name, singerId: singer.id }, state.singers, state.versions);
+      store.collections.mutate({ type: 'add', playlistId: singer.id, versionId: version.id }, state.singers, state.versions);
+    }
+    const result = deleteCommand(state);
+    assert.ok(result.outcome.ok);
+    store.deleteSinger(result.state, retired.singerId);
+    assert.throws(() => guests.snapshot(retired.session), /denied/i);
+    assert.throws(() => guests.resume(resumeSecret), /denied/i);
+    assert.throws(() => guests.join(invitation, joinId, resumeSecret, 'Retired Singer', 0), /denied/i);
+    store.close();
+    store = undefined;
+    store = new Store(file);
+    assert.deepEqual(store.load()?.singers, [retained]);
+    assert.deepEqual(store.load()?.requests, [{ ...solo, id: group.id, singerId: retained.id, order: 2 }]);
+    assert.equal(store.load()?.points?.accounts.some(account => account.singerId === retired.singerId), false);
+    const collections = store.collections.snapshot();
+    assert.deepEqual(collections.history, [{ ...history, generationId: 'group-turn', singerId: retained.id, singer: retained.name }]);
+    assert.deepEqual(collections.items, [{ playlistId: retained.id, versionId: version.id }]);
+    assert.deepEqual(collections.playlists.map(playlist => playlist.id), [KJ_PICKS_ID, retained.id]);
+    assert.equal(store.media(version.id)?.path, '/synthetic/example.mp4');
+  } finally { store?.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('removing an audience member during playback neither interrupts the turn nor restores their points on completion', () => {
+  const state = createInitialState('show-listener-test', 'epoch-listener-test');
+  const listener = { id: 'listener-1', name: 'Former Listener' };
+  const performer = { id: 'performer-1', name: 'Current Singer' };
+  state.singers.push(listener, performer);
+  state.versions.push({ id: 'version-listener-test', title: 'Example', artist: 'Example Artist', rating: 'clean' });
+  state.requests.push({ id: 'request-listener-test', singerId: performer.id, versionId: state.versions[0].id, status: 'playing', round: 1, order: 1 });
+  const generationId = 'generation-listener-test';
+  state.playback = { requestId: state.requests[0].id, generationId, status: 'playing' };
+  state.points = applyPointsEvent(newPointsLedger(state.showId), { type: 'start', eventId: 'start-listener-test',
+    generationId, performers: [performer.id], participants: [performer.id, listener.id] }, DEFAULT_SETTINGS).ledger;
+  const deleted = applyCommand(state, { commandId: 'delete-listener-test', showId: state.showId, hostEpoch: state.hostEpoch,
+    expectedRevision: state.revision, actor: { role: 'host', id: 'host' }, command: { type: 'deleteSinger', singerId: listener.id } });
+  assert.ok(deleted.outcome.ok);
+  assert.deepEqual(deleted.state.playback, state.playback);
+  const finished = applyCommand(deleted.state, { commandId: 'complete-listener-test', showId: state.showId, hostEpoch: state.hostEpoch,
+    expectedRevision: deleted.state.revision, actor: { role: 'engine', id: 'engine' }, command: { type: 'complete', generationId } });
+  assert.ok(finished.outcome.ok);
+  assert.deepEqual(finished.state.points?.accounts.map(({ singerId }) => singerId), [performer.id]);
 });
 
 test('saving a discovered KJ pick commits the recording and star together without a request', () => {
