@@ -3,7 +3,6 @@ import { fullProducerCatalogNumber } from '../catalog/producer-track-code';
 import { isVersionAllowed, type ShowState, type Version } from '../domain';
 import { capturedMetadataValue } from '../domain/metadata';
 import type { Settings } from '../domain/settings';
-import { supersededRecordingIds, type RecordingSelection } from '../domain/preferred-recordings';
 import { songIdentity } from '../domain/song-identity';
 import { sourceIsVisible } from '../domain/source-visibility';
 
@@ -68,16 +67,15 @@ function localCatalogNumber(version: Version, file: LibraryFile): string | undef
 }
 
 /** Select a single playable local video, after the caller authorizes the original recording. */
-export function exactLocalRecording(state: ShowState, remote: Version, settings: Settings & RecordingSelection, catalogNumber: string | undefined,
+export function exactLocalRecording(state: ShowState, remote: Version, settings: Settings, catalogNumber: string | undefined,
   hasRemoteMedia: () => boolean, localVideo: (id: string) => LibraryFile | undefined): string | undefined {
   if (!catalogNumber || !settings.sourceVisibility.local || !settings.sourceVisibility.karaokenerds ||
       !sourceIsVisible(remote, settings.sourceVisibility) || hasRemoteMedia()) return;
   const identity = songIdentity(remote);
   if (!identity) return;
-  const superseded = supersededRecordingIds(state.versions, settings.recordingFilenames?.());
   let match: string | undefined;
   for (const version of state.versions) {
-    if (version.source || version.removedFromLibrary || superseded.has(version.id) || songIdentity(version) !== identity || !isVersionAllowed(state, version.id, settings)) continue;
+    if (version.source || version.removedFromLibrary || songIdentity(version) !== identity || !isVersionAllowed(state, version.id, settings)) continue;
     const file = localVideo(version.id);
     if (!file) continue;
     if (file.catalogTag === undefined) return;

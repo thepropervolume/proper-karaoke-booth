@@ -852,7 +852,8 @@ const recordingFilenames = () => store.mediaFilenames();
 function preferExactLocalRecording(remote: Version, snapshot: ShowState): string | undefined {
   if (remote.source?.provider !== 'youtube') return;
   const number = confirmedCommunityRecordings.numberFor(communityRecordingScope(), remote, Date.now());
-  return exactLocalRecording(snapshot, remote, { ...settings, recordingFilenames }, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
+  const local = exactLocalRecording(snapshot, remote, settings, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
+  return local && !isVersionSuperseded(snapshot.versions, local, { recordingFilenames }) ? local : undefined;
 }
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
