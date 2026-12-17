@@ -1,4 +1,5 @@
 import type { GuestSnapshot } from '../remote/client';
+import { playbackDeferralMessage } from '../remote/playback-deferral';
 import type { GuestRotationEntry } from '../domain/guest-stage';
 import type { DiscoveredRoom } from './discovery';
 
@@ -61,6 +62,7 @@ export class SingerNoticeTracker {
   private readonly reminded = new Set<string>();
   private readonly preparedSeen = new Set<string>();
   private readonly knownFulfillments = new Set<string>();
+  private readonly knownPlaybackDeferrals = new Set<string>();
 
   observe(sample: Sample, prefs: SingerNoticePreferences): SingerNotice[] {
     if (!sample.joined) this.clearShow();
@@ -82,6 +84,7 @@ export class SingerNoticeTracker {
     this.reminded.clear();
     this.preparedSeen.clear();
     this.knownFulfillments.clear();
+    this.knownPlaybackDeferrals.clear();
   }
 
   private nearbyNotices(rooms: readonly DiscoveredRoom[], prefs: SingerNoticePreferences): SingerNotice[] {
@@ -111,6 +114,13 @@ export class SingerNoticeTracker {
     this.serverTime = snapshot.serverNowMs ?? -1;
     const rows = stage.queue.filter((row): row is OwnRow => typeof row.ownRequestId === 'string');
     const available: string[] = [];
+    let deferred = 0;
+    for (const request of stage.playbackDeferrals ?? []) {
+      const key = JSON.stringify([request.requestId, request.revision]);
+      if (request.revision > snapshot.revision || this.knownPlaybackDeferrals.has(key)) continue;
+      recordBounded(this.knownPlaybackDeferrals, key);
+      deferred++;
+    }
     const prepared: OwnRow[] = [];
     for (const row of rows) {
       if (row.status === 'queued' && this.previous.get(row.ownRequestId)?.status === 'preparing' && !this.preparedSeen.has(row.ownRequestId)) {
@@ -128,6 +138,7 @@ export class SingerNoticeTracker {
     this.previous = new Map(rows.map(row => [row.ownRequestId, row]));
     if (baseline || !prefs.enabled) return [];
     const notices: SingerNotice[] = [];
+    if (deferred) notices.push({ title: 'Song Moved Later', body: playbackDeferralMessage(deferred) });
     const approaching = next && prefs.turn > 0 && next.position <= prefs.turn && !this.reminded.has(next.ownRequestId) &&
       (!prior || prior.position > prefs.turn || prior.status === 'preparing');
     if (approaching && next) {

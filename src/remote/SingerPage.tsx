@@ -11,6 +11,7 @@ import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import { SingerStarButton, useSingerProfile } from '../mobile/SingerProfilePanel';
 import { singerRecordingIdentity, starredPlaylist } from '../mobile/singer-profile';
 import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { playbackDeferralMessage } from './playback-deferral';
 
 /** Embeddable page; a secure server and asset bundle are still required to use it. */
 export function SingerPage({ client }: { client: SingerClient }) {
@@ -49,9 +50,11 @@ export function SingerPage({ client }: { client: SingerClient }) {
   const starred = singerProfile.ready ? starredPlaylist(singerProfile.profile) : undefined;
   const held = view.snapshot?.unavailableUntilMs === SINGER_ON_HOLD;
   const availableIn = Math.ceil(((view.snapshot?.unavailableUntilMs ?? 0) - (view.snapshot?.serverNowMs ?? Date.now())) / 60000);
+  const playbackDeferrals = view.joined && view.connection === 'live' ? view.snapshot?.stage?.playbackDeferrals?.length ?? 0 : 0;
   return <main className="singer-page">
     <header><h1>The Proper Volume Karaoke</h1><p>Find a song and join the rotation.</p></header>
     {view.message && <p role="status" className="singer-message">{view.message}</p>}
+    {playbackDeferrals > 0 && <p role="status" className="singer-message">{playbackDeferralMessage(playbackDeferrals)}</p>}
     {!view.joined ? <form onSubmit={event => {
       event.preventDefault();
       if (rulesAgreed) void client.join(name, setView, { roomRulesVersion: ROOM_RULES_VERSION }).then(() => {
