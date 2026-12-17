@@ -155,3 +155,31 @@ test('deferral cannot interrupt a playing generation or bypass changed show poli
   assert.equal(send({ ...f.settings, artistBlacklist: ['Artist'] }).outcome.ok, false);
   assert.equal(f.state().stagedRequestId, 'waiting');
 });
+
+test('an initial decode failure can defer exactly its playing request without consuming a turn', () => {
+  const f = fixture();
+  f.send({ type: 'request', requestId: 'failed-decode', singerId: 'one', versionId: 'song' });
+  f.install(stageNextApproved(f.state(), f.settings, 1000));
+  f.send({ type: 'start', generationId: 'first-decoder' });
+  f.send({ type: 'request', requestId: 'waiting', singerId: 'two', versionId: 'song' });
+  f.install(stageNextApproved(f.state(), f.settings, 1000));
+  const tryDefer = (requestId: string, generationId: string) => applyCommand(f.state(), {
+    commandId: `defer:${requestId}:${generationId}`, showId: f.state().showId, hostEpoch: f.state().hostEpoch,
+    expectedRevision: f.state().revision, actor: { role: 'host', id: 'playback-recovery' },
+    command: { type: 'deferPlayback', requestId, generationId },
+  }, f.settings, 1000);
+  assert.equal(tryDefer('failed-decode', 'retired-generation').outcome.ok, false);
+  assert.equal(tryDefer('waiting', 'first-decoder').outcome.ok, false);
+  const firstLoad = f.state();
+  f.send({ type: 'pause' });
+  assert.equal(tryDefer('failed-decode', 'first-decoder').outcome.ok, false);
+  f.install(firstLoad);
+  const recovered = tryDefer('failed-decode', 'first-decoder');
+  assert.equal(recovered.outcome.ok, true);
+  f.install(stageNextApproved(recovered.state, f.settings, 1000));
+  assert.equal(f.state().playback, null);
+  assert.equal(f.state().stagedRequestId, 'waiting');
+  assert.deepEqual(orderedFuture(f.state(), f.settings.rotationMode, 1000).map(item => [item.id, item.status]),
+    [['waiting', 'staged'], ['failed-decode', 'accepted']]);
+  assert.equal(f.state().points?.performances.find(item => item.generationId === 'first-decoder')?.finished, true);
+});

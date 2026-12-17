@@ -104,6 +104,7 @@ import { isDropboxId } from '../domain/dropbox-cloud';
 import { DropboxMediaChanged, fingerprintDropboxPlayback } from './dropbox-media';
 import type { ImportSelection } from '../domain/import-job';
 import { mediaErrorDetail, mediaVerificationDetail } from './media-error-message';
+import { isInitialVideoFailure } from '../display/media-error';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { CdgImport } from './cdg-import';
@@ -716,6 +717,9 @@ function playbackFileQuery(generation: string): string {
   return refreshedPlaybackFile?.generation === generation ? refreshedPlaybackFile.query : '';
 }
 let reportedMediaError = '';
+let queuedVideoStart: {
+  generation: string; requestId: string; current: () => boolean; automatic?: 'advance' | 'queued';
+} | null = null;
 let youtubeDownloads: YouTubeDownloads | null = null;
 let youtubeDownloadConfig = '';
 let preparingDownload = false;
@@ -1097,16 +1101,20 @@ function reportQueuedStartProblem(message: string, preparing?: true, recovery?: 
   }
   if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', notice, preparing ? 'info' : 'error', recovery);
 }
-function deferStagedPlayback(requestId: string): PlaybackDeferral | undefined {
+function deferStagedPlayback(requestId: string, generationId?: string): PlaybackDeferral | undefined {
   if (shuttingDown || restorePending || restoreRequest || outputRecovery) return;
   const now = Date.now();
   const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch,
     expectedRevision: state.revision, actor: { role: 'host', id: 'playback-recovery' },
-    command: { type: 'deferPlayback', requestId } }, settings, now);
+    command: { type: 'deferPlayback', requestId, ...(generationId ? { generationId } : {}) } }, settings, now);
   if (!result.outcome.ok) return;
   const next = stageNextApproved(result.state, settings, now, queueMediaReady);
   store.save(next);
   installShowState(next);
+  if (generationId) {
+    verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activePartyTyme = null;
+    bumper?.karaokeEnded();
+  }
   try { broadcast(); } catch { /* The recovered queue has already been saved. */ }
   return next.stagedRequestId ? 'continue' : 'held';
 }
@@ -1852,7 +1860,7 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
   if (changingOutput || !proposed.autoAdvance && showAdvance.isArmed('advance') ||
       !proposed.autoStartQueued && showAdvance.isArmed('queued')) showAdvance.cancel();
   if (changingOutput && playbackTransition) throw new Error('Wait for the current playback transition.');
-  if (changingOutput) { playbackTransition = true; publishBumper(); }
+  if (changingOutput) { queuedVideoStart = null; playbackTransition = true; publishBumper(); }
   try {
     if (changingOutput) {
       const wasAvailable = bumper?.isOutputAvailable();
@@ -2608,6 +2616,7 @@ async function requestPhoto(singerId: string, commandId: string, showId: string,
   }
 }
 function hostPlayPause(authorized = () => true): Promise<TransportResult> {
+  queuedVideoStart = null;
   showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; autoStageSuspended = false;
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
   const playbackIntent = state.playback ? { ...state.playback } : null;
@@ -2734,6 +2743,7 @@ function restartCurrentTrack(): Promise<TransportResult> {
     if (shuttingDown || playbackTransition || !displayReady || !display || display.isDestroyed()) return { ok: false, error: 'The singer player is not ready. Open it and resume the song before restarting.' };
     const generation = state.playback?.generationId;
     if (!generation) return { ok: false, error: 'There is no active song to restart.' };
+    queuedVideoStart = null;
     timelineState();
     const result = await playbackTimeline.seek({ generation, position: 0 });
     if (!current()) return { ok: false, error: 'Playback was cancelled.' };
@@ -2887,7 +2897,9 @@ async function localQueueMediaError(versionId: string): Promise<TransportResult 
 async function executeHostCommand(command: Command, transportOwned = false, observedRecovery?: { generation: string; revision: number } | null, automaticCurrent?: () => boolean, transportCurrent?: () => boolean): Promise<TransportResult> {
   // Invalidate delayed work at the host's intent, including while an async file
   // check is busy, so Stop can never be followed by a late automatic start.
-  if (!automaticCurrent && ['pause', 'stop', 'release', 'start', 'resume', 'playNow'].includes(command.type)) { showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; }
+  if (!automaticCurrent && ['pause', 'stop', 'release', 'start', 'resume', 'playNow'].includes(command.type)) {
+    queuedVideoStart = null; showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
+  }
   if (['pause', 'stop', 'release'].includes(command.type)) cancelPendingPlayback();
   const intentCurrent = transportCurrent ?? hostTransport.capture();
   const startIntent = command.type === 'start' ? startIntentFence.capture(state, settings, Date.now()) : null;
@@ -3092,10 +3104,16 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (nativeMedia) activeKaraFun = { generation,
         versionId: versionId!, media: nativeMedia, revision: nativeRevision };
       else if (command.type === 'playNow') activeKaraFun = null;
+      if (command.type === 'start' && requestId && !nativeMedia && (automaticCurrent || transportCurrent) &&
+          extname(media.path).toLowerCase() === '.mp4') {
+        queuedVideoStart = { generation, requestId, current: intentCurrent,
+          ...(automaticCurrent ? { automatic: showAdvance.isArmed('queued') ? 'queued' : 'advance' } : {}) };
+      }
       let result: ReturnType<typeof perform> | undefined;
       try { result = perform(command); }
       finally {
         if (!result?.ok) {
+          if (queuedVideoStart?.generation === generation) queuedVideoStart = null;
           if (managedSource) {
             if (existingManagedMedia) managedPlaybackMedia.set(media.id, existingManagedMedia);
             else managedPlaybackMedia.delete(media.id);
@@ -4673,6 +4691,7 @@ else {
   ipcMain.on('queue-display:ready', event => queueDisplay.rendererReady(event));
   ipcMain.on('display:ready', event => {
     if (!shuttingDown && senderIsDisplay(event.sender.id)) {
+      queuedVideoStart = null;
       if (!displayReady) trackAdjustments.outputReady();
       displayReady = true; bumperOutput?.displayReady();
       void (bumper?.setOutputAvailable(true) ?? Promise.resolve()).then(startLaunchBumper).catch(error => { bumperError = String(error); publishBumper(); });
@@ -4732,6 +4751,7 @@ else {
   ipcMain.handle('host:seek', async (event, input: unknown) => {
     guardHost(event.sender.id);
     if (shuttingDown || playbackTransition || !displayReady) return { ok: false, error: 'The player is not ready to seek.' };
+    queuedVideoStart = null;
     timelineState();
     return playbackTimeline.seek(input);
   });
@@ -4747,6 +4767,8 @@ else {
       return;
     }
     if(!state.playback || value.generation !== state.playback.generationId) return;
+    if (queuedVideoStart?.generation === value.generation &&
+        typeof value.position === 'number' && value.position > 0) queuedVideoStart = null;
     if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable' || value.type === 'keyApplied' || value.type === 'keyUnavailable') {
       if (displayReady) trackAdjustments.acknowledge(value);
       return;
@@ -4789,6 +4811,7 @@ else {
       const pending = outputRecovery?.generation === state.playback.generationId ? outputRecovery : null;
       if (pending && value.revision <= pending.revision) return;
       const failed = value.preferenceChanged !== true;
+      queuedVideoStart = null;
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
       outputRecovery = { generation: state.playback.generationId, revision: value.revision, reported: failed || pending?.reported === true };
       singerCapture.invalidate();
@@ -4798,7 +4821,32 @@ else {
         publishAudioRoute(paused ? 'paused' : 'unavailable');
       }
     } else if (value.type === 'error') {
+      const startup = queuedVideoStart;
+      queuedVideoStart = null;
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
+      const { generationId, requestId, status } = state.playback;
+      if (startup?.generation === generationId && startup.requestId === requestId &&
+          status === 'playing' && displayReady && event.senderFrame === event.sender.mainFrame &&
+          !playbackTransition && !hostTransport.busy() && !playbackTimeline.snapshot().seeking &&
+          isInitialVideoFailure(value) && store.position(generationId) === 0 && startup.current() &&
+          (startup.automatic === 'queued' ? settings.autoStartQueued : startup.automatic !== 'advance' || settings.autoAdvance)) {
+        try {
+          const deferred = deferStagedPlayback(requestId, generationId);
+          if (deferred) {
+            const versionId = state.requests.find(item => item.id === requestId)?.versionId;
+            reportQueuedStartProblem('The video could not be decoded before playback started.', undefined,
+              recoveryForMedia(versionId), requestId, true);
+            if (deferred === 'continue') {
+              if (startup.automatic) showAdvance.arm(startup.automatic);
+              else if (startup.current()) void hostPlayPause(startup.current).then(result => {
+                if (!result.ok && !result.noticeReported && !shuttingDown)
+                  reportQueuedStartProblem(result.error || 'The next song could not start.', result.preparing, result.mediaRecovery);
+              });
+            }
+            return;
+          }
+        } catch { /* Preserve the current turn if the queue update could not be saved. */ }
+      }
       verifiedPlayback = null;
       pauseForOutputLoss();
       if (reportedMediaError !== value.generation && host && !host.isDestroyed()) {

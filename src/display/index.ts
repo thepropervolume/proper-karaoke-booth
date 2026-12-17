@@ -26,6 +26,7 @@ type DisplayState = { playback: PlaybackState | null; next: string[]; logo: stri
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
+let firstLoadVideo: HTMLVideoElement | null = null;
 let pitch: VideoPitch | null = null;
 let lastVideoKey: { player: HTMLVideoElement; revision: number; task: Promise<void> } | null = null;
 let lastVideoTempo: { player: HTMLVideoElement; generation: string; revision: number } | null = null;
@@ -286,8 +287,11 @@ function reportVideoFailure(player: HTMLVideoElement, generation: string, code: 
   failedVideo = player;
   ++updateSequence;
   const position = player.currentTime || 0;
+  const initialLoad = firstLoadVideo === player && current.status === 'playing' &&
+    player.currentTime === 0 && player.played.length === 0 && !player.seeking;
+  firstLoadVideo = null;
   output.invalidate(videoOutput(player));
-  window.tpvDisplay.event({ type: 'error', generation, code, position });
+  window.tpvDisplay.event({ type: 'error', generation, code, position, initialLoad });
 }
 function applyVideoTempo(player: HTMLVideoElement, tempo: number): boolean {
   if (!('preservesPitch' in player)) return false;
@@ -337,7 +341,7 @@ function updateVideoKey(player: HTMLVideoElement, state: PlaybackState, adjustme
   lastVideoKey = { player, revision: key.revision, task };
   return task;
 }
-function playerFor(state: PlaybackState, keySupported: boolean): HTMLVideoElement {
+function playerFor(state: PlaybackState, keySupported: boolean, firstGenerationLoad: boolean): HTMLVideoElement {
   const player = document.createElement('video');
   player.id = 'video';
   player.playsInline = true;
@@ -349,11 +353,15 @@ function playerFor(state: PlaybackState, keySupported: boolean): HTMLVideoElemen
   };
   player.addEventListener('ended', () => report('ended'));
   player.addEventListener('error', () => reportVideoFailure(player, generation, mediaFailure(player.error?.code)));
+  const endInitialLoad = () => { if (firstLoadVideo === player) firstLoadVideo = null; };
+  player.addEventListener('playing', endInitialLoad);
+  player.addEventListener('seeking', endInitialLoad);
   player.addEventListener('pause', () => { report('checkpoint'); reportTimeline(true); });
   for (const event of ['loadedmetadata', 'durationchange', 'progress', 'canplay', 'seeked']) player.addEventListener(event, () => {
     if (video === player && current?.generation === generation && !isNative(current)) reportTimeline(true);
   });
   player.addEventListener('timeupdate', () => {
+    if (player.currentTime > 0) endInitialLoad();
     if (video === player && current?.generation === generation && !isNative(current)) reportTimeline();
     if (Date.now() - lastCheckpoint > 5000) { lastCheckpoint = Date.now(); report('checkpoint'); }
   });
@@ -368,6 +376,7 @@ function playerFor(state: PlaybackState, keySupported: boolean): HTMLVideoElemen
   video.replaceWith(player);
   video = player;
   failedVideo = null;
+  firstLoadVideo = firstGenerationLoad && state.status === 'playing' && state.position === 0 ? player : null;
   player.src = state.src;
   player.load();
   if (state.position > 0) {
@@ -406,6 +415,7 @@ window.tpvDisplay.subscribe(async (view) => {
     const previousGeneration = current?.generation;
     current = null;
     failedVideo = null;
+    firstLoadVideo = null;
     lastVideoTempo = null;
     pitch?.dispose(); pitch = null; lastVideoKey = null;
     outputRecoveryGeneration = null; rerouteRequested = false;
@@ -416,12 +426,14 @@ window.tpvDisplay.subscribe(async (view) => {
     if (previousGeneration) window.tpvDisplay.event({ type: 'silenced', generation: previousGeneration });
     return;
   }
-  const changed = !current || current.generation !== state.generation || current.src !== state.src || current.kind !== state.kind;
+  const firstGenerationLoad = current?.generation !== state.generation;
+  const changed = !current || firstGenerationLoad || current.src !== state.src || current.kind !== state.kind;
   // Media errors poison an HTML media element. Only a later authorized Resume
   // can create a fresh decoder for the same performance and checkpoint.
   const retry = !changed && current?.status === 'paused' && state.status === 'playing' && failedVideo === video;
   const transportChanged = changed || current?.status !== state.status || current.outputId !== state.outputId;
   const previousOutput = current?.outputId;
+  if (state.status === 'paused' || previousOutput !== undefined && previousOutput !== state.outputId) firstLoadVideo = null;
   if (changed) { outputRecoveryGeneration = null; rerouteRequested = false; }
   current = state;
   waiting.hidden = true; caption.textContent = [state.singer, state.title].filter(Boolean).join(' · ');
@@ -458,7 +470,7 @@ window.tpvDisplay.subscribe(async (view) => {
     return;
   }
   if (nativePlayer.snapshot()) { nativePlayer.stop(); nativeLoading = null; nativeRecovery = null; stopNativeVisuals(); }
-  const player = changed || retry ? playerFor(state, !!view.adjustment?.key) : video;
+  const player = changed || retry ? playerFor(state, !!view.adjustment?.key, firstGenerationLoad) : video;
   player.volume = state.volume;
   updateVideoTempo(player, state.generation, view.adjustment);
   const keyReady = updateVideoKey(player, state, view.adjustment);

@@ -55,7 +55,7 @@ export type Command =
   | { type: 'withdrawRequest'; requestId: string }
   | { type: 'stage'; requestId?: string }
   | { type: 'release' }
-  | { type: 'deferPlayback'; requestId: string }
+  | { type: 'deferPlayback'; requestId: string; generationId?: string }
   | { type: 'start'; generationId: string }
   | { type: 'playNow'; versionId: string; requestId: string; generationId: string }
   | { type: 'pause' } | { type: 'resume' } | { type: 'stop' } | { type: 'applause' } | { type: 'photo'; photoHash: string }
@@ -591,14 +591,21 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       break;
     }
     case 'deferPlayback': {
-      const staged = state.requests.find(r => r.id === state.stagedRequestId && r.status === 'staged' && r.id === cmd.requestId);
-      if (!staged || state.playback || !versionAllowed(staged.versionId) || !requestSingersAvailable(state, staged, nowMs)) {
-        reject('INVALID_STATE', 'The failed turn is no longer the staged song');
+      const active = cmd.generationId !== undefined;
+      const playback = state.playback;
+      const request = state.requests.find(r => r.id === cmd.requestId && (active
+        ? playback && playback.generationId === cmd.generationId && playback.status === 'playing' && playback.requestId === r.id && r.status === 'playing'
+        : !playback && state.stagedRequestId === r.id && r.status === 'staged'));
+      if (!request || !versionAllowed(request.versionId) || !requestSingersAvailable(state, request, nowMs)) {
+        reject('INVALID_STATE', 'The failed turn is no longer selected for playback');
       } else {
-        staged.status = 'accepted';
-        staged.playbackDeferredAt = state.revision + 1;
-        state.stagedRequestId = null;
-        if (state.promotedRequestId === staged.id) state.promotedRequestId = null;
+        if (active) {
+          state.playback = null;
+          if (request.round === state.currentRound) state.finalTurnBegun = false;
+        } else state.stagedRequestId = null;
+        request.status = 'accepted';
+        request.playbackDeferredAt = state.revision + 1;
+        if (state.promotedRequestId === request.id) state.promotedRequestId = null;
       }
       break;
     }
@@ -719,7 +726,9 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       }
     }
     const options = { pointsEnabled: settings.pointsEnabled !== false, applauseEnabled: settings.applauseEnabled !== false };
-    const relevant = !!audienceQueue || ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'playNow', 'applause', 'photo', 'complete', 'skip', 'stop'].includes(cmd.type);
+    const finishesPerformance = cmd.type === 'complete' || cmd.type === 'skip' || cmd.type === 'stop' ||
+      cmd.type === 'playNow' || cmd.type === 'deferPlayback' && cmd.generationId !== undefined;
+    const relevant = !!audienceQueue || finishesPerformance || ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'applause', 'photo'].includes(cmd.type);
     if (relevant) {
       try {
         let points = state.points ?? newPointsLedger(state.showId);
@@ -771,7 +780,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           }
         }
         const oldPlayback = original.playback;
-        if (oldPlayback && ['applause', 'complete', 'skip', 'stop', 'playNow'].includes(cmd.type) && !points.performances.some(item => item.generationId === oldPlayback.generationId)) {
+        if (oldPlayback && (finishesPerformance || cmd.type === 'applause') && !points.performances.some(item => item.generationId === oldPlayback.generationId)) {
           const request = original.requests.find(item => item.id === oldPlayback.requestId);
           start(oldPlayback.generationId, request);
         }
@@ -779,7 +788,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           actor: envelope.actor.role === 'singer' ? { role: 'singer', singerId: envelope.actor.id } : { role: 'host' },
           generationId: oldPlayback?.status === 'playing' ? oldPlayback.generationId : null });
         if (cmd.type === 'photo') record({ type: 'photo', eventId: `photo:${envelope.commandId}`, singerId: envelope.actor.id });
-        if (oldPlayback && (cmd.type === 'complete' || cmd.type === 'skip' || cmd.type === 'stop' || cmd.type === 'playNow'))
+        if (oldPlayback && finishesPerformance)
           record({ type: 'finish', eventId: `finish:${oldPlayback.generationId}`, generationId: oldPlayback.generationId, completed: cmd.type === 'complete' });
         if (fulfilledOffer?.claim) record({ type: 'fulfilledSongOffer', eventId: 'song-offer:' + fulfilledOffer.id,
           requesterId: fulfilledOffer.requesterId, singerId: fulfilledOffer.claim.singerId });
