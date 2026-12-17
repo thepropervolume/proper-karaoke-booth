@@ -28,22 +28,32 @@ function filenameRecording(filename: string | undefined, version: Version) {
   if (saved === identity || legacy) return { code, identity };
 }
 
+function trackNumber(value: string | undefined): string {
+  const normalized = value?.normalize('NFKC').trim() ?? '';
+  return /^\d+$/.test(normalized) ? normalized.replace(/^0+(?=\d)/, '') : '';
+}
+
 function rankedRecording(version: Version, filenames: RecordingFilenames | undefined) {
   if (version.removedFromLibrary) return;
   const provider = version.source?.provider ?? 'local';
   if (!fileProviders.has(provider)) return;
+  const savedIdentity = songIdentity(version);
+  const savedCode = karaokeTrackCode(version.djCode ?? capturedMetadataValue(version.metadataFields, 'dj code'));
+  const savedNumber = version.trackNumber ?? capturedMetadataValue(version.metadataFields, 'track number') ?? savedCode?.trackNumber;
+  const date = version.localAddedDate ?? '';
+  if (savedIdentity && savedCode && savedNumber !== undefined) {
+    const number = trackNumber(savedNumber);
+    if (number) return { id: version.id, group: JSON.stringify([savedIdentity, savedCode.code]), number, date };
+  }
   const filename = filenames && Object.hasOwn(filenames, version.id) ? filenames[version.id] : undefined;
   const parsed = filenameRecording(filename ?? capturedMetadataValue(version.metadataFields, 'filename'), version);
   const catalog = karaokeTrackCode(capturedMetadataValue(version.metadataFields, 'catalog number'));
-  const savedCode = karaokeTrackCode(version.djCode ?? capturedMetadataValue(version.metadataFields, 'dj code'));
   const code = savedCode?.code ?? catalog?.code ?? parsed?.code.code;
-  const identity = parsed?.identity ?? songIdentity(version);
+  const identity = parsed?.identity ?? savedIdentity;
   if (!code || !identity) return;
-  const raw = version.trackNumber ?? capturedMetadataValue(version.metadataFields, 'track number') ?? savedCode?.trackNumber ??
-    (catalog?.code === code ? catalog.trackNumber : undefined) ?? (parsed?.code.code === code ? parsed.code.trackNumber : undefined);
-  const normalized = raw?.normalize('NFKC').trim() ?? '';
-  const number = /^\d+$/.test(normalized) ? normalized.replace(/^0+(?=\d)/, '') : '';
-  return { id: version.id, group: JSON.stringify([identity, code]), number, date: version.localAddedDate ?? '' };
+  const number = trackNumber(savedNumber ?? (catalog?.code === code ? catalog.trackNumber : undefined) ??
+    (parsed?.code.code === code ? parsed.code.trackNumber : undefined));
+  return { id: version.id, group: JSON.stringify([identity, code]), number, date };
 }
 
 type RankedRecording = NonNullable<ReturnType<typeof rankedRecording>>;

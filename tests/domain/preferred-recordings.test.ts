@@ -59,6 +59,18 @@ test('legacy basename metadata and import order give host search and queue rules
   assert.deepEqual(unifiedLibrary(show, 'synthetic pony', filenames, 'import-oldest', 'all', []).map(song => song.id), ['same-number-newer', 'edited']);
 });
 
+test('saved artist, title and track metadata own the recording after an unrelated rename', () => {
+  const show = createInitialState('show', 'epoch');
+  show.versions = [recording('older', { djCode: 'PVOL-0127' }), recording('winner', { djCode: 'PVOL', trackNumber: '0275' }),
+    recording('different-title', { title: 'Edited Song', djCode: 'PVOL-0042' })];
+  const filenames = {
+    older: 'PVOL-0999 - Sample Singer - Synthetic Pony Club.mp4',
+    winner: 'PVOL-0001 - Another Singer - Another Song.mp4',
+    'different-title': 'PVOL-0042 - Sample Singer - Synthetic Pony Club.mp4',
+  };
+  assert.deepEqual(searchableVersions(show, { recordingFilenames: () => filenames }).map(song => song.id), ['winner', 'different-title']);
+});
+
 test('existing queue turns and playlists keep their original recording while new requests require the latest', () => {
   let show = createInitialState('show', 'epoch');
   show.versions.push(recording('older', { djCode: 'PVOL-127' }));
