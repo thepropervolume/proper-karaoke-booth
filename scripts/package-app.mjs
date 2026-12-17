@@ -105,7 +105,7 @@ try {
   await viteBuild({ root: repo, build: { outDir: join(stage, 'dist/ui'), emptyOutDir: true } });
   await Promise.all(['main/index', 'preload/index', 'preload/queue-display', 'preload/event-logs'].map(entry => bundle({
     entryPoints: [join(repo, `src/${entry}.ts`)], outfile: join(stage, `dist/${entry}.cjs`),
-    bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], sourcemap: false,
+    bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron', 'cpu-features', '*.node'], sourcemap: false,
   })));
   const cliBundle = join(stage, 'dist/control/cli.cjs');
   const cliProvenance = controlCliBuildMetadata(repo, sourceCommit);
