@@ -102,14 +102,14 @@ function deleteSingerFromRoster(state: ShowState, singerId: string): void {
   if (points.queueAwards) points.queueAwards = points.queueAwards.filter(award => award.singerId !== singerId);
   if (points.queueFacts) points.queueFacts = points.queueFacts.filter(fact => !requestIds.has(fact.requestId))
     .map(fact => ({ ...fact, sungBy: fact.sungBy.filter(id => id !== singerId) }));
-  // A turn already playing keeps the audience and applause recorded at its start.
   points.performances = points.performances.filter(turn => turn.performers.length !== 1 || turn.performers[0] !== singerId);
   for (const turn of points.performances) {
-    if (turn.generationId === state.playback?.generationId) continue;
     turn.performers = turn.performers.filter(id => id !== singerId);
     turn.eligibleListeners = turn.eligibleListeners.filter(id => id !== singerId);
-    turn.applauders = turn.applauders.filter(key => key !== `singer:${singerId}`);
     turn.singerApplause = turn.singerApplause.filter(entry => entry.singerId !== singerId);
+    // Keep the active turn's distinct prior applause independent of roster membership.
+    if (turn.generationId !== state.playback?.generationId)
+      turn.applauders = turn.applauders.filter(key => key !== `singer:${singerId}`);
   }
 }
 

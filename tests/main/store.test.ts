@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../../src/main/store';
+import { migrateShowSchema } from '../../src/main/schema-migrations';
+import { inspectShowSnapshot } from '../../src/main/show-snapshots';
 import { normalizeMissingRequest } from '../../src/domain/missing-request';
 import { applyCommand, createInitialState, type ShowState } from '../../src/domain';
 import { KJ_PICKS_ID } from '../../src/domain/collections';
@@ -120,12 +123,22 @@ test('removing an audience member during playback neither interrupts the turn no
   state.requests.push({ id: 'request-listener-test', singerId: performer.id, versionId: state.versions[0].id, status: 'playing', round: 1, order: 1 });
   const generationId = 'generation-listener-test';
   state.playback = { requestId: state.requests[0].id, generationId, status: 'playing' };
+  state.usedGenerationIds.push(generationId);
   state.points = applyPointsEvent(newPointsLedger(state.showId), { type: 'start', eventId: 'start-listener-test',
     generationId, performers: [performer.id], participants: [performer.id, listener.id] }, DEFAULT_SETTINGS).ledger;
+  state.points = applyPointsEvent(state.points, { type: 'applause', eventId: 'applause-listener-test',
+    generationId, actor: { role: 'singer', singerId: listener.id } }, DEFAULT_SETTINGS).ledger;
   const deleted = applyCommand(state, { commandId: 'delete-listener-test', showId: state.showId, hostEpoch: state.hostEpoch,
     expectedRevision: state.revision, actor: { role: 'host', id: 'host' }, command: { type: 'deleteSinger', singerId: listener.id } });
   assert.ok(deleted.outcome.ok);
   assert.deepEqual(deleted.state.playback, state.playback);
+  const database = new DatabaseSync(':memory:');
+  migrateShowSchema(database);
+  const store = new Store<ShowState>(database);
+  try {
+    store.save(deleted.state);
+    assert.equal(inspectShowSnapshot(database).singers, 1);
+  } finally { store.close(); }
   const finished = applyCommand(deleted.state, { commandId: 'complete-listener-test', showId: state.showId, hostEpoch: state.hostEpoch,
     expectedRevision: deleted.state.revision, actor: { role: 'engine', id: 'engine' }, command: { type: 'complete', generationId } });
   assert.ok(finished.outcome.ok);
