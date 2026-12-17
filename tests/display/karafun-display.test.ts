@@ -146,7 +146,7 @@ test('native display isolates video events, serializes recovery, seeks, and cann
       video.dispatchEvent(new Event('error'));
       assert.equal(events.filter(event => event.type === 'error').length, count + 1, 'a decoder reports only one failure');
       assert.equal(events.at(-1).type, 'error');
-      assert.equal(events.at(-1).initialLoad, expectedInitialLoad);
+      assert.equal(events.at(-1).initialLoad === true, expectedInitialLoad);
     };
     reportFailure(4, true);
     const retry = { ...common, generation: 'new-video', kind: 'video' };

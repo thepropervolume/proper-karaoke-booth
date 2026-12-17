@@ -291,7 +291,7 @@ function reportVideoFailure(player: HTMLVideoElement, generation: string, code: 
     player.currentTime === 0 && player.played.length === 0 && !player.seeking;
   firstLoadVideo = null;
   output.invalidate(videoOutput(player));
-  window.tpvDisplay.event({ type: 'error', generation, code, position, initialLoad });
+  window.tpvDisplay.event({ type: 'error', generation, code, position, ...(initialLoad ? { initialLoad: true } : {}) });
 }
 function applyVideoTempo(player: HTMLVideoElement, tempo: number): boolean {
   if (!('preservesPitch' in player)) return false;
