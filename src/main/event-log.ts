@@ -33,7 +33,8 @@ export class EventLog {
             const row: BoothEvent = JSON.parse(line);
             if (Number.isFinite(Date.parse(row?.time)) && EVENT_LEVELS.includes(row?.level) &&
                 typeof row.category === 'string' && typeof row.message === 'string' &&
-                (row.context === undefined || typeof row.context === 'string')) this.push(row);
+                (row.context === undefined || typeof row.context === 'string') &&
+                (row.source === undefined || typeof row.source === 'string')) this.push(row);
           } catch { /* Ignore a damaged record and keep the rest of the history. */ }
         }
       } catch { /* The current session can still record events in memory. */ }
@@ -42,9 +43,10 @@ export class EventLog {
 
   snapshot(): BoothEvent[] { return [...this.events]; }
 
-  record(level: EventLevel, category: string, message: string, context?: string): void {
+  record(level: EventLevel, category: string, message: string, context?: string, source?: string): void {
     const event: BoothEvent = { time: new Date().toISOString(), level, category: scrub(category, 60), message: scrub(message, 600),
-      ...(context ? { context: scrub(context, 80) } : {}) };
+      ...(context ? { context: scrub(context, 80) } : {}),
+      ...(source ? { source: scrub(source, 48) } : {}) };
     this.push(event);
     try {
       const bytes = readableSize(this.path);

@@ -151,7 +151,7 @@ import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './manage
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
 import { DEFAULT_YOUTUBE_COOKIES_FILENAME, isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
 import { youtubeCookieDefaultAvailable } from './youtube-cookies';
-import { youtubeIdentity } from '../domain/streaming-source';
+import { streamingSourceLabel, youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
 import { LocalShowPresence } from './local-show-presence';
 import { ShowReports } from './show-reports';
@@ -1003,12 +1003,26 @@ const showAdvance = new ShowAdvance(reason => {
   await ensureSingerDisplayReady(false);
   if (!current() || intent?.requestId !== requestId || !startIntentFence.current(state, settings, Date.now(), intent)) return { ok: false, error: 'The next song changed. Review the queue and press Play.' };
   return executeHostCommand({ type: 'start', generationId: randomUUID() }, false, null, current);
-}, (message, preparing, recovery) => {
+}, (message: string, preparing?: true, recovery?: MediaRecovery, requestId?: string, deferred?: true) => {
+  let notice = message;
   if (!preparing) {
-    eventLog?.record('error', 'Playback', 'The automatic start stopped. Review the queued song and the playback notice.');
-    bumperError = message; publishBumper();
+    const request = state.requests.find(item => item.id === (requestId ?? state.stagedRequestId));
+    const versionId = recovery?.versionId ?? request?.versionId;
+    const version = state.versions.find(item => item.id === versionId);
+    const source = version ? version.source ? streamingSourceLabel(version.source)
+      : store.media(version.id)?.dropbox ? 'Dropbox' : 'Filesystem' : undefined;
+    // Keep host-facing error detail, excluding raw stack frames and credentials
+    // from unexpected system or provider failures.
+    const reason = message.split(/[\r\n]/, 1)[0].replace(/https?:\/\/\S+/gi, '[URL]')
+      .replace(/(?:[A-Za-z]:[\\/]|\\\\|\/(?:home|Users|var|tmp|mnt|Volumes|media)\/)[^"'<>\r\n]*/g, '[path]');
+    const detail = /\b(?:authorization|bearer|password|cookie|access.token|refresh.token|api.key)\s*[:= ]/i.test(reason)
+      ? 'The source could not prepare this song.' : reason.slice(0, 400);
+    const subject = [version?.title && `“${version.title}”`, source].filter(Boolean).join(' · ');
+    notice = [subject, detail, deferred && 'Moved to the end of the queue.'].filter(Boolean).join(' ');
+    eventLog?.record('error', 'Playback', notice, undefined, source);
+    if (!deferred) { bumperError = notice; publishBumper(); }
   }
-  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, preparing ? 'info' : 'error', recovery);
+  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', notice, preparing ? 'info' : 'error', recovery);
 });
 async function startLaunchBumper(): Promise<void> {
   if (!startupBumperPending || !displayReady || shuttingDown || settings.hostSetupPending) return;
