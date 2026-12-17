@@ -3,6 +3,7 @@ import type { RemoteQueue } from './remote-queue';
 import { RoomCoHosts, type CoHostAuthority, type PermanentCoHosts } from './cohost-access';
 import { isCoHostAccountKey } from '../domain/cohost';
 import type { RemoteSingerIdentity } from '../domain/remote-singer-identity';
+import type { RoomIdentity } from '../relay/protocol';
 
 export class RemoteRelayScope {
   private readonly scope: string;
@@ -10,12 +11,12 @@ export class RemoteRelayScope {
   private revoked = false;
   readonly coHosts?: RoomCoHosts;
   constructor(private readonly queue: RemoteQueue, private readonly notify: { guests?: () => void; missing?: () => void } = {},
-    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }) {
+    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }, room?: () => RoomIdentity | undefined) {
     this.scope = queue.beginRelayScope();
     if (coHost) this.coHosts = new RoomCoHosts(coHost.permanent, token => {
       this.requireActive();
       return this.queue.coHostSinger(token, this.scope);
-    }, () => this.guests(), () => this.changed(this.notify.guests));
+    }, () => this.guests(), () => this.changed(this.notify.guests), room);
   }
   private requireActive(): void { if (!this.active) throw new Error('Guest access denied.'); }
   private changed(callback: (() => void) | undefined): void { try { callback?.(); } catch { /* Never turn a committed request into a failure. */ } }

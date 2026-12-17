@@ -2,10 +2,14 @@ import { strict as assert } from 'node:assert';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
-import { MobileAccounts } from '../../src/relay/mobile-accounts';
+import { MobileAccounts, SITE_ONLY_PASSWORD } from '../../src/relay/mobile-accounts';
+import { COHOST_EMAIL_GRANTS_HEADER, coHostEmailProof } from '../../src/relay/cohost-email-proof';
 import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
@@ -16,7 +20,8 @@ import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_H
 import { PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
-import { dispatchInternetGuestCall, type InternetGuestCall } from '../../src/main/internet-queue-client';
+import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, type InternetGuestCall } from '../../src/main/internet-queue-client';
+import { PermanentCoHosts } from '../../src/main/cohost-access';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
 
@@ -222,6 +227,92 @@ test('room contact forwards only the authorized account email and projects a boo
     const responses = [{ requestId: request.requestId, status: 200, body: { shared: true, email } }];
     assert.equal((await call('/v1/relay/host/reply', { ...identity, responses }, { token })).status, 200);
     assert.deepEqual(await (await result).json(), { shared: true });
+  }, false, true, undefined, accounts);
+});
+
+test('only a negotiated and verified email can grant co-host controls through the relay', async () => {
+  const websiteEmail = 'website-cohost@example.test', boothEmail = 'booth-cohost@example.test';
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const websiteProof = 'c'.repeat(43), unverifiedProof = 'd'.repeat(43), boothProof = 'e'.repeat(43), otherProof = 'f'.repeat(43);
+  const verifier = 'a'.repeat(32) + ':' + 'b'.repeat(128);
+  const sessions = new Map([
+    [hash(websiteProof), { id: 1, name: 'Website Co-host', email: websiteEmail, passwordHash: SITE_ONLY_PASSWORD }],
+    [hash(unverifiedProof), { id: 2, name: 'Unverified Guest', email: websiteEmail, passwordHash: 'v2:' + verifier }],
+    [hash(boothProof), { id: 3, name: 'Booth Co-host', email: boothEmail, passwordHash: 'v1:' + verifier }],
+    [hash(otherProof), { id: 4, name: 'Other Guest', email: 'other@example.test', passwordHash: SITE_ONLY_PASSWORD }],
+  ]);
+  const empty = async () => null, noop = async () => {};
+  const accounts = new MobileAccounts({
+    account: empty, registerPassword: empty, link: empty, redeem: empty, saveName: empty, issueFromSession: empty,
+    session: async digest => sessions.get(digest) ?? null, addSession: async () => false, deleteAccount: async () => false,
+    addLink: noop, removeLink: noop, removeSession: noop,
+  }, noop);
+  await fixture(async call => {
+    const directory = mkdtempSync(join(tmpdir(), 'cohost-email-relay-'));
+    const file = join(directory, 'cohosts.json'), permanent = new PermanentCoHosts(file), store = new Store<ShowState>(':memory:');
+    try {
+      const initial = createInitialState('show-00001', 'epoch-0001');
+      store.save(initial);
+      permanent.addEmail(websiteEmail); permanent.addEmail(boothEmail);
+      const identity = await (await call('/v1/relay/host/open', { slug: 'email-cohosts', openId: randomUUID() }, { token })).json()
+        .then(({ roomId, generation }) => ({ roomId, generation }));
+      let volume = 0.5, writes = 0;
+      const authority = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {});
+      const room = new RemoteRelayScope(authority, {}, { permanent, operate: (role, authorized, command) => {
+        if (!authorized()) return { role: 'guest' };
+        if (command?.action === 'volume') { volume = command.volume; writes++; }
+        return { role, show: { showId: initial.showId, hostEpoch: initial.hostEpoch, revision: 0, liveQueue: true,
+          volume, singers: [], upcoming: [], pending: [], playback: null }, ...(command ? { outcome: 'applied' } : {}) };
+      } }, () => identity);
+      const invitation = room.createInvitation(60_000);
+      const admission = (name: string) => room.authority.join(invitation, randomUUID(), hash(randomUUID()).slice(0, 43),
+        name, store.load()!.revision, undefined, { roomRulesVersion: ROOM_RULES_VERSION });
+      const website = admission('Website Singer'), unverified = admission('Unverified Singer');
+      const booth = admission('Booth Singer'), other = admission('Other Singer');
+      const modern = { [COHOST_EMAIL_GRANTS_HEADER]: permanent.emailProofs(identity).join(',') };
+      const legacy = {};
+      const poll = (headers: Record<string, string | string[]> = legacy, owner = token) =>
+        call('/v1/relay/host/poll', identity, { token: owner, headers: { 'x-tpv-cohost-mode': 'open', ...headers } });
+      const path = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
+      const options = (session: string, proof?: string) => ({ origin, token: session, headers: proof ? { 'x-tpv-cohost-account': proof } : undefined });
+      const forward = async (session: string, proof: string | undefined, advertised: boolean, expectedProof?: string, command?: unknown) => {
+        const pending = call(path + 'cohost', command ? { command } : {}, options(session, proof));
+        const { requests } = await (await poll(advertised ? modern : legacy)).json();
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].payload.emailProof, expectedProof);
+        assert.equal(requests[0].payload.email, undefined);
+        const reply = await dispatchInternetGuestCallAsync(room.authority, requests[0], () => invitation);
+        assert.equal(reply.status, 200);
+        assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token })).status, 200);
+        const response = await pending;
+        assert.equal(response.status, 200);
+        const body = await response.text();
+        assert.doesNotMatch(body, /email|accountKey|Proof|example\.test/);
+        return JSON.parse(body);
+      };
+
+      assert.equal((await poll()).status, 200);
+      assert.equal((await poll(modern, second)).status, 403);
+      assert.equal((await poll({ [COHOST_EMAIL_GRANTS_HEADER]: ['invalid', 'invalid'] })).status, 400);
+      const websiteDigest = coHostEmailProof(identity, websiteEmail), boothDigest = coHostEmailProof(identity, boothEmail);
+      assert.equal((await call(path + 'cohost', { emailProof: websiteDigest }, options(website.session, websiteProof))).status, 400);
+      assert.deepEqual(await forward(website.session, websiteProof, false), { role: 'guest' });
+      assert.deepEqual(await forward(unverified.session, unverifiedProof, true), { role: 'guest' });
+      assert.deepEqual(await forward(other.session, otherProof, true), { role: 'guest' });
+      assert.deepEqual(await forward(website.session, undefined, true), { role: 'guest' });
+      assert.equal((await forward(website.session, websiteProof, true, websiteDigest)).role, 'permanent');
+      assert.equal((await forward(booth.session, boothProof, true, boothDigest)).role, 'permanent');
+      assert.deepEqual(new PermanentCoHosts(file).listEmails(), [{ email: websiteEmail, linked: true }, { email: boothEmail, linked: true }]);
+      const command = { id: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch, revision: 0, action: 'volume', volume: 0.25 };
+      assert.equal((await forward(website.session, websiteProof, true, websiteDigest, command)).outcome, 'applied');
+      assert.equal(writes, 1);
+      assert.deepEqual(await forward(website.session, undefined, true, undefined, { ...command, id: randomUUID() }), { role: 'guest' });
+      permanent.removeEmail(websiteEmail);
+      // Even a relay using the prior poll's advertised set cannot revive the locally revoked grant.
+      assert.deepEqual(await forward(website.session, websiteProof, true, websiteDigest, { ...command, id: randomUUID() }), { role: 'guest' });
+      assert.equal(writes, 1);
+      assert.equal((await forward(booth.session, boothProof, true, boothDigest)).role, 'permanent');
+    } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
   }, false, true, undefined, accounts);
 });
 

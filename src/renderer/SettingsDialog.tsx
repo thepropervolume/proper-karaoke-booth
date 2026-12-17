@@ -342,7 +342,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Live Queue button in the toolbar to start or stop accepting requests." />
           </div>
           </> },
-        { id: 'remote-host', title: 'Remote Host Controller', keywords: 'remote browser playback mobile phone co-host link KJ username password private network TLS approve queue',
+        { id: 'remote-host', title: 'Remote Host Controller', keywords: 'remote browser playback mobile phone co-host link KJ username password private network TLS approve queue permanent co-host account email grant revoke',
           controls: <RemoteHostSettings bridge={window.tpv.remoteHostController} room={window.tpv.internetSessions}
             onManageLiveQueue={() => leavePreferences(onManageLiveQueue)}
             onManageCoHosts={() => leavePreferences(onManageCoHosts)} /> },

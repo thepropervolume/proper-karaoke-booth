@@ -1,10 +1,11 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { PermanentCoHosts, RoomCoHosts, type CoHostAuthority } from '../../src/main/cohost-access';
+import { coHostEmailProof } from '../../src/relay/cohost-email-proof';
 
 const accountKey = 'a'.repeat(64);
 const secondAccountKey = 'b'.repeat(64);
@@ -18,11 +19,11 @@ function setup(t: { after(fn: () => void): void }) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'cohosts.json');
   const active = new Map(people.map(person => [person.singerId, person.singerId]));
-  const room = () => new RoomCoHosts(new PermanentCoHosts(path), token => {
+  const room = (identity?: { roomId: string; generation: string }) => new RoomCoHosts(new PermanentCoHosts(path), token => {
     const singer = active.get(token);
     if (!singer) throw new Error('Session ended');
     return singer;
-  }, () => people, () => {});
+  }, () => people, () => {}, () => identity);
   return { path, room, active };
 }
 
@@ -45,6 +46,46 @@ test('room grants belong to an authenticated guest and end with the room; perman
   first.revoke('guest-one');
   assert.deepEqual(await first.invoke('guest-one', { accountKey }, read), { role: 'guest' });
   assert.equal(new PermanentCoHosts(path).list().length, 0);
+});
+
+test('email preapproval pins the verified account and rejects proofs from another room generation', async t => {
+  const { path, room } = setup(t);
+  const permanent = new PermanentCoHosts(path);
+  const email = 'performer@example.test';
+  permanent.addEmail(email);
+  const firstRoom = { roomId: randomUUID(), generation: randomUUID() };
+  const secondRoom = { ...firstRoom, generation: randomUUID() };
+  const first = room(firstRoom);
+  const emailProof = coHostEmailProof(firstRoom, email);
+  const matching = { accountKey, emailProof };
+  assert.deepEqual(await first.invoke('guest-one', { accountKey }, read), { role: 'guest' });
+  assert.equal((await first.invoke('guest-one', matching, read)).role, 'permanent');
+  assert.deepEqual(new PermanentCoHosts(path).listEmails(), [{ email, linked: true }]);
+  assert.deepEqual(await first.invoke('guest-one', {}, read), { role: 'guest' });
+  assert.deepEqual(await first.invoke('guest-two', { ...matching, accountKey: secondAccountKey }, read), { role: 'guest' });
+  const next = room(secondRoom);
+  assert.deepEqual(await next.invoke('guest-one', matching, read), { role: 'guest' });
+  assert.equal((await next.invoke('guest-one', { accountKey, emailProof: coHostEmailProof(secondRoom, email) }, read)).role, 'permanent');
+  next.revoke('guest-one');
+  assert.deepEqual(new PermanentCoHosts(path).listEmails(), []);
+});
+
+test('a failed first email binding preserves existing manually authorized co-host access', async t => {
+  const { path, room } = setup(t);
+  const permanent = new PermanentCoHosts(path);
+  const email = 'performer@example.test';
+  permanent.addEmail(email);
+  permanent.add(accountKey, 'Trusted Singer');
+  const identity = { roomId: randomUUID(), generation: randomUUID() };
+  const hosts = room(identity);
+  const emailFile = join(dirname(path), 'cohost-email-access.json');
+  rmSync(emailFile);
+  mkdirSync(emailFile);
+  const emailProof = coHostEmailProof(identity, email);
+  assert.equal((await hosts.invoke('guest-one', { accountKey, emailProof }, read)).role, 'permanent');
+  assert.deepEqual(await hosts.invoke('guest-two', { accountKey: secondAccountKey, emailProof }, read), { role: 'guest' });
+  hosts.promote('guest-two', 'session');
+  assert.equal((await hosts.invoke('guest-two', { accountKey: secondAccountKey, emailProof }, read)).role, 'session');
 });
 
 test('command receipts apply once, return a fresh view and respect revocation during an asynchronous operation', async t => {

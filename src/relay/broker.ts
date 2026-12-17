@@ -12,9 +12,11 @@ type Timer = unknown;
 type Options = { now?: () => number; pollTimeoutMs?: number; rpcTimeoutMs?: number; offlineAfterMs?: number;
   setTimer?: (callback: () => void, delay: number) => Timer; clearTimer?: (timer: Timer) => void };
 type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (error: RelayError) => void; cleanup: () => void };
-type Rpc = { envelope: RpcEnvelope; delivered: boolean; resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
+type Rpc = { envelope: RpcEnvelope; delivered: boolean; verifiedEmailProof?: string;
+  resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
   coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean; roomRulesEnabled?: boolean;
+  coHostEmailProofs?: ReadonlySet<string>;
   queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
   sessions: { id: string; lastHostPollAt: string; expiresAt: string }[]; truncated: boolean };
@@ -216,6 +218,8 @@ export class RelayBroker {
         delete rpc.envelope.payload.roomRules;
         delete rpc.envelope.payload.roomRulesVersion;
       }
+      if (rpc.envelope.operation === 'cohost' && rpc.verifiedEmailProof && room.coHostEmailProofs?.has(rpc.verifiedEmailProof))
+        rpc.envelope.payload.emailProof = rpc.verifiedEmailProof;
       rpc.delivered = true; requests.push(rpc.envelope);
     }
     if (!requests.length) return;
@@ -245,7 +249,7 @@ export class RelayBroker {
     });
   }
   async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
-    roomModerationEnabled = false, roomRulesEnabled = false): Promise<{ requests: RpcEnvelope[] }> {
+    roomModerationEnabled = false, roomRulesEnabled = false, coHostEmailProofs: readonly string[] = []): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -254,6 +258,7 @@ export class RelayBroker {
     if (signal?.aborted) throw new RelayError(503, 'poll-cancelled');
     if (room.poll) throw new RelayError(409, 'poll-already-pending');
     room.coHostMode = coHostMode;
+    room.coHostEmailProofs = coHostMode && coHostEmailProofs.length ? new Set(coHostEmailProofs) : undefined;
     room.roomModerationEnabled = roomModerationEnabled;
     room.roomRulesEnabled = roomRulesEnabled;
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
@@ -268,7 +273,7 @@ export class RelayBroker {
       this.dispatch(room);
     });
   }
-  async invoke(identity: RoomIdentity, input: GuestRequest, signal?: AbortSignal): Promise<GuestResponse> {
+  async invoke(identity: RoomIdentity, input: GuestRequest, signal?: AbortSignal, verifiedEmailProof?: string): Promise<GuestResponse> {
     this.running();
     const deadline = this.now() + this.rpcTimeout;
     const request = input && parseGuestRequest(input.operation, input.payload, input.session, true);
@@ -280,6 +285,7 @@ export class RelayBroker {
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter) throw new RelayError(503, 'host-offline');
     if (signal?.aborted) throw new RelayError(503, 'request-cancelled');
     if (request.operation === 'cohost' && !room.coHostMode) throw new RelayError(404, 'cohost-unavailable');
+    if (request.operation === 'cohost') delete request.payload.emailProof;
     const canWithdrawContact = request.operation === 'account-contact' && request.payload.action !== 'share';
     if (room.coHostMode === 'closed' && request.operation !== 'cohost' && request.operation !== 'resume' && !canWithdrawContact)
       throw new RelayError(403, 'live-queue-paused');
@@ -319,6 +325,7 @@ export class RelayBroker {
       };
       const abort = () => remove(new RelayError(503, 'request-cancelled'));
       const rpc: Rpc = { envelope, delivered: false, resolve, reject,
+        ...(envelope.operation === 'cohost' && envelope.payload.accountKey && verifiedEmailProof ? { verifiedEmailProof } : {}),
         cleanup: () => { this.clearTimer(timer); signal?.removeEventListener('abort', abort); } };
       timer = this.setTimer(() => remove(new RelayError(503, 'request-uncertain')), remaining);
       room.pending.set(requestId, rpc); room.queue.push(requestId); this.outstanding++;

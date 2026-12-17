@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { canonicalAccountEmail } from '../domain/account-email';
 import type { RemoteHostSettingsBridge, RemoteHostSettingsStatus } from '../domain/remote-host-controller';
 import { mobileCoHostRoomLink, validateSessionSlug, type InternetSessionBridge, type InternetSessionStatus } from '../remote/internet-session-control';
 import { SettingsHelp } from './SettingsHelp';
@@ -12,6 +13,8 @@ export function RemoteHostSettings({ bridge, room, onManageLiveQueue, onManageCo
   const [statusFailed, setStatusFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const [grantNotice, setGrantNotice] = useState<{ text: string; error?: boolean }>();
+  const [email, setEmail] = useState('');
   const running = useRef(false);
   useEffect(() => {
     let active = true, received = false;
@@ -27,16 +30,17 @@ export function RemoteHostSettings({ bridge, room, onManageLiveQueue, onManageCo
     return () => { active = false; unsubscribe(); };
   }, [room]);
 
-  async function run(action: () => Promise<void>, fallback: string, success = '') {
+  async function run(action: () => Promise<void>, fallback: string, success = '', notify = setNotice, applied?: () => void) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    setNotice(undefined);
+    notify(undefined);
     try {
       await action();
-      if (success) setNotice({ text: success });
+      applied?.();
+      if (success) notify({ text: success });
     } catch (error) {
-      setNotice({ text: error instanceof Error && error.message
+      notify({ text: error instanceof Error && error.message
         ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : fallback, error: true });
     } finally {
       running.current = false;
@@ -47,9 +51,22 @@ export function RemoteHostSettings({ bridge, room, onManageLiveQueue, onManageCo
   const roomCode = status?.suggestedSlug ?? '';
   const canStart = status?.state === 'stopped' && status.available && !!status.coHosts && !validateSessionSlug(roomCode);
   const connecting = status?.state === 'starting' || status?.state === 'reconnecting' || status?.state === 'stopping';
+  const emailGrants = status?.coHosts?.emailGrants;
+  const permanent = status?.coHosts?.permanent ?? [];
+  const grantEmail = () => {
+    if (running.current || !emailGrants) return;
+    const address = canonicalAccountEmail(email);
+    if (!address) { setGrantNotice({ text: 'Enter a valid KaraBooth account email address.', error: true }); return; }
+    if (emailGrants?.some(grant => grant.email === address)) {
+      setGrantNotice({ text: 'That email address already has permanent access.' });
+      return;
+    }
+    if (room.changeCoHost) void run(() => room.changeCoHost!({ action: 'grant-email', email: address }),
+      'Could not grant co-host access.', 'Permanent co-host access saved.', setGrantNotice, () => setEmail(''));
+  };
 
   return <div className="settings-remote-host">
-    <p>Send the room link to your co-host. After they join as a singer, grant access in <strong>Manage Co-Hosts</strong>. Playback will appear on their phone.</p>
+    <p>Send the room link to your co-host. To grant access for this room only, choose <strong>Manage Co-Hosts</strong> after they join. Playback will appear on their phone.</p>
     {link ? <>
       <label>Room link<input type="url" readOnly value={link} onFocus={event => event.currentTarget.select()} /></label>
       <div className="settings-inline-help">
@@ -73,6 +90,35 @@ export function RemoteHostSettings({ bridge, room, onManageLiveQueue, onManageCo
       </div>
     </>}
     {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+    <section className="settings-remote-host__cohosts" aria-labelledby="settings-permanent-cohosts">
+      <h4 id="settings-permanent-cohosts">Permanent co-hosts</h4>
+      <p>Add a verified The Proper Volume or KaraBooth account to let that singer control playback and the queue whenever they join an internet room on this desktop profile. Changes save immediately.</p>
+      {emailGrants && room.changeCoHost ? <>
+        <div className="settings-field">
+          <div className="settings-control-help"><label htmlFor="cohost-account-email">Co-host account email</label>
+            <SettingsHelp label="Verified co-host account help" text="For accounts created with a password and an unverified email, use Manage Co-Hosts after they join." /></div>
+          <input id="cohost-account-email" type="text" inputMode="email" autoComplete="off" autoCapitalize="none" spellCheck={false}
+          maxLength={254} value={email} onChange={event => { setEmail(event.currentTarget.value); setGrantNotice(undefined); }}
+          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); grantEmail(); } }} disabled={busy} />
+        </div>
+        <div><button type="button" className="primary" onClick={grantEmail} disabled={busy || !email.trim()}>Grant Permanent Access</button></div>
+      </> : <p className="muted">{status || statusFailed ? 'The co-host email list is unavailable.' : 'Checking co-host email access…'}</p>}
+      {!!(emailGrants?.length || permanent.length) && room.changeCoHost && <ul className="settings-remote-host__grants" aria-label="Permanent co-hosts">
+        {emailGrants?.map(grant => <li key={grant.email}>
+          <div><strong>{grant.email}</strong><small>{grant.linked ? 'Account linked' : 'Waiting for verified sign-in'}</small></div>
+          <button type="button" disabled={busy} aria-label={'Revoke permanent access for ' + grant.email}
+            onClick={() => void run(() => room.changeCoHost!({ action: 'remove-email', email: grant.email }),
+              'Could not revoke co-host access.', 'Permanent co-host access revoked.', setGrantNotice)}>Revoke</button>
+        </li>)}
+        {permanent.map(grant => <li key={grant.key}>
+          <div><strong>{grant.name}</strong><small>Granted from a room</small></div>
+          <button type="button" disabled={busy} aria-label={'Revoke permanent access for ' + grant.name}
+            onClick={() => void run(() => room.changeCoHost!({ action: 'remove-permanent', key: grant.key }),
+              'Could not revoke co-host access.', 'Permanent co-host access revoked.', setGrantNotice)}>Revoke</button>
+        </li>)}
+      </ul>}
+      {grantNotice && <p role={grantNotice.error ? 'alert' : 'status'}>{grantNotice.text}</p>}
+    </section>
     <details className="settings-remote-host__advanced">
       <summary>Advanced private-network controller</summary>
       <div className="settings-remote-host__local"><PrivateNetworkControllerSettings bridge={bridge} /></div>
