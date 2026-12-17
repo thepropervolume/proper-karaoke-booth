@@ -92,9 +92,12 @@ import { startPolicyError } from './playback-policy';
 import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
 import { DropboxCloud } from './dropbox-cloud';
+import { DropboxApiError } from './dropbox-api';
+import { streamingSourceLabel } from '../domain/streaming-source';
 import { DROPBOX_PUBLIC_APP_KEY, dropboxAppKey } from './dropbox-authorization';
 import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryProvider } from '../domain/managed-library';
 import { ManagedLibrary } from './managed-library';
+import { QueuedCloudMedia, type CloudRecording, type PreparedCloudMedia } from './queued-cloud-media';
 import { indexManagedLibrary, type ManagedLibraryEntry } from './managed-library-index';
 import { indexDropboxFolder } from './dropbox-library';
 import { isDropboxId } from '../domain/dropbox-cloud';
@@ -232,6 +235,49 @@ let hostRatings: HostSongRatings;
 let dropboxCloud: DropboxCloud | undefined;
 let managedLibrary: ManagedLibrary | undefined;
 const managedPlaybackMedia = new Map<string, StoredMedia>();
+let clearingTransferCache = false;
+function cloudPreparationError(error: unknown): string {
+  if (error instanceof Error && error.name === 'TimeoutError') return 'Preparing the video timed out.';
+  if (error instanceof Error && error.name === 'Error' && !('code' in error)) return error.message;
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  if (code === 'ENOENT' || code === 'ENOTDIR') return 'The source file could not be found. Refresh its folder in My Sources.';
+  return mediaVerificationDetail(error, false);
+}
+function reportCloudPreparationFailure(recording: CloudRecording, error: unknown): void {
+  if (shuttingDown) return;
+  const version = state.versions.find(item => item.id === recording.versionId);
+  const label = streamingSourceLabel(recording.source);
+  const song = version ? ' for “' + version.title + '”' : '';
+  eventLog?.record('error', 'Playback', label + ' preparation failed' + song + '. ' + cloudPreparationError(error));
+}
+const queuedCloudMedia = new QueuedCloudMedia(async (recording, signal) => {
+  const { versionId, source } = recording;
+  const check = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
+  // Another request for the current Dropbox recording can share its verified
+  // path. Redownloading it would delete the file used by the live player.
+  const alreadyPlaying = state.requests.some(request => request.id === state.playback?.requestId && request.versionId === versionId);
+  const dropbox = source.provider === 'dropbox'
+    ? (alreadyPlaying ? dropboxCloud?.mediaFor(versionId) : undefined) ?? await dropboxCloud!.prepare(versionId, source, check).catch(error => {
+      // Dropbox publishes its lost authorization before rejecting this download,
+      // fencing future queue work for the same account.
+      if (error instanceof DropboxApiError && error.reason === 'auth') reportCloudPreparationFailure(recording, error);
+      throw error;
+    }) : undefined;
+  const path = source.provider === 'dropbox' ? dropbox!.path : await managedLibrary!.file(source, check);
+  const { identity, fingerprint } = await fingerprintPlaybackMedia(path, check);
+  if (dropbox && dropbox.fingerprint !== fingerprint) throw new Error('The Dropbox video did not pass its integrity check.');
+  if (!await hasMp4MediaBoxes(path, identity)) throw new Error('The video is not a complete MP4. Wait for the download or sync to finish and try again.');
+  check.throwIfAborted();
+  return { media: dropbox ?? { id: versionId, path, fingerprint }, identity };
+}, () => {
+  if (shuttingDown) return;
+  pruneConnectedMedia();
+  showAdvance.changed();
+}, reportCloudPreparationFailure);
+function cloudRecording(version: Version | undefined): CloudRecording | undefined {
+  const source = version?.source;
+  if (version && (source?.provider === 'dropbox' || isManagedLibrarySource(source))) return { versionId: version.id, source };
+}
 function connectedRecordingAvailable(version: Version): boolean {
   if (isManagedLibrarySource(version.source)) return managedLibrary?.available(version.source) === true;
   return version.source?.provider !== 'dropbox' || dropboxCloud?.available(version.source) === true;
@@ -244,7 +290,7 @@ function playbackMedia(id: string): StoredMedia | undefined {
 function pruneConnectedMedia(): void {
   if (playbackTransition) return;
   const activeId = state.requests.find(request => request.id === state.playback?.requestId)?.versionId;
-  dropboxCloud?.prune(activeId);
+  dropboxCloud?.prune(activeId, queuedCloudMedia.retainedIds());
   for (const id of managedPlaybackMedia.keys()) if (id !== activeId) managedPlaybackMedia.delete(id);
 }
 
@@ -941,6 +987,24 @@ function syncQueuedDownloads(): void {
       return !media || !mediaIsBeingTrashed(media.path) && !existsSync(media.path);
     }));
 }
+function syncQueuedCloudMedia(): void {
+  if (shuttingDown || !settings || restorePending || restoreRequest) return;
+  const future = orderedFuture(state, settings.rotationMode, Date.now());
+  const pending = state.requests.filter(request => request.status === 'pending');
+  const versions = new Map(state.versions.map(version => [version.id, version]));
+  const candidates = new Map<string, CloudRecording>();
+  for (const request of [...future, ...pending]) {
+    if (candidates.has(request.versionId)) continue;
+    const version = versions.get(request.versionId);
+    const recording = cloudRecording(version);
+    if (!version || !recording || recording.source.provider === 'ftp' && clearingTransferCache ||
+        !isVersionAllowed(state, version.id, settings) || !connectedRecordingAvailable(version)) continue;
+    candidates.set(version.id, recording);
+    if (candidates.size === 3) break;
+  }
+  const stagedId = future.find(request => request.id === state.stagedRequestId)?.versionId;
+  queuedCloudMedia.reconcile([...candidates.values()], stagedId);
+}
 function playableBumpers(): BumperTrack[] {
   return [...(settings.includeBuiltInBumpers ? builtInBumpers : []), ...(bumperCatalog?.forPlayback() ?? [])];
 }
@@ -961,6 +1025,7 @@ const automaticBumper = new AutomaticBumper(automaticBumperEligible, stillEligib
 const showAdvance = new ShowAdvance(reason => {
   const request = state?.requests.find(item => item.id === state.stagedRequestId);
   const version = state?.versions.find(item => item.id === request?.versionId);
+  const recording = cloudRecording(version);
   const media = request && store?.media(request.versionId);
   const mediaPresent = !!media && existsSync(media.path);
   let ready = mediaPresent;
@@ -985,10 +1050,14 @@ const showAdvance = new ShowAdvance(reason => {
     if (failed) error = failed.message || 'The next video could not download.';
     else if (media && !mediaPresent) error = 'The saved video is missing. Download it again, then press Play.';
     if (error) { recordingFailed = true; recovery = recoveryForMedia(version.id); }
-  } else if (version && (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source))) {
-    // These sources prepare a verified file at playback, rather than storing
-    // a permanent local path when they are indexed or queued.
-    ready = true;
+  } else if (version && recording) {
+    const preparation = queuedCloudMedia.status(recording);
+    ready = preparation?.phase === 'ready';
+    if (preparation?.phase === 'failed') {
+      error = cloudPreparationError(preparation.error);
+      recovery = recoveryForMedia(version.id);
+      recordingFailed = true;
+    }
   } else if (request && !mediaPresent) {
     error = 'The saved song file is unavailable. Relink it to try again.';
     recovery = recoveryForMedia(request.versionId);
@@ -1291,6 +1360,7 @@ function broadcast(): void {
     const prepared = stageNextApproved(state, settings, Date.now(), queueMediaReady);
     if (prepared !== state) { store.save(prepared); installShowState(prepared); }
   }
+  syncQueuedCloudMedia();
   refreshAvailabilityDeadline();
   pruneConnectedMedia();
   publishTimeline();
@@ -2881,34 +2951,28 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     try {
       const { requestId, versionId } = playbackSelection(command);
       let media = versionId && playbackMedia(versionId);
-      const source = state.versions.find(version => version.id === versionId)?.source;
-      if (source?.provider === 'dropbox' && versionId && dropboxCloud && (!media || !existsSync(media.path))) {
-        const download = new AbortController();
-        mediaChecks.add(download);
-        try { media = await dropboxCloud.prepare(versionId, source, download.signal); }
-        catch (error) {
-          if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
-          const message = error instanceof Error && error.name === 'Error' && !('code' in error) ? error.message : 'Dropbox could not prepare this video. Try again.';
-          return recordingFileProblem(versionId, message);
-        } finally { mediaChecks.delete(download); }
-        if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-      }
+      const version = state.versions.find(version => version.id === versionId);
+      const source = version?.source;
       const managedSource = isManagedLibrarySource(source) ? source : undefined;
-      if (managedSource && versionId && (!media || !existsSync(media.path))) {
+      const recording = cloudRecording(version);
+      let preparedCloud: PreparedCloudMedia | undefined;
+      if (recording?.source.provider === 'ftp' && clearingTransferCache)
+        return { ok: false, preparing: true, error: 'Wait for the remote video cache to finish clearing.' };
+      if (recording && (command.type !== 'resume' || !media || !existsSync(media.path))) {
         const download = new AbortController();
         mediaChecks.add(download);
         try {
-          const path = await managedLibrary!.file(managedSource, download.signal);
+          preparedCloud = await queuedCloudMedia.forPlayback(recording, download.signal);
+          if (!await mediaIdentityMatches(preparedCloud.media.path, preparedCloud.identity))
+            preparedCloud = await queuedCloudMedia.forPlayback(recording, download.signal, true);
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-          media = { id: versionId, path, fingerprint: '' };
+          media = preparedCloud.media;
         } catch (error) {
           if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
-          const message = error instanceof Error && !('code' in error) ? error.message : 'This source could not open the video. Refresh it in My Sources and try again.';
-          return recordingFileProblem(versionId, message);
+          return (version && queuedSourceProblem(version)) ?? recordingFileProblem(versionId, cloudPreparationError(error));
         } finally { mediaChecks.delete(download); }
       }
       if (!media) return recordingFileProblem(versionId, 'The song has no playable file linked.');
-      const version = state.versions.find(version => version.id === versionId);
       const nativeVersion = version?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
       const pinned = command.type === 'resume' && activeKaraFun && activeKaraFun.generation === state.playback?.generationId &&
@@ -2930,7 +2994,8 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       const check = new AbortController(); mediaChecks.add(check);
       let sourceIdentity: MediaIdentity;
       try {
-        if (command.type === 'resume' && state.playback && verifiedPlayback?.generation === state.playback.generationId &&
+        if (preparedCloud) sourceIdentity = preparedCloud.identity;
+        else if (command.type === 'resume' && state.playback && verifiedPlayback?.generation === state.playback.generationId &&
             verifiedPlayback.id === media.id && verifiedPlayback.path === media.path && verifiedPlayback.fingerprint === media.fingerprint &&
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
         else {
@@ -3516,6 +3581,7 @@ else {
         const downloads = queuedDownloads.snapshot();
         return { timeline: playbackTimeline.snapshot(), applause: stageApplause, preparingVersionIds: new Set([
           ...downloads.pendingVersionIds, ...(downloads.activeVersionId ? [downloads.activeVersionId] : []),
+          ...queuedCloudMedia.preparingIds(),
         ]) };
       }, preferExactLocalRecording);
     let permanentCoHosts: PermanentCoHosts | undefined;
@@ -3572,6 +3638,7 @@ else {
   const cloud = dropboxCloud = new DropboxCloud({ key: cloudKey ?? DROPBOX_PUBLIC_APP_KEY, profile, openBrowser: url => shell.openExternal(url),
     versions: () => state.versions, changed: value => {
       if (shuttingDown || restorePending || restoreRequest) return;
+      void queuedCloudMedia.resetProvider('dropbox');
       sourceVisibilityRevision++;
       if (host && !host.isDestroyed()) host.webContents.send('host:dropbox-status', value);
       try { broadcast(); } catch { /* The cloud connection has already been saved. */ }
@@ -3636,7 +3703,14 @@ else {
     const active = state.requests.find(request => request.id === state.playback?.requestId)?.versionId;
     if (state.versions.some(version => version.id === active && version.source?.provider === 'ftp'))
       throw new Error('Stop the current server video before clearing its cache.');
-    await managed.clearTransferCache();
+    clearingTransferCache = true;
+    try {
+      await queuedCloudMedia.resetProvider('ftp');
+      await managed.clearTransferCache();
+    } finally {
+      clearingTransferCache = false;
+      syncQueuedCloudMedia();
+    }
     return managed.status(state.versions);
   });
   ipcMain.handle('host:dropbox-status', event => { guardHost(event.sender.id); return cloud.status(); });
@@ -4806,8 +4880,10 @@ app.on('before-quit', event => {
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
   const dropboxPending = dropboxCloud?.hasShutdownWork() ?? false;
-  const managedPending = managedLibrary?.hasWork() ?? false;
-  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), dropboxCloud?.shutdown(), managedLibrary?.shutdown()]);
+  const managedPending = queuedCloudMedia.hasWork() || (managedLibrary?.hasWork() ?? false);
+  const cloudPreparationShutdown = queuedCloudMedia.close();
+  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), cloudPreparationShutdown,
+    dropboxCloud?.shutdown(), managedLibrary?.shutdown()]);
   void karaFunAccount?.close(); activeKaraFun = null;
   partyTymeAccount?.close();activePartyTyme=null;
   youtubeSearch.cancel(); singerCapture.stop(); mobileRoomBeacon.close();

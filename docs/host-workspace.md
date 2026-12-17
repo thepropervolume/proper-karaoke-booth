@@ -217,19 +217,19 @@ Library results mark a confirmed missing local file as **File missing** and disa
 
 Open **Sources → Manage My Sources** and choose **Choose Google Drive Folder…**. On Windows and macOS, pick a folder from Google Drive for desktop with **Stream files** selected in Drive preferences. For a folder shared with you, add its Google Drive shortcut to My Drive before choosing a folder. KaraBooth follows nested Google-managed shortcuts on the same Drive mount. It skips unavailable targets and reports their count. Use **Refresh Google Drive** after files or sharing access change.
 
-KaraBooth indexes MP4 names without opening video contents. Google Drive manages on-demand downloads when you play a track.
+KaraBooth indexes MP4 names without opening video contents. It asks Google Drive to download and verify upcoming videos once their requests enter the queue. Google Drive manages the local copies.
 
 ### FTP, FTPS and SFTP folders
 
 Open **Sources → Manage My Sources → Connect Server…**. Enter the hostname, optional port, username and password, and an absolute remote folder such as `/karaoke`. For SFTP, enter the `SHA256:` host key fingerprint from your server administrator. FTPS uses explicit TLS and requires a trusted server certificate. FTP sends the password and media unencrypted. KaraBooth uses the system credential store for saved connections.
 
-The initial scan indexes MP4 files recursively. **Refresh Server Folder** updates the catalog. Playing an MP4 downloads it into a local cache and reuses the saved copy until the indexed file changes. The cache holds up to 24 GiB and videos can be up to 8 GiB each. **Clear Server Video Cache** removes cached copies, leaving server files, library entries and playlists in place.
+The initial scan indexes MP4 files recursively. **Refresh Server Folder** updates the catalog. Upcoming requests download and verify their videos in a local cache. KaraBooth reuses the saved copy until the indexed file changes. The cache holds up to 24 GiB and videos can be up to 8 GiB each. **Clear Server Video Cache** removes cached copies, leaving server files, library entries and playlists in place.
 
 ### Dropbox cloud folders
 
 Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. This works with your Dropbox account directly. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
 
-One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth downloads a temporary copy when a recording starts and clears it after playback. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
+One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth prepares temporary copies for the next few requests, starting with the staged song and approved requests. Copies are removed after playback or when the song falls outside that lookahead. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
 
 KaraBooth includes the public Dropbox App key that opens the browser sign-in. For development, set `KARABOOTH_DROPBOX_APP_KEY` or put one line in `dropbox-app-key.txt` beside the profile’s `settings.json` to use your own public App key. Custom apps need `files.metadata.read` and `files.content.read` and both redirect URIs, `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. **Full Dropbox** access lets the app browse existing shared folders. KaraBooth uses PKCE and stores the connection in system-encrypted storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://docs.dropboxapi.com/dropbox-api/docs/oauth)
 

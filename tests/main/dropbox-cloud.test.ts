@@ -21,7 +21,7 @@ const video = { '.tag': 'file', id: 'id:track', name: 'Demo Artist - Demo Song.m
   rev: 'a12345', size: videoBytes.length, content_hash: sha(Buffer.concat([sha(videoBytes.subarray(0, 4 * 1024 * 1024)),
     sha(videoBytes.subarray(4 * 1024 * 1024))])).toString('hex'), server_modified: '2026-11-12T20:00:00Z' };
 
-test('Dropbox indexes cloud metadata, preserves versions and downloads only at playback', async t => {
+test('Dropbox indexes metadata, preserves versions and retains prepared queued media', async t => {
   const profile = await mkdtemp(join(tmpdir(), 'tpv-dropbox-test-'));
   t.after(() => rm(profile, { recursive: true, force: true }));
   let state: ShowState = createInitialState('test-show', 'test-epoch');
@@ -109,6 +109,9 @@ test('Dropbox indexes cloud metadata, preserves versions and downloads only at p
   assert.equal(media.fingerprint, sha(videoBytes).toString('hex'));
   assert.deepEqual(await readFile(media.path), videoBytes);
   assert.equal(downloads, 2);
+  cloud.prune(undefined, new Set([song.id]));
+  assert.equal(cloud.mediaFor(song.id), media);
+  assert.deepEqual(await readFile(media.path), videoBytes);
   cloud.prune();
   assert.equal(cloud.mediaFor(song.id), undefined);
   includeVideo = false;
