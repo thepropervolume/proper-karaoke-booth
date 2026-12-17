@@ -5,6 +5,7 @@ import { assignPartners, partnerIds, performerIds, samePartners, validAdditional
 import { compileSongBlacklist, type SongBlacklistMatcher } from './song-blacklist';
 import { applyPointsEvent, newPointsLedger, type PointsLedger, type PointsEvent } from './points';
 import { sameSong } from './song-identity';
+import { isVersionSuperseded, supersededRecordingIds, SUPERSEDED_RECORDING, type RecordingSelection } from './preferred-recordings';
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
@@ -108,6 +109,12 @@ export function isVersionAllowed(state: ShowState, versionId: string, settings: 
 export function visibleVersions(state: ShowState, settings: BlacklistSettings = {}): Version[] {
   const blacklist = blacklistMatcher(settings);
   return state.versions.filter(version => allowedVersion(state, version, blacklist));
+}
+
+/** Library selection excludes older recordings while queue/history keep their IDs. */
+export function searchableVersions(state: ShowState, settings: BlacklistSettings & RecordingSelection = {}): Version[] {
+  const superseded = supersededRecordingIds(state.versions, settings.recordingFilenames?.());
+  return visibleVersions(state, settings).filter(version => !superseded.has(version.id));
 }
 
 /** The clock comes from the caller; the gap never starts playback itself. */
@@ -226,7 +233,7 @@ export type LocalRecordingFor = (remote: Version, state: ShowState) => string | 
 
 // This is the pure decision layer: validate the actor/revision, deduplicate the
 // command, and return a new state. The main process persists it before replying.
-export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext, localRecordingFor?: LocalRecordingFor): CommandResult {
+export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } & RecordingSelection = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext, localRecordingFor?: LocalRecordingFor): CommandResult {
   const fail = (code: string, message: string): Outcome => ({ ok: false, code, message, revision: original.revision });
   // These checks are deliberately before receipt lookup: untrusted callers must not
   // learn stored outcomes or occupy command IDs. The service still authenticates actors.
@@ -241,13 +248,14 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   let state: ShowState = JSON.parse(JSON.stringify(original));
   const blacklist = blacklistMatcher(settings);
   const versionAllowed = (versionId: string) => allowedVersion(state, state.versions.find(version => version.id === versionId), blacklist);
+  const superseded = (id: string) => isVersionSuperseded(original.versions, id, settings);
   const useLocalRecording = (versionId: string, hasPartners: boolean): string => {
     if (!localRecordingFor) return versionId;
     const remote = original.versions.find(version => version.id === versionId);
     if (!remote?.source) return versionId;
     const localId = localRecordingFor(remote, original);
     const local = localId && state.versions.find(version => version.id === localId);
-    return local && !local.source && (!hasPartners || !remote.isDuet || local.isDuet) && allowedVersion(state, local, blacklist) ? local.id : versionId;
+    return local && !local.source && (!hasPartners || !remote.isDuet || local.isDuet) && allowedVersion(state, local, blacklist) && !superseded(local.id) ? local.id : versionId;
   };
   const error: { value: { code: string; message: string } | null } = { value: null };
   const reject = (code: string, message: string) => { error.value = { code, message }; };
@@ -345,6 +353,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!nonempty(cmd.requestId) || cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Invalid request or singer');
       else if (state.requests.some(r => r.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
+      else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (!partners) reject('INVALID', 'Choose different singers currently in this show');
       else if (limitMessage) reject('LIMIT', limitMessage);
       else {
@@ -372,6 +381,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           !state.singers.some(singer => singer.id === requesterId && !singer.archived) ||
           !state.singers.some(singer => singer.id === cmd.targetId && !singer.archived)) reject('INVALID', 'Choose another singer in this room.');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (state.songOffers?.some(offer => offer.id === cmd.offerId) ||
           active.some(offer => offer.scope === cmd.scope && offer.requesterId === requesterId && offer.targetId === cmd.targetId && offer.versionId === cmd.versionId))
         reject('DUPLICATE', 'This song request is already active.');
@@ -404,6 +414,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       const limit = singerRequestLimit(state, actorId, settings.maxFutureRequestsPerSinger, nowMs);
       if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists.');
       else if (!versionAllowed(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (superseded(offer.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (limit) reject('LIMIT', limit);
       else {
         audienceQueue = { id: cmd.requestId, singerId: actorId, versionId: offer.versionId, status: 'pending', round: null, order: null };
@@ -489,6 +500,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!request || !['pending', 'accepted', 'staged'].includes(request.status)) reject('LOCKED', 'Stop the active performance before editing');
       else if (cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Choose a singer in this show or leave it unassigned');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
+      else if (cmd.versionId !== request.versionId && superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else {
         const partners = validatePartners(state, cmd, cmd.singerId, partnerIds(request));
         if (!partners) { reject('INVALID', 'Choose different singers currently in this show'); break; }
@@ -538,6 +550,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       let staged = state.requests.find(r => r.id === state.stagedRequestId && r.status === 'staged');
       if (cmd.type === 'playNow') {
         if (!versionAllowed(cmd.versionId)) { reject('NOT_AVAILABLE', 'Version is not available'); break; }
+        if (superseded(cmd.versionId)) { reject('NOT_AVAILABLE', SUPERSEDED_RECORDING); break; }
         if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) {
           reject('INVALID', 'Playback request must be new'); break;
         }

@@ -108,6 +108,14 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .dropbox-settings__picker li + li { margin-top: .25rem; }
 .dropbox-settings__picker li button { width: 100%; display: flex; justify-content: space-between; gap: .35rem; text-align: start; overflow-wrap: anywhere; }
 .source-toggles__list label { display: flex; align-items: center; gap: .5rem; }
+.managed-library-settings { display: grid; gap: 1.25rem; }
+.managed-library-source { min-width: 0; display: grid; gap: .75rem; }
+.managed-library-source + .managed-library-source { border-top: 1px solid var(--line); padding-top: 1.25rem; }
+.managed-library-source h4, .managed-library-source p { margin: 0; overflow-wrap: anywhere; }
+.managed-library-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.managed-library-form { display: grid; gap: .75rem; min-width: 0; }
+.managed-library-form label { display: grid; gap: .35rem; min-width: 0; }
+.managed-library-form input, .managed-library-form select { width: 100%; min-width: 0; }
 .source-toggles__list input { width: 1.2rem; height: 1.2rem; flex: none; }
 
 .main-panel, .rotation { padding: 22px 20px; min-width: 0; min-height: 0; overflow: auto; }

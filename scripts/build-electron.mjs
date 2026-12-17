@@ -7,7 +7,8 @@ await Promise.all(['main/index', 'preload/index', 'preload/queue-display', 'prel
   platform: 'node',
   format: 'cjs',
   target: 'node22',
-  external: ['electron'],
+  // ssh2 supports standard Node crypto without its optional native accelerators.
+  external: ['electron', 'cpu-features', '*.node'],
   sourcemap: true,
 })));
 await build({ entryPoints: ['src/control/entry.ts'], outfile: 'dist/control/cli.cjs', bundle: true,

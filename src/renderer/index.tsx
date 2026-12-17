@@ -10,6 +10,7 @@ import brandLogoDark from '../../assets/branding/logo-dark.svg';
 import brandLogoLight from '../../assets/branding/logo-light.svg';
 import type { Command, ShowState, SongRequest, Version } from '../domain/index';
 import { isVersionAllowed, requestSingersAvailable, orderedFuture, remainingPauseSeconds, visibleVersions } from '../domain/index';
+import { supersededRecordingIds, SUPERSEDED_RECORDING } from '../domain/preferred-recordings';
 import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availability';
 import { DEFAULT_SETTINGS, SOURCE_IDS, nextAccentColor, type Settings } from '../domain/settings';
 import { appearanceFontStack } from '../domain/appearance-font';
@@ -102,6 +103,8 @@ import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
 import { ProviderReauthenticationNotice } from './ProviderReauthenticationNotice';
 import { DropboxCloudSettings, useDropboxStatus } from './DropboxCloudSettings';
 import type { DropboxCloudBridge } from '../domain/dropbox-cloud';
+import { ManagedLibrarySettings, useManagedLibraryStatus } from './ManagedLibrarySettings';
+import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryBridge } from '../domain/managed-library';
 import { SourceToggles } from './SourceToggles';
 import { isCatalogOnlySource, searchSourceChoices, sourceSearchPatch } from '../domain/source-visibility';
 import type { PartyTymeBridge, PartyTymeSearchReply } from '../domain/partytyme';
@@ -201,6 +204,7 @@ declare global {
       youtubeSearch: YouTubeSearchBridge;
       karaFun: KaraFunBridge;
       dropboxCloud?: DropboxCloudBridge;
+      managedLibrary?: ManagedLibraryBridge;
       partyTyme: PartyTymeBridge;
       karaFunMix: KaraFunMixBridge;
       chooseRatingProfile: () => Promise<string | null>;
@@ -291,6 +295,7 @@ function App() {
   }, []);
   const karaFunAccount = useKaraFunAccount(window.tpv.karaFun);
   const dropboxStatus = useDropboxStatus(window.tpv.dropboxCloud);
+  const managedLibraryStatus = useManagedLibraryStatus(window.tpv.managedLibrary);
   const partyTymeAccount = usePartyTymeAccount(window.tpv.partyTyme);
   const partyTymePlayable = partyTymeAccount.state === 'connected' && partyTymeAccount.premium;
   const [appVersion, setAppVersion] = useState('');
@@ -621,11 +626,14 @@ function App() {
   }, [queueMenu]);
 
   const blacklist = useMemo(() => compileSongBlacklist(settings), [settings.songBlacklist, settings.artistBlacklist]);
+  const supersededVersions = useMemo(() => supersededRecordingIds(state?.versions ?? [], libraryFilenames), [state?.versions, libraryFilenames]);
   const versions = useMemo(() => {
     const availableDropbox = new Set(dropboxStatus.availableVersionIds);
-    return state ? visibleVersions(state).filter(version => !blacklist.isBlocked(version) &&
-      (version.source?.provider !== 'dropbox' || availableDropbox.has(version.id))) : [];
-  }, [state, blacklist, dropboxStatus]);
+    const availableManaged = new Set(managedLibraryStatus.availableVersionIds);
+    return state ? visibleVersions(state).filter(version => !supersededVersions.has(version.id) && !blacklist.isBlocked(version) &&
+      (version.source?.provider !== 'dropbox' || availableDropbox.has(version.id)) &&
+      (!isManagedLibrarySource(version.source) || availableManaged.has(version.id))) : [];
+  }, [state, blacklist, dropboxStatus, managedLibraryStatus, supersededVersions]);
   const libraryTags = useMemo(() => libraryTagOptions(versions), [versions]);
   const activeLibraryTag = libraryTags.some(tag => tag.key === libraryTagFilter) ? libraryTagFilter : '';
   useEffect(() => {
@@ -635,10 +643,13 @@ function App() {
   const hostVersionAllowed = (versionId: string) => !!(state && isVersionAllowed(state, versionId) && !blacklist.isBlocked(state.versions.find(version => version.id === versionId) ?? {}));
   const communityCatalogScope = JSON.stringify([settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility]);
   const dropboxSearchable = dropboxStatus.state === 'connected' && !!dropboxStatus.selection;
+  const managedSources = managedLibraryStatus.sources;
   const sourceChoices = settings.librarySourceOrder.filter(provider => settings.sourceVisibility[provider] && !isCatalogOnlySource(provider) &&
-    (provider !== 'dropbox' || dropboxSearchable));
+    (provider !== 'dropbox' || dropboxSearchable) && (!isManagedLibraryProvider(provider) || managedSources[provider].connected));
   const savedSourceFilters = browseSession?.sources ?? settings.librarySourceFilters;
-  const sourceFilters = useMemo(() => savedSourceFilters.filter(provider => !isCatalogOnlySource(provider) && (provider !== 'dropbox' || dropboxSearchable)), [savedSourceFilters, dropboxSearchable]);
+  const sourceFilters = useMemo(() => savedSourceFilters.filter(provider => !isCatalogOnlySource(provider) &&
+    (provider !== 'dropbox' || dropboxSearchable) && (!isManagedLibraryProvider(provider) || managedSources[provider].connected)),
+  [savedSourceFilters, dropboxSearchable, managedSources]);
   const sourceFilterKey = sourceFilters.join(',');
   const offersSource = (provider: SongResultProvider) => (!activeLibraryTag || provider === 'local') &&
     settings.sourceVisibility[provider] && (!sourceFilters.length || sourceFilters.includes(provider));
@@ -1428,7 +1439,9 @@ function App() {
             </form>
           </details>
         </>}
-        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} /><KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
+        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
+            <ManagedLibrarySettings bridge={window.tpv.managedLibrary} status={managedLibraryStatus} /></section>}
+          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
             <button type="button" onClick={() => setHiddenBulkId(null)}>Show Cache Progress</button>
@@ -1492,7 +1505,7 @@ function App() {
         {screen === 'playlists' && <CollectionsPanel view={collectionView} singerTarget={collectionSinger} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
           onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
           loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} singers={state.singers}
-          playlistAvailability={{ show: state, availableVersions: versions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
+          playlistAvailability={{ show: state, availableVersions: versions, superseded: supersededVersions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
           selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack,
             recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
@@ -1598,7 +1611,7 @@ function App() {
       onClose={() => setWorkspaceViewOpen(false)} onSave={async name => setSettings(await window.tpv.saveSettings(
         saveHostWorkspaceView(settings.hostWorkspaceViews, name, { layout: settings.layout, hostVisiblePanels,
           hostPanelSizes: panelSizesRef.current, hostPreviewPosition: settings.hostPreviewPosition })))} />}
-    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} libraryColumns={columnChoices} initialSection={settingsSection} focusRequest={settingsFocusRequest} searchInput={preferencesSearchInput} dropboxStatus={dropboxStatus}
+    {settingsOpen && <SettingsDialog value={settings} path={settingsPath} shortcutsPath={shortcutsPath} shortcuts={shortcuts} libraryColumns={columnChoices} initialSection={settingsSection} focusRequest={settingsFocusRequest} searchInput={preferencesSearchInput} dropboxStatus={dropboxStatus} managedSources={managedSources}
       onManageCoHosts={focusCoHosts}
       onManageLiveQueue={() => { setSettingsOpen(false); navigateWorkspace('remote'); }} onSaveShortcuts={async value => { setBusy(true); try { setShortcuts(await window.tpv.saveShortcuts(value)); } finally { setBusy(false); } }} onClose={() => setSettingsOpen(false)} onSave={async value => { setBusy(true); try { const saved = await window.tpv.saveSettings(value); setSettings(saved); } finally { setBusy(false); } }} />}
     {editingVersion && <EditMetadataDialog version={editingVersion} onClose={() => setEditingVersion(null)} onSave={async (title, artist, isDuet, hostAnnotations) => {
@@ -1641,6 +1654,7 @@ function App() {
     </div>}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}
       singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds) => {
+      if (supersededVersions.has(queueVersion.id)) throw new Error(SUPERSEDED_RECORDING);
       if (missingLocalMedia.has(queueVersion.id)) throw new Error('The source file is unavailable. Relink it in Song Library before queueing.');
       let queueNotice = '';
       await requestWithSinger(choice, {

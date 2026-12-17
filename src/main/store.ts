@@ -262,15 +262,6 @@ export class Store<T> {
     return result.changes === 1;
   }
 
-  /** Re-indexing an already imported Dropbox path keeps its proven hash and saved recording ID. */
-  markDropboxMedia(expected: StoredMedia, dropbox: DropboxSnapshot): void {
-    this.assertAuthority();
-    if (expected.dropbox || !/^[a-f0-9]{64}$/.test(expected.fingerprint)) return;
-    this.db.prepare(`INSERT OR IGNORE INTO dropbox_media (version_id, size, mtime_ms)
-      SELECT id, ?, ? FROM media WHERE id=? AND path=? AND fingerprint=?`)
-      .run(dropbox.size, dropbox.mtimeMs, expected.id, expected.path, expected.fingerprint);
-  }
-
   /** Content-identical local files share one host-only vote, independent of filenames or metadata. */
   localSongRatings(keys: LocalRecordingKey[]): SongRating[] {
     parseRecordingKeys(keys);

@@ -73,3 +73,49 @@ test('LAN HTTP and relay authority hide blacklisted metadata and reject stale gu
     assert.deepEqual(store.load()!.policy, originalPolicy);
   } finally { if (lan) await lan.close(); if (internet) await internet.close(); relay?.close(); store.close(); }
 });
+
+test('LAN and relay catalog retire a replaced DJ recording while the original request stays visible', async () => {
+  const store = new Store<ShowState>(':memory:');
+  let lan: Awaited<ReturnType<typeof http>> | undefined, internet: typeof lan;
+  let relay: RemoteRelayScope | undefined;
+  try {
+    let state = createInitialState('show-00001', 'epoch-0001');
+    const song = { artist: 'Synthetic Artist', title: 'Testing Tonight', rating: 'clean' as const };
+    state.versions.push({ ...song, id: 'version-first' }, { ...song, id: 'version-other', djCode: 'ALT-002' });
+    store.save(state);
+    const settings = parseSettings({}), filenames = { 'version-first': 'PVOL-0127 - Synthetic Artist - Testing Tonight.mp4',
+      'version-current': 'PVOL-0275 - Synthetic Artist - Testing Tonight.mp4' };
+    const coordinator = new RemoteAuthorityCoordinator(store, () => ({ ...settings, recordingFilenames: () => filenames }), value => { state = value; });
+    const queue = coordinator.getAuthority();
+    const lanGuest = queue.join(queue.createInvitation(60_000), 'lan-join-0001', secret(), 'LAN Singer', state.revision);
+    relay = new RemoteRelayScope(queue);
+    const relayGuest = relay.authority.join(relay.createInvitation(60_000), 'relay-join-0001', secret(), 'Remote Singer', state.revision,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
+    lan = await http(queue); internet = await http(relay.authority);
+    const before = queue.snapshot(lanGuest.session);
+    const original = { commandId: 'old-request-0001', showId: before.showId, hostEpoch: before.hostEpoch,
+      expectedRevision: before.revision, versionId: 'version-first' };
+    assert.equal((await lan.post('/api/v1/request', { command: original }, lanGuest.session)).ok, true);
+    state.versions.push({ ...song, id: 'version-current' }); state.revision++; store.save(state);
+    assert.equal(queue.catalogItem(lanGuest.session, 'version-first'), null);
+    assert.equal(queue.snapshot(lanGuest.session).requests[0].versionId, 'version-first');
+    for (const [api, guest] of [[lan, lanGuest], [internet, relayGuest]] as const) {
+      const projection = await api.post('/api/v1/snapshot', {}, guest.session);
+      assert.deepEqual(projection.catalog.map((entry: { id: string }) => entry.id).sort(), ['version-current', 'version-other']);
+      const matches = await api.post('/api/v1/catalog', { offset: 0, limit: 50, query: 'Testing Tonight' }, guest.session);
+      assert.deepEqual(matches.items.map((entry: { id: string }) => entry.id).sort(), ['version-current', 'version-other']);
+      const rejected = await api.post('/api/v1/request', { command: { ...original, commandId: 'stale-request-0002',
+        expectedRevision: projection.revision } }, guest.session);
+      assert.equal(rejected.ok, false); assert.equal(rejected.code, 'NOT_AVAILABLE');
+      assert.match(rejected.message, /newer version/);
+    }
+    assert.equal((await lan.post('/api/v1/request', { command: original }, lanGuest.session)).ok, true);
+    assert.equal(state.requests.length, 1);
+    state.policy.excludeVersionIds.push('version-current'); state.revision++; store.save(state);
+    assert.deepEqual(queue.catalog(lanGuest.session).items.map(item => item.id), ['version-other']);
+    state.policy.excludeVersionIds = []; state.revision++; store.save(state);
+    const current = { ...original, commandId: 'current-request-01', expectedRevision: state.revision, versionId: 'version-current' };
+    assert.equal((await internet.post('/api/v1/request', { command: current }, relayGuest.session)).ok, true);
+    assert.equal(state.requests.at(-1)?.versionId, 'version-current');
+  } finally { if (lan) await lan.close(); if (internet) await internet.close(); relay?.close(); store.close(); }
+});

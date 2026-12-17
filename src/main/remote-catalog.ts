@@ -3,7 +3,7 @@ import { visibleVersions, type BlacklistSettings, type ShowState, type Version }
 import type { SourceId } from '../domain/settings';
 import { recordingKeyFor, type RecordingKey } from '../domain/song-rating';
 import { compileSongBlacklist } from '../domain/song-blacklist';
-import { sourceForVersion } from '../domain/source-visibility';
+import { guestSourceForVersion, sourceForVersion } from '../domain/source-visibility';
 import type { Song } from '../remote/client';
 import { karaFunCatalogNumber } from '../domain/karafun';
 import { karaokeBrand, karaokeTrackCode } from '../domain/karaoke-brand';
@@ -86,7 +86,7 @@ export function guestCatalogSong(version: Version, local?: LibraryResultMetadata
     releaseYear: Number(capture('release year')), isDuet: version.isDuet,
     explicit: rating === 'explicit' ? true : rating === 'clean' ? false : undefined,
   });
-  return { id, title, artist, source: sourceForVersion(version), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
+  return { id, title, artist, source: guestSourceForVersion(version), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
 }
 
 const safeText = (value: string) => typeof value === 'string' && value.length <= 500 && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
@@ -208,7 +208,7 @@ export class RemoteCatalog {
       const key = recordingKeyFor(track.source)!;
       const existing = exact.get(key);
       if (existing === undefined) return state.policy.includeVersionIds === null;
-      return !!existing && sourceForVersion(existing) === source && visible.has(existing.id);
+      return !!existing && guestSourceForVersion(existing) === source && visible.has(existing.id);
     });
   }
 

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ManagedLibraryBridge, ManagedLibraryProvider } from '../domain/managed-library';
 import type { ImportSelection } from '../domain/import-job';
 import type { RoomModerationReport } from '../domain/room-moderation';
 import type { HostPhotoReviewState } from '../domain/photo';
@@ -22,6 +23,19 @@ contextBridge.exposeInMainWorld('tpv', {
     retry: (id: string) => ipcRenderer.invoke('host:partytyme-retry', id),
     subscribe: (callback: (value: unknown) => void) => { const listener=(_event:unknown,value:unknown)=>callback(value);ipcRenderer.on('host:partytyme-account',listener);return()=>ipcRenderer.removeListener('host:partytyme-account',listener); },
   },
+  managedLibrary: {
+    status: () => ipcRenderer.invoke('host:managed-library-status'),
+    chooseDriveFolder: () => ipcRenderer.invoke('host:managed-library-drive'),
+    connectTransfer: input => ipcRenderer.invoke('host:managed-library-connect', input),
+    refresh: (provider: ManagedLibraryProvider) => ipcRenderer.invoke('host:managed-library-refresh', provider),
+    disconnect: (provider: ManagedLibraryProvider) => ipcRenderer.invoke('host:managed-library-disconnect', provider),
+    clearTransferCache: () => ipcRenderer.invoke('host:managed-library-clear-cache'),
+    subscribe: callback => {
+      const listener: Parameters<typeof ipcRenderer.on>[1] = (_event, status) => callback(status);
+      ipcRenderer.on('host:managed-library-status', listener);
+      return () => ipcRenderer.removeListener('host:managed-library-status', listener);
+    },
+  } satisfies ManagedLibraryBridge,
   dropboxCloud: {
     status: () => ipcRenderer.invoke('host:dropbox-status'),
     connect: () => ipcRenderer.invoke('host:dropbox-connect'),

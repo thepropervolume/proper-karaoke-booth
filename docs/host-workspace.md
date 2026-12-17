@@ -126,7 +126,7 @@ With **All Songs** selected, type at least two characters in global search to in
 
 Connected catalogs search as you type. The indicator in Song Library stays visible while results are pending, and you can select any results already shown. KaraFun results, including previously saved recordings, are hidden until Sources reports a connected account. Signing out hides pending search replies immediately. Other libraries stay available. Generic YouTube results, including cached recordings, are the last fallback even when sorting: they are hidden when another visible source has the same artist and title. Fresh YouTube discoveries also defer to an existing saved YouTube recording. Missing artists and different live/remix titles stay distinct. This changes discovery visibility, not your saved recordings, metadata, ratings or queue.
 
-When Booth has verified that one recording replaces another from the same brand, search shows the newest available revision. For example, **Conceited** by Lola Young shows **PVOL-0303** from The Proper Volume when that video and **PVOL-0086** are both available. Karaoke Nerds results qualify when the catalog supplies a verified full producer number. Alternate keys, backing-vocal mixes, instrumentals, and unverified versions remain separate. An older revision can still appear when its replacement is missing or filtered out. Existing playlists and requests keep their exact recordings.
+For library recordings with the same artist, title and DJ code, search and new requests use the highest track number. For example, **PVOL-275** replaces **PVOL-127** for **Pink Pony Club** by Chappell Roan. The rule applies across folders and connected library sources. A temporarily unavailable replacement stays preferred. Existing requests keep their exact recordings, and older playlist entries remain visible with a “Newer recording available in the library” status. Recordings from other DJ codes stay available. External provider discovery keeps its own recording identities.
 
 Open **Preferences → Library & Sources → YouTube Search** and choose **Trusted channels only** for stricter curation. Add channel IDs or handles under **Trusted YouTube channels**, or import a Google Takeout subscriptions CSV or JSON file. The app does not sign into the private subscriptions feed or extract browser cookies. **Block Channel** on a candidate persists a channel rule; blocked IDs/handles override approvals. A subscribed channel still needs a karaoke-indicated candidate.
 
@@ -213,21 +213,27 @@ Use **Relink File** when the song moved or disappeared. If you select a differen
 
 Library results mark a confirmed missing local file as **File missing** and disable queueing. Use **Relink File** from the row’s context menu to locate the original. If a cloud-synced file is still downloading or temporarily unreadable, let it finish syncing and press **Play** to retry.
 
+### Google Drive folders
+
+Open **Sources → Manage My Sources** and choose **Choose Google Drive Folder…**. On Windows and macOS, pick a folder from Google Drive for desktop with **Stream files** selected in Drive preferences. For a folder shared with you, add its Google Drive shortcut to My Drive before choosing a folder. KaraBooth follows nested Google-managed shortcuts on the same Drive mount. It skips unavailable targets and reports their count. Use **Refresh Google Drive** after files or sharing access change.
+
+KaraBooth indexes MP4 names without opening video contents. Google Drive manages on-demand downloads when you play a track.
+
+### FTP, FTPS and SFTP folders
+
+Open **Sources → Manage My Sources → Connect Server…**. Enter the hostname, optional port, username and password, and an absolute remote folder such as `/karaoke`. For SFTP, enter the `SHA256:` host key fingerprint from your server administrator. FTPS uses explicit TLS and requires a trusted server certificate. FTP sends the password and media unencrypted. KaraBooth uses the system credential store for saved connections.
+
+The initial scan indexes MP4 files recursively. **Refresh Server Folder** updates the catalog. Playing an MP4 downloads it into a local cache and reuses the saved copy until the indexed file changes. The cache holds up to 24 GiB and videos can be up to 8 GiB each. **Clear Server Video Cache** removes cached copies, leaving server files, library entries and playlists in place.
+
 ### Dropbox cloud folders
 
-Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
+Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. This works with your Dropbox account directly. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
 
 One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth downloads a temporary copy when a recording starts and clears it after playback. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
 
-Development builds enable the Dropbox controls when a Dropbox App key is supplied through `KARABOOTH_DROPBOX_APP_KEY` or one line in `dropbox-app-key.txt` beside the profile’s `settings.json`. Configure a scoped app with `files.metadata.read` and `files.content.read` and register `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. Select **Full Dropbox** access during app registration to browse existing shared folders. KaraBooth uses Dropbox’s browser sign-in with PKCE and system credential storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://www.dropbox.com/developers/reference/oauth-guide)
+KaraBooth includes the public Dropbox App key that opens the browser sign-in. For development, set `KARABOOTH_DROPBOX_APP_KEY` or put one line in `dropbox-app-key.txt` beside the profile’s `settings.json` to use your own public App key. Custom apps need `files.metadata.read` and `files.content.read` and both redirect URIs, `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. **Full Dropbox** access lets the app browse existing shared folders. KaraBooth uses PKCE and stores the connection in system-encrypted storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://docs.dropboxapi.com/dropbox-api/docs/oauth)
 
-### Dropbox desktop folders
-
-Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Desktop Folder…** and select it. KaraBooth reads the folder through the local filesystem using the Dropbox desktop app. It indexes the MP4 filenames and filesystem metadata. Each recording appears under **Filesystem** and goes through the normal queue.
-
-Dropbox fetches an online-only video when Booth opens it to prepare playback. Allow time for Dropbox to download and verify that file. Dropbox controls how long the downloaded copy takes up disk space. Use its online-only command to reclaim the space after a show. Folders excluded from the desktop sync cannot be indexed. For a show with limited connectivity, use Dropbox to make the songs available offline in advance.
-
-Choose the same folder again to add new files. Previously linked paths keep their recording IDs. To remove entries, use the library manager. The media in Dropbox belongs to you and stays in place. Other hosts can choose the same shared folder from their own signed-in Dropbox desktop app.
+Songs added earlier from a Dropbox-synced folder stay in **Filesystem** with their saved paths, recording IDs, playlists and history. They play when the saved files are available. The cloud connection creates its own Dropbox library entries when you select a cloud folder.
 
 ## Catalog and KJ Picks
 
@@ -239,7 +245,7 @@ Choose **Filter → Duets** to show recordings marked with a **Duet** badge. Kar
 
 The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any result for the common menu. KaraFun and Party Tyme results appear when you have an eligible account connection.
 
-In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem and the configured Dropbox cloud connection. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
+In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem, Dropbox, Google Drive and FTP / SFTP. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The shared service schedules upstream refreshes centrally. The catalog status reports the latest successful refresh when known. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 
