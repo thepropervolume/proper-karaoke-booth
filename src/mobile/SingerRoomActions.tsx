@@ -3,7 +3,7 @@ import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote } from '@ionic/
 import { chevronForwardOutline, imagesOutline, musicalNotesOutline, pulseOutline, starOutline, timeOutline } from 'ionicons/icons';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import { canSubmitGuestPhoto, type GuestView, type SingerClient, type Song } from '../remote/client';
-import { guestPhotoCopy, prepareGuestPhoto } from '../remote/photo';
+import { guestPhotoInstruction, prepareGuestPhoto } from '../remote/photo';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 
 type Props = { client: SingerClient; view: GuestView; listen: (view: GuestView) => void };
@@ -87,22 +87,27 @@ export function SingerPhotoSubmission({ client, view, listen, standalone = false
   const [photoBusy, setPhotoBusy] = useState(false);
   if (!canSubmitGuestPhoto(view.snapshot)) return null;
   const photoLive = view.snapshot?.photoLive === true;
-  const photoCopy = guestPhotoCopy(photoLive);
   const locked = view.busy || view.uncertain || view.connection !== 'live' || view.snapshot?.roomRules?.acceptedAt === null;
+  const sendPhoto = (live: boolean) => {
+    if (!photo || photoBusy || locked) return;
+    setPhotoError('');
+    setPhotoBusy(true);
+    void prepareGuestPhoto(photo).then(data => client.sendPhoto(data, listen, live))
+      .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
+      .finally(() => setPhotoBusy(false));
+  };
   const form = <form onSubmit={event => {
         event.preventDefault();
-        if (!photo || photoBusy) return;
-        setPhotoError('');
-        setPhotoBusy(true);
-        void prepareGuestPhoto(photo).then(data => client.sendPhoto(data, listen, photoLive))
-          .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
-          .finally(() => setPhotoBusy(false));
+        sendPhoto(false);
       }}>
-        <p>{photoCopy.instruction}</p>
+        <p>{guestPhotoInstruction(photoLive)}</p>
         <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={locked || photoBusy}
           onChange={event => setPhoto(event.currentTarget.files?.[0] ?? null)} /></label>
+        {photoLive && <IonButton type="button" className="singer-ion-action" expand={standalone ? 'block' : undefined} shape="round"
+          disabled={locked || photoBusy || !photo} onClick={() => sendPhoto(true)}>Show on Screen</IonButton>}
         <IonButton type="submit" className="singer-ion-action" expand={standalone ? 'block' : undefined} shape="round"
-          disabled={locked || photoBusy || !photo}>{photoBusy ? 'Preparing…' : photoCopy.action}</IonButton>
+          fill={photoLive ? 'outline' : undefined} disabled={locked || photoBusy || !photo}>Send for Review</IonButton>
+        {photoBusy && <p role="status">Preparing and sending photo…</p>}
         {photoError && <p role="alert">{photoError}</p>}
       </form>;
   return standalone ? form : <details><summary>Send a Photo to the Screen</summary>{form}</details>;

@@ -33,8 +33,8 @@ export async function prepareGuestPhoto(file: File, { maxDimension = 1280, maxBy
     URL.revokeObjectURL(url);
   }
 }
-export function guestPhotoCopy(live: boolean): { instruction: string; action: string } {
+export function guestPhotoInstruction(live: boolean): string {
   return live
-    ? { instruction: 'This photo can appear on the singer screen immediately.', action: 'Show on Screen' }
-    : { instruction: 'The host reviews your photo before it can appear on the singer screen.', action: 'Send for Review' };
+    ? 'Choose whether to show your photo immediately or send it to the host for review.'
+    : 'The host reviews your photo before it can appear on the singer screen.';
 }
