@@ -60,7 +60,8 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
     const cliProvenance = controlCliBuildMetadata(repo, commit);
     for (const entry of ['main/index', 'preload/index', 'preload/queue-display', 'preload/event-logs', 'control']) {
       const source = entry === 'control' ? 'src/control/entry.ts' : `src/${entry}.ts`;
-      const result = await build({ entryPoints: [join(repo, source)], bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], write: false,
+      const result = await build({ entryPoints: [join(repo, source)], bundle: true, platform: 'node', format: 'cjs', target: 'node24', write: false,
+        ...(entry === 'control' ? {} : { external: ['electron', 'cpu-features', '*.node'] }),
         ...(entry === 'control' ? { define: controlCliDefines(cliProvenance) } : {}) });
       assert.deepEqual(extract(entry === 'control' ? 'dist/control/cli.cjs' : `dist/${entry}.cjs`), Buffer.from(result.outputFiles[0].contents));
     }
