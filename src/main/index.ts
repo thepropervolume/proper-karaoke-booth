@@ -980,7 +980,7 @@ const showAdvance = new ShowAdvance(reason => {
     if (recordingFailed) recovery = recoveryForMedia(version.id);
   } else if (version?.source?.provider === 'youtube') {
     const failed = queuedDownloads.snapshot().failures.find(item => item.versionId === version.id);
-    if (failed) error = 'The next video could not download. Retry the download, then press Play.';
+    if (failed) error = failed.message || 'The next video could not download.';
     else if (media && !mediaPresent) error = 'The saved video is missing. Download it again, then press Play.';
     if (error) { recordingFailed = true; recovery = recoveryForMedia(version.id); }
   } else if (version && (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source))) {
@@ -992,7 +992,7 @@ const showAdvance = new ShowAdvance(reason => {
       recovery = recoveryForMedia(version.id);
     }
   } else if (request && !mediaPresent) {
-    error = 'The next song file is unavailable. Relink it, then press Play.';
+    error = 'The saved song file is unavailable. Relink it to try again.';
     recovery = recoveryForMedia(request.versionId);
     recordingFailed = true;
   }
@@ -1014,7 +1014,7 @@ function reportQueuedStartProblem(message: string, preparing?: true, recovery?: 
     const request = state.requests.find(item => item.id === (requestId ?? state.stagedRequestId));
     const versionId = recovery?.versionId ?? request?.versionId;
     const version = state.versions.find(item => item.id === versionId);
-    const source = version ? version.source ? streamingSourceLabel(version.source)
+    const source = version ? version.discoveryOrigin === 'karaokenerds' ? 'Karaoke Nerds' : version.source ? streamingSourceLabel(version.source)
       : store.media(version.id)?.dropbox ? 'Dropbox' : 'Filesystem' : undefined;
     // Keep host-facing error detail, excluding raw stack frames and credentials
     // from unexpected system or provider failures.
@@ -1022,9 +1022,10 @@ function reportQueuedStartProblem(message: string, preparing?: true, recovery?: 
       .replace(/(?:[A-Za-z]:[\\/]|\\\\|\/(?:home|Users|var|tmp|mnt|Volumes|media)\/)[^"'<>\r\n]*/g, '[path]');
     const detail = /\b(?:authorization|bearer|password|cookie|access.token|refresh.token|api.key)\s*[:= ]/i.test(reason)
       ? 'The source could not prepare this song.' : reason.slice(0, 400);
-    const subject = [version?.title && `“${version.title}”`, source].filter(Boolean).join(' · ');
-    notice = [subject, detail, deferred && 'Moved to the end of the queue.'].filter(Boolean).join(' ');
-    eventLog?.record('error', 'Playback', notice, undefined, source);
+    const title = version?.title ? `“${version.title}”` : undefined;
+    const explanation = [detail, deferred && 'Moved to the end of the queue.'].filter(Boolean).join(' ');
+    notice = [!recovery && title, source, explanation].filter(Boolean).join(' · ');
+    eventLog?.record('error', 'Playback', [title, explanation].filter(Boolean).join(' · '), undefined, source);
     if (!deferred) { bumperError = notice; publishBumper(); }
   }
   if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', notice, preparing ? 'info' : 'error', recovery);
