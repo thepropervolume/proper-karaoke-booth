@@ -93,7 +93,6 @@ import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from 
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
 import { DropboxCloud } from './dropbox-cloud';
 import { DropboxApiError } from './dropbox-api';
-import { streamingSourceLabel } from '../domain/streaming-source';
 import { DROPBOX_PUBLIC_APP_KEY, dropboxAppKey } from './dropbox-authorization';
 import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryProvider } from '../domain/managed-library';
 import { ManagedLibrary } from './managed-library';
@@ -248,8 +247,11 @@ function reportCloudPreparationFailure(recording: CloudRecording, error: unknown
   if (shuttingDown) return;
   const version = state.versions.find(item => item.id === recording.versionId);
   const label = streamingSourceLabel(recording.source);
+  const detail = safePlaybackError(cloudPreparationError(error));
   const song = version ? ' for “' + version.title + '”' : '';
-  eventLog?.record('error', 'Playback', label + ' preparation failed' + song + '. ' + cloudPreparationError(error));
+  eventLog?.record('error', 'Playback', 'Preparation failed' + song + '. ' + detail, undefined, label);
+  if (host && !host.isDestroyed())
+    host.webContents.send('host:show-notice', label + ' · Could not prepare a queued song. ' + detail, 'error', recoveryForMedia(recording.versionId));
 }
 const queuedCloudMedia = new QueuedCloudMedia(async (recording, signal) => {
   const { versionId, source } = recording;
@@ -272,8 +274,9 @@ const queuedCloudMedia = new QueuedCloudMedia(async (recording, signal) => {
   return { media: dropbox ?? { id: versionId, path, fingerprint }, identity };
 }, () => {
   if (shuttingDown) return;
-  pruneConnectedMedia();
-  showAdvance.changed();
+  if (!playbackTransition) {
+    try { broadcast(); } catch { /* Preparation is still available to the playback path. */ }
+  } else showAdvance.changed();
 }, reportCloudPreparationFailure);
 function cloudRecording(version: Version | undefined): CloudRecording | undefined {
   const source = version?.source;
@@ -888,6 +891,14 @@ function queueMediaReady(versionId: string): boolean {
   return !!version && !version.removedFromLibrary &&
     (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source)) && connectedRecordingAvailable(version);
 }
+function queueStageReady(versionId: string): boolean {
+  const version = state.versions.find(item => item.id === versionId);
+  const recording = cloudRecording(version);
+  if (!version || !recording) return queueMediaReady(versionId);
+  // Stage known failures so recovery can defer them and notify their singers.
+  // A transfer still in progress can yield a turn to an already ready recording.
+  return !connectedRecordingAvailable(version) || queuedCloudMedia.status(recording) !== undefined;
+}
 function availableQueueVideo(id: string) {
   const media = store.media(id);
   if (!media || media.dropbox || !isAbsolute(media.path) || extname(media.path).toLowerCase() !== '.mp4' ||
@@ -1079,6 +1090,12 @@ const showAdvance = new ShowAdvance(reason => {
   if (!current() || intent?.requestId !== requestId || !startIntentFence.current(state, settings, Date.now(), intent)) return { ok: false, error: 'The next song changed. Review the queue and press Play.' };
   return executeHostCommand({ type: 'start', generationId: randomUUID() }, false, null, current);
 }, reportQueuedStartProblem, undefined, deferStagedPlayback);
+function safePlaybackError(message: string): string {
+  const firstLine = message.split(/[\r\n]/, 1)[0].replace(/https?:\/\/\S+/gi, '[URL]')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\|\/(?:home|Users|var|tmp|mnt|Volumes|media)\/)[^"'<>\r\n]*/g, '[path]');
+  return /\b(?:authorization|bearer|password|cookie|access.token|refresh.token|api.key)\s*[:= ]/i.test(firstLine)
+    ? 'The source could not prepare this song.' : firstLine.slice(0, 400);
+}
 function reportQueuedStartProblem(message: string, preparing?: true, recovery?: MediaRecovery, requestId?: string, deferred?: true): void {
   let notice = message;
   if (!preparing) {
@@ -1089,10 +1106,7 @@ function reportQueuedStartProblem(message: string, preparing?: true, recovery?: 
       : store.media(version.id)?.dropbox ? 'Dropbox' : 'Filesystem' : undefined;
     // Keep host-facing error detail, excluding raw stack frames and credentials
     // from unexpected system or provider failures.
-    const reason = message.split(/[\r\n]/, 1)[0].replace(/https?:\/\/\S+/gi, '[URL]')
-      .replace(/(?:[A-Za-z]:[\\/]|\\\\|\/(?:home|Users|var|tmp|mnt|Volumes|media)\/)[^"'<>\r\n]*/g, '[path]');
-    const detail = /\b(?:authorization|bearer|password|cookie|access.token|refresh.token|api.key)\s*[:= ]/i.test(reason)
-      ? 'The source could not prepare this song.' : reason.slice(0, 400);
+    const detail = safePlaybackError(message);
     const title = version?.title ? `“${version.title}”` : undefined;
     const explanation = [detail, deferred && 'Moved to the end of the queue.'].filter(Boolean).join(' ');
     notice = [!recovery && title, source, explanation].filter(Boolean).join(' · ');
@@ -1108,7 +1122,7 @@ function deferStagedPlayback(requestId: string, generationId?: string): Playback
     expectedRevision: state.revision, actor: { role: 'host', id: 'playback-recovery' },
     command: { type: 'deferPlayback', requestId, ...(generationId ? { generationId } : {}) } }, settings, now);
   if (!result.outcome.ok) return;
-  const next = stageNextApproved(result.state, settings, now, queueMediaReady);
+  const next = stageNextApproved(result.state, settings, now, queueStageReady);
   store.save(next);
   installShowState(next);
   if (generationId) {
@@ -1116,7 +1130,10 @@ function deferStagedPlayback(requestId: string, generationId?: string): Playback
     bumper?.karaokeEnded();
   }
   try { broadcast(); } catch { /* The recovered queue has already been saved. */ }
-  return next.stagedRequestId ? 'continue' : 'held';
+  const waiting = orderedFuture(next, settings.rotationMode, now).some(request =>
+    request.status === 'accepted' && request.playbackDeferredAt === undefined &&
+    requestSingersAvailable(next, request, now) && isVersionAllowed(next, request.versionId, settings));
+  return next.stagedRequestId || waiting ? 'continue' : 'held';
 }
 async function startLaunchBumper(): Promise<void> {
   if (!startupBumperPending || !displayReady || shuttingDown || settings.hostSetupPending) return;
@@ -1365,7 +1382,7 @@ function broadcast(): void {
   if (shuttingDown) return;
   startIntentFence.observe(state, settings, Date.now());
   if (!autoStageSuspended && !showAdvance.hasStagedFailure()) {
-    const prepared = stageNextApproved(state, settings, Date.now(), queueMediaReady);
+    const prepared = stageNextApproved(state, settings, Date.now(), queueStageReady);
     if (prepared !== state) { store.save(prepared); installShowState(prepared); }
   }
   syncQueuedCloudMedia();
@@ -2655,6 +2672,10 @@ function hostPlayPause(authorized = () => true): Promise<TransportResult> {
       reportQueuedStartProblem(result.error || 'Could not prepare this recording.', undefined, result.mediaRecovery, requestId, true);
       if (deferred === 'held') return { ...result, noticeReported: true };
       requestId = state.stagedRequestId;
+      if (!requestId) {
+        showAdvance.arm();
+        return { ok: false, preparing: true, noticeReported: true };
+      }
     }
     return { ok: false, error: 'Press Play to start another queued song.', noticeReported: true };
   });
@@ -4834,7 +4855,9 @@ else {
           const deferred = deferStagedPlayback(requestId, generationId);
           if (deferred) {
             const versionId = state.requests.find(item => item.id === requestId)?.versionId;
-            reportQueuedStartProblem('The video could not be decoded before playback started.', undefined,
+            const detail = value.code === 'MEDIA_ERR_SRC_NOT_SUPPORTED'
+              ? 'The file or its video codec is unsupported.' : 'The video could not be decoded before playback started.';
+            reportQueuedStartProblem(detail, undefined,
               recoveryForMedia(versionId), requestId, true);
             if (deferred === 'continue') {
               if (startup.automatic) showAdvance.arm(startup.automatic);
@@ -4849,9 +4872,10 @@ else {
       }
       verifiedPlayback = null;
       pauseForOutputLoss();
-      if (reportedMediaError !== value.generation && host && !host.isDestroyed()) {
+      if (reportedMediaError !== value.generation) {
         reportedMediaError = value.generation as string;
-        void dialog.showMessageBox(host, { type: 'warning', message: 'Song playback paused', detail: mediaErrorDetail(value.code) }).catch(() => {});
+        const versionId = state.requests.find(item => item.id === requestId)?.versionId;
+        reportQueuedStartProblem('Playback paused. ' + mediaErrorDetail(value.code), undefined, recoveryForMedia(versionId), requestId);
       }
     }
   });
