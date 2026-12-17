@@ -97,3 +97,19 @@ test('dependency paths and license links cannot escape the checked repository pa
   await symlink(outside, join(f.repo, 'node_modules/saxes/LICENSE'), process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(notices(f.repo, lock()), /Unexpected dependency license file location/);
 });
+
+test('packaged SSH uses Node crypto and excludes only the pinned optional accelerator build dependencies', async t => {
+  const { repo } = await fixture(t);
+  const packages = {
+    'node_modules/cpu-features': { version: '0.0.10', optional: true },
+    'node_modules/buildcheck': { version: '0.0.7', optional: true },
+    'node_modules/nan': { version: '2.30.0', optional: true },
+  };
+  assert.doesNotMatch(await notices(repo, { packages }), /cpu-features|buildcheck|nan 2/);
+  await assert.rejects(notices(repo, { packages: {
+    'node_modules/cpu-features': { version: '0.0.10', optional: false },
+  } }), /ENOENT/);
+  await assert.rejects(notices(repo, { packages: {
+    'node_modules/cpu-features': { version: '0.0.11', optional: true },
+  } }), /ENOENT/);
+});
