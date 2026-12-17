@@ -965,17 +965,19 @@ const showAdvance = new ShowAdvance(reason => {
   const mediaPresent = !!media && existsSync(media.path);
   let ready = mediaPresent;
   let error: string | undefined, recovery: MediaRecovery | undefined, recordingFailed: true | undefined;
+  const unavailable = version && queuedSourceProblem(version);
   if (request && !isVersionAllowed(state, request.versionId, settings)) error = 'The next song is blocked by the show policy. Review the queue and press Play.';
-  else if (version?.source?.provider === 'karafun') {
+  else if (unavailable) {
+    ready = false;
+    if (!unavailable.preparing) ({ error, mediaRecovery: recovery, recordingFailed } = unavailable);
+  } else if (version?.source?.provider === 'karafun') {
     const failed = karaFunHost?.status().find(item => item.versionId === version.id && item.phase === 'failed');
-    if (karaFunAccount?.status().state !== 'connected') error = 'Sign in to KaraFun in Sources, then press Play to continue.';
-    else if (failed) { error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.'; recordingFailed = true; }
+    if (failed) { error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.'; recordingFailed = true; }
     else if (media && !mediaPresent) { error = 'The prepared KaraFun recording is missing. Retry its preparation in Sources, then press Play.'; recordingFailed = true; }
     if (recordingFailed) recovery = recoveryForMedia(version.id);
   } else if (version?.source?.provider === 'partytyme') {
     const failed = partyTymeHost?.status().find(item=>item.versionId===version.id&&item.phase==='failed');
-    if(partyTymeAccount?.status().state!=='connected'||!partyTymeAccount.status().premium)error='Connect Party Tyme Premium in Sources, then press Play.';
-    else if (failed) { error = failed.message || 'Party Tyme preparation failed. Retry in Sources.'; recordingFailed = true; }
+    if (failed) { error = failed.message || 'Party Tyme preparation failed. Retry in Sources.'; recordingFailed = true; }
     else if (media && !mediaPresent) { error = 'The prepared Party Tyme video is missing. Retry in Sources.'; recordingFailed = true; }
     if (recordingFailed) recovery = recoveryForMedia(version.id);
   } else if (version?.source?.provider === 'youtube') {
@@ -986,11 +988,7 @@ const showAdvance = new ShowAdvance(reason => {
   } else if (version && (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source))) {
     // These sources prepare a verified file at playback, rather than storing
     // a permanent local path when they are indexed or queued.
-    ready = connectedRecordingAvailable(version);
-    if (!ready && !error) {
-      error = 'The next song’s source is unavailable. Reconnect it in My Sources, then press Play.';
-      recovery = recoveryForMedia(version.id);
-    }
+    ready = true;
   } else if (request && !mediaPresent) {
     error = 'The saved song file is unavailable. Relink it to try again.';
     recovery = recoveryForMedia(request.versionId);
@@ -2748,6 +2746,22 @@ function recordingFileProblem(versionId: string | undefined, error: string): Tra
   return { ...fileProblem(versionId, error), recordingFailed: true };
 }
 
+/** An unavailable provider affects this turn; a connection already in progress is still preparing. */
+function queuedSourceProblem(version: Version): TransportResult | null {
+  const provider = version.source?.provider;
+  if (provider === 'karafun' || provider === 'partytyme') {
+    const account = provider === 'karafun' ? karaFunAccount?.status() : partyTymeAccount?.status();
+    const name = provider === 'karafun' ? 'KaraFun' : 'Party Tyme';
+    if (account?.state === 'connecting') return { ok: false, preparing: true, error: `Connecting to ${name}.` };
+    if (account?.state !== 'connected') return recordingFileProblem(version.id, `Sign in to ${name} in Sources before playing this recording.`);
+    if (provider === 'partytyme' && !partyTymeAccount?.status().premium)
+      return recordingFileProblem(version.id, 'Connect Party Tyme Premium in Sources before playing this recording.');
+  }
+  if (!connectedRecordingAvailable(version)) return recordingFileProblem(version.id, provider === 'dropbox'
+    ? 'Connect Dropbox and choose this recording’s folder in My Sources.' : 'Reconnect this recording’s source in My Sources.');
+  return null;
+}
+
 function saveRevisedLocalFile(version: Version, media: StoredMedia, checked: { fingerprint: string; identity: MediaIdentity }): StoredMedia | undefined {
   if (extname(media.path).toLowerCase() !== '.mp4' ||
       !state.versions.some(item => item.id === version.id && !item.source && !item.removedFromLibrary) ||
@@ -2773,19 +2787,14 @@ function playbackBlocker(command: PlaybackCommand): TransportResult | null {
   if (command.type === 'start' && remaining) return { ok: false, error: `Wait ${remaining} seconds before starting the next song.` };
   if (!display || display.isDestroyed() || !displayReady) return { ok: false, error: 'Open the singer display before starting or resuming.' };
   const { versionId } = playbackSelection(command);
-  const streaming = state.versions.find(version => version.id === versionId)?.source;
+  const version = state.versions.find(item => item.id === versionId);
+  const streaming = version?.source;
   const media = versionId && playbackMedia(versionId);
-  if (streaming?.provider === 'dropbox') {
-    if (command.type === 'resume' && media && existsSync(media.path)) return null;
-    if (dropboxCloud?.available(streaming)) return null;
-    return fileProblem(versionId, 'Connect Dropbox and choose this recording’s folder in My Sources.');
-  }
-  if (isManagedLibrarySource(streaming)) {
-    if (command.type === 'resume' && media && existsSync(media.path)) return null;
-    return managedLibrary?.available(streaming) ? null : fileProblem(versionId, 'Reconnect this recording’s source in My Sources.');
-  }
-  if (streaming?.provider === 'partytyme' && partyTymeAccount?.status().state !== 'connected')
-    return fileProblem(versionId, 'Sign in to Party Tyme in Sources before playing this recording.');
+  const cloud = streaming?.provider === 'dropbox' || isManagedLibrarySource(streaming);
+  if (cloud && command.type === 'resume' && media && existsSync(media.path)) return null;
+  const unavailable = version && queuedSourceProblem(version);
+  if (unavailable) return unavailable;
+  if (cloud) return null;
   if (streaming?.provider === 'youtube' && !media) return null;
   if (!media || streaming && !existsSync(media.path)) return recordingFileProblem(versionId, 'The saved song file could not be found.');
   return null;
@@ -2843,10 +2852,14 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     const requestId = command.type === 'start' ? state.stagedRequestId : state.playback?.requestId;
     const version = state.versions.find(item => item.id === state.requests.find(request => request.id === requestId)?.versionId);
     if (version?.source?.provider === 'partytyme' && (!store.media(version.id) || !existsSync(store.media(version.id)!.path))) {
+      const unavailable = queuedSourceProblem(version);
+      if (unavailable) return unavailable;
       try { partyTymeHost.retry(version.id); return { ok: false, preparing: true, error: 'Preparing the Party Tyme video. Press Play when it’s ready.' }; }
       catch(error){return{ok:false,error:error instanceof Error?error.message:'Connect Party Tyme in Sources.'};}
     }
     if (version?.source?.provider === 'karafun' && !store.media(version.id)) {
+      const unavailable = queuedSourceProblem(version);
+      if (unavailable) return unavailable;
       try { karaFunHost.retry(version.id); return { ok: false, preparing: true, error: 'Preparing KaraFun audio. Press Play when it’s ready.' }; }
       catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Sign in to KaraFun in Sources.' }; }
     }
@@ -2876,7 +2889,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         catch (error) {
           if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
           const message = error instanceof Error && error.name === 'Error' && !('code' in error) ? error.message : 'Dropbox could not prepare this video. Try again.';
-          return dropboxCloud.available(source) ? recordingFileProblem(versionId, message) : fileProblem(versionId, message);
+          return recordingFileProblem(versionId, message);
         } finally { mediaChecks.delete(download); }
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
       }
@@ -2891,7 +2904,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         } catch (error) {
           if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
           const message = error instanceof Error && !('code' in error) ? error.message : 'This source could not open the video. Refresh it in My Sources and try again.';
-          return managedLibrary?.available(managedSource) ? recordingFileProblem(versionId, message) : fileProblem(versionId, message);
+          return recordingFileProblem(versionId, message);
         } finally { mediaChecks.delete(download); }
       }
       if (!media) return recordingFileProblem(versionId, 'The song has no playable file linked.');
@@ -2900,10 +2913,19 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       const nativeRevision = karaFunAccount.revision();
       const pinned = command.type === 'resume' && activeKaraFun && activeKaraFun.generation === state.playback?.generationId &&
         activeKaraFun.versionId === versionId ? activeKaraFun.media : undefined;
-      const nativeMedia = nativeVersion ? await karaFunHost.authorizeStart(versionId!, pinned) : null;
       const partyVersion = version?.source?.provider === 'partytyme';
       const partyRevision = partyTymeAccount.revision();
-      const partyMedia = partyVersion ? await partyTymeHost.authorizeStart(versionId!) : null;
+      let nativeMedia: Awaited<ReturnType<KaraFunHost['authorizeStart']>> | null = null;
+      let partyMedia: Awaited<ReturnType<PartyTymeHost['authorizeStart']>> | null = null;
+      try {
+        if (nativeVersion) nativeMedia = await karaFunHost.authorizeStart(versionId!, pinned);
+        if (partyVersion) partyMedia = await partyTymeHost.authorizeStart(versionId!);
+      } catch (error) {
+        if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+        if (error instanceof PlaybackPreparationPending) throw error;
+        return (version && queuedSourceProblem(version)) ?? recordingFileProblem(versionId,
+          error instanceof Error ? error.message : 'This provider could not authorize the recording. Try again in Sources.');
+      }
       if (!current()) return { ok: false, error: 'Playback was cancelled.' };
       const check = new AbortController(); mediaChecks.add(check);
       let sourceIdentity: MediaIdentity;

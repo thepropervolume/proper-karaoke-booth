@@ -110,3 +110,29 @@ test('an expected preparation delay is reported as informational', async () => {
   assert.equal(f.state.requestId, 'next');
   automation.close();
 });
+
+
+test('a provider disconnecting during preflight defers the same turn and allows the next recording', async () => {
+  const f = fixture(), deferred: string[] = [], starts: string[] = [];
+  f.state.notBeforeMs = 0;
+  const advance = new ShowAdvance(() => f.state, async (requestId, current) => {
+    starts.push(requestId);
+    if (requestId === 'replacement') return { ok: true };
+    Object.assign(f.state, { ready: false, error: 'Sign in again in Sources.', recordingFailed: true });
+    assert.equal(current(), false);
+    return { ok: false, error: 'Playback was cancelled.' };
+  }, (error, pending, _recovery, requestId, moved) => {
+    assert.equal(error, 'Sign in again in Sources.');
+    assert.equal(pending, undefined);
+    assert.equal(requestId, 'next');
+    assert.equal(moved, true);
+  }, f.clock, requestId => {
+    deferred.push(requestId);
+    Object.assign(f.state, { requestId: 'replacement', ready: true, error: undefined, recordingFailed: undefined });
+    return 'continue';
+  });
+  advance.arm(); await f.advance(0); await f.advance(0);
+  assert.deepEqual(deferred, ['next']);
+  assert.deepEqual(starts, ['next', 'replacement']);
+  assert.equal(advance.isArmed(), false);
+});

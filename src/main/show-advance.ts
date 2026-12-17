@@ -65,11 +65,18 @@ export class ShowAdvance {
     };
     this.starting = true;
     try {
-      const result: TransportResult = selected.error
+      let result: TransportResult = selected.error
         ? { ok: false, error: selected.error, mediaRecovery: selected.mediaRecovery, recordingFailed: selected.recordingFailed }
         : await this.start(requestId!, current);
       if (revision !== this.revision || this.closed) return;
       if (result.ok) { this.cancel(); return; }
+      const latest = this.snapshot(reason);
+      if (latest.enabled && !latest.playing && latest.requestId === requestId) {
+        // A source can disconnect after preflight invalidates the original start.
+        // Only reclassify a confirmed failure belonging to the still-staged turn.
+        if (latest.error && latest.recordingFailed) result = { ok: false, error: latest.error, mediaRecovery: latest.mediaRecovery, recordingFailed: true };
+        else if (!latest.ready && !latest.error) return;
+      }
       const deferred = requestId && result.recordingFailed && !result.preparing ? this.defer(requestId) : undefined;
       if (deferred !== 'continue') this.cancel();
       this.report(result.error || 'The next song could not start. Check it and press Play.', result.preparing,
