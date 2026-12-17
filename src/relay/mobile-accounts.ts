@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { canonicalAccountEmail as canonicalEmail } from '../domain/account-email';
 
 import { EMPTY_SINGER_PROFILE, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-proof';
@@ -8,7 +9,6 @@ const MINUTE = 60_000;
 const LINK_LIFETIME = 30 * MINUTE;
 const SESSION_LIFETIME = 30 * 24 * 60 * MINUTE;
 const PROOF = /^[A-Za-z0-9_-]{43}$/;
-const EMAIL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
 
 export type BoothAccount = { id: number; email: string; name: string; passwordHash: string };
 /** A website-created profile has no independent Booth password or recovery flow. */
@@ -59,12 +59,6 @@ function parseProfileChanges(value: unknown): SingerProfileChanges | null {
     ...(Object.hasOwn(input, 'avatar') ? { avatar: details.avatar } : {}),
   };
 }
-const canonicalEmail = (input: unknown) => {
-  if (typeof input !== 'string') return null;
-  const email = input.trim().toLowerCase();
-  const at = email.indexOf('@');
-  return email.length <= 254 && at > 0 && at <= 64 && EMAIL.test(email) ? email : null;
-};
 const passwordUsable = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && [...value].length <= 128;
 const passwordValid = (value: unknown): value is string => passwordUsable(value) && [...value].length >= 12;
@@ -113,10 +107,15 @@ export class MobileAccounts {
     return (await this.roomAccount(token))?.accountKey;
   }
 
-  async roomAccount(token: string): Promise<{ accountKey: string; email?: string } | undefined> {
+  async roomAccount(token: string): Promise<{ accountKey: string; email?: string; verifiedEmail?: string } | undefined> {
     if (!PROOF.test(token)) return undefined;
     const account = await this.store.session(hash(token), this.now());
-    return account ? { accountKey: hash('tpv-cohost-account-v1:' + account.id), email: canonicalEmail(account.email) ?? undefined } : undefined;
+    if (!account) return undefined;
+    const email = canonicalEmail(account.email) ?? undefined;
+    // Site-only accounts originate in the trusted website's verified member gateway.
+    // Booth v1 verifiers come from email-link redemption; v2 signups are self-declared.
+    const verified = account.passwordHash === SITE_ONLY_PASSWORD || /^v1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(account.passwordHash);
+    return { accountKey: hash('tpv-cohost-account-v1:' + account.id), email, ...(verified && email ? { verifiedEmail: email } : {}) };
   }
 
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {

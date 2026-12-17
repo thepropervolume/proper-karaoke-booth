@@ -85,11 +85,14 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
     let payload: Record<string, unknown>;
     switch (op) {
       case 'cohost': {
-        if (Object.keys(input).some(key => key !== 'accountKey' && key !== 'command') ||
-            (Object.hasOwn(input, 'accountKey') && !isCoHostAccountKey(input.accountKey))) return null;
+        if (Object.keys(input).some(key => key !== 'accountKey' && key !== 'command' && key !== 'emailProof') ||
+            (Object.hasOwn(input, 'accountKey') && !isCoHostAccountKey(input.accountKey)) ||
+            (Object.hasOwn(input, 'emailProof') &&
+              (!trustedGuestMetadata || !isCoHostAccountKey(input.accountKey) || !isCoHostAccountKey(input.emailProof)))) return null;
         const command = Object.hasOwn(input, 'command') ? parseCoHostCommand(input.command) : undefined;
         if (command === null) return null;
-        payload = { ...(input.accountKey ? { accountKey: input.accountKey } : {}), ...(command ? { command } : {}) };
+        payload = { ...(input.accountKey ? { accountKey: input.accountKey } : {}), ...(command ? { command } : {}),
+          ...(typeof input.emailProof === 'string' ? { emailProof: input.emailProof } : {}) };
         break;
       }
       case 'account-contact': {

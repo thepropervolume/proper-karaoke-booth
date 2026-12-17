@@ -9,6 +9,7 @@ import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import type { SingerStaticHandler } from '../main/remote-static';
 import { RelayBroker } from './broker';
+import { COHOST_EMAIL_GRANTS_HEADER, coHostEmailProof, parseCoHostEmailGrants } from './cohost-email-proof';
 import { RelayError } from './store';
 import { isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGuestRequest, parseHostOpen, parseRoomIdentity, projectGuestResponse } from './protocol';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
@@ -347,7 +348,11 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const roomRules = request.headers[ROOM_RULES_HOST_HEADER];
         if (roomRules !== undefined && (headerCount(request, ROOM_RULES_HOST_HEADER) !== 1 || roomRules !== '1'))
           throw new HttpError(400, 'INVALID_ROOM_RULES_CAPABILITY');
-        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1', roomRules === '1');
+        const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
+        const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
+        if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
+          throw new HttpError(400, 'INVALID_COHOST_EMAIL_GRANTS');
+        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1', roomRules === '1', emailProofs);
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
@@ -366,13 +371,16 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       let input: unknown;
       try { input = await readJson(request, photo ? MAX_PHOTO_BODY_BYTES : 8192, bodyTimeout); }
       finally { if (photo) photoReaders--; }
+      const roomIdentity = { roomId: guest[1], generation: guest[2] };
+      let verifiedEmailProof: string | undefined;
       if (guest[3] === 'cohost') {
         if (!token || !input || typeof input !== 'object' || Array.isArray(input) ||
             Object.keys(input).some(key => key !== 'command')) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
         const proof = request.headers['x-tpv-cohost-account'];
-        const accountKey = options.mobileEnabled && typeof proof === 'string' && isRelaySecret(proof)
-          ? await options.mobileAccounts?.coHostAccountKey(proof) : undefined;
-        if (accountKey) input = { ...input, accountKey };
+        const account = options.mobileEnabled && isRelaySecret(proof) && headerCount(request, 'x-tpv-cohost-account') === 1
+          ? await options.mobileAccounts?.roomAccount(proof) : undefined;
+        if (account) input = { ...input, accountKey: account.accountKey };
+        if (account?.verifiedEmail) verifiedEmailProof = coHostEmailProof(roomIdentity, account.verifiedEmail);
       } else if (guest[3] === 'account-contact') {
         if (!token || !input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 ||
             !Object.hasOwn(input, 'action') || !('action' in input) || !isRoomEmailAction(input.action)) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
@@ -413,7 +421,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         }
       }
       if (controller.signal.aborted) return;
-      const result = await options.broker.invoke({ roomId: guest[1], generation: guest[2] }, parsed, controller.signal);
+      const result = await options.broker.invoke(roomIdentity, parsed, controller.signal, verifiedEmailProof);
       // Earlier native apps strictly validate the fields they negotiated.
       const includeSources = request.headers[GUEST_CATALOG_HEADER] === GUEST_CATALOG_WITH_SOURCES;
       const includeRotation = request.headers[GUEST_ROTATION_HEADER] === '1';

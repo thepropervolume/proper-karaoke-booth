@@ -1,4 +1,5 @@
 import { isGuestSource, isSubscribedCatalogSourceList, SUBSCRIBED_CATALOG_SOURCES, type SubscribedCatalogSource } from './guest-sources';
+import { canonicalAccountEmail } from './account-email';
 import type { SourceId } from './settings';
 
 export type CoHostScope = 'session' | 'permanent';
@@ -31,13 +32,15 @@ export type CoHostCommand = Action & { id: string; showId: string; hostEpoch: st
 export type CoHostAccess = {
   singers: { singerId: string; canMakePermanent: boolean; email?: string; scope?: CoHostScope }[];
   permanent: { key: string; name: string }[];
+  emailGrants?: { email: string; linked: boolean }[];
 };
 export type RoomEmailAction = 'read' | 'share' | 'clear';
 export function isRoomEmailAction(value: unknown): value is RoomEmailAction {
   return value === 'read' || value === 'share' || value === 'clear';
 }
 export type CoHostChange = { singerId: string; action: 'promote' | 'permanent' | 'revoke' } |
-  { key: string; action: 'remove-permanent' };
+  { key: string; action: 'remove-permanent' } |
+  { email: string; action: 'grant-email' | 'remove-email' };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const safe = (v: unknown, max: number, empty = false): v is string => typeof v === 'string' && v.length <= max &&
@@ -50,6 +53,10 @@ export const isCoHostAccountKey = (v: unknown): v is string => typeof v === 'str
 export function parseCoHostChange(value: unknown): CoHostChange | null {
   if (!record(value) || Object.keys(value).length !== 2) return null;
   const { action } = value;
+  if (action === 'grant-email' || action === 'remove-email') {
+    const email = canonicalAccountEmail(value.email);
+    return email ? { action, email } : null;
+  }
   if (action === 'remove-permanent' && isCoHostAccountKey(value.key)) return { action, key: value.key };
   if ((action === 'promote' || action === 'permanent' || action === 'revoke') && id(value.singerId))
     return { action, singerId: value.singerId };

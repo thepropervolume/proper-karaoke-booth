@@ -9,6 +9,7 @@ import { JoinRevisionConflict, RemoteSingerNameConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
 import type { GuestAuthority } from './remote-guest-api';
 import { parseGuestRequest, RELAY_OPERATIONS } from '../relay/protocol';
+import { COHOST_EMAIL_GRANTS_HEADER } from '../relay/cohost-email-proof';
 import type { CoHostAuthority, PermanentCoHosts } from './cohost-access';
 import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
@@ -124,7 +125,7 @@ export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, 
   }
   if (call.operation === 'cohost') {
     try {
-      const request = parseGuestRequest('cohost', call.payload, call.session);
+      const request = parseGuestRequest('cohost', call.payload, call.session, true);
       if (!UUID.test(call.requestId) || !request?.session || !authority.coHost) throw new Error();
       const body = await authority.coHost(request.session, request.payload);
       if (bytes(body) > MAX_REPLY - 1024) throw new Error();
@@ -212,7 +213,7 @@ class RelayFailure extends Error {
 /** Bounded JSON on a single trusted HTTPS origin. Redirects and arbitrary proxy targets are forbidden. */
 async function post(fetcher: Fetcher, config: Connection | null, operation: 'open' | 'poll' | 'reply' | 'close' | 'screen' | 'access', payload: unknown,
   signal: AbortSignal, timeoutMs: number, maxResponse = MAX_POLL, coHostMode?: 'open' | 'closed',
-  roomModerationEnabled = false): Promise<unknown> {
+  roomModerationEnabled = false, emailProofs: readonly string[] = []): Promise<unknown> {
   const controller = new AbortController();
   let rejectAbort!: (reason: Error) => void;
   const cancelled = new Promise<never>((_, reject) => { rejectAbort = reject; });
@@ -229,6 +230,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
           ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1' } : {}),
+          ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}) },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       });
@@ -329,7 +331,8 @@ export class InternetQueueClient {
       joinUrl: this.state === 'online' && this.admissionEnabled ? this.currentRoom?.publicUrl ?? null : null, guests,
       message: this.state === 'online' && !this.admissionEnabled ? 'Live Queue is off. Connected co-hosts can still control playback.' : this.message,
       ...(this.options.coHost ? { admissionsOpen: this.admissionEnabled,
-        coHosts: { singers: this.state === 'online' ? this.scope?.coHosts?.list() ?? [] : [], permanent: this.options.coHost.permanent.list() } } : {}),
+        coHosts: { singers: this.state === 'online' ? this.scope?.coHosts?.list() ?? [] : [], permanent: this.options.coHost.permanent.list(),
+          emailGrants: this.options.coHost.permanent.listEmails() } } : {}),
       canImportConnection: !this.disposed && process.platform !== 'win32' && this.state === 'stopped',
       screenActive: !!this.screen, screenUrl: this.screen?.ready && this.state === 'online' && this.currentRoom ? `${this.screen.viewerOrigin}/${this.currentRoom.slug}/screen#${this.screen.secret}` : null };
   }
@@ -340,6 +343,14 @@ export class InternetQueueClient {
     this.changed();
   }
   changeCoHost(input: import('../domain/cohost').CoHostChange): void {
+    if ('email' in input) {
+      const permanent = this.options.coHost?.permanent;
+      if (!permanent) throw new Error('Co-hosts are unavailable.');
+      if (input.action === 'grant-email') permanent.addEmail(input.email);
+      else permanent.removeEmail(input.email);
+      this.changed();
+      return;
+    }
     if (input.action === 'remove-permanent') {
       if (!this.options.coHost) throw new Error('Co-hosts are unavailable.');
       this.options.coHost.permanent.remove(input.key);
@@ -457,7 +468,8 @@ export class InternetQueueClient {
     if (!this.closeScope()) throw new RelayFailure(false);
     try {
       this.admissionEnabled = true;
-      this.scope = new RemoteRelayScope(this.options.coordinator.getAuthority(), { guests: () => this.changed(), missing: this.options.onMissingRequest }, this.options.coHost);
+      this.scope = new RemoteRelayScope(this.options.coordinator.getAuthority(), { guests: () => this.changed(), missing: this.options.onMissingRequest },
+        this.options.coHost, () => this.currentRoom);
     } catch { throw new ShowRecoveryError(); }
     const value = await post(this.options.fetch ?? fetch, this.config, 'open', this.pendingOpen, controller.signal, 10000);
     const opened = room(value, this.pendingOpen.slug);
@@ -520,7 +532,8 @@ export class InternetQueueClient {
         if (!this.currentRoom || !this.scope || !this.config || this.currentRoom.expiresAt <= Date.now()) throw new RelayFailure(false);
         const current = this.currentRoom;
         const value = await post(this.options.fetch ?? fetch, this.config, 'poll', { roomId: current.roomId, generation: current.generation }, controller.signal, 25000,
-          MAX_POLL, this.options.coHost ? (this.admissionEnabled ? 'open' : 'closed') : undefined, !!this.scope.authority.roomModeration);
+          MAX_POLL, this.options.coHost ? (this.admissionEnabled ? 'open' : 'closed') : undefined, !!this.scope.authority.roomModeration,
+          this.options.coHost?.permanent.emailProofs(current));
         if (!this.live(controller, epoch)) return;
         const batch = calls(value, current), pending: Promise<InternetGuestReply>[] = [];
         if (this.state === 'reconnecting') { this.state = 'online'; this.message = 'Session online. Singers can reconnect and check their saved requests.'; this.changed(); }

@@ -4227,7 +4227,7 @@ else {
   ipcMain.handle('host:internet-cohost', (event, input: unknown) => {
     guardHost(event.sender.id);
     const change = parseCoHostChange(input);
-    if (shuttingDown || !internetQueue || !change) throw new Error('Choose a current co-host or singer.');
+    if (shuttingDown || !internetQueue || !change) throw new Error('Choose a co-host or enter a valid account email.');
     internetQueue.changeCoHost(change);
   });
   ipcMain.handle('host:internet-choose-connection', async event => {
