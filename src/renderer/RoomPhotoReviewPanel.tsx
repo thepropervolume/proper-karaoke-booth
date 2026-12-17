@@ -94,7 +94,8 @@ export function RoomPhotoReviewPanel({ controller }: { controller: ReturnType<ty
       <h2 id="room-photo-review-heading" ref={heading} tabIndex={-1}>Photo Review</h2>
       <button type="button" disabled={!!working} onClick={refresh}>Refresh</button>
     </header>
-    <fieldset className="room-photo-review__mode" disabled={!photos || !!working}
+    <fieldset className="room-photo-review__mode" disabled={!photos || !!working && working !== 'set-required'}
+      aria-busy={working === 'set-required'}
       aria-describedby="room-photo-review-mode-description">
       <legend>Photo approval for this show</legend>
       <div className="room-photo-review__options">
