@@ -81,6 +81,8 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
         validAdditionalSingers(request.additionalSingerIds, id) && request.additionalSingerIds.length >= 2 &&
         request.additionalSingerIds.every(singer => singer !== request.singerId && singers.has(singer))) &&
       (request.catalogRequestVideoId === undefined || typeof request.catalogRequestVideoId === 'string' && /^[\w-]{11}$/.test(request.catalogRequestVideoId)) &&
+      (request.playbackDeferredAt === undefined || whole(request.playbackDeferredAt) &&
+        (request.playbackDeferredAt as number) > 0 && (request.playbackDeferredAt as number) <= (value.revision as number)) &&
       ['pending', 'accepted', 'staged', 'playing', 'completed', 'skipped', 'removed', 'rejected', 'withdrawn'].includes(String(request.status)) &&
       (request.round === null || whole(request.round)) && (request.order === null || whole(request.order)))) return false;
   const requests = value.requests as Record<string, unknown>[];

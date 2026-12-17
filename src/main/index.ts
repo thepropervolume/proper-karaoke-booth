@@ -116,7 +116,7 @@ import { projectSingerQueue, showFullQueueBetweenSongs } from './singer-queue-pr
 import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import { selectSingerDisplay } from './display-placement';
 import { readSingerDisplayId, writeSingerDisplayId } from './display-placement-store';
-import { HostTransport, PlaybackPreparationPending, type MediaRecovery, type TransportResult } from './host-transport';
+import { HostTransport, PlaybackPreparationPending, type MediaRecovery, type PlaybackDeferral, type TransportResult } from './host-transport';
 import { parseCatalogBrowseFilter, type CatalogBrowseFilter } from '../domain/catalog-browse';
 import { LocalCommunityBrowser, type LocalCatalogResult, type LocalCatalogTrack } from './karaokenerds-local-browser';
 import { SharedCatalogConnection } from './shared-catalog-connection';
@@ -964,23 +964,25 @@ const showAdvance = new ShowAdvance(reason => {
   const media = request && store?.media(request.versionId);
   const mediaPresent = !!media && existsSync(media.path);
   let ready = mediaPresent;
-  let error: string | undefined, recovery: MediaRecovery | undefined;
+  let error: string | undefined, recovery: MediaRecovery | undefined, recordingFailed: true | undefined;
   if (request && !isVersionAllowed(state, request.versionId, settings)) error = 'The next song is blocked by the show policy. Review the queue and press Play.';
-  if (version?.source?.provider === 'karafun') {
+  else if (version?.source?.provider === 'karafun') {
     const failed = karaFunHost?.status().find(item => item.versionId === version.id && item.phase === 'failed');
     if (karaFunAccount?.status().state !== 'connected') error = 'Sign in to KaraFun in Sources, then press Play to continue.';
-    else if (failed) error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.';
-    else if (media && !mediaPresent) error = 'The prepared KaraFun recording is missing. Retry its preparation in Sources, then press Play.';
+    else if (failed) { error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.'; recordingFailed = true; }
+    else if (media && !mediaPresent) { error = 'The prepared KaraFun recording is missing. Retry its preparation in Sources, then press Play.'; recordingFailed = true; }
+    if (recordingFailed) recovery = recoveryForMedia(version.id);
   } else if (version?.source?.provider === 'partytyme') {
     const failed = partyTymeHost?.status().find(item=>item.versionId===version.id&&item.phase==='failed');
     if(partyTymeAccount?.status().state!=='connected'||!partyTymeAccount.status().premium)error='Connect Party Tyme Premium in Sources, then press Play.';
-    else if(failed)error=failed.message||'Party Tyme preparation failed. Retry in Sources.';
-    else if(media&&!mediaPresent)error='The prepared Party Tyme video is missing. Retry in Sources.';
+    else if (failed) { error = failed.message || 'Party Tyme preparation failed. Retry in Sources.'; recordingFailed = true; }
+    else if (media && !mediaPresent) { error = 'The prepared Party Tyme video is missing. Retry in Sources.'; recordingFailed = true; }
+    if (recordingFailed) recovery = recoveryForMedia(version.id);
   } else if (version?.source?.provider === 'youtube') {
     const failed = queuedDownloads.snapshot().failures.find(item => item.versionId === version.id);
     if (failed) error = 'The next video could not download. Retry the download, then press Play.';
     else if (media && !mediaPresent) error = 'The saved video is missing. Download it again, then press Play.';
-    if (error) recovery = recoveryForMedia(version.id);
+    if (error) { recordingFailed = true; recovery = recoveryForMedia(version.id); }
   } else if (version && (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source))) {
     // These sources prepare a verified file at playback, rather than storing
     // a permanent local path when they are indexed or queued.
@@ -992,18 +994,21 @@ const showAdvance = new ShowAdvance(reason => {
   } else if (request && !mediaPresent) {
     error = 'The next song file is unavailable. Relink it, then press Play.';
     recovery = recoveryForMedia(request.versionId);
+    recordingFailed = true;
   }
   return { enabled: !!(reason === 'queued' ? settings?.autoStartQueued : settings?.autoAdvance) &&
-      !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest,
+      !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest &&
+      request?.playbackDeferredAt === undefined,
     playing: !!state?.playback, requestId: request?.id ?? null, notBeforeMs: state?.nextStartAtMs ?? 0,
     ready: !!request && ready && requestSingersAvailable(state, request, Date.now()) && !error,
-    ...(error ? { error, mediaRecovery: recovery } : {}) };
+    ...(error ? { error, mediaRecovery: recovery, recordingFailed } : {}) };
 }, async (requestId, current) => {
   const intent = startIntentFence.capture(state, settings, Date.now());
   await ensureSingerDisplayReady(false);
   if (!current() || intent?.requestId !== requestId || !startIntentFence.current(state, settings, Date.now(), intent)) return { ok: false, error: 'The next song changed. Review the queue and press Play.' };
   return executeHostCommand({ type: 'start', generationId: randomUUID() }, false, null, current);
-}, (message: string, preparing?: true, recovery?: MediaRecovery, requestId?: string, deferred?: true) => {
+}, reportQueuedStartProblem, undefined, deferStagedPlayback);
+function reportQueuedStartProblem(message: string, preparing?: true, recovery?: MediaRecovery, requestId?: string, deferred?: true): void {
   let notice = message;
   if (!preparing) {
     const request = state.requests.find(item => item.id === (requestId ?? state.stagedRequestId));
@@ -1023,7 +1028,20 @@ const showAdvance = new ShowAdvance(reason => {
     if (!deferred) { bumperError = notice; publishBumper(); }
   }
   if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', notice, preparing ? 'info' : 'error', recovery);
-});
+}
+function deferStagedPlayback(requestId: string): PlaybackDeferral | undefined {
+  if (shuttingDown || restorePending || restoreRequest || outputRecovery) return;
+  const now = Date.now();
+  const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch,
+    expectedRevision: state.revision, actor: { role: 'host', id: 'playback-recovery' },
+    command: { type: 'deferPlayback', requestId } }, settings, now);
+  if (!result.outcome.ok) return;
+  const next = stageNextApproved(result.state, settings, now, queueMediaReady);
+  store.save(next);
+  installShowState(next);
+  try { broadcast(); } catch { /* The recovered queue has already been saved. */ }
+  return next.stagedRequestId ? 'continue' : 'held';
+}
 async function startLaunchBumper(): Promise<void> {
   if (!startupBumperPending || !displayReady || shuttingDown || settings.hostSetupPending) return;
   startupBumperPending = false;
@@ -1270,7 +1288,7 @@ function effectiveApplauseVolume(): number {
 function broadcast(): void {
   if (shuttingDown) return;
   startIntentFence.observe(state, settings, Date.now());
-  if (!autoStageSuspended) {
+  if (!autoStageSuspended && !showAdvance.hasStagedFailure()) {
     const prepared = stageNextApproved(state, settings, Date.now(), queueMediaReady);
     if (prepared !== state) { store.save(prepared); installShowState(prepared); }
   }
@@ -2548,7 +2566,19 @@ function hostPlayPause(authorized = () => true): Promise<TransportResult> {
     if (!current()) return { ok: false, error: 'Playback was cancelled.' };
     if (generation ? state.playback?.generationId !== generation || state.playback.status !== 'paused' : !startIntentFence.current(state, settings, Date.now(), startIntent))
       return { ok: false, error: 'The selected track changed while opening the player. Review the queue and press Play again.' };
-    return executeHostCommand(generation ? { type: 'resume' } : { type: 'start', generationId: randomUUID() }, true, recoveryIntent, undefined, current);
+    if (generation) return executeHostCommand({ type: 'resume' }, true, recoveryIntent, undefined, current);
+    let requestId = stagedId;
+    const attempts = state.requests.filter(request => request.status === 'accepted' || request.status === 'staged').length;
+    for (let remaining = attempts; requestId && remaining > 0; remaining--) {
+      const result = await executeHostCommand({ type: 'start', generationId: randomUUID() }, true, recoveryIntent, undefined, current);
+      if (!current() || !result.recordingFailed || result.preparing) return result;
+      const deferred = deferStagedPlayback(requestId);
+      if (!deferred) return result;
+      reportQueuedStartProblem(result.error || 'Could not prepare this recording.', undefined, result.mediaRecovery, requestId, true);
+      if (deferred === 'held') return { ...result, noticeReported: true };
+      requestId = state.stagedRequestId;
+    }
+    return { ok: false, error: 'Press Play to start another queued song.', noticeReported: true };
   });
 }
 function hostPlayNow(versionId: string): Promise<TransportResult> {
@@ -2713,6 +2743,9 @@ function fileProblem(versionId: string | undefined, error: string): TransportRes
   const mediaRecovery = recoveryForMedia(versionId);
   return { ok: false, error, ...(mediaRecovery ? { mediaRecovery } : {}) };
 }
+function recordingFileProblem(versionId: string | undefined, error: string): TransportResult {
+  return { ...fileProblem(versionId, error), recordingFailed: true };
+}
 
 function saveRevisedLocalFile(version: Version, media: StoredMedia, checked: { fingerprint: string; identity: MediaIdentity }): StoredMedia | undefined {
   if (extname(media.path).toLowerCase() !== '.mp4' ||
@@ -2753,7 +2786,7 @@ function playbackBlocker(command: PlaybackCommand): TransportResult | null {
   if (streaming?.provider === 'partytyme' && partyTymeAccount?.status().state !== 'connected')
     return fileProblem(versionId, 'Sign in to Party Tyme in Sources before playing this recording.');
   if (streaming?.provider === 'youtube' && !media) return null;
-  if (!media || streaming && !existsSync(media.path)) return fileProblem(versionId, 'The saved song file could not be found.');
+  if (!media || streaming && !existsSync(media.path)) return recordingFileProblem(versionId, 'The saved song file could not be found.');
   return null;
 }
 function playbackPolicyError(command: Command, requestId?: string | null): string | null {
@@ -2842,7 +2875,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         catch (error) {
           if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
           const message = error instanceof Error && error.name === 'Error' && !('code' in error) ? error.message : 'Dropbox could not prepare this video. Try again.';
-          return fileProblem(versionId, message);
+          return dropboxCloud.available(source) ? recordingFileProblem(versionId, message) : fileProblem(versionId, message);
         } finally { mediaChecks.delete(download); }
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
       }
@@ -2857,10 +2890,10 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         } catch (error) {
           if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
           const message = error instanceof Error && !('code' in error) ? error.message : 'This source could not open the video. Refresh it in My Sources and try again.';
-          return fileProblem(versionId, message);
+          return managedLibrary?.available(managedSource) ? recordingFileProblem(versionId, message) : fileProblem(versionId, message);
         } finally { mediaChecks.delete(download); }
       }
-      if (!media) return fileProblem(versionId, 'The song has no playable file linked.');
+      if (!media) return recordingFileProblem(versionId, 'The song has no playable file linked.');
       const version = state.versions.find(version => version.id === versionId);
       const nativeVersion = version?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
@@ -2890,17 +2923,17 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
           if (indexedDropbox) {
             if (!cachedVideoIdentityMatches(media.path, checked.identity) || !store.bindDropboxFingerprint(media, checked.fingerprint))
-              return fileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
+              return recordingFileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
             media = { ...media, fingerprint: checked.fingerprint };
           } else if (managedSource && !media.fingerprint) {
             media = { ...media, fingerprint: checked.fingerprint };
           } else if (checked.fingerprint !== media.fingerprint) {
-            if (!version || version.source) return fileProblem(versionId, 'The saved song file has changed since it was added.');
+            if (!version || version.source) return recordingFileProblem(versionId, 'The saved song file has changed since it was added.');
             const completeVideo = await hasMp4MediaBoxes(media.path, checked.identity);
             if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-            if (!completeVideo) return fileProblem(versionId, 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.');
+            if (!completeVideo) return recordingFileProblem(versionId, 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.');
             const refreshed = saveRevisedLocalFile(version, media, checked);
-            if (!refreshed) return fileProblem(versionId, 'The video changed while preparing it. Wait for the update to finish and try again.');
+            if (!refreshed) return recordingFileProblem(versionId, 'The video changed while preparing it. Wait for the update to finish and try again.');
             media = refreshed;
             revisedFile = true;
             if (!isVersionAllowed(state, version.id, settings)) {
@@ -2909,16 +2942,23 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
           }
           sourceIdentity = checked.identity;
         }
+        // Check the container before committing a staged turn. Once a
+        // generation starts, decoder errors are handled by the display.
+        if (command.type === 'start' && !nativeVersion && !revisedFile && extname(media.path).toLowerCase() === '.mp4') {
+          const complete = await hasMp4MediaBoxes(media.path, sourceIdentity);
+          if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+          if (!complete) return recordingFileProblem(versionId, 'The video is not a complete MP4. Wait for the download or sync to finish and try again.');
+        }
       } catch (error) {
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-        if (!existsSync(media.path)) return fileProblem(versionId, 'The saved song file could not be found.');
-        if (media.dropbox) return fileProblem(versionId, error instanceof DropboxMediaChanged
+        if (!existsSync(media.path)) return recordingFileProblem(versionId, 'The saved song file could not be found.');
+        if (media.dropbox) return recordingFileProblem(versionId, error instanceof DropboxMediaChanged
           ? error.message : 'Dropbox could not prepare this video. Check that Dropbox is running, connected and able to open the file, then try again.');
-        return fileProblem(versionId, mediaVerificationDetail(error, command.type === 'resume'));
+        return recordingFileProblem(versionId, mediaVerificationDetail(error, command.type === 'resume'));
       } finally { mediaChecks.delete(check); }
       const verified = await mediaIdentityMatches(media.path, sourceIdentity);
       if (shuttingDown || !current()) return { ok: false, error: 'Playback was cancelled.' };
-      if (!verified) return fileProblem(versionId, 'The song file changed during verification.');
+      if (!verified) return recordingFileProblem(versionId, 'The song file changed during verification.');
       if (playbackSelection(command).versionId !== versionId) return { ok: false, error: 'The selected recording changed. Review the queue and press Play.' };
       const policyBeforeBumper = playbackPolicyError(command, requestId);
       if (policyBeforeBumper) return { ok: false, error: policyBeforeBumper };
@@ -2942,7 +2982,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         if (!state.playback) bumper?.karaokeEnded();
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
         if (playbackSelection(command).versionId !== versionId) return { ok: false, error: 'The selected recording changed. Review the queue and press Play.' };
-        return blocked ?? fileProblem(versionId, 'The song file changed during verification.');
+        return blocked ?? recordingFileProblem(versionId, 'The song file changed during verification.');
       }
       if (command.type === 'resume' && outputRecovery) {
         if (!recoveryAtIntent || recoveryAtIntent.generation !== outputRecovery.generation || recoveryAtIntent.revision !== outputRecovery.revision)

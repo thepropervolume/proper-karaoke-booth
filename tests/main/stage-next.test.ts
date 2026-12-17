@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyCommand, createInitialState, type Command } from '../../src/domain';
+import { applyCommand, createInitialState, orderedFuture, type Command } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { stageNextApproved } from '../../src/main/stage-next';
 
@@ -9,7 +9,8 @@ function fixture(autoApprove = true) {
   const settings = { ...DEFAULT_SETTINGS, autoApprove };
   const send = (command: Command) => {
     const result = applyCommand(state, { commandId: String(++sequence), showId: state.showId, hostEpoch: state.hostEpoch,
-      expectedRevision: state.revision, actor: { role: 'host', id: 'host' }, command }, settings, 1000);
+      expectedRevision: state.revision, actor: command.type === 'complete' ? { role: 'engine', id: 'display' } : { role: 'host', id: 'host' },
+      command }, settings, 1000);
     assert.equal(result.outcome.ok, true); state = result.state;
   };
   for (const id of ['one', 'two']) send({ type: 'addSinger', singer: { id, name: id } });
@@ -88,4 +89,69 @@ test('an unavailable download never stages ahead of a ready accepted request', (
   f.install(stageNextApproved(f.state(), f.settings, 1000, id => id !== 'waiting'));
   assert.equal(f.state().stagedRequestId, 'ready-turn');
   assert.equal(f.state().requests.find(request => request.id === 'waiting-turn')?.status, 'accepted');
+});
+
+test('a failed staged turn moves below the preserved manual queue and stays approved', () => {
+  for (const rotationMode of ['singer', 'fifo'] as const) {
+    const f = fixture();
+    const settings = { ...f.settings, rotationMode };
+    f.send({ type: 'request', requestId: 'first', singerId: 'one', versionId: 'song' });
+    f.send({ type: 'request', requestId: 'second', singerId: 'two', versionId: 'song' });
+    f.send({ type: 'request', requestId: 'third', singerId: null, versionId: 'song' });
+    f.send({ type: 'moveRequest', requestId: 'third', beforeRequestId: 'second' });
+    f.install(stageNextApproved(f.state(), settings, 1000));
+    assert.equal(f.state().stagedRequestId, 'first');
+    const before = f.state().requests[0];
+    const order = f.state().manualQueueOrder;
+    f.send({ type: 'deferPlayback', requestId: 'first' });
+    assert.deepEqual(f.state().requests[0], { ...before, status: 'accepted', playbackDeferredAt: f.state().revision });
+    assert.deepEqual(f.state().manualQueueOrder, order);
+    f.install(stageNextApproved(f.state(), settings, 1000));
+    assert.deepEqual(orderedFuture(f.state(), rotationMode, 1000).map(request => request.id), ['third', 'second', 'first']);
+    assert.equal(f.state().stagedRequestId, 'third');
+    assert.equal(f.state().playback, null);
+  }
+});
+
+test('a sole failed turn waits for explicit playback and can start after recovery', () => {
+  const f = fixture();
+  f.send({ type: 'request', requestId: 'failed', singerId: 'one', versionId: 'song' });
+  f.install(stageNextApproved(f.state(), f.settings, 1000));
+  f.send({ type: 'deferPlayback', requestId: 'failed' });
+  assert.equal(stageNextApproved(f.state(), f.settings, 1000), f.state());
+  assert.equal(f.state().stagedRequestId, null);
+  assert.equal(f.state().requests[0].status, 'accepted');
+  f.send({ type: 'stage' });
+  f.send({ type: 'start', generationId: 'explicit-retry' });
+  assert.equal(f.state().playback?.requestId, 'failed');
+  assert.equal(f.state().requests[0].playbackDeferredAt, undefined);
+});
+
+test('reassigning a deferred request releases the old singer’s playback hold', () => {
+  const f = fixture();
+  f.send({ type: 'request', requestId: 'failed', singerId: 'one', versionId: 'song' });
+  f.install(stageNextApproved(f.state(), f.settings, 1000));
+  f.send({ type: 'deferPlayback', requestId: 'failed' });
+  f.send({ type: 'editRequest', requestId: 'failed', singerId: 'two', versionId: 'song' });
+  assert.equal(f.state().requests[0].playbackDeferredAt, undefined);
+  assert.equal(stageNextApproved(f.state(), f.settings, 1000).stagedRequestId, 'failed');
+});
+
+test('deferral cannot interrupt a playing generation or bypass changed show policy', () => {
+  const f = fixture();
+  f.send({ type: 'request', requestId: 'playing', singerId: 'one', versionId: 'song' });
+  f.install(stageNextApproved(f.state(), f.settings, 1000));
+  f.send({ type: 'start', generationId: 'active' });
+  f.send({ type: 'request', requestId: 'waiting', singerId: 'two', versionId: 'song' });
+  f.install(stageNextApproved(f.state(), f.settings, 1000));
+  const send = (settings = f.settings) => applyCommand(f.state(), {
+    commandId: 'defer:' + f.state().revision, showId: f.state().showId, hostEpoch: f.state().hostEpoch,
+    expectedRevision: f.state().revision, actor: { role: 'host', id: 'host' },
+    command: { type: 'deferPlayback', requestId: 'waiting' },
+  }, settings, 1000);
+  assert.equal(send().outcome.ok, false);
+  assert.equal(f.state().playback?.generationId, 'active');
+  f.send({ type: 'complete', generationId: 'active' });
+  assert.equal(send({ ...f.settings, artistBlacklist: ['Artist'] }).outcome.ok, false);
+  assert.equal(f.state().stagedRequestId, 'waiting');
 });
