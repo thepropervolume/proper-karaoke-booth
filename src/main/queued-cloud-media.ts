@@ -6,7 +6,7 @@ import type { StoredMedia } from './store';
 export type CloudRecording = { versionId: string; source: DropboxSource | ManagedLibrarySource };
 export type PreparedCloudMedia = { media: StoredMedia; identity: MediaIdentity };
 type Result = { phase: 'ready'; value: PreparedCloudMedia } | { phase: 'failed'; error: unknown };
-type Job = { key: string; abort: AbortController; done: Promise<Result | undefined> };
+type Job = { key: string; provider: CloudRecording['source']['provider']; abort: AbortController; done: Promise<Result | undefined> };
 
 function recordingKey({ versionId, source }: CloudRecording): string {
   return JSON.stringify(source.provider === 'dropbox'
@@ -64,7 +64,7 @@ export class QueuedCloudMedia {
       this.candidates.delete(key);
       this.results.delete(key);
     }
-    if (active && removed.some(([key]) => key === active.key) && !this.foreground) {
+    if (active?.provider === provider && !this.foreground) {
       active.abort.abort();
       await active.done;
     }
@@ -130,7 +130,7 @@ export class QueuedCloudMedia {
       this.pump();
       return abort.signal.aborted ? undefined : result;
     });
-    const job = { key, abort, done };
+    const job = { key, provider: recording.source.provider, abort, done };
     this.active = job;
     return job;
   }

@@ -65,6 +65,7 @@ test('removing an FTP candidate clears its in-flight preparation before deleting
   const { queue, loads, reports } = rehearsal();
   queue.reconcile([ftp, drive]);
   await setImmediate();
+  queue.reconcile([drive]);
   await queue.resetProvider('ftp');
   assert.equal(loads[0].signal.aborted, true);
   assert.equal(queue.status(ftp), undefined);
