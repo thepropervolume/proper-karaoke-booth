@@ -221,7 +221,7 @@ KaraBooth indexes MP4 names without opening video contents. Google Drive manages
 
 ### FTP, FTPS and SFTP folders
 
-Open **Sources → Manage My Sources → Connect Server…**. Enter the hostname, optional port, username and password, and an absolute remote folder such as `/karaoke`. For SFTP, enter the `SHA256:` host key fingerprint from your server administrator. FTPS uses explicit TLS and the system's trusted certificates. FTP sends the password and media unencrypted. KaraBooth uses the system credential store for saved connections.
+Open **Sources → Manage My Sources → Connect Server…**. Enter the hostname, optional port, username and password, and an absolute remote folder such as `/karaoke`. For SFTP, enter the `SHA256:` host key fingerprint from your server administrator. FTPS uses explicit TLS and requires a trusted server certificate. FTP sends the password and media unencrypted. KaraBooth uses the system credential store for saved connections.
 
 The initial scan indexes MP4 files recursively. **Refresh Server Folder** updates the catalog. Playing an MP4 downloads it into a local cache and reuses the saved copy until the indexed file changes. The cache holds up to 24 GiB and videos can be up to 8 GiB each. **Clear Server Video Cache** removes cached copies, leaving server files, library entries and playlists in place.
 
