@@ -1391,6 +1391,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-sheet-heading { display: flex; align-items: center; gap: .7rem; margin-block-end: .6rem; }
 .singer-sheet-heading h2 { flex: 1; min-inline-size: 0; margin: 0; color: var(--text); font-size: 1.74rem; font-weight: 900; overflow-wrap: anywhere; }
 .singer-sheet p { color: var(--muted); }
+.singer-photo-actions { display: grid; gap: .65rem; }
 :is(.singer-sheet-body, .singer-sheet-body > form)
   > :is(ion-button, button, form, label) + :is([role='alert'], [role='status']) {
   margin-block: 1rem 0;

@@ -103,10 +103,12 @@ export function SingerPhotoSubmission({ client, view, listen, standalone = false
         <p>{guestPhotoInstruction(photoLive)}</p>
         <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={locked || photoBusy}
           onChange={event => setPhoto(event.currentTarget.files?.[0] ?? null)} /></label>
-        {photoLive && <IonButton type="button" className="singer-ion-action" expand={standalone ? 'block' : undefined} shape="round"
-          disabled={locked || photoBusy || !photo} onClick={() => sendPhoto(true)}>Show on Screen</IonButton>}
-        <IonButton type="submit" className="singer-ion-action" expand={standalone ? 'block' : undefined} shape="round"
-          fill={photoLive ? 'outline' : undefined} disabled={locked || photoBusy || !photo}>Send for Review</IonButton>
+        <div className="singer-photo-actions">
+          {photoLive && <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
+            disabled={locked || photoBusy || !photo} onClick={() => sendPhoto(true)}>Show on Screen</IonButton>}
+          <IonButton type="submit" className="singer-ion-action" expand="block" shape="round"
+            fill={photoLive ? 'outline' : undefined} disabled={locked || photoBusy || !photo}>Send for Review</IonButton>
+        </div>
         {photoBusy && <p role="status">Preparing and sending photo…</p>}
         {photoError && <p role="alert">{photoError}</p>}
       </form>;

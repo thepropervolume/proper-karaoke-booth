@@ -55,7 +55,7 @@
 }
 .singer-page button:hover:not(:disabled) { border-color: var(--sp-accent); background: #2c3d59; }
 .singer-page button:disabled { cursor: default; opacity: .5; }
-.singer-page button[type='submit']:not(.singer-photo-secondary),
+.singer-page button[type='submit']:where(:not(.singer-photo-secondary)),
 .singer-page .singer-photo-primary { color: var(--sp-accent-text); background: var(--sp-accent); border-color: var(--sp-accent); }
 .singer-page .singer-photo-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sp-accent) 82%, white); }
 .singer-page :focus-visible { outline: 3px solid var(--sp-warm); outline-offset: 2px; }
