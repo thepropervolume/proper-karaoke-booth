@@ -101,8 +101,6 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
       <div role="group" aria-label="Add to library">
         <button type="button" disabled={disabled} onClick={() => void add('files')}>Add Files…</button>
         <button type="button" disabled={disabled} onClick={() => void add('folder')}>Add Folder…</button>
-        <button type="button" disabled={disabled} title="Choose a folder from the Dropbox desktop app. Dropbox fetches online-only videos when Booth opens them for playback."
-          onClick={() => void add('dropbox')}>Add Dropbox Desktop Folder…</button>
       </div>
     </div>
     <label>Find {tab}<input type="search" value={query} autoFocus onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>

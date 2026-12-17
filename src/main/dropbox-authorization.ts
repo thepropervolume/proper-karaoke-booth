@@ -2,6 +2,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { DROPBOX_REDIRECTS, DROPBOX_SCOPES } from '../domain/dropbox-cloud';
 
+// Dropbox's public client identifier for KaraBooth's browser PKCE flow.
+export const DROPBOX_PUBLIC_APP_KEY = 'wlhblxgsbpfv0s4';
+
 export const dropboxAppKey = (value: string | undefined) => {
   const key = value?.trim();
   return key && /^[A-Za-z0-9]{8,64}$/.test(key) ? key : undefined;

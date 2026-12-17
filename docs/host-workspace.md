@@ -215,19 +215,13 @@ Library results mark a confirmed missing local file as **File missing** and disa
 
 ### Dropbox cloud folders
 
-Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
+Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. This works with your Dropbox account directly. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
 
 One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth downloads a temporary copy when a recording starts and clears it after playback. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
 
-Development builds enable the Dropbox controls when a Dropbox App key is supplied through `KARABOOTH_DROPBOX_APP_KEY` or one line in `dropbox-app-key.txt` beside the profile’s `settings.json`. Configure a scoped app with `files.metadata.read` and `files.content.read` and register `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. Select **Full Dropbox** access during app registration to browse existing shared folders. KaraBooth uses Dropbox’s browser sign-in with PKCE and system credential storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://www.dropbox.com/developers/reference/oauth-guide)
+KaraBooth includes the public Dropbox App key that opens the browser sign-in. For development, set `KARABOOTH_DROPBOX_APP_KEY` or put one line in `dropbox-app-key.txt` beside the profile’s `settings.json` to use your own public App key. Custom apps need `files.metadata.read` and `files.content.read` and both redirect URIs, `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. **Full Dropbox** access lets the app browse existing shared folders. KaraBooth uses PKCE and stores the connection in system-encrypted storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://docs.dropboxapi.com/dropbox-api/docs/oauth)
 
-### Dropbox desktop folders
-
-Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Desktop Folder…** and select it. KaraBooth reads the folder through the local filesystem using the Dropbox desktop app. It indexes the MP4 filenames and filesystem metadata. Each recording appears under **Filesystem** and goes through the normal queue.
-
-Dropbox fetches an online-only video when Booth opens it to prepare playback. Allow time for Dropbox to download and verify that file. Dropbox controls how long the downloaded copy takes up disk space. Use its online-only command to reclaim the space after a show. Folders excluded from the desktop sync cannot be indexed. For a show with limited connectivity, use Dropbox to make the songs available offline in advance.
-
-Choose the same folder again to add new files. Previously linked paths keep their recording IDs. To remove entries, use the library manager. The media in Dropbox belongs to you and stays in place. Other hosts can choose the same shared folder from their own signed-in Dropbox desktop app.
+Songs added earlier from a Dropbox-synced folder stay in **Filesystem** with their saved paths, recording IDs, playlists and history. They play when the saved files are available. The cloud connection creates its own Dropbox library entries when you select a cloud folder.
 
 ## Catalog and KJ Picks
 

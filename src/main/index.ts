@@ -91,10 +91,10 @@ import { startPolicyError } from './playback-policy';
 import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
 import { DropboxCloud } from './dropbox-cloud';
-import { dropboxAppKey } from './dropbox-authorization';
+import { DROPBOX_PUBLIC_APP_KEY, dropboxAppKey } from './dropbox-authorization';
 import { indexDropboxFolder } from './dropbox-library';
 import { isDropboxId } from '../domain/dropbox-cloud';
-import { containsDropboxFolder, dropboxDirectories, DropboxMediaChanged, fingerprintDropboxPlayback, snapshotDropboxMedia, type DropboxSnapshot } from './dropbox-media';
+import { DropboxMediaChanged, fingerprintDropboxPlayback } from './dropbox-media';
 import type { ImportSelection } from '../domain/import-job';
 import { mediaErrorDetail, mediaVerificationDetail } from './media-error-message';
 import { mediaRange } from './media-range';
@@ -2941,21 +2941,11 @@ async function importFiles(kind: ImportSelection | 'choose') {
       if (chosen.response === 2 || shuttingDown || host.isDestroyed()) return null;
       kind = chosen.response === 1 ? 'folder' : 'files';
     }
-    const dropbox = kind === 'dropbox' ? await dropboxDirectories() : undefined;
-    if (dropbox && !dropbox.length) throw new Error('Open the Dropbox desktop app and sign in before choosing a Dropbox folder.');
     if (shuttingDown || host.isDestroyed()) return null;
-    const selection = await dialog.showOpenDialog(host, dropbox
-      ? { title: 'Add a Dropbox desktop folder to your song library', defaultPath: dropbox[0], properties: ['openDirectory'] }
-      : kind === 'folder'
+    const selection = await dialog.showOpenDialog(host, kind === 'folder'
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
       : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, paired lyrics and ZIP', extensions: ['mp4', ...LYRIC_FILE_EXTENSIONS] }] });
     if (selection.canceled || shuttingDown || !selection.filePaths.length) return null;
-    if (dropbox) {
-      const selected = await realpath(selection.filePaths[0]).catch(() => null);
-      if (!selected || !containsDropboxFolder(dropbox, selected)) throw new Error('Choose a folder inside your Dropbox desktop folder.');
-      selection.filePaths = [selected];
-      if (shuttingDown || host.isDestroyed()) return null;
-    }
     batchImportSettings = structuredClone(settings);
     importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
     return importJob.start(kind, selection.filePaths);
@@ -3316,19 +3306,10 @@ else {
     if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
   });
   const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string },
-    releaseDate?: string, dropbox?: DropboxSnapshot) => {
+    releaseDate?: string) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
-    const linked = store.mediaReferences(path);
-    if (dropbox && linked.length) {
-      for (const id of linked) {
-        const version = state.versions.find(item => item.id === id && !item.source && !item.removedFromLibrary);
-        const media = version && store.media(id);
-        if (media && mediaPathKey(path) === mediaPathKey(media.path)) store.markDropboxMedia(media, dropbox);
-      }
-      return { outcome: 'duplicate' as const };
-    }
-    if (linked.some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
+    if (store.mediaReferences(path).some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
     const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
@@ -3344,7 +3325,7 @@ else {
         ...(releaseDate ? { releaseDate } : {}), ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
-    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}), ...(dropbox ? { dropbox } : {}) }], importDirectory);
+    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
     installShowState(result.state);
     // A UI notification must not make a successful durable import look failed.
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
@@ -3378,11 +3359,6 @@ else {
         throw new KaraokeImportFileError(result?.message || 'The karaoke pair could not be imported. Check the audio, lyric and ZIP files.');
       } finally { signal.removeEventListener('abort', cancel); }
     },
-  }, async (path, directory, signal) => {
-    const metadata = await snapshotDropboxMedia(path).catch(() => null);
-    if (!metadata) throw new KaraokeImportFileError('Dropbox did not report this video’s size. Check that the folder is synced and try again.');
-    signal.throwIfAborted();
-    return commitImported(path, '', directory, undefined, undefined, metadata);
   });
   cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, directory) =>
     commitImported(path, fingerprint, directory, { metadataPath: metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', sourcePath }).outcome);
@@ -3445,10 +3421,10 @@ else {
     try {
       const info = await lstat(keyFile);
       if (info.isFile() && info.size <= 128) cloudKey = dropboxAppKey(await readFile(keyFile, 'utf8'));
-    } catch { /* A Dropbox App key is optional for this build. */ }
+    } catch { /* The built-in public Dropbox key remains available. */ }
   }
   if (shuttingDown) return;
-  const cloud = dropboxCloud = new DropboxCloud({ key: cloudKey, profile, openBrowser: url => shell.openExternal(url),
+  const cloud = dropboxCloud = new DropboxCloud({ key: cloudKey ?? DROPBOX_PUBLIC_APP_KEY, profile, openBrowser: url => shell.openExternal(url),
     versions: () => state.versions, changed: value => {
       if (shuttingDown || restorePending || restoreRequest) return;
       sourceVisibilityRevision++;
@@ -4392,7 +4368,7 @@ else {
   });
   ipcMain.handle('host:import', async (event, kind: unknown) => {
     guardHost(event.sender.id);
-    if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'dropbox' && kind !== 'choose') throw new Error('Invalid import type.');
+    if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'choose') throw new Error('Invalid import type.');
     return importFiles(kind ?? 'files');
   });
   ipcMain.handle('host:import-status', event => { guardHost(event.sender.id); return importJob?.snapshot() ?? null; });
