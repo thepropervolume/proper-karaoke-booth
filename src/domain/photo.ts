@@ -5,6 +5,7 @@ export const MAX_PHOTO_BODY_BYTES = MAX_PHOTO_DATA_URL + 2048;
 export const PHOTO_REVIEW_HEADER = 'x-tpv-photo-review';
 
 export type HostPhotoReviewState = {
+  reviewRequired: boolean;
   pending: { id: string; singer: string; dataUrl: string; expiresAt: number }[];
   showing: boolean;
   presenting: boolean;

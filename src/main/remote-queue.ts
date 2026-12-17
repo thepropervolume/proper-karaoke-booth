@@ -37,11 +37,11 @@ type Receipt = { fingerprint: string; outcome: string };
 type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
   Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility'>> &
-  { versionAvailable?: (version: Version) => boolean } & RecordingSelection;
+  { versionAvailable?: (version: Version) => boolean; photoReviewRequired?: boolean } & RecordingSelection;
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   stillAuthorized: () => boolean) => Promise<Outcome>;
 export type RemotePhoto = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
-  dataUrl: string, stillAuthorized: () => boolean, onDisplayed: () => void) => Promise<Outcome>;
+  dataUrl: string, stillAuthorized: () => boolean, onDisplayed: () => void, live?: true) => Promise<Outcome>;
 export type RemoteStageTelemetry = () => { timeline: PlaybackTimelineState; preparingVersionIds: ReadonlySet<string>; applause?: { id: string; atMs: number; generation: string } };
 /** Host lookup returns a saved local version only for a verified recording match. */
 export type RemoteQueueLocalRecording = (remote: Version, state: ShowState) => string | undefined;
@@ -499,7 +499,8 @@ export class RemoteQueue {
           ...(metadata ? { title: version.title, artist: version.artist } : {}) };
       }),
       requestsTruncated: visibleCount > selected.length,
-      ...(this.onPhoto ? { photoEnabled: true, photoReviewRequired: true as const } : {}),
+      ...(this.onPhoto ? { photoEnabled: true, ...(preferences.photoReviewRequired === false
+        ? { photoLive: true as const } : { photoReviewRequired: true as const }) } : {}),
       ...(this.onApplause ? { applauseEnabled: preferences.applauseEnabled !== false, applauseCredits: account?.credits ?? 3,
         ...(preferences.pointsEnabled !== false ? { points: account?.points ?? 0 } : {}) } : {}) };
   }
@@ -758,19 +759,20 @@ export class RemoteQueue {
       return result;
     });
   }
-  /** A receipt acknowledges delivery to the host's memory-only review queue. */
+  /** A receipt acknowledges a review submission or an explicitly requested, acknowledged live cast. */
   async submitPhoto(token: unknown, input: unknown, scope = ''): Promise<Outcome> {
     const guest = this.authenticate(token, scope);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw denied();
     const value = input as Record<string, unknown>;
-    if (Object.keys(value).length !== 5 || Object.keys(value).some(k => !['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'dataUrl'].includes(k)) ||
+    if (Object.keys(value).some(k => !['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'dataUrl', 'live'].includes(k)) ||
+        (Object.hasOwn(value, 'live') && value.live !== true) ||
         !validId(value.commandId) || !validId(value.showId) || !validId(value.hostEpoch) ||
         !Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0 || !validPhotoDataUrl(value.dataUrl)) throw denied();
-    const { commandId, showId, hostEpoch, expectedRevision, dataUrl } = value as {
-      commandId: string; showId: string; hostEpoch: string; expectedRevision: number; dataUrl: string;
+    const { commandId, showId, hostEpoch, expectedRevision, dataUrl, live } = value as {
+      commandId: string; showId: string; hostEpoch: string; expectedRevision: number; dataUrl: string; live?: true;
     };
     const eventId = `remote-photo-${guest.id}-${commandId}`;
-    const fingerprint = digest(JSON.stringify(['photo', showId, hostEpoch, expectedRevision, digest(dataUrl)]));
+    const fingerprint = digest(JSON.stringify([live ? 'photo-live' : 'photo', showId, hostEpoch, expectedRevision, digest(dataUrl)]));
     const findReceipt = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?');
     const reused = (): Outcome => ({ ok: false, code: 'COMMAND_ID_REUSED',
       message: 'Command ID was reused with different content', revision: this.state().revision });
@@ -782,6 +784,7 @@ export class RemoteQueue {
     if (!onPhoto) return { ok: false, code: 'UNAVAILABLE', message: 'Photo sharing is unavailable.', revision: this.state().revision };
     const room = this.moderationRoom(this.state(), scope);
     let accepted: boolean | undefined;
+    let displayed = false;
     let recorded = false;
     const stillAuthorized = () => {
       if (accepted === false) return false;
@@ -792,7 +795,7 @@ export class RemoteQueue {
       }
       catch { return false; }
     };
-    const onDisplayed = () => {
+    const recordDisplayed = () => {
       if (!accepted || recorded || !stillAuthorized()) return;
       this.transaction(() => {
         const state = this.state();
@@ -803,9 +806,15 @@ export class RemoteQueue {
       });
       recorded = true;
     };
+    const onDisplayed = () => {
+      displayed = true;
+      recordDisplayed();
+    };
     const work = Promise.resolve().then(async () => {
       try {
-        const result = await onPhoto(guest.singerId, eventId, showId, hostEpoch, expectedRevision, dataUrl, stillAuthorized, onDisplayed);
+        const result: Outcome = live && this.settings().photoReviewRequired !== false
+          ? { ok: false, code: 'PHOTO', message: 'The host switched on photo review. Send your photo for review.', revision: this.state().revision }
+          : await onPhoto(guest.singerId, eventId, showId, hostEpoch, expectedRevision, dataUrl, stillAuthorized, onDisplayed, live);
         const saved = this.transaction(() => {
           const prior = findReceipt.get(guest.id, commandId) as Receipt | undefined;
           if (prior) return prior.fingerprint === fingerprint ? JSON.parse(prior.outcome) as Outcome : reused();
@@ -814,6 +823,9 @@ export class RemoteQueue {
           return result;
         });
         accepted = saved.ok;
+        if (displayed) {
+          try { recordDisplayed(); } catch { /* Playback and the guest receipt have already committed. */ }
+        }
         return saved;
       } finally {
         accepted ??= false;

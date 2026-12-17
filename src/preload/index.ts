@@ -133,6 +133,7 @@ contextBridge.exposeInMainWorld('tpv', {
     },
     photoReview: {
       list: (showId: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-list', showId),
+      setRequired: (showId: string, required: boolean): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-set-required', showId, required),
       show: (showId: string, id: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-show', showId, id),
       discard: (showId: string, id: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-discard', showId, id),
       clear: (showId: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-clear', showId),
