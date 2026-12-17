@@ -19,7 +19,7 @@ import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
 import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
 import { guestCatalogDateAdded, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
-import type { Song } from '../remote/client';
+import type { GuestSnapshot, Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
 import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
@@ -482,6 +482,9 @@ export class RemoteQueue {
     const selected = [...active, ...recent.slice(0, MAX_SNAPSHOT_REQUESTS - active.length)].sort((a, b) => a.index - b.index);
     const account = state.points?.accounts.find(item => item.singerId === guest.singerId);
     const stage = this.stageTelemetry ? this.guestStage(state, preferences, visible, guest) : null;
+    const photoCapability: Pick<GuestSnapshot, 'photoEnabled' | 'photoReviewRequired' | 'photoLive'> = this.onPhoto
+      ? { photoEnabled: true, ...(preferences.photoReviewRequired === false ? { photoLive: true } : { photoReviewRequired: true }) }
+      : {};
     const now = this.now();
     this.recentGuests.delete(guest.singerId);
     this.recentGuests.set(guest.singerId, { showId: state.showId, scope, seenAt: now });
@@ -499,8 +502,7 @@ export class RemoteQueue {
           ...(metadata ? { title: version.title, artist: version.artist } : {}) };
       }),
       requestsTruncated: visibleCount > selected.length,
-      ...(this.onPhoto ? { photoEnabled: true, ...(preferences.photoReviewRequired === false
-        ? { photoLive: true as const } : { photoReviewRequired: true as const }) } : {}),
+      ...photoCapability,
       ...(this.onApplause ? { applauseEnabled: preferences.applauseEnabled !== false, applauseCredits: account?.credits ?? 3,
         ...(preferences.pointsEnabled !== false ? { points: account?.points ?? 0 } : {}) } : {}) };
   }
