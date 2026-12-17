@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer, type Server as TcpServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Writable } from 'node:stream';
@@ -66,7 +67,10 @@ test('remote library skips symlinks and out-of-root names, then caches a recordi
   assert.equal(downloads, 1);
   const directory = join(profile, 'remote-transfer-cache');
   await writeFile(join(directory, 'unrelated.mp4'), 'do not clear');
-  assert.deepEqual(await library.clearCache(), { count: 1, bytes: body.byteLength });
+  const interrupted = join(directory, '.download-Ab12Cd');
+  await mkdir(interrupted);
+  await writeFile(join(interrupted, 'video.part'), body.subarray(0, 2));
+  assert.deepEqual(await library.clearCache(), { count: 2, bytes: body.byteLength + 2 });
   assert.deepEqual(await readdir(directory), ['unrelated.mp4']);
 });
 
@@ -81,6 +85,78 @@ test('a truncated remote response is never published in the playback cache', asy
   const [file] = await library.scan(connection);
   await assert.rejects(library.materialize(connection, file), /ended early/);
   assert.deepEqual(await readdir(join(profile, 'remote-transfer-cache')), []);
+});
+
+async function listen(server: TcpServer): Promise<number> {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  return address.port;
+}
+
+function fakeFtp(control: Socket) {
+  let transfer: { server: TcpServer; socket: Promise<Socket> } | undefined;
+  let buffer = '', commands = Promise.resolve();
+  const reply = (line: string) => { if (!control.destroyed) control.write(line + '\r\n'); };
+  const run = async (line: string) => {
+    const [command, argument] = line.split(' ', 2);
+    switch (command) {
+      case 'USER': reply('331 Password required'); return;
+      case 'PASS': reply(argument === 'synthetic' ? '230 Signed in' : '530 Invalid password'); return;
+      case 'FEAT': reply('211-Features\r\n MLST type;size;modify;\r\n211 End'); return;
+      case 'OPTS': case 'TYPE': case 'STRU': reply('200 Accepted'); return;
+      case 'EPSV': {
+        const server = createServer();
+        const socket = new Promise<Socket>(resolve => server.once('connection', resolve));
+        transfer = { server, socket };
+        reply(`229 Entering Extended Passive Mode (|||${await listen(server)}|)`);
+        return;
+      }
+      case 'MLSD': case 'RETR': {
+        assert.ok(transfer);
+        const { server, socket } = transfer;
+        const destination = await socket;
+        const payload = command === 'MLSD'
+          ? `type=file;size=${body.byteLength};modify=20261215110000; ${video.name}\r\n` : body;
+        reply('150 Transfer starting');
+        destination.end(payload, () => { server.close(); reply('226 Transfer complete'); });
+        transfer = undefined;
+        return;
+      }
+      case 'QUIT': reply('221 Done'); control.end(); return;
+      default: reply('502 Command not implemented');
+    }
+  };
+  control.setEncoding('utf8');
+  control.on('error', () => {});
+  control.on('data', chunk => {
+    buffer += chunk;
+    const lines = buffer.split('\r\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) commands = commands.then(() => run(line)).catch(() => control.destroy()).then(() => {});
+  });
+  control.once('close', () => transfer?.server.close());
+  reply('220 Disposable FTP server');
+}
+
+test('explicit plain FTP scans and caches a video through a disposable loopback server', async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'booth-transfer-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const server = createServer(fakeFtp);
+  const port = await listen(server);
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); }));
+  const ftp = parseRemoteTransferConnection({
+    protocol: 'ftp', host: '127.0.0.1', port, username: 'reviewer', password: 'synthetic', directory: '/karaoke',
+  });
+  const library = new RemoteTransferLibrary(profile);
+  await assert.rejects(library.scan({ ...ftp, protocol: 'ftps' }), /could not read the remote library/);
+  const files = await library.scan(ftp);
+  assert.equal(files.length, 1);
+  assert.equal(files[0].name, video.name);
+  assert.deepEqual(await readFile(await library.materialize(ftp, files[0])), body);
 });
 
 const attrs = { mode: 0o100644, uid: 1, gid: 1, atime: 1_792_000_000, mtime: 1_792_000_000, size: body.byteLength };

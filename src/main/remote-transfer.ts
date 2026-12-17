@@ -245,11 +245,25 @@ export class RemoteTransferLibrary {
 
   private async checkSpace(directory: string, bytes: number) {
     let occupied = 0;
-    for (const name of await readdir(directory)) {
-      if (!/^[a-f0-9]{64}\.mp4$/u.test(name)) continue;
-      const info = await fileStat(join(directory, name));
-      if (info?.isFile()) occupied += info.size;
+    for await (const file of this.cacheFiles(directory)) {
+      occupied += file.size;
       if (occupied + bytes > MAX_CACHE_BYTES) throw new TransferError('The remote video cache is full.');
+    }
+  }
+
+  private async *cacheFiles(directory: string) {
+    for (const name of await readdir(directory)) {
+      const path = join(directory, name);
+      if (/^[a-f0-9]{64}\.mp4$/u.test(name)) {
+        const info = await fileStat(path);
+        if (info?.isFile()) yield { path, size: info.size, scratch: undefined };
+      } else if (/^\.download-[A-Za-z0-9]{6}$/u.test(name)) {
+        // A process interruption may leave a private, partially downloaded file.
+        const info = await fileStat(path);
+        if (!info?.isDirectory()) continue;
+        const temporary = join(path, 'video.part'), part = await fileStat(temporary);
+        if (part?.isFile()) yield { path: temporary, size: part.size, scratch: path };
+      }
     }
   }
 
@@ -261,14 +275,15 @@ export class RemoteTransferLibrary {
       signal.throwIfAborted();
       const directory = await this.cacheDirectory();
       let count = 0, bytes = 0;
-      for (const name of await readdir(directory)) {
+      for await (const file of this.cacheFiles(directory)) {
         signal.throwIfAborted();
-        if (!/^[a-f0-9]{64}\.mp4$/u.test(name)) continue;
-        const path = join(directory, name), info = await fileStat(path);
-        if (!info?.isFile()) continue;
-        await rm(path);
+        await rm(file.path);
+        if (file.scratch) {
+          try { await rmdir(file.scratch); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw error; }
+        }
         count++;
-        bytes += info.size;
+        bytes += file.size;
       }
       return { count, bytes };
     } catch (error) {
