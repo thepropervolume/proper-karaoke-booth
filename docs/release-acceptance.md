@@ -49,6 +49,22 @@ The Linux release verifier checked the executable `/usr/bin/tpv-karaoke-booth` i
 
 ## Official release gates
 
+### Runtime rehearsal for 1.0
+
+The 0.10.46 runtime tree at `6d5bc774bb566197a2c58b4e5fdae4a2860f03b1` passed the following cases using disposable profiles, synthetic media and an isolated relay. This record applies to that tree. Repeat affected tests on the eventual 1.0 package and record each installer and physical device separately.
+
+| Environment | Verified behavior |
+| --- | --- |
+| Windows, native Electron | Save Session As, readable SQLite snapshot, overwrite refusal, missing-song review and singer-window IPC isolation. |
+| Windows, native Electron | Offline cached media, refusal to repair an active performance, Stop retaining its approved request, collision-safe repair, refusal to relink managed media through the local-recording action, and the fence against attaching a completed repair to a newly active recording. |
+| Windows and Chromium, loopback LAN | Trusted test TLS, guest admission, explicit library browse, requests and withdrawal, host updates, guest revocation, room shutdown and listener cleanup on exit. |
+| Windows and Chromium, isolated internet relay | Room and account co-host grants, revocation, queue edits, pause and resume, seek, volume and Live Queue admission control. |
+| Chromium mobile viewport | 22 automated singer browser checks with zero errors. The [narrow Join Room fix](https://github.com/thepropervolume/proper-karaoke-booth/pull/126) separately passed 14 checks across Chromium web and a simulated iOS bridge, including the visible submit button at 320 × 640. |
+| Debian 13 x64 under WSLg, native Linux Electron | Offline import, queue playback and real MP4 decoding, pause, seek and paused position preserved after restart. |
+| Focused source suites | 61 tests covering restoration, snapshot safety, queue recovery, cloud preparation and relay behavior passed. |
+
+Physical macOS and mobile devices, normal installation and upgrade across every platform, venue audio, long-running room recovery under real network changes, and production provider entitlements still need their own results.
+
 - [ ] Install, upgrade and uninstall on supported Windows, Linux and macOS systems. Verify signing and launch behavior for the intended public distribution and cover both supported Mac architectures. Rehearse rollback against a copy of a representative show. [Handoff](handoff.md)
 - [ ] Rehearse a show on the intended audio mixer, output device and external singer display. Check audible vocals and backing audio, bumper and applause levels, mute and output routing, HDMI or USB device loss and reconnect, fullscreen, and deliberate recovery without autoplay. Complete songs from representative real local codecs and lyric formats, and record what the equipment actually played. [QA test guide](qa/qa-test-guide.md) · [Screen sharing](singer-screen-sharing.md)
 - [ ] Build and verify both mobile platforms from the same release commit and public version. Confirm the current App Store Connect and Google Play Console setup, distribution credentials and tester access. Run TestFlight and Google Play testing on real iPhones and Android phones. Check room discovery and admission, song requests, Now Playing, background/resume and permissioned media actions supported by the candidate. Complete privacy forms, support links, moderation and content disclosures before public submission. [Store release process](releasing.md#coordinate-ios-and-android-store-releases) · [iOS guide](store-ios.md) · [Android guide](store-android.md) · [Data inventory](store-data-inventory.md)
