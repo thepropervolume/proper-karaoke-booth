@@ -66,7 +66,7 @@ Select **Help â†’ Check for Updates** for a manual check. Under **Preferences â†
 
 For an installable release, **Upgrade Now** downloads and verifies the update, then starts the upgrade. Finish the show, imports and rooms before upgrading. Windows Setup can restart KaraBooth. A writable AppImage updates in place and relaunches. The DEB and macOS PKG open in the system installer and may require approval. For the Windows portable ZIP, use **Show Download** and extract the update manually.
 
-Run `karabooth-cli upgrade` or `karabooth-cli update install` from the bundled CLI for a verified desktop update. Windows Setup, macOS PKG, and Debian installations support this with KaraBooth closed. With the desktop open and the Local API enabled, the running app handles the update and protects the active show. The portable Windows ZIP uses a manual extraction, and AppImage updates can be applied from **Updates & Support** in KaraBooth. Complete any operating-system installer prompts and run `karabooth-cli --version` afterward. Update a standalone CLI through its original package manager or archive. [CLI update commands](local-control-api.md#cli-usage)
+With KaraBooth 0.10.38 or later open and the Local API enabled, run `karabooth-cli upgrade` or `karabooth-cli update install` for the same verified upgrade of the desktop and its bundled CLI. Check `karabooth-cli --version` after the installer completes. Upgrade a separately installed CLI through its original package manager or archive. [CLI update commands](local-control-api.md#cli-usage)
 
 ## Upgrade and back up a show
 
