@@ -358,6 +358,29 @@ test('playback denial distinguishes expired session from recording-specific rest
   }
 });
 
+test('cancelling reconnect before a replacement is accepted preserves the previous session and warning state', async () => {
+  for (const denial of [401, 403]) {
+    let calls = 0;
+    const account = new KaraFunAccount({
+      authenticate: async () => {
+        if (++calls > 1) throw new KaraFunAccountError('cancelled', 'Fixture reconnect cancelled.');
+        return { sessionKey: 'fixture-key' };
+      },
+      fetch: async input => new URL(String(input)).pathname === '/session/info' ? subscription(true) : new Response(null, { status: denial })
+    });
+    await account.connect();
+    const scope = account.accountScope();
+    await assert.rejects(account.requestMedia(source));
+    const warned = account.status();
+    await account.connect();
+    assert.equal(account.status().state, 'connected');
+    assert.equal(account.accountScope(), scope);
+    assert.equal(account.status().reauthenticationRequired, warned.reauthenticationRequired);
+    assert.equal(account.status().playbackReconnectAvailable, warned.playbackReconnectAvailable);
+    await account.disconnect();
+  }
+});
+
 test('temporary API failure preserves account state and a later search can recover without password retries', async () => {
   let temporary = true, logins = 0;
   const account = new KaraFunAccount({ authenticate: async () => { logins++; return { sessionKey: 'fixture-key' }; }, fetch: async input => {

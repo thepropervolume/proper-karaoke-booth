@@ -111,9 +111,10 @@ export class KaraFunAccount {
     this.setGuestPremium(false);
   }
   subscribe(callback: (value: KaraFunAccountStatus) => void): () => void { this.listeners.add(callback); return () => this.listeners.delete(callback); }
-  private publish(state: KaraFunAccountStatus['state'], message?: string, retrySavedSignIn = false, reauthenticationRequired = state === 'expired'): void {
+  private publish(state: KaraFunAccountStatus['state'], message?: string, retrySavedSignIn = false, reauthenticationRequired = state === 'expired', playbackReconnectAvailable = false): void {
     this.current = { state, revision: this.current.revision + 1, persistence: this.persistence,
-      ...(message ? { message } : {}), ...(retrySavedSignIn ? { retrySavedSignIn } : {}), ...(reauthenticationRequired ? { reauthenticationRequired } : {}) };
+      ...(message ? { message } : {}), ...(retrySavedSignIn ? { retrySavedSignIn } : {}), ...(reauthenticationRequired ? { reauthenticationRequired } : {}),
+      ...(playbackReconnectAvailable ? { playbackReconnectAvailable } : {}) };
     this.notify();
   }
   private notify(): void {
@@ -213,16 +214,18 @@ export class KaraFunAccount {
   connect(parent?: BrowserWindow, signal?: AbortSignal, selectedCredentials?: ProviderCredentials): Promise<KaraFunAccountStatus> {
     if (karaFunAccountReady(this.current) && !this.current.playbackReconnectAvailable) return Promise.resolve(this.status());
     if (this.signingIn) return this.signingIn;
+    const previousStatus = this.status(), previousMaterial = this.material, previousScope = this.accountScope();
     const previous = this.current.state === 'connected' ? this.forget() : undefined;
     const controller = new AbortController(); this.controller = controller;
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     const retrySaved = this.current.retrySavedSignIn === true;
-    const reauthenticationRequired = this.current.reauthenticationRequired === true || this.current.playbackReconnectAvailable === true;
+    const reauthenticationRequired = this.current.reauthenticationRequired === true;
     this.publish('connecting', undefined, false, reauthenticationRequired); const revision = this.revision();
     const task = (async () => {
       let material: KaraFunAccountSession | null = null;
       let savedScope: string | null = null;
       let savedCredentialScope: string | null = null;
+      let replacementValidated = false;
       try {
         if (previous) await previous;
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
@@ -238,6 +241,7 @@ export class KaraFunAccount {
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         const response = await this.read('session/info', material.clientId ? { client: material.clientId } : {}, material.sessionKey, combined);
         if (!karaFunEnvelopeOk(response)) throw failure('expired');
+        replacementValidated = true;
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         const scope = randomBytes(32).toString('hex'); let remembered = false;
         if (this.dependencies.sessionStore) {
@@ -274,7 +278,17 @@ export class KaraFunAccount {
         if (savedCredentialScope) try { await this.dependencies.credentialStore?.clear(savedCredentialScope); } catch {}
         if (revision === this.revision()) {
           const message = error instanceof KaraFunAccountError ? error.message : combined.aborted ? messages.cancelled : messages.unavailable;
-          this.publish(reauthenticationRequired ? 'expired' : 'disconnected', message, retrySaved);
+          if (previousMaterial && previousScope && !replacementValidated) {
+            // The accepted session has not been replaced. Its official
+            // window has been disposed, but its private API material and
+            // encrypted saved session remain available for subsequent checks.
+            this.material = { sessionKey: previousMaterial.sessionKey, ...(previousMaterial.clientId ? { clientId: previousMaterial.clientId } : {}) };
+            this.scope = previousScope; this.persistence = previousStatus.persistence;
+            this.publish('connected', `${message} Your previous sign-in has been retained for retry.`, retrySaved,
+              previousStatus.reauthenticationRequired, previousStatus.playbackReconnectAvailable);
+          } else {
+            this.publish(reauthenticationRequired ? 'expired' : 'disconnected', message, retrySaved);
+          }
         }
         return this.status();
       } finally { if (this.controller === controller) this.controller = null; }
