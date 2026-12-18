@@ -963,6 +963,7 @@ const showAdvance = new ShowAdvance(reason => {
   const version = state?.versions.find(item => item.id === request?.versionId);
   const media = request && store?.media(request.versionId);
   const mediaPresent = !!media && existsSync(media.path);
+  let ready = mediaPresent;
   let error: string | undefined, recovery: MediaRecovery | undefined;
   if (request && !isVersionAllowed(state, request.versionId, settings)) error = 'The next song is blocked by the show policy. Review the queue and press Play.';
   if (version?.source?.provider === 'karafun') {
@@ -980,14 +981,22 @@ const showAdvance = new ShowAdvance(reason => {
     if (failed) error = 'The next video could not download. Retry the download, then press Play.';
     else if (media && !mediaPresent) error = 'The saved video is missing. Download it again, then press Play.';
     if (error) recovery = recoveryForMedia(version.id);
-  } else if (request && (!media || !existsSync(media.path))) {
+  } else if (version && (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source))) {
+    // These sources prepare a verified file at playback, rather than storing
+    // a permanent local path when they are indexed or queued.
+    ready = connectedRecordingAvailable(version);
+    if (!ready && !error) {
+      error = 'The next song’s source is unavailable. Reconnect it in My Sources, then press Play.';
+      recovery = recoveryForMedia(version.id);
+    }
+  } else if (request && !mediaPresent) {
     error = 'The next song file is unavailable. Relink it, then press Play.';
     recovery = recoveryForMedia(request.versionId);
   }
   return { enabled: !!(reason === 'queued' ? settings?.autoStartQueued : settings?.autoAdvance) &&
       !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest,
     playing: !!state?.playback, requestId: request?.id ?? null, notBeforeMs: state?.nextStartAtMs ?? 0,
-    ready: !!request && mediaPresent && requestSingersAvailable(state, request, Date.now()) && !error,
+    ready: !!request && ready && requestSingersAvailable(state, request, Date.now()) && !error,
     ...(error ? { error, mediaRecovery: recovery } : {}) };
 }, async (requestId, current) => {
   const intent = startIntentFence.capture(state, settings, Date.now());
