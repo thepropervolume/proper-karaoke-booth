@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import electronPath from 'electron';
 import { _electron as electron } from 'playwright-core';
 import { applyCommand, createInitialState, type Command, type Version } from '../src/domain';
-import { DEFAULT_SETTINGS } from '../src/domain/settings';
+import { DEFAULT_SETTINGS, parseSettings } from '../src/domain/settings';
 import { Store } from '../src/main/store';
 import { fingerprintMedia } from '../src/main/media-verification';
 import { waitForHostWindow } from './wait-for-host-window.mjs';
@@ -48,7 +48,7 @@ try {
     '-i', join(root, 'assets/backdrops/tpv-karaoke-v3.mp4'), '-t', '28',
     '-vf', "scale=1280:720,eq=brightness=-0.18,ass='Midnight Satellites.ass'", '-an',
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', track], { cwd: temp, timeout: 120000 });
-  await writeFile(join(profile, 'settings.json'), JSON.stringify(settings));
+  await writeFile(join(profile, 'settings.json'), JSON.stringify(parseSettings(settings)));
   const versions = rows.map(([title, artist, source], index): Version => ({
     id: 'demo-track-' + index, title, artist, rating: 'clean',
     ...(source ? { source } : { localAddedDate: '2026-12-01' }),
@@ -73,7 +73,7 @@ try {
   store.close();
   const bootstrap = join(temp, 'bootstrap.cjs');
   await writeFile(join(temp, 'package.json'), JSON.stringify({ name, version, main: 'bootstrap.cjs' }));
-  await writeFile(bootstrap, "const { app } = require('electron'); app.setAppPath(process.env.TPV_QA_REPO); app.setPath('userData', process.env.TPV_QA_PROFILE); require(process.env.TPV_QA_ENTRY);");
+  await writeFile(bootstrap, "const { app, dialog } = require('electron'); dialog.showErrorBox = (title, message) => console.error(title, message); app.setAppPath(process.env.TPV_QA_REPO); app.setPath('userData', process.env.TPV_QA_PROFILE); require(process.env.TPV_QA_ENTRY);");
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('TPV_') && key !== 'ELECTRON_RUN_AS_NODE'));
   Object.assign(env, { TPV_QA_PROFILE: profile, TPV_QA_REPO: root, TPV_QA_ENTRY: join(root, 'dist/main/index.cjs'),
     APPDATA: join(temp, 'appdata'), LOCALAPPDATA: join(temp, 'localappdata'),

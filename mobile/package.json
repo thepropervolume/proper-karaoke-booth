@@ -1,6 +1,6 @@
 {
   "name": "proper-karaoke-mobile",
-  "version": "0.10.46",
+  "version": "0.10.47",
   "private": true,
   "description": "TPV mobile web, Android and iOS host and singer app",
   "scripts": {

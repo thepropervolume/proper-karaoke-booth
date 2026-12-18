@@ -14,7 +14,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 - A host preview, customizable singer screen and bumper music between songs.
 - Phone requests through remote sessions and optional local-network singer screens.
 
-Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. A configured Dropbox connection can index an account’s cloud folder and play its MP4s on demand. See the [source status](docs/source-status.md) for availability and limitations.
+Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Dropbox, Google Drive and FTP/SFTP libraries prepare upcoming queued MP4s in the background. See the [source status](docs/source-status.md) for availability and limitations.
 
 ## Run from source
 
@@ -30,11 +30,11 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.46 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 0.10.47 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-9c865829de42.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-15a47f6df30f.png)
 
 ### Singer Display
 
@@ -42,13 +42,13 @@ KaraBooth 0.10.46 on Windows and mobile web uses sample data. The native mobile 
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-a7ae8ec58e97.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-97cabb48bb2a.png)
 
 ### Singer companion on mobile web
 
 | Host Library | Live Queue |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-library-03d3933e1c36.png" width="240" alt="KaraBooth mobile Search showing fictional songs in the host library."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-fd99a64eba76.png" width="240" alt="KaraBooth mobile Queue with sample singers and the current device’s request."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-library-94ccb3140992.png" width="240" alt="KaraBooth mobile Search showing fictional songs in the host library."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-defa4ef0c604.png" width="240" alt="KaraBooth mobile Queue showing the singer’s private playback deferral notice."> |
 
 ### Mobile companion on Android
 
