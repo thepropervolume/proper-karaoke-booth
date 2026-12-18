@@ -43,6 +43,38 @@ test('a cached file never bypasses an authorization refusal', async () => isolat
   assert.deepEqual(await readFile(first.path), bytes);
 }));
 
+test('an expired signed CDN link is renewed exactly once and the same recording is downloaded', async () => isolated(async dir => {
+  let downloads = 0, authorizations = 0;
+  const cache = new KaraFunMediaCache(dir, { parse, fetch: async input => {
+    downloads++;
+    const url = new URL(String(input));
+    return url.searchParams.get('private') === 'old' ? new Response(null, { status: 403 }) : new Response(bytes);
+  } });
+  const prepared = await cache.prepare(source, scope, async () => ({
+    ...descriptor, url: `https://cdnaws.recis.io/synthetic.kit?private=${++authorizations === 1 ? 'old' : 'new'}`
+  }), options());
+  assert.equal(authorizations, 2);
+  assert.equal(downloads, 2);
+  assert.deepEqual(await readFile(prepared.path), bytes);
+}));
+
+test('repeated CDN denial or changed descriptor is bounded and publishes no partial recording', async () => isolated(async dir => {
+  for (const changed of [false, true]) {
+    let downloads = 0, authorizations = 0;
+    const cache = new KaraFunMediaCache(join(dir, String(changed)), { parse, fetch: async () => {
+      downloads++;
+      return new Response('private denied link', { status: 401 });
+    } });
+    await assert.rejects(cache.prepare(source, scope, async () => {
+      const renewed = ++authorizations > 1;
+      return { ...descriptor, md5: changed && renewed ? 'd'.repeat(32) : md5 };
+    }, options()), { code: changed ? 'invalid-media' : 'authorization-rejected' });
+    assert.equal(authorizations, 2);
+    assert.equal(downloads, changed ? 1 : 2);
+    assert.deepEqual(await readdir(join(dir, String(changed), scope)), []);
+  }
+}));
+
 test('changed/corrupt existing cache bytes are retained while a verified repair receives a new name', async () => isolated(async dir => {
   const cache = new KaraFunMediaCache(dir, { parse, fetch: async () => new Response(bytes) });
   const first = await cache.prepare(source, scope, async () => descriptor, options());

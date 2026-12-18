@@ -282,11 +282,106 @@ test('HTTP authorization failures have distinct session and recording effects an
   await assert.rejects(account.search('Popular'), { code: 'expired' });
   assert.equal(account.status().state, 'expired'); assert.equal(account.accountScope(), null); assert.equal(disposed, 1);
   for (const status of [402, 403]) {
-    let first = true;
-    const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async () => { if (first) { first = false; return session(); } return new Response('private billing fixture-key', { status }); } });
+    const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input =>
+      new URL(String(input)).pathname === '/session/info' ? session() : new Response('private billing fixture-key', { status }) });
     await account.connect(); const scope = account.accountScope();
     await assert.rejects(account.requestMedia(source), error => error instanceof KaraFunAccountError && error.code === 'not-entitled' && !error.message.includes('fixture-key'));
-    assert.equal(account.status().state, 'connected'); assert.equal(account.accountScope(), scope); await account.disconnect();
+    assert.equal(account.status().state, 'connected'); assert.equal(account.accountScope(), scope);
+    assert.equal(account.status().reauthenticationRequired, undefined);
+    assert.equal(account.status().playbackReconnectAvailable, true);
+    await account.signIn();
+    assert.notEqual(account.accountScope(), scope, 'host can renew without signing out of a verified session');
+    assert.equal(account.status().playbackReconnectAvailable, undefined);
+    await account.disconnect();
+  }
+});
+
+test('playback route denial revokes guest availability and allows reconnect without deleting an accepted sign-in', async () => {
+  let logins = 0, disposed = 0, fail = true, infoDown = false;
+  const account = new KaraFunAccount({
+    authenticate: async () => ({ sessionKey: `fixture-key-${++logins}`, dispose: () => { disposed++; } }),
+    fetch: async input => {
+      const request = new URL(String(input));
+      if (request.pathname === '/session/info') return infoDown ? new Response(null, { status: 503 }) : subscription(true);
+      if (request.pathname === '/song/info') return tracks();
+      if (request.pathname === '/song/request' && fail) return new Response('private provider denial fixture-key', { status: 401 });
+      if (request.pathname === '/song/request') return authorize();
+      throw new Error('Unexpected fixture request');
+    }
+  });
+  await account.connect();
+  const revision = account.revision(), scope = account.accountScope()!;
+  assert.equal((await account.guestSearch('KV-23')).length, 1);
+  infoDown = true;
+  await assert.rejects(account.requestMedia(source), { code: 'unavailable' });
+  assert.equal(account.status().reauthenticationRequired, undefined);
+  assert.equal(account.guestPremiumAvailable(), true);
+  infoDown = false;
+  await assert.rejects(account.requestMedia(source), { code: 'playback-authorization' });
+  assert.equal(account.status().state, 'connected');
+  assert.equal(account.status().reauthenticationRequired, true);
+  assert.match(account.status().message!, /re-authenticate/i);
+  assert.equal(account.revision(), revision);
+  assert.equal(account.accountScope(), scope);
+  assert.equal(account.guestPremiumAvailable(), false);
+  assert.deepEqual(await account.guestSearch('KV-23'), []);
+  assert.equal(disposed, 0);
+  fail = false;
+  await account.signIn();
+  assert.equal(logins, 2);
+  assert.equal(disposed, 1);
+  assert.notEqual(account.accountScope(), scope);
+  assert.equal(account.status().reauthenticationRequired, undefined);
+  assert.equal(account.guestPremiumAvailable(), true);
+  assert.equal((await account.requestMedia(source)).md5, '0123456789abcdef0123456789abcdef');
+  account.playbackDownloadRejected(revision, scope);
+  assert.equal(account.status().reauthenticationRequired, undefined, 'stale media failures cannot flag a new account');
+  account.playbackDownloadRejected(account.revision(), account.accountScope()!);
+  assert.equal(account.status().reauthenticationRequired, true);
+  assert.equal(account.guestPremiumAvailable(), false);
+  await account.requestMedia(source);
+  assert.equal(account.status().reauthenticationRequired, true, 'a fresh URL alone cannot verify a previously denied media download');
+  account.playbackDownloadAccepted(account.revision(), account.accountScope()!);
+  assert.equal(account.status().reauthenticationRequired, undefined);
+  await account.disconnect();
+});
+
+test('playback denial distinguishes expired session from recording-specific restriction', async () => {
+  for (const structured of [false, true]) {
+    let valid = true;
+    const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input =>
+      new URL(String(input)).pathname === '/session/info'
+        ? valid ? session() : new Response(null, { status: 401 })
+        : new Response(structured ? '<response status="error"><error>INVALID_SESSION</error></response>' : 'private provider error', { status: 403 }) });
+    await account.connect();
+    valid = false;
+    await assert.rejects(account.requestMedia(source), { code: 'expired' });
+    assert.equal(account.status().state, 'expired');
+    assert.equal(account.accountScope(), null);
+    await account.disconnect();
+  }
+});
+
+test('cancelling reconnect before a replacement is accepted preserves the previous session and warning state', async () => {
+  for (const denial of [401, 403]) {
+    let calls = 0;
+    const account = new KaraFunAccount({
+      authenticate: async () => {
+        if (++calls > 1) throw new KaraFunAccountError('cancelled', 'Fixture reconnect cancelled.');
+        return { sessionKey: 'fixture-key' };
+      },
+      fetch: async input => new URL(String(input)).pathname === '/session/info' ? subscription(true) : new Response(null, { status: denial })
+    });
+    await account.connect();
+    const scope = account.accountScope();
+    await assert.rejects(account.requestMedia(source));
+    const warned = account.status();
+    await account.connect();
+    assert.equal(account.status().state, 'connected');
+    assert.equal(account.accountScope(), scope);
+    assert.equal(account.status().reauthenticationRequired, warned.reauthenticationRequired);
+    assert.equal(account.status().playbackReconnectAvailable, warned.playbackReconnectAvailable);
+    await account.disconnect();
   }
 });
 

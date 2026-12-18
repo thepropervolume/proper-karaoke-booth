@@ -759,7 +759,7 @@ try {
   const offlineSnapshot = (route: Route) => route.fulfill({ status: 503, json: { error: 'Room offline' } });
   await singer.route(snapshotRoute, offlineSnapshot);
   await exactButton('Refresh').click();
-  await singer.getByText(/Room connection interrupted/).waitFor();
+  await singer.getByText(/Reconnecting to this room automatically\./).waitFor();
   assert.equal(await singer.getByText('Connected', { exact: true }).count(), 0);
   assert.equal(await singer.locator('.singer-badge-live').count(), 0);
   await connectedMark.waitFor({ state: 'detached' });

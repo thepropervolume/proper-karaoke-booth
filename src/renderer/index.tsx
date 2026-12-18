@@ -99,7 +99,7 @@ import { useLibraryResultMetadata } from './use-library-result-metadata';
 import { useLibraryCatalogSearch } from './use-library-catalog-search';
 import { LibraryCatalogPaging } from './LibraryCatalogStatus';
 import { KaraFunPanel, useKaraFunAccount } from './KaraFunPanel';
-import type { KaraFunBridge, KaraFunSearchReply } from '../domain/karafun';
+import { karaFunAccountReady, type KaraFunBridge, type KaraFunSearchReply } from '../domain/karafun';
 import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
 import { ProviderReauthenticationNotice } from './ProviderReauthenticationNotice';
 import { DropboxCloudSettings, useDropboxStatus } from './DropboxCloudSettings';
@@ -297,6 +297,7 @@ function App() {
     return () => { alive = false; unsubscribe(); };
   }, []);
   const karaFunAccount = useKaraFunAccount(window.tpv.karaFun);
+  const karaFunPlayable = karaFunAccountReady(karaFunAccount);
   const dropboxStatus = useDropboxStatus(window.tpv.dropboxCloud);
   const managedLibraryStatus = useManagedLibraryStatus(window.tpv.managedLibrary);
   const partyTymeAccount = usePartyTymeAccount(window.tpv.partyTyme);
@@ -723,7 +724,7 @@ function App() {
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [sourceFilterKey, libraryBrowse, activeLibraryTag]);
   const catalogSearch = useLibraryCatalogSearch(catalogQuery, screen === 'library' && !discoverTrack && offersSource('karaokenerds') && (libraryBrowse?.kind !== 'brand' || !!catalogBrowseFilter(libraryBrowse)),
     communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, !!libraryBrowse);
-  const providerCatalogScope = JSON.stringify([state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunAccount.state, karaFunAccount.revision, partyTymePlayable, partyTymeAccount.revision]);
+  const providerCatalogScope = JSON.stringify([state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunPlayable, karaFunAccount.revision, partyTymePlayable, partyTymeAccount.revision]);
   const libraryRows = useMemo(() => {
     if (!state) return [];
     if (discoverTrack) {
@@ -747,12 +748,12 @@ function App() {
     karaFun: libraryFilter === 'all' || duetsOnly ? retained?.karaFun ?? karaFunSearch.result : null,
     partyTyme: libraryFilter === 'all' ? retained?.partyTyme ?? partyTymeSearch.result : null, partyTymeConnected: partyTymePlayable,
     youtube: youtubeSearch.result,
-    karaFunConnected: karaFunAccount.state === 'connected', sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters, sourceOrder: settings.librarySourceOrder,
+    karaFunConnected: karaFunPlayable, sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters, sourceOrder: settings.librarySourceOrder,
     filenames: libraryFilenames, missingMedia: missingLocalMedia,
     matches: row => !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
       (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
   }), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymePlayable, youtubeSearch.result,
-    retained, karaFunAccount.state, importSort, blacklist, settings.sourceVisibility, sourceFilters, settings.librarySourceOrder, libraryBrowse, browseMetadata.values,
+    retained, karaFunPlayable, importSort, blacklist, settings.sourceVisibility, sourceFilters, settings.librarySourceOrder, libraryBrowse, browseMetadata.values,
     activeLibraryTag, libraryFilter, duetsOnly, libraryFilenames, missingLocalMedia]);
 
   const [latestCollectionOpen, setLatestCollectionOpen] = useState(false);
@@ -802,7 +803,7 @@ function App() {
     const library = state && latestCollectionOpen ? unifiedLibrary(state, '', libraryFilenames, 'import-oldest', 'all',
       communityLatest.tracks, versions) : versions;
     const savedRows = screen === 'playlists' && latestCollectionOpen ? unifiedSongResults(library, new Set(versions.map(row => row.id)), {
-      karaFunConnected: karaFunAccount.state === 'connected', partyTymeConnected: partyTymePlayable,
+      karaFunConnected: karaFunPlayable, partyTymeConnected: partyTymePlayable,
       sourceVisibility: settings.sourceVisibility, sort: 'import-oldest', filenames: libraryFilenames, missingMedia: missingLocalMedia,
     }) : [];
     const classify = (row: SongResult) => {
@@ -823,7 +824,7 @@ function App() {
     }).sort((a, b) => b.date.localeCompare(a.date) || a.song.title.localeCompare(b.song.title) || a.song.id.localeCompare(b.song.id));
     return { visibleIds, latest };
   }, [collections, state, versions, screen, settings.latestTrackDays, settings.sourceVisibility, latestDates.values, latestClock,
-    filtered, karaFunAccount.state, partyTymePlayable, libraryFilenames, missingLocalMedia, latestCollectionOpen,
+    filtered, karaFunPlayable, partyTymePlayable, libraryFilenames, missingLocalMedia, latestCollectionOpen,
     communityLatest.tracks, blacklist, latestScope]);
 
   function clearLibraryBrowse() {
