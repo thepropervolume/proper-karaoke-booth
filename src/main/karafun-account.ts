@@ -3,7 +3,7 @@ import type { BrowserWindow } from 'electron';
 import { karaFunCatalogSongId, type KaraFunAccountStatus, type KaraFunSong } from '../domain/karafun';
 import { libraryBpm, libraryDate, libraryMusicalKey } from '../domain/library-result-fields';
 import type { KaraFunSource } from '../domain/streaming-source';
-import { karaFunElements, karaFunEnvelopeOk, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
+import { karaFunElements, karaFunEnvelopeOk, karaFunSessionHasSubscription, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
 import type { ProviderCredentials, ProviderCredentialStore, ProviderReauthenticationStore } from './provider-credentials';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from './karafun-session-vault';
 
@@ -26,6 +26,8 @@ class KaraFunRouteUnauthorized extends KaraFunAccountError {
 }
 const songId = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,11}$/.test(value);
 const text = (value: string | null, empty = false): value is string => value !== null && value.length <= 500 && (empty || !!value.trim()) && !/[\x00-\x1f\x7f\ufffd]/.test(value);
+const GUEST_PREMIUM_PROOF_MS = 2 * 60_000;
+const GUEST_PREMIUM_RETRY_MS = 30_000;
 
 export class KaraFunAccount {
   private current: KaraFunAccountStatus = { state: 'disconnected', revision: 0, persistence: 'memory-only' };
@@ -35,6 +37,11 @@ export class KaraFunAccount {
   private signingIn: Promise<KaraFunAccountStatus> | null = null;
   private controller: AbortController | null = null;
   private persistence: KaraFunAccountStatus['persistence'] = 'memory-only';
+  private guestPremiumUntil = 0;
+  private guestPremiumCheckAt = 0;
+  private guestPremiumRefresh: Promise<void> | null = null;
+  private guestPremiumStatus = false;
+  private guestPremiumEpoch = 0;
   constructor(private readonly dependencies: {
     onChange?: (value: KaraFunAccountStatus) => void;
     authenticate?: (parent?: BrowserWindow, signal?: AbortSignal, credentials?: ProviderCredentials, submitSavedCredentials?: boolean) => Promise<KaraFunAccountSession>;
@@ -46,13 +53,68 @@ export class KaraFunAccount {
   status(): KaraFunAccountStatus { return { ...this.current }; }
   revision(): number { return this.current.revision; }
   accountScope(): string | null { return this.current.state === 'connected' ? this.scope : null; }
+  /** Refresh actual account entitlement without changing playback's account
+   * revision. Eligibility expires while an ordinary session remains connected. */
+  guestPremiumAvailable(): boolean {
+    const scope = this.accountScope();
+    if (!scope) return false;
+    const now = this.premiumNow();
+    if (now >= this.guestPremiumUntil) this.setGuestPremium(false);
+    if (now >= this.guestPremiumCheckAt && !this.guestPremiumRefresh) {
+      const revision = this.revision();
+      const current = () => revision === this.revision() && scope === this.accountScope();
+      const refresh = this.operation(({ material }) => this.read('session/info',
+        material.clientId ? { client: material.clientId } : {}, material.sessionKey, AbortSignal.timeout(6000)))
+        .then(response => {
+          if (current()) this.recordGuestPremium(karaFunSessionHasSubscription(response));
+        }, error => {
+          if (current()) {
+            if (error instanceof KaraFunAccountError && error.code === 'invalid-response') {
+              this.guestPremiumUntil = 0;
+              this.setGuestPremium(false);
+            }
+            this.guestPremiumCheckAt = this.premiumNow() + GUEST_PREMIUM_RETRY_MS;
+          }
+        }).finally(() => {
+          if (this.guestPremiumRefresh === refresh) this.guestPremiumRefresh = null;
+        });
+      this.guestPremiumRefresh = refresh;
+    }
+    return this.guestPremiumStatus;
+  }
+  guestPremiumGeneration(): number {
+    this.guestPremiumAvailable();
+    return this.guestPremiumEpoch;
+  }
+  private premiumNow(): number { return this.dependencies.clock?.() ?? performance.now(); }
+  private setGuestPremium(premium: boolean): void {
+    if (this.guestPremiumStatus !== premium) {
+      this.guestPremiumStatus = premium;
+      this.guestPremiumEpoch++;
+    }
+  }
+  private recordGuestPremium(premium: boolean): void {
+    const now = this.premiumNow();
+    // A renewal that finishes after a gap must retire previously issued
+    // guest selection receipts even when the replacement proof is positive.
+    if (now >= this.guestPremiumUntil) this.setGuestPremium(false);
+    this.guestPremiumUntil = premium ? now + GUEST_PREMIUM_PROOF_MS : 0;
+    this.guestPremiumCheckAt = now + (premium ? GUEST_PREMIUM_PROOF_MS - GUEST_PREMIUM_RETRY_MS : GUEST_PREMIUM_PROOF_MS);
+    this.setGuestPremium(premium);
+  }
+  private clearGuestPremium(): void {
+    this.guestPremiumUntil = 0;
+    this.guestPremiumCheckAt = 0;
+    this.guestPremiumRefresh = null;
+    this.setGuestPremium(false);
+  }
   subscribe(callback: (value: KaraFunAccountStatus) => void): () => void { this.listeners.add(callback); return () => this.listeners.delete(callback); }
   private publish(state: KaraFunAccountStatus['state'], message?: string, retrySavedSignIn = false, reauthenticationRequired = state === 'expired'): void {
     this.current = { state, revision: this.current.revision + 1, persistence: this.persistence,
       ...(message ? { message } : {}), ...(retrySavedSignIn ? { retrySavedSignIn } : {}), ...(reauthenticationRequired ? { reauthenticationRequired } : {}) };
     for (const callback of [this.dependencies.onChange, ...this.listeners]) try { callback?.(this.status()); } catch { /* A view cannot invalidate an account operation. */ }
   }
-  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; try { await material?.dispose?.(); } catch {} }
+  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; this.clearGuestPremium(); try { await material?.dispose?.(); } catch {} }
   async disconnect(): Promise<KaraFunAccountStatus> {
     this.controller?.abort(); this.controller = null; this.signingIn = null;
     // Enqueue forgetting before any new connection can save its own session.
@@ -103,7 +165,8 @@ export class KaraFunAccount {
         await this.dependencies.reauthentication?.clear().catch(() => {});
         if (combined.aborted || revision !== this.revision()) return this.status();
         this.material = { sessionKey: saved.sessionKey, ...(saved.clientId ? { clientId: saved.clientId } : {}) };
-        this.scope = saved.accountScope; this.persistence = 'os-protected'; this.publish('connected');
+        this.scope = saved.accountScope; this.persistence = 'os-protected';
+        this.recordGuestPremium(karaFunSessionHasSubscription(response)); this.publish('connected');
       } catch (error) {
         if (combined.aborted || revision !== this.revision()) return this.status();
         if (error instanceof KaraFunAccountError && error.code === 'expired') {
@@ -173,6 +236,7 @@ export class KaraFunAccount {
         await this.dependencies.reauthentication?.clear().catch(() => {});
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         this.material = material; material = null; this.scope = scope; this.persistence = remembered ? 'os-protected' : 'memory-only';
+        this.recordGuestPremium(karaFunSessionHasSubscription(response));
         this.publish('connected', selectedCredentials && !credentialsSaved ? 'Signed in. The selected credentials could not be remembered securely.' :
           this.dependencies.sessionStore && !remembered
             ? replacedPrevious ? 'Signed in for this launch. Secure storage is unavailable.' : 'Signed in for this launch. A previous saved sign-in could not be replaced.'
@@ -285,6 +349,13 @@ export class KaraFunAccount {
       }
       return songs;
     });
+  }
+  /** Guest searches never return results from a revoked or expired plan. */
+  async guestSearch(query: string, signal?: AbortSignal): Promise<KaraFunSong[]> {
+    if (!this.guestPremiumAvailable()) return [];
+    const revision = this.revision(), generation = this.guestPremiumGeneration();
+    const songs = await this.search(query, signal);
+    return revision === this.revision() && this.guestPremiumAvailable() && generation === this.guestPremiumGeneration() ? songs : [];
   }
   requestMedia(source: Pick<KaraFunSource, 'catalog' | 'songId'>, signal?: AbortSignal): Promise<KaraFunMediaAuthorization> {
     if (!source || !songId(source.songId) || !['catalog', 'community'].includes(source.catalog)) return Promise.reject(failure('invalid-request'));

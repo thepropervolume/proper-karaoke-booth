@@ -77,6 +77,7 @@ import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { guestKaraokeNerdsPage, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
+import { karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
@@ -475,20 +476,30 @@ const guestProviderCatalog: RemoteCatalogProviders = {
         sourceVisibility.ftp && managedLibrary?.connected('ftp') ? ['local' as const] : []),
       ...(sourceVisibility.dropbox && dropboxCloud?.hasSelection() ? ['dropbox' as const] : []),
       ...(sourceVisibility.karaokenerds ? ['karaokenerds' as const] : []),
+      ...(sourceVisibility.karafun && karaFunAccount.guestPremiumAvailable() ? ['karafun' as const] : []),
       ...(sourceVisibility.partytyme && partyTymeAccount.guestPremiumAvailable() ? ['partytyme' as const] : []),
       ...(sourceVisibility.youtube ? ['youtube' as const] : []),
     ];
   },
   generation: source => JSON.stringify([sourceVisibilityRevision,
-    source === 'karafun' ? karaFunAccount.revision() :
+    source === 'karafun' ? [karaFunAccount.revision(), karaFunAccount.guestPremiumGeneration()] :
       source === 'partytyme' ? partyTymeAccount.revision() :
         source === 'karaokenerds' ? [settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile] :
           [settings.youtubeSearchEnabled, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]]),
   async search(source, query, signal): Promise<RemoteCatalogTrack[]> {
     signal.throwIfAborted();
-    // KaraFun validates sign-in and authorizes individual recordings. Neither
-    // confirms an active paid account for advertising its catalog to guests.
-    if (source === 'karafun') return [];
+    if (source === 'karafun') {
+      if (!settings.sourceVisibility.karafun) return [];
+      const rows = await karaFunAccount.guestSearch(query, signal);
+      return rows.map(song => {
+        const recording = { provider: 'karafun', catalog: song.catalog, songId: song.songId } as const;
+        return { title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
+          source: recording, metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.karafun, durationSeconds: song.durationSeconds,
+            bpm: song.bpm, musicalKey: song.musicalKey, dateAdded: song.dateAdded, releaseDate: song.releaseDate,
+            isDuet: song.isDuet, explicit: song.explicit, catalogNumber: karaFunCatalogNumber(recording),
+            trackNumber: song.catalog === 'catalog' ? song.songId : undefined }) };
+      });
+    }
     if (source === 'partytyme') {
       if (!settings.sourceVisibility.partytyme || !partyTymeAccount.guestPremiumAvailable()) return [];
       const rows = await partyTymeAccount.search(query, signal);

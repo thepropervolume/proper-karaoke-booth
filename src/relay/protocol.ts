@@ -6,7 +6,7 @@ import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers'
 import { parseRoomModerationCommand, parseRoomModerationReply } from '../domain/room-moderation';
 import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
-import { isGuestCatalogVersion } from '../domain/guest-catalog-search';
+import { isGuestCatalogVersion, parseGuestCatalogRequest } from '../domain/guest-catalog-search';
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { isRoomRulesVersion, parseGuestRoomRules } from '../domain/room-rules';
@@ -140,9 +140,11 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
       case 'resume':
         if (!exact(input, ['resumeSecret']) || !isRelaySecret(input.resumeSecret)) return null;
         payload = { resumeSecret: input.resumeSecret }; break;
-      case 'catalog':
-        if (!(exact(input, ['offset', 'limit']) || exact(input, ['offset', 'limit', 'query'])) || (input.query !== undefined && !text(input.query, 200, true)) || !integer(input.offset) || !integer(input.limit) || input.limit < 1 || input.limit > 100) return null;
-        payload = { offset: input.offset, limit: input.limit, ...(input.query === undefined ? {} : { query: input.query.trim() }) }; break;
+      case 'catalog': {
+        const catalog = parseGuestCatalogRequest(input);
+        if (!catalog) return null;
+        payload = catalog; break;
+      }
       case 'song-offers': {
         if (exact(input, [])) { payload = {}; break; }
         const command = exact(input, ['command']) ? parseSongOfferInput(input.command) : null;
@@ -219,7 +221,8 @@ function outcome(input: unknown): Record<string, unknown> | null {
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
-  includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true): GuestResponse | null {
+  includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true,
+  includeCatalogSourceFilter = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -275,6 +278,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.photoLive !== undefined && (input.photoLive !== true || input.photoEnabled !== true || input.photoReviewRequired !== undefined)) ||
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
             (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
+            (input.catalogSourceFilter !== undefined && input.catalogSourceFilter !== true) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
             (input.points !== undefined && !integer(input.points))) return null;
         const requests: Record<string, unknown>[] = [], ids = new Set<string>();
@@ -295,6 +299,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(roomRules ? { roomRules } : {}),
           ...(includeCatalogOrder && (input.catalogOrder === 'recent' || input.catalogOrder === 'title') ? { catalogOrder: input.catalogOrder } : {}),
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}),
+          ...(includeCatalogSourceFilter && input.catalogSourceFilter === true ? { catalogSourceFilter: true } : {}),
           ...(includeSongOffers && input.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
           ...(includeAdjustments && input.requestAdjustments === true ? { requestAdjustments: true } : {}),
           ...(input.unavailableUntilMs === undefined ? {} : { unavailableUntilMs: input.unavailableUntilMs }),

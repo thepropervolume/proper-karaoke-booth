@@ -61,8 +61,20 @@ export function guestCatalogDateAdded(version: Version, local?: LibraryResultMet
     libraryDate(capturedMetadataValue(version.metadataFields, 'date added'));
 }
 
+/** Imported metadata predates the guest wire limits. Keep the saved identity
+ * and project only bounded display text so one malformed filename cannot
+ * make every guest snapshot or catalog page invalid. */
+export function guestCatalogText(value: string, limit: number, fallback = ''): string {
+  if (safeText(value) && value.length <= limit && (!fallback || value.trim())) return value;
+  return value.replace(/[\x00-\x1f\x7f\ufffd]/gu, ' ').trim().slice(0, limit) || fallback;
+}
+
+export function guestCatalogIdentity(version: Pick<Version, 'id' | 'title' | 'artist'>): Pick<Song, 'id' | 'title' | 'artist'> {
+  return { id: version.id, title: guestCatalogText(version.title, 500, 'Unknown song'), artist: guestCatalogText(version.artist, 500) };
+}
+
 export function guestCatalogSong(version: Version, local?: LibraryResultMetadata): Song {
-  const { source, id, title, artist, rating } = version;
+  const { source, rating } = version;
   const recordingId = recordingKeyFor(source);
   const capture = (name: string) => capturedMetadataValue(version.metadataFields, name);
   const branded = source?.provider === 'karafun' || source?.provider === 'partytyme' ? PROVIDER_RECORDING_METADATA[source.provider] : undefined;
@@ -86,7 +98,7 @@ export function guestCatalogSong(version: Version, local?: LibraryResultMetadata
     releaseYear: Number(capture('release year')), isDuet: version.isDuet,
     explicit: rating === 'explicit' ? true : rating === 'clean' ? false : undefined,
   });
-  return { id, title, artist, source: guestSourceForVersion(version), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
+  return { ...guestCatalogIdentity(version), source: guestSourceForVersion(version), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
 }
 
 const safeText = (value: string) => typeof value === 'string' && value.length <= 500 && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
@@ -125,9 +137,9 @@ export class RemoteCatalog {
       .map(source => [source, this.providers.generation(source)])]);
   }
 
-  pagesKaraokeNerds(state: ShowState): boolean {
+  pagesKaraokeNerds(state: ShowState, source?: SourceId): boolean {
     return !!this.providers.pageKaraokeNerds && this.sources().includes('karaokenerds') &&
-      state.policy.includeVersionIds === null && !state.policy.ageRestricted;
+      (source === undefined || source === 'karaokenerds') && state.policy.includeVersionIds === null && !state.policy.ageRestricted;
   }
 
   private candidates(tracks: RemoteCatalogTrack[], source: RemoteCatalogSource, generation: string): Candidate[] {
@@ -157,12 +169,13 @@ export class RemoteCatalog {
     return beforeAbort(pending, signal);
   }
 
-  async search(query: string, state: ShowState): Promise<Candidate[]> {
+  async search(query: string, state: ShowState, sourceFilter?: SourceId): Promise<Candidate[]> {
     if (query.trim().length < 2 || state.policy.includeVersionIds !== null) return [];
     const available = new Set(this.sources());
-    const sources = SEARCH_SOURCES.filter(source => available.has(source) && (source !== 'karaokenerds' || !this.providers.pageKaraokeNerds) &&
+    const sources = SEARCH_SOURCES.filter(source => (sourceFilter === undefined || source === sourceFilter) &&
+      available.has(source) && (source !== 'karaokenerds' || !this.providers.pageKaraokeNerds) &&
       (!state.policy.ageRestricted || source === 'karafun')).map(source => ({ source, generation: this.providers.generation(source) }));
-    const key = JSON.stringify([query.trim(), sources, state.policy.ageRestricted]);
+    const key = JSON.stringify([query.trim(), sourceFilter, sources, state.policy.ageRestricted]);
     const cached = this.cache.get(key);
     if (cached && cached.expiry > this.now()) return cached.candidates;
     const pending = this.pending.get(key);
@@ -181,7 +194,7 @@ export class RemoteCatalog {
       deadline = setTimeout(() => { abort.abort(); resolve(collect()); }, SEARCH_DEADLINE_MS);
     });
     const operation = Promise.race([work, timeout]).then(candidates => {
-      if (candidates.length) {
+      if (candidates.length && completed.size === sources.length) {
         this.cache.delete(key);
         this.cache.set(key, { candidates, expiry: this.now() + SEARCH_CACHE_MS });
         while (this.cache.size > MAX_SEARCH_CACHE) this.cache.delete(this.cache.keys().next().value!);
@@ -208,7 +221,7 @@ export class RemoteCatalog {
       const key = recordingKeyFor(track.source)!;
       const existing = exact.get(key);
       if (existing === undefined) return state.policy.includeVersionIds === null;
-      return !!existing && guestSourceForVersion(existing) === source && visible.has(existing.id);
+      return !!existing && /^[A-Za-z0-9_-]{8,128}$/.test(existing.id) && guestSourceForVersion(existing) === source && visible.has(existing.id);
     });
   }
 

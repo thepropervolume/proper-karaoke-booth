@@ -4,6 +4,7 @@ import { RoomCoHosts, type CoHostAuthority, type PermanentCoHosts } from './coho
 import { isCoHostAccountKey } from '../domain/cohost';
 import type { RemoteSingerIdentity } from '../domain/remote-singer-identity';
 import type { RoomIdentity } from '../relay/protocol';
+import type { SourceId } from '../domain/settings';
 
 export class RemoteRelayScope {
   private readonly scope: string;
@@ -54,10 +55,12 @@ export class RemoteRelayScope {
       return this.queue.guestRoomRules(session, this.scope, acceptedVersion);
     },
     snapshot: (session: unknown) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope), songOffersEnabled: true }; },
-    catalog: (session: unknown, offset = 0, limit = 50, query = '') => { this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope); },
-    searchCatalog: async (session: unknown, offset = 0, limit = 50, query = '') => {
+    catalog: (session: unknown, offset = 0, limit = 50, query = '', _scope?: string, source?: SourceId) => {
+      this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope, source);
+    },
+    searchCatalog: async (session: unknown, offset = 0, limit = 50, query = '', _scope?: string, source?: SourceId) => {
       this.requireActive();
-      const result = await this.queue.searchCatalog(session, offset, limit, query, this.scope);
+      const result = await this.queue.searchCatalog(session, offset, limit, query, this.scope, source);
       this.requireActive();
       return result;
     },
