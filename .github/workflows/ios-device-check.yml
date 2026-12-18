@@ -89,11 +89,40 @@ jobs:
           xcrun simctl keychain "$device" add-root-cert "$scratch/root.crt"
           node_modules/.bin/tsx scripts/qa-ios-lifecycle/fixture.mts "$scratch/leaf.crt" "$scratch/leaf.key" > "$evidence/fixture.log" 2>&1 &
           fixture_pid="$!"
-          for attempt in $(seq 1 40); do
-            if curl --fail --silent --cacert "$scratch/root.crt" https://127.0.0.1:18443/qa/metrics > "$evidence/before.json"; then break; fi
+          # Test the private root against the exact fixture using Node's explicit
+          # CA transport. Apple curl builds can use the host trust store differently.
+          probe() {
+            FIXTURE_CA="$scratch/root.crt" node --input-type=module <<'NODE'
+          import { get } from 'node:https';
+          import { readFileSync } from 'node:fs';
+          const req = get('https://127.0.0.1:18443/qa/metrics', {
+            ca: readFileSync(process.env.FIXTURE_CA), timeout: 3000,
+          }, response => {
+            let text = '';
+            response.setEncoding('utf8');
+            response.on('data', chunk => text += chunk);
+            response.on('end', () => {
+              if (response.statusCode !== 200) {
+                console.error('Fixture metrics status', response.statusCode);
+                process.exitCode = 1;
+                return;
+              }
+              console.log(JSON.stringify(JSON.parse(text)));
+            });
+          });
+          req.on('timeout', () => req.destroy(new Error('Fixture probe timed out.')));
+          req.on('error', error => { console.error(error.code, error.message); process.exitCode = 1; });
+          NODE
+          }
+          for attempt in $(seq 1 15); do
+            if probe > "$evidence/before.json" 2>> "$evidence/probe.log"; then break; fi
             kill -0 "$fixture_pid"
             sleep 1
           done
+          if [[ ! -s "$evidence/before.json" ]]; then
+            cat "$evidence/probe.log" "$evidence/fixture.log"
+            exit 1
+          fi
           test -s "$evidence/before.json"
           set +e
           xcodebuild -project mobile/ios/App/App.xcodeproj -scheme WarmRoomLifecycleQA \
@@ -102,7 +131,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test 2>&1 | tee "$evidence/xcodebuild.log"
           result=${PIPESTATUS[0]}
           set -e
-          curl --fail --silent --cacert "$scratch/root.crt" https://127.0.0.1:18443/qa/metrics > "$evidence/after.json"
+          probe > "$evidence/after.json"
           exit "$result"
       - name: Preserve native UI test evidence
         if: always()
