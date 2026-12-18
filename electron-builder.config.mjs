@@ -34,7 +34,7 @@ export default {
     allowElevation: true,
     allowToChangeInstallationDirectory: true,
     runAfterFinish: true,
-    shortcutName: 'The Proper Volume Karaoke Booth',
+    shortcutName: 'KaraBooth',
     uninstallDisplayName: 'The Proper Volume Karaoke Booth',
     createDesktopShortcut: false,
     createStartMenuShortcut: true,
