@@ -15,6 +15,8 @@ KaraBooth searches enabled local files and playable online catalogs together. Co
 
 You can import fully synced, locally readable cloud folders through Filesystem. Connected singers use the host’s available sources and show rules. The mobile workspace is a singer companion. Browse public catalog metadata, save songs and join a desktop room to make requests. [Mobile singer guide](mobile-app.md)
 
+KaraFun checks playback authorization when preparing a recording and again before starting or resuming it. A green **Signed In** card reflects the current account connection. If playback authorization requires a new sign-in, the card changes to **Playback Sign-In Required**, new requests are unavailable, and the red source notice offers **Re-authenticate**. Use it to renew the connection. A failure affecting just one recording or a temporary connection failure has its own preparation detail.
+
 The release notes record changes by version. Managed download tools and CLI setup landed in [0.10.22](release-notes/v0.10.22.md). Preferences and cache settings changed in [0.10.24](release-notes/v0.10.24.md). Karaoke Nerds artist and brand caching landed in [0.10.25](release-notes/v0.10.25.md), with cache usage and recovery controls in [0.10.26](release-notes/v0.10.26.md).
 
 ## Provider integration status

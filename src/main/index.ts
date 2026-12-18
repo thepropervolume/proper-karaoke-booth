@@ -3575,16 +3575,27 @@ else {
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
   });
   let karaFunSessionRevision = karaFunAccount.revision();
+  let karaFunWasReady = karaFunAccountReady(karaFunAccount.status());
+  let karaFunNeededReauthentication = false;
+  let karaFunOfferedReconnect = false;
   karaFunAccount.subscribe(value => {
+    const ready = karaFunAccountReady(value);
+    if (value.reauthenticationRequired && !karaFunNeededReauthentication)
+      eventLog?.record('warning', 'Source sign-in', 'KaraFun requires a renewed connection. Re-authenticate in Sources.', undefined, 'KaraFun');
+    if (value.playbackReconnectAvailable && !karaFunOfferedReconnect)
+      eventLog?.record('warning', 'Playback', 'KaraFun accepted the account session but rejected a recording. Confirm availability or re-authenticate in Sources.', undefined, 'KaraFun');
+    karaFunNeededReauthentication = value.reauthenticationRequired === true;
+    karaFunOfferedReconnect = value.playbackReconnectAvailable === true;
     if (value.revision !== karaFunSessionRevision) {
       karaFunSessionRevision = value.revision;
       if (activeKaraFun) { pauseForOutputLoss(); activeKaraFun = null; publishDisplay(); }
       karaFunHost.accountChanged();
-    } else {
+    } else if (ready !== karaFunWasReady) {
       // A playback-route warning may leave the account session and current
       // authorized performance intact while requiring reauthentication for new turns.
       karaFunHost.invalidateSearch(); karaFunHost.sync(); showAdvance.changed(); publishDisplay();
     }
+    karaFunWasReady = ready;
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-account', value);
   });
   partyTymeAccount = new PartyTymeAccount({
