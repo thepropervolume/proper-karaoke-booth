@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { applyCommand, createInitialState, type ShowState } from '../../src/domain';
+import { createInitialState, type ShowState } from '../../src/domain';
 import { parseRoomModerationReply, ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION, type GuestRoomRules } from '../../src/domain/room-rules';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
@@ -546,7 +546,7 @@ test('a malformed guest snapshot rejected by the real broker does not revoke the
   const directory = mkdtempSync(join(tmpdir(), 'tpv-invalid-reply-'));
   const configurationFile = join(directory, 'connection.json');
   writeFileSync(configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken }), { mode: 0o600 });
-  let invalidReplies = 0;
+  let invalidReplies = 0, corruptSnapshotSinger: string | undefined;
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input)), body = JSON.parse(String(init?.body));
     assert.equal(url.origin, INTERNET_QUEUE_ORIGIN);
@@ -555,7 +555,16 @@ test('a malformed guest snapshot rejected by the real broker does not revoke the
       switch (url.pathname) {
         case '/v1/relay/host/open': return response(await broker.open(ownerId, body));
         case '/v1/relay/host/poll': return response({ ...body, ...await broker.poll(ownerId, body, init?.signal ?? undefined) });
-        case '/v1/relay/host/reply': return response(await broker.reply(ownerId, body));
+        case '/v1/relay/host/reply': {
+          // Inject a bad success DTO at the broker boundary. The host's normal
+          // projection sanitizes malformed imported names, but protocol
+          // rejection must still protect the rest of the room.
+          for (const reply of body.responses ?? []) {
+            if (corruptSnapshotSinger && reply.status === 200 && reply.body?.singerId === corruptSnapshotSinger)
+              reply.body.singerName = 'First \uFFFD Guest';
+          }
+          return response(await broker.reply(ownerId, body));
+        }
         case '/v1/relay/host/close': return response(await broker.close(ownerId, body));
         default: throw new Error('Unexpected endpoint.');
       }
@@ -579,18 +588,7 @@ test('a malformed guest snapshot rejected by the real broker does not revoke the
       return reply.body as { session: string; singerId: string };
     };
     const singer = await joinGuest('First Guest'), other = await joinGuest('Other Guest');
-    const rename = (state: ShowState, name: string) => {
-      const result = applyCommand(state, {
-        commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
-        actor: { role: 'host', id: 'fixture-host' }, command: { type: 'renameSinger', singerId: singer.singerId, name },
-      }, DEFAULT_SETTINGS, Date.now());
-      assert.equal(result.outcome.ok, true);
-      f.store.save(result.state);
-      return result.state;
-    };
-    // A valid host rename can include a replacement character. It's rejected
-    // by the strictly validated guest DTO, not by the host's show authority.
-    const malformed = rename(f.state(), 'First \uFFFD Guest');
+    corruptSnapshotSinger = singer.singerId;
     const rejected = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: singer.session }).catch(error => {
       assert.fail(`Expected a guest-only rejection after ${invalidReplies} invalid replies; room was ${client.status().state}: ${error}`);
     });
@@ -600,7 +598,7 @@ test('a malformed guest snapshot rejected by the real broker does not revoke the
     assert.equal(unaffected.status, 200);
     assert.equal(unaffected.body?.singerName, 'Other Guest');
     assert.equal(client.status().state, 'online');
-    rename(malformed, 'First Guest');
+    corruptSnapshotSinger = undefined;
     const restored = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: singer.session });
     assert.equal(restored.status, 200);
     assert.equal(restored.body?.singerName, 'First Guest');

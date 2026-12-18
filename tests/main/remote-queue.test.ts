@@ -48,6 +48,26 @@ test('singer presence follows authenticated room refreshes and expires without a
   } finally { s.db.close(); }
 });
 
+test('a quiet guest can resume the same singer and submit a request after a minute away', () => {
+  const s = setup();
+  try {
+    const service = s.service(), scope = service.beginRelayScope();
+    const guest = service.join(service.createInvitation(30_000, scope), 'join-id-foreground', secret(), 'Example Singer', 0, scope);
+    const before = service.snapshot(guest.session, scope);
+    s.tick(65_000);
+    assert.deepEqual(service.connectedSingers(), [], 'Presence has timed out while the phone is backgrounded');
+    const after = service.snapshot(guest.session, scope);
+    assert.equal(after.singerId, before.singerId);
+    assert.equal(after.hostEpoch, before.hostEpoch);
+    assert.equal(after.revision, before.revision);
+    assert.equal(service.submit(guest.session, {
+      commandId: 'foreground-request-1', showId: after.showId, hostEpoch: after.hostEpoch,
+      expectedRevision: after.revision, versionId: 'version-clean',
+    }, scope).ok, true);
+    assert.equal(s.read().requests[0].singerId, guest.singerId);
+  } finally { s.db.close(); }
+});
+
 test('cached guest library sees updated source access, blacklist rules and persisted content', () => {
   let allowed = true;
   const filenames = Object.freeze({});
