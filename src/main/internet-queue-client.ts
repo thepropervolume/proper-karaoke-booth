@@ -30,7 +30,11 @@ const OPERATIONS = new Set<string>(RELAY_OPERATIONS);
 const MAX_PAYLOAD = 8192, MAX_REPLY = 2 * 1024 * 1024, MAX_POLL = 512 * 1024;
 // The relay allows sixteen outstanding guest requests per room. Keep the same
 // bound locally even after a guest times out and the relay frees its slot.
-const MAX_PENDING_CATALOG_REPLIES = 16;
+const MAX_PENDING_REPLIES = 16;
+// The broker has a 15-second guest RPC deadline. Do not start a mutation
+// that has already spent most of that time waiting behind another operation.
+// A mutation that has started is allowed to finish and save its real outcome.
+const MAX_MUTATION_WAIT_MS = 10_000;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -546,7 +550,7 @@ export class InternetQueueClient {
     this.message = error instanceof RelayFailure && error.code === 410 ? 'This session has ended. Choose End Session before starting again.' : 'The session needs to be ended before it can reconnect.';
     this.changed();
   }
-  private async reply(current: Room, config: Connection, responses: InternetGuestReply[], controller: AbortController, epoch: number, updateConnection = true): Promise<void> {
+  private async reply(current: Room, config: Connection, responses: InternetGuestReply[], controller: AbortController, epoch: number): Promise<void> {
     const chunks: InternetGuestReply[][] = []; let chunk: InternetGuestReply[] = [];
     for (const response of responses) {
       if (bytes({ roomId: current.roomId, generation: current.generation, responses: [...chunk, response] }) > MAX_REPLY) {
@@ -565,16 +569,13 @@ export class InternetQueueClient {
         try {
           const ack = await post(this.options.fetch ?? fetch, config, 'reply', payload, controller.signal, 10000);
           if (!record(ack) || !exact(ack, ['ok']) || ack.ok !== true) throw new RelayFailure(false);
-          if (updateConnection && this.state === 'reconnecting') {
-            this.state = 'online'; this.message = 'Session online. Singers can reconnect and check their saved requests.'; this.changed();
-          }
           break;
         } catch (error) {
           if (error instanceof RelayFailure && error.code === 409) {
             // The broker rejects a whole batch when one RPC is no longer
             // pending. Isolate the expired receipt without dropping siblings.
             if (responses.length > 1) {
-              for (const response of responses) await this.reply(current, config, [response], controller, epoch, updateConnection);
+              for (const response of responses) await this.reply(current, config, [response], controller, epoch);
             }
             break;
           }
@@ -582,21 +583,18 @@ export class InternetQueueClient {
             // A reply batch is validated atomically. Isolate a malformed
             // guest success DTO, preserving the others and their receipts.
             if (responses.length > 1) {
-              for (const response of responses) await this.reply(current, config, [response], controller, epoch, updateConnection);
+              for (const response of responses) await this.reply(current, config, [response], controller, epoch);
               break;
             }
             if (responses[0].status !== 400) {
               await this.reply(current, config, [{ requestId: responses[0].requestId, status: 400,
-                body: { error: 'Request could not be completed.' } }], controller, epoch, updateConnection);
+                body: { error: 'Request could not be completed.' } }], controller, epoch);
               break;
             }
             // Even a generic denial was rejected: retain the original
             // fail-closed behavior. Do not substitute a room or credential.
           }
           if (!this.live(controller, epoch) || !(error instanceof RelayFailure) || !error.retryable || attempt >= 2) throw error;
-          if (updateConnection) {
-            this.state = 'reconnecting'; this.message = 'Connection lost. Reconnecting… Your requests remain saved.'; this.changed();
-          }
           await sleep(250, controller.signal);
         }
       }
@@ -604,42 +602,79 @@ export class InternetQueueClient {
   }
   private async poll(controller: AbortController, epoch: number): Promise<void> {
     const catalogReplies = new Set<Promise<void>>();
+    const guestReplies = new Set<Promise<void>>();
+    const mutationReplies = new Set<Promise<void>>();
+    let mutationTail = Promise.resolve();
+    let queuedMutations = 0;
+    const background = (tasks: Set<Promise<void>>, work: Promise<void>) => {
+      const task = work.catch(error => {
+        // The next authenticated poll determines connectivity. A lost reply
+        // must not revoke the room or abandon other guests' pending calls.
+        if (!(error instanceof RelayFailure) || !error.retryable) this.failPoll(controller, epoch, error);
+      }).finally(() => { tasks.delete(task); });
+      tasks.add(task);
+    };
     let retry = 0;
     while (this.live(controller, epoch)) {
       try {
         if (!this.currentRoom || !this.scope || !this.config || this.currentRoom.expiresAt <= Date.now()) throw new RelayFailure(false);
-        const current = this.currentRoom, config = this.config;
+        const current = this.currentRoom, config = this.config, scope = this.scope;
         const value = await post(this.options.fetch ?? fetch, config, 'poll', { roomId: current.roomId, generation: current.generation }, controller.signal, 25000,
           MAX_POLL, this.options.coHost ? (this.admissionEnabled ? 'open' : 'closed') : undefined, !!this.scope.authority.roomModeration,
           this.options.coHost?.permanent.emailProofs(current));
         if (!this.live(controller, epoch)) return;
         const batch = calls(value, current), responses: InternetGuestReply[] = [];
         if (this.state === 'reconnecting') { this.state = 'online'; this.message = 'Session online. Singers can reconnect and check their saved requests.'; this.changed(); }
-        for (const call of batch) {
-          if (!this.live(controller, epoch) || !this.scope || this.state !== 'online') return;
+        const sameRoom = () => this.live(controller, epoch) && this.scope === scope && this.currentRoom === current;
+        const denied = (call: InternetGuestCall, error = 'Request could not be completed.'): InternetGuestReply =>
+          ({ requestId: call.requestId, status: 400, body: { error } });
+        const dispatch = (call: InternetGuestCall): Promise<InternetGuestReply> => {
           const canWithdrawContact = call.operation === 'account-contact' && record(call.payload) && call.payload.action !== 'share';
-          if (call.operation === 'catalog' && catalogReplies.size >= MAX_PENDING_CATALOG_REPLIES) {
-            responses.push({ requestId: call.requestId, status: 400, body: { error: 'Request could not be completed.' } });
-            continue;
-          }
-          const response = this.admissionEnabled || call.operation === 'cohost' || call.operation === 'resume' || canWithdrawContact
-            ? dispatchInternetGuestCallAsync(this.scope.authority, call, () => this.privateInvitation())
-            : Promise.resolve({ requestId: call.requestId, status: 400 as const, body: { error: 'Live Queue is off.' } });
+          return this.admissionEnabled || call.operation === 'cohost' || call.operation === 'resume' || canWithdrawContact
+            ? dispatchInternetGuestCallAsync(scope.authority, call, () => this.privateInvitation())
+            : Promise.resolve(denied(call, 'Live Queue is off.'));
+        };
+        for (const call of batch) {
+          if (!sameRoom() || this.state !== 'online') return;
           // Catalog lookup is a read that may wait for external providers. Send
           // its reply independently so neither snapshots nor the next host poll
           // have to wait for it. The scope and epoch fence late results on End.
           if (call.operation === 'catalog') {
-            const task: Promise<void> = response.then(result => this.reply(current, config, [result], controller, epoch, false)).catch(error => {
-              // Failed catalog transport is retryable by the singer. A healthy
-              // host poll should not report the entire room disconnected.
-              if (!(error instanceof RelayFailure) || !error.retryable) this.failPoll(controller, epoch, error);
-            }).finally(() => { catalogReplies.delete(task); });
-            catalogReplies.add(task);
-          } else responses.push(await response);
-          if (!this.live(controller, epoch)) return;
+            if (catalogReplies.size >= MAX_PENDING_REPLIES) responses.push(denied(call));
+            else background(catalogReplies, dispatch(call).then(result =>
+              this.reply(current, config, [result], controller, epoch)));
+            continue;
+          }
+          // Co-host playback, photos and applause can await disk, media or a
+          // renderer for longer than the relay's heartbeat window. Preserve
+          // mutation order, including joins and room-rules acceptance, while
+          // letting other guests read the latest committed show state.
+          const readOnly = call.operation === 'admission' || call.operation === 'outcome' ||
+            call.operation === 'snapshot' && record(call.payload) && !Object.hasOwn(call.payload, 'roomRulesVersion') ||
+            (call.operation === 'song-offers' || call.operation === 'moderation') && record(call.payload) && exact(call.payload, []);
+          const mayWait = call.operation === 'cohost' || call.operation === 'photo' || call.operation === 'applause';
+          if (!readOnly && (mayWait || queuedMutations)) {
+            if (mutationReplies.size >= MAX_PENDING_REPLIES) { responses.push(denied(call)); continue; }
+            const receivedAt = performance.now();
+            queuedMutations++;
+            const execution = mutationTail.then(async () => {
+              if (!sameRoom()) return;
+              if (this.state !== 'online' || performance.now() - receivedAt >= MAX_MUTATION_WAIT_MS) return denied(call);
+              return dispatch(call);
+            }).finally(() => { queuedMutations--; });
+            mutationTail = execution.then(() => {}, () => {});
+            background(mutationReplies, execution.then(result => {
+              if (result && sameRoom()) return this.reply(current, config, [result], controller, epoch);
+            }));
+            continue;
+          }
+          // A saturated reply lane may reflect a prolonged network outage.
+          // Leave new calls unexecuted so they retain no unexpected side effect.
+          if (guestReplies.size < MAX_PENDING_REPLIES) responses.push(await dispatch(call));
         }
-        if (!this.live(controller, epoch)) return;
-        if (responses.length) await this.reply(current, config, responses, controller, epoch);
+        if (!sameRoom()) return;
+        if (responses.length && guestReplies.size < MAX_PENDING_REPLIES)
+          background(guestReplies, this.reply(current, config, responses, controller, epoch));
         else if (!batch.length) await sleep(Math.max(100, current.pollAfterMs), controller.signal);
         retry = 0;
       } catch (error) {
