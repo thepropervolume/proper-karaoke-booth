@@ -22,9 +22,9 @@ Tell the host your name and the song or artist you would like to sing. They can 
 
 ## Choose a Song
 
-The host's global search combines local files, Karaoke Nerds, curated YouTube, connected native KaraFun and public service metadata in one list. A colored edge and source label identify the recording. Search-only results cannot be queued or played. The singer page browses the host's published library rather than directly searching every provider.
+The host's global search combines local files, Karaoke Nerds, curated YouTube and connected providers in one list. A colored edge and source label identify the recording. Singer search uses the host's published library and enabled, available catalogs. Compatible host and singer builds offer source-specific search. The Host Library includes the host's shared local files, Google Drive and FTP/SFTP recordings, and Dropbox has its own source.
 
-KaraFun appears only while the host is signed in. Generic YouTube results appear last and hide songs already found in another source. Stored recordings remain in the library; the fallback rule changes search visibility only.
+KaraFun and Party Tyme guest results require the host to enable each source and verify its active subscription. Generic YouTube fallback results appear last in an all-source search. Choose YouTube to search that source directly. Stored recordings remain in the host library.
 
 The host double-clicks a playable result or chooses **Add to Queue**. They may leave the optional singer empty, select your existing name or enter a new one. An unnamed request shows **Unassigned** and can be assigned later. Approved requests prepare and stage automatically; manual moderation waits for acceptance. Karaoke Nerds/YouTube requests download through yt-dlp, while native KaraFun prepares privately through the host's account. Failed preparation keeps your turn for recovery.
 
@@ -70,4 +70,4 @@ For native KaraFun recordings, ask the host to adjust **Vocal Mix** if you want 
 
 ## Party Tyme Songs
 
-A connected desktop host can publish saved Party Tyme consumer recordings in the room library. Request an offered recording normally; the host handles its account, preparation and playback. Singers use the room to request tracks. The host’s desktop plays them and keeps the subscription credentials private.
+A connected desktop host with a verified Party Tyme Premium subscription can search and publish its eligible recordings in the room library. Request an offered recording normally. The host handles account access, preparation and playback, and keeps its subscription credentials private.

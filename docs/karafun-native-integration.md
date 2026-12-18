@@ -16,6 +16,18 @@ Synthetic KIT/timing, acquisition-cache and host-authority tests passed. A muted
 
 ## Experimental Host Workflow and Limits
 
+### Guest catalog subscription verification
+
+On 18 December 2026 a read-only inspection of the [official web player](https://www.karafun.com/web/discover/) and its [public JavaScript asset](https://cdnaws.recis.io/i/kf/kfweb/4eb28653/assets/index-BIUNOrz2.js) (SHA-256 `3ac8926d5c544eb390c03daef2b11a150880f3aead9c08baf5f060426cf29591`) confirmed that the existing `session/info` response supplies `session/plan` and `session/user_id`. The web player considers plan code `S` subscribed and uses `F` as its default free plan. A valid session or a successful individual recording authorization does not establish this subscription. KaraFun also [offers limited free playback](https://www.karafun.com/help/presentation_72.html).
+
+Live Queue advertises KaraFun when the host has enabled the source and the connected account has an unambiguous subscribed plan and positive user ID from its authenticated session check. A verified plan expires after two minutes and is refreshed on demand before expiry, independently of native playback authorization. Guest results and selection receipts become unavailable when the proof is lost. The guest receives only the source availability and song metadata. Synthetic account, renewal, race, search and relay tests exercise this contract. The current subscription parser has not yet been tested on an actual authenticated account.
+
+### Search works but a recording will not play
+
+Search and recording playback use separate KaraFun requests. When playback authorization is refused, KaraBooth checks the account session again. An expired session prompts sign-in renewal. If the session is valid but playback authorization is rejected, **Sources → KaraFun** offers **Re-authenticate KaraFun** without requiring **Sign Out**, which removes remembered credentials. An individual recording refusal also offers re-authentication while leaving other eligible tracks available. A temporary connection failure preserves the accepted session.
+
+Before downloading a KIT, KaraBooth obtains a private media link. If that link is refused with HTTP 401 or 403, it requests a new one once and checks that the recording identity and size are unchanged. Repeated refusal appears in Song Preparation and makes the playback sign-in warning visible. Choose **Retry** to try preparation again or **Re-authenticate KaraFun** to renew the connection. Guest discovery pauses while a playback sign-in warning is outstanding. These recovery paths are verified with synthetic account and download responses.
+
 The actual Windows packaged executable also passed eight account-window isolation checks, cancellation without changing the show, and restart while disconnected without autoplay. That separate rehearsal loaded one official login page with an empty password field; it submitted no form and made no account API/media calls. `scripts/packaged-karafun-smoke.mjs` repeats those checks in a disposable profile.
 
 1. Open **Sources → KaraFun**, choose **Sign In to KaraFun** and complete the official sign-in window. Its audio is muted; sign-in does not create a show, request a recording or start playback.

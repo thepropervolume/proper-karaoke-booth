@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import type { BrowserWindow } from 'electron';
-import { karaFunCatalogSongId, type KaraFunAccountStatus, type KaraFunSong } from '../domain/karafun';
+import { karaFunAccountReady, karaFunCatalogSongId, type KaraFunAccountStatus, type KaraFunSong } from '../domain/karafun';
 import { libraryBpm, libraryDate, libraryMusicalKey } from '../domain/library-result-fields';
 import type { KaraFunSource } from '../domain/streaming-source';
-import { karaFunElements, karaFunEnvelopeOk, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
+import { karaFunElements, karaFunEnvelopeOk, karaFunSessionHasSubscription, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
 import type { ProviderCredentials, ProviderCredentialStore, ProviderReauthenticationStore } from './provider-credentials';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from './karafun-session-vault';
 
@@ -11,21 +11,24 @@ import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSe
 export type KaraFunAccountSession = { sessionKey: string; clientId?: string; dispose?(): Promise<void> | void };
 export type KaraFunMediaAuthorization = { url: string; expectedBytes: number | null; md5: string; accountScope: string; revision: number };
 export class KaraFunAccountError extends Error {
-  constructor(readonly code: 'disconnected' | 'expired' | 'cancelled' | 'unavailable' | 'invalid-response' | 'invalid-request' | 'not-supported' | 'not-entitled', message: string) { super(message); this.name = 'KaraFunAccountError'; }
+  constructor(readonly code: 'disconnected' | 'expired' | 'cancelled' | 'unavailable' | 'invalid-response' | 'invalid-request' | 'not-supported' | 'not-entitled' | 'playback-authorization', message: string) { super(message); this.name = 'KaraFunAccountError'; }
 }
 const messages = {
   disconnected: 'Connect your KaraFun account in Sources before using this recording.', expired: 'Your KaraFun session needs attention. Sign in again in Sources.',
   cancelled: 'KaraFun sign-in or request was cancelled.', unavailable: 'KaraFun could not be reached. Check the connection and retry.',
   'invalid-response': 'KaraFun returned an unsupported or incomplete response. Retry or reconnect the account.',
   'invalid-request': 'Choose a valid KaraFun catalog recording.', 'not-supported': 'KaraFun community recordings are not connected for native playback yet.',
-  'not-entitled': 'KaraFun did not authorize this recording. Check the account subscription and recording availability.'
+  'not-entitled': 'KaraFun did not authorize this recording. Check the subscription and recording availability, or re-authenticate in Sources if the problem continues.',
+  'playback-authorization': 'KaraFun rejected playback authorization. Re-authenticate KaraFun in Sources and retry the recording.'
 } as const;
 const failure = (code: keyof typeof messages) => new KaraFunAccountError(code, messages[code]);
 class KaraFunRouteUnauthorized extends KaraFunAccountError {
-  constructor() { super('expired', messages.expired); }
+  constructor(readonly playback: boolean, readonly httpStatus = 401) { super('expired', messages.expired); }
 }
 const songId = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{0,11}$/.test(value);
 const text = (value: string | null, empty = false): value is string => value !== null && value.length <= 500 && (empty || !!value.trim()) && !/[\x00-\x1f\x7f\ufffd]/.test(value);
+const GUEST_PREMIUM_PROOF_MS = 2 * 60_000;
+const GUEST_PREMIUM_RETRY_MS = 30_000;
 
 export class KaraFunAccount {
   private current: KaraFunAccountStatus = { state: 'disconnected', revision: 0, persistence: 'memory-only' };
@@ -35,6 +38,12 @@ export class KaraFunAccount {
   private signingIn: Promise<KaraFunAccountStatus> | null = null;
   private controller: AbortController | null = null;
   private persistence: KaraFunAccountStatus['persistence'] = 'memory-only';
+  private guestPremiumUntil = 0;
+  private guestPremiumCheckAt = 0;
+  private guestPremiumRefresh: Promise<void> | null = null;
+  private guestPremiumStatus = false;
+  private guestPremiumEpoch = 0;
+  private playbackDownloadWarning = false;
   constructor(private readonly dependencies: {
     onChange?: (value: KaraFunAccountStatus) => void;
     authenticate?: (parent?: BrowserWindow, signal?: AbortSignal, credentials?: ProviderCredentials, submitSavedCredentials?: boolean) => Promise<KaraFunAccountSession>;
@@ -46,13 +55,104 @@ export class KaraFunAccount {
   status(): KaraFunAccountStatus { return { ...this.current }; }
   revision(): number { return this.current.revision; }
   accountScope(): string | null { return this.current.state === 'connected' ? this.scope : null; }
+  /** Refresh actual account entitlement without changing playback's account
+   * revision. Eligibility expires while an ordinary session remains connected. */
+  guestPremiumAvailable(): boolean {
+    const scope = this.accountScope();
+    if (!scope || !karaFunAccountReady(this.current)) return false;
+    const now = this.premiumNow();
+    if (now >= this.guestPremiumUntil) this.setGuestPremium(false);
+    if (now >= this.guestPremiumCheckAt && !this.guestPremiumRefresh) {
+      const revision = this.revision();
+      const current = () => revision === this.revision() && scope === this.accountScope() && !this.current.reauthenticationRequired &&
+        this.guestPremiumRefresh === refresh;
+      const refresh = this.operation(({ material }) => this.read('session/info',
+        material.clientId ? { client: material.clientId } : {}, material.sessionKey, AbortSignal.timeout(6000)))
+        .then(response => {
+          if (current()) this.recordGuestPremium(karaFunSessionHasSubscription(response));
+        }, error => {
+          if (current()) {
+            if (error instanceof KaraFunAccountError && error.code === 'invalid-response') {
+              this.guestPremiumUntil = 0;
+              this.setGuestPremium(false);
+            }
+            this.guestPremiumCheckAt = this.premiumNow() + GUEST_PREMIUM_RETRY_MS;
+          }
+        }).finally(() => {
+          if (this.guestPremiumRefresh === refresh) this.guestPremiumRefresh = null;
+        });
+      this.guestPremiumRefresh = refresh;
+    }
+    return this.guestPremiumStatus;
+  }
+  guestPremiumGeneration(): number {
+    this.guestPremiumAvailable();
+    return this.guestPremiumEpoch;
+  }
+  private premiumNow(): number { return this.dependencies.clock?.() ?? performance.now(); }
+  private setGuestPremium(premium: boolean): void {
+    if (this.guestPremiumStatus !== premium) {
+      this.guestPremiumStatus = premium;
+      this.guestPremiumEpoch++;
+    }
+  }
+  private recordGuestPremium(premium: boolean): void {
+    const now = this.premiumNow();
+    // A renewal that finishes after a gap must retire previously issued
+    // guest selection receipts even when the replacement proof is positive.
+    if (now >= this.guestPremiumUntil) this.setGuestPremium(false);
+    this.guestPremiumUntil = premium ? now + GUEST_PREMIUM_PROOF_MS : 0;
+    this.guestPremiumCheckAt = now + (premium ? GUEST_PREMIUM_PROOF_MS - GUEST_PREMIUM_RETRY_MS : GUEST_PREMIUM_PROOF_MS);
+    this.setGuestPremium(premium);
+  }
+  private clearGuestPremium(): void {
+    this.guestPremiumUntil = 0;
+    this.guestPremiumCheckAt = 0;
+    this.guestPremiumRefresh = null;
+    this.setGuestPremium(false);
+  }
   subscribe(callback: (value: KaraFunAccountStatus) => void): () => void { this.listeners.add(callback); return () => this.listeners.delete(callback); }
-  private publish(state: KaraFunAccountStatus['state'], message?: string, retrySavedSignIn = false, reauthenticationRequired = state === 'expired'): void {
+  private publish(state: KaraFunAccountStatus['state'], message?: string, retrySavedSignIn = false, reauthenticationRequired = state === 'expired', playbackReconnectAvailable = false): void {
     this.current = { state, revision: this.current.revision + 1, persistence: this.persistence,
-      ...(message ? { message } : {}), ...(retrySavedSignIn ? { retrySavedSignIn } : {}), ...(reauthenticationRequired ? { reauthenticationRequired } : {}) };
+      ...(message ? { message } : {}), ...(retrySavedSignIn ? { retrySavedSignIn } : {}), ...(reauthenticationRequired ? { reauthenticationRequired } : {}),
+      ...(playbackReconnectAvailable ? { playbackReconnectAvailable } : {}) };
+    this.notify();
+  }
+  private notify(): void {
     for (const callback of [this.dependencies.onChange, ...this.listeners]) try { callback?.(this.status()); } catch { /* A view cannot invalidate an account operation. */ }
   }
-  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; try { await material?.dispose?.(); } catch {} }
+  // Search and playback are authorized by different routes. Leave an active
+  // performance and accepted session alone when only playback is rejected,
+  // but retire guest receipts and make the host's reconnect action available.
+  private requirePlaybackSignIn(message: string = messages['playback-authorization']): void {
+    if (this.current.reauthenticationRequired) return;
+    this.clearGuestPremium();
+    this.current = { ...this.current, message, reauthenticationRequired: true };
+    this.notify();
+  }
+  private offerPlaybackReconnect(): void {
+    if (this.current.reauthenticationRequired || this.current.playbackReconnectAvailable) return;
+    this.current = { ...this.current, playbackReconnectAvailable: true,
+      message: 'KaraFun accepted the sign-in but declined authorization for a recording. Check recording availability or re-authenticate if the problem continues.' };
+    this.notify();
+  }
+  playbackDownloadRejected(revision: number, scope: string): void {
+    if (revision === this.revision() && scope === this.accountScope()) {
+      this.playbackDownloadWarning = true;
+      this.requirePlaybackSignIn('KaraFun rejected the refreshed media link. Re-authenticate KaraFun in Sources or retry preparation.');
+    }
+  }
+  playbackDownloadAccepted(revision: number, scope: string): void {
+    if (this.playbackDownloadWarning && revision === this.revision() && scope === this.accountScope()) this.clearPlaybackWarning();
+  }
+  private clearPlaybackWarning(): void {
+    if (!this.current.reauthenticationRequired && !this.current.playbackReconnectAvailable) return;
+    this.playbackDownloadWarning = false;
+    const { reauthenticationRequired: _required, playbackReconnectAvailable: _reconnect, message: _message, ...rest } = this.current;
+    this.current = rest;
+    this.notify();
+  }
+  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; this.playbackDownloadWarning = false; this.clearGuestPremium(); try { await material?.dispose?.(); } catch {} }
   async disconnect(): Promise<KaraFunAccountStatus> {
     this.controller?.abort(); this.controller = null; this.signingIn = null;
     // Enqueue forgetting before any new connection can save its own session.
@@ -103,7 +203,8 @@ export class KaraFunAccount {
         await this.dependencies.reauthentication?.clear().catch(() => {});
         if (combined.aborted || revision !== this.revision()) return this.status();
         this.material = { sessionKey: saved.sessionKey, ...(saved.clientId ? { clientId: saved.clientId } : {}) };
-        this.scope = saved.accountScope; this.persistence = 'os-protected'; this.publish('connected');
+        this.scope = saved.accountScope; this.persistence = 'os-protected';
+        this.recordGuestPremium(karaFunSessionHasSubscription(response)); this.publish('connected');
       } catch (error) {
         if (combined.aborted || revision !== this.revision()) return this.status();
         if (error instanceof KaraFunAccountError && error.code === 'expired') {
@@ -124,8 +225,11 @@ export class KaraFunAccount {
     this.signingIn = task; void task.finally(() => { if (this.signingIn === task) this.signingIn = null; }); return task;
   }
   connect(parent?: BrowserWindow, signal?: AbortSignal, selectedCredentials?: ProviderCredentials): Promise<KaraFunAccountStatus> {
-    if (this.current.state === 'connected') return Promise.resolve(this.status());
+    if (karaFunAccountReady(this.current) && !this.current.playbackReconnectAvailable) return Promise.resolve(this.status());
     if (this.signingIn) return this.signingIn;
+    const previousStatus = this.status(), previousMaterial = this.material, previousScope = this.accountScope();
+    const previousDownloadWarning = this.playbackDownloadWarning;
+    const previous = this.current.state === 'connected' ? this.forget() : undefined;
     const controller = new AbortController(); this.controller = controller;
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
     const retrySaved = this.current.retrySavedSignIn === true;
@@ -135,7 +239,9 @@ export class KaraFunAccount {
       let material: KaraFunAccountSession | null = null;
       let savedScope: string | null = null;
       let savedCredentialScope: string | null = null;
+      let replacementValidated = false;
       try {
+        if (previous) await previous;
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         let credentials = selectedCredentials;
         if (!credentials && this.dependencies.credentialStore) {
@@ -149,6 +255,7 @@ export class KaraFunAccount {
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         const response = await this.read('session/info', material.clientId ? { client: material.clientId } : {}, material.sessionKey, combined);
         if (!karaFunEnvelopeOk(response)) throw failure('expired');
+        replacementValidated = true;
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         const scope = randomBytes(32).toString('hex'); let remembered = false;
         if (this.dependencies.sessionStore) {
@@ -173,6 +280,7 @@ export class KaraFunAccount {
         await this.dependencies.reauthentication?.clear().catch(() => {});
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         this.material = material; material = null; this.scope = scope; this.persistence = remembered ? 'os-protected' : 'memory-only';
+        this.recordGuestPremium(karaFunSessionHasSubscription(response));
         this.publish('connected', selectedCredentials && !credentialsSaved ? 'Signed in. The selected credentials could not be remembered securely.' :
           this.dependencies.sessionStore && !remembered
             ? replacedPrevious ? 'Signed in for this launch. Secure storage is unavailable.' : 'Signed in for this launch. A previous saved sign-in could not be replaced.'
@@ -184,7 +292,18 @@ export class KaraFunAccount {
         if (savedCredentialScope) try { await this.dependencies.credentialStore?.clear(savedCredentialScope); } catch {}
         if (revision === this.revision()) {
           const message = error instanceof KaraFunAccountError ? error.message : combined.aborted ? messages.cancelled : messages.unavailable;
-          this.publish(reauthenticationRequired ? 'expired' : 'disconnected', message, retrySaved);
+          if (previousMaterial && previousScope && !replacementValidated) {
+            // The accepted session has not been replaced. Its official
+            // window has been disposed, but its private API material and
+            // encrypted saved session remain available for subsequent checks.
+            this.material = { sessionKey: previousMaterial.sessionKey, ...(previousMaterial.clientId ? { clientId: previousMaterial.clientId } : {}) };
+            this.scope = previousScope; this.persistence = previousStatus.persistence;
+            this.playbackDownloadWarning = previousDownloadWarning;
+            this.publish('connected', `${message} Your previous sign-in has been retained for retry.`, retrySaved,
+              previousStatus.reauthenticationRequired, previousStatus.playbackReconnectAvailable);
+          } else {
+            this.publish(reauthenticationRequired ? 'expired' : 'disconnected', message, retrySaved);
+          }
         }
         return this.status();
       } finally { if (this.controller === controller) this.controller = null; }
@@ -202,30 +321,33 @@ export class KaraFunAccount {
     const signal = caller ? AbortSignal.any([caller, AbortSignal.timeout(this.dependencies.timeoutMs ?? 15_000)]) : AbortSignal.timeout(this.dependencies.timeoutMs ?? 15_000);
     try {
       signal.throwIfAborted(); const request = karaFunSignedRequest(path, query, sessionKey, Math.floor((this.dependencies.clock?.() ?? Date.now()) / 1000));
-      const response = await (this.dependencies.fetch ?? fetch)(request.url, { method: 'GET', headers: request.headers, redirect: 'manual', signal });
-      if (response.status === 401) {
-        void response.body?.cancel().catch(() => {});
-        throw path === 'session/info' ? failure('expired') : new KaraFunRouteUnauthorized();
-      }
-      if ((response.status === 403 || response.status === 402) && path === 'song/request') {
-        void response.body?.cancel().catch(() => {}); throw failure('not-entitled');
-      }
-      // A generic 403 may be a gateway denial. Keep the saved session unless
-      // KaraFun explicitly rejects it with 401 or an invalid-session response.
-      if (!response.ok || response.status >= 300) { void response.body?.cancel().catch(() => {}); throw failure('unavailable'); }
+      let response: Response;
+      try { response = await (this.dependencies.fetch ?? fetch)(request.url, { method: 'GET', headers: request.headers, redirect: 'manual', signal }); }
+      catch { throw failure(caller?.aborted ? 'cancelled' : 'unavailable'); }
+      const denied = response.status === 401 || response.status === 402 || response.status === 403;
+      const denial = () => response.status === 401
+        ? path === 'session/info' ? failure('expired') : new KaraFunRouteUnauthorized(path === 'song/request')
+        : path === 'song/request' ? new KaraFunRouteUnauthorized(true, response.status) : failure('unavailable');
+      // Also inspect a structured auth-denial envelope. Generic HTTP errors
+      // alone outside session/info do not establish that sign-in has expired.
+      if (!denied && (!response.ok || response.status >= 300)) { void response.body?.cancel().catch(() => {}); throw failure('unavailable'); }
       let size = 0; const chunks: Uint8Array[] = [];
-      if (!response.body) throw failure('invalid-response');
+      if (!response.body) throw denied ? denial() : failure('invalid-response');
       const reader = response.body.getReader(), cancel = () => { void reader.cancel().catch(() => {}); };
       signal.addEventListener('abort', cancel, { once: true });
       try {
-        while (true) { signal.throwIfAborted(); const part = await reader.read(); signal.throwIfAborted(); if (part.done) break; size += part.value.byteLength; if (size > 2 * 1024 * 1024) throw failure('invalid-response'); chunks.push(part.value); }
+        while (true) { signal.throwIfAborted(); const part = await reader.read(); signal.throwIfAborted(); if (part.done) break; size += part.value.byteLength; if (size > 2 * 1024 * 1024) throw denied ? denial() : failure('invalid-response'); chunks.push(part.value); }
       } finally { signal.removeEventListener('abort', cancel); cancel(); reader.releaseLock(); }
-      const xml = parseKaraFunXml(Buffer.concat(chunks).toString('utf8'));
+      let xml: KaraFunXml;
+      try { xml = parseKaraFunXml(Buffer.concat(chunks).toString('utf8')); }
+      catch (error) { if (denied) throw denial(); throw error; }
       if (!karaFunEnvelopeOk(xml)) {
         const error = karaFunElements(xml, 'error')[0];
         if (error && (error.text.trim() === 'INVALID_SESSION' || error.attributes.action?.toLowerCase() === 'restart')) throw failure('expired');
-        throw failure(path === 'song/request' ? 'not-entitled' : 'unavailable');
+        if (denied) throw denial();
+        throw path === 'song/request' ? new KaraFunRouteUnauthorized(true, 403) : failure('unavailable');
       }
+      if (denied) throw denial();
       return xml;
     } catch (error) {
       if (error instanceof KaraFunAccountError) throw error;
@@ -239,13 +361,25 @@ export class KaraFunAccount {
       if (error instanceof KaraFunRouteUnauthorized && context.scope === this.accountScope()) {
         // A route can deny a request while the account session is still valid.
         // Check the accepted session before deleting the encrypted sign-in.
-        let expired = false;
+        let expired = false, sessionVerified = false;
         try {
           const { clientId, sessionKey } = context.material;
           await this.read('session/info', clientId ? { client: clientId } : {}, sessionKey);
+          sessionVerified = true;
         } catch (reason) { expired = reason instanceof KaraFunAccountError && reason.code === 'expired'; }
         this.assertCurrent(context);
-        if (!expired) throw failure('unavailable');
+        if (!expired) {
+          if (error.playback && sessionVerified && error.httpStatus === 401) {
+            this.requirePlaybackSignIn();
+            throw failure('playback-authorization');
+          }
+          if (error.playback && sessionVerified) {
+            this.offerPlaybackReconnect();
+            throw failure('not-entitled');
+          }
+          if (error.playback) throw new KaraFunAccountError('unavailable', 'KaraFun rejected playback and could not verify your sign-in. Check the connection and retry.');
+          throw failure('unavailable');
+        }
       }
       if (error instanceof KaraFunAccountError && error.code === 'expired' && context.scope === this.accountScope()) {
         const mark = this.dependencies.reauthentication?.require().catch(() => {});
@@ -286,9 +420,17 @@ export class KaraFunAccount {
       return songs;
     });
   }
+  /** Guest searches never return results from a revoked or expired plan. */
+  async guestSearch(query: string, signal?: AbortSignal): Promise<KaraFunSong[]> {
+    if (!this.guestPremiumAvailable()) return [];
+    const revision = this.revision(), generation = this.guestPremiumGeneration();
+    const songs = await this.search(query, signal);
+    return revision === this.revision() && this.guestPremiumAvailable() && generation === this.guestPremiumGeneration() ? songs : [];
+  }
   requestMedia(source: Pick<KaraFunSource, 'catalog' | 'songId'>, signal?: AbortSignal): Promise<KaraFunMediaAuthorization> {
     if (!source || !songId(source.songId) || !['catalog', 'community'].includes(source.catalog)) return Promise.reject(failure('invalid-request'));
     if (source.catalog !== 'catalog') return Promise.reject(failure('not-supported'));
+    const recovering = this.current.reauthenticationRequired === true || this.current.playbackReconnectAvailable === true;
     return this.operation(async context => {
       const reply = await this.read('song/request', { song: source.songId, offline: 'play' }, context.material.sessionKey, signal); this.assertCurrent(context);
       const songs = karaFunElements(reply, 'song');
@@ -300,6 +442,7 @@ export class KaraFunAccount {
       if (rawSize !== null && !/^[1-9]\d*$/.test(rawSize)) throw failure('invalid-response');
       const bytes = rawSize === null ? null : Number(rawSize);
       if (bytes !== null && (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 512 * 1024 * 1024)) throw failure('invalid-response');
+      if (recovering && !this.playbackDownloadWarning) this.clearPlaybackWarning();
       return { url: url.href, expectedBytes: bytes, md5: md5.toLowerCase(), accountScope: context.scope, revision: context.revision };
     });
   }

@@ -12,6 +12,7 @@ import {
   listOutline, pause, peopleOutline, play, playSkipBackOutline, playSkipForwardOutline,
 } from 'ionicons/icons';
 import { parseMobileCatalog, youtubeLink } from './catalog';
+import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { mobileFetch, mobileJson } from './api';
 import { MobilePlayer, type PlayerHandle } from './Player';
 import { createApplausePlayer } from '../display/applause-player';
@@ -152,9 +153,10 @@ export function MobileApp({ model, writable = true, pendingSaves }: { model: Mob
     else void stopMobileDiscovery().catch(() => {});
   }, [roomStatus.state, roomStatus.link, discoverable, roomName]);
   useEffect(() => {
-    if (mode !== 'host' || tab !== 'songs' || query.trim().length < 2) { setResults([]); setSearching(false); return; }
+    const text = prepareGuestCatalogQuery(query);
+    if (mode !== 'host' || tab !== 'songs' || text.length < 2) { setResults([]); setSearching(false); return; }
     const controller = new AbortController(); setResults([]); setSearching(true);
-    const timer = setTimeout(() => { void mobileJson('/v1/mobile/catalog', { query: query.trim() }, { signal: controller.signal }).then(value => {
+    const timer = setTimeout(() => { void mobileJson('/v1/mobile/catalog', { query: text }, { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted) setResults(parseMobileCatalog(value));
     }).catch(() => { if (!controller.signal.aborted) setNotice('Online catalog unavailable. Saved songs are still available.'); }).finally(() => { if (!controller.signal.aborted) setSearching(false); }); }, 350);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -174,7 +176,7 @@ export function MobileApp({ model, writable = true, pendingSaves }: { model: Mob
   }, [gapUntil, state.autoAdvance]);
   const current = state.queue.find(r => r.id === state.currentId), currentSong = state.songs.find(s => s.id === current?.songId) ?? null;
   const songs = useMemo(() => {
-    const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const terms = prepareGuestCatalogQuery(query).toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const local = state.songs.filter(s => terms.every(t => `${s.title} ${s.artist}`.toLocaleLowerCase().includes(t)));
     const known = new Set(local.map(s => s.id));
     return [...local, ...results.filter(s => !known.has(s.id))];

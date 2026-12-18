@@ -77,6 +77,7 @@ import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { guestKaraokeNerdsPage, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
+import { karaFunAccountReady, karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
@@ -461,7 +462,7 @@ function recordShowEvents(previous: ShowState, next: ShowState, origin: 'desktop
     eventLog.record('debug', 'Queue', next.manualQueueOrder?.length ? 'Manual rotation order updated.' : 'Automatic rotation order restored.');
 }
 
-const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabled: settings.providerCatalogEnabled, providerCatalogProfiles: settings.providerCatalogProfiles, sourceVisibility: settings.sourceVisibility, policy: state.policy, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist, karaFunConnected: karaFunAccount?.status().state === 'connected' }));
+const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabled: settings.providerCatalogEnabled, providerCatalogProfiles: settings.providerCatalogProfiles, sourceVisibility: settings.sourceVisibility, policy: state.policy, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist, karaFunConnected: karaFunAccountReady(karaFunAccount?.status()) }));
 const youtubeSearch = new YouTubeSearchService(() => ({ ...settings, youtubeSearchEnabled: settings.youtubeSearchEnabled && settings.sourceVisibility.youtube, policy: state.policy }), { resolveExecutable: resolveMediaDownloader });
 // In-flight discovery replies must not reappear after a source is toggled.
 let sourceVisibilityRevision = 0;
@@ -475,20 +476,30 @@ const guestProviderCatalog: RemoteCatalogProviders = {
         sourceVisibility.ftp && managedLibrary?.connected('ftp') ? ['local' as const] : []),
       ...(sourceVisibility.dropbox && dropboxCloud?.hasSelection() ? ['dropbox' as const] : []),
       ...(sourceVisibility.karaokenerds ? ['karaokenerds' as const] : []),
+      ...(sourceVisibility.karafun && karaFunAccount.guestPremiumAvailable() ? ['karafun' as const] : []),
       ...(sourceVisibility.partytyme && partyTymeAccount.guestPremiumAvailable() ? ['partytyme' as const] : []),
       ...(sourceVisibility.youtube ? ['youtube' as const] : []),
     ];
   },
   generation: source => JSON.stringify([sourceVisibilityRevision,
-    source === 'karafun' ? karaFunAccount.revision() :
+    source === 'karafun' ? [karaFunAccount.revision(), karaFunAccount.guestPremiumGeneration()] :
       source === 'partytyme' ? partyTymeAccount.revision() :
         source === 'karaokenerds' ? [settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile] :
           [settings.youtubeSearchEnabled, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]]),
   async search(source, query, signal): Promise<RemoteCatalogTrack[]> {
     signal.throwIfAborted();
-    // KaraFun validates sign-in and authorizes individual recordings. Neither
-    // confirms an active paid account for advertising its catalog to guests.
-    if (source === 'karafun') return [];
+    if (source === 'karafun') {
+      if (!settings.sourceVisibility.karafun) return [];
+      const rows = await karaFunAccount.guestSearch(query, signal);
+      return rows.map(song => {
+        const recording = { provider: 'karafun', catalog: song.catalog, songId: song.songId } as const;
+        return { title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
+          source: recording, metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.karafun, durationSeconds: song.durationSeconds,
+            bpm: song.bpm, musicalKey: song.musicalKey, dateAdded: song.dateAdded, releaseDate: song.releaseDate,
+            isDuet: song.isDuet, explicit: song.explicit, catalogNumber: karaFunCatalogNumber(recording),
+            trackNumber: song.catalog === 'catalog' ? song.songId : undefined }) };
+      });
+    }
     if (source === 'partytyme') {
       if (!settings.sourceVisibility.partytyme || !partyTymeAccount.guestPremiumAvailable()) return [];
       const rows = await partyTymeAccount.search(query, signal);
@@ -1268,7 +1279,7 @@ function queueDisplaySnapshot(surface: 'venue' | 'intermission'): SingerQueueDis
   const showSongsSung = venue ? settings.showQueueDisplaySongsSung : settings.showIntermissionSongsSung;
   const now = Date.now();
   const queue = projectSingerQueue(state, settings, now, { content, showPoints, showSongsSung }, (id, provider) => {
-    if (provider === 'karafun' && karaFunAccount?.status().state !== 'connected') return false;
+    if (provider === 'karafun' && !karaFunAccountReady(karaFunAccount?.status())) return false;
     if (provider === 'partytyme') {
       const account = partyTymeAccount?.status();
       if (account?.state !== 'connected' || !account.premium) return false;
@@ -2340,7 +2351,7 @@ async function reconcileLocalControl(): Promise<void> {
     getLibrary: (query, signal) => {
       available(signal);
       const saved = searchableVersions(state, { ...settings, recordingFilenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
-        (version.source?.provider !== 'karafun' || karaFunAccount?.status().state === 'connected') &&
+        (version.source?.provider !== 'karafun' || karaFunAccountReady(karaFunAccount?.status())) &&
         (version.source?.provider !== 'partytyme' || partyTymeAccount?.status().state === 'connected'));
       return projectControlLibrary(state, saved, query);
     },
@@ -2764,6 +2775,11 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
         return { ok: true, versionId: version.id, notice: 'Song saved to the library. Choose Play Song Now again to start it.' };
       if (ready) {
         if (queueMediaReady(version.id)) return hostPlayNow(version.id);
+        const sourceProblem = queuedSourceProblem(version);
+        if (sourceProblem) return { ...sourceProblem, versionId: version.id };
+        const failure = (source === 'karafun' ? karaFunHost.status() : source === 'partytyme' ? partyTymeHost.status() : [])
+          .find(item => item.versionId === version.id && item.phase === 'failed');
+        if (failure?.message) return { ...fileProblem(version.id, failure.message), versionId: version.id };
         return { ...fileProblem(version.id, 'This song could not be prepared.'), versionId: version.id };
       }
     }
@@ -2868,6 +2884,8 @@ function queuedSourceProblem(version: Version): TransportResult | null {
     const account = provider === 'karafun' ? karaFunAccount?.status() : partyTymeAccount?.status();
     const name = provider === 'karafun' ? 'KaraFun' : 'Party Tyme';
     if (account?.state === 'connecting') return { ok: false, preparing: true, error: `Connecting to ${name}.` };
+    if (provider === 'karafun' && !karaFunAccountReady(account)) return recordingFileProblem(version.id,
+      account?.message ?? 'Sign in to KaraFun in Sources before playing this recording.');
     if (account?.state !== 'connected') return recordingFileProblem(version.id, `Sign in to ${name} in Sources before playing this recording.`);
     if (provider === 'partytyme' && !partyTymeAccount?.status().premium)
       return recordingFileProblem(version.id, 'Connect Party Tyme Premium in Sources before playing this recording.');
@@ -3038,6 +3056,14 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
           error instanceof Error ? error.message : 'This provider could not authorize the recording. Try again in Sources.');
       }
       if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+      // Authorization may have verified and installed a newer protected cache
+      // entry. Check the actual authorized recording before hashing it.
+      if (nativeMedia && versionId) {
+        const authorized = store.media(versionId);
+        if (!authorized || authorized.path !== nativeMedia.path || authorized.fingerprint !== nativeMedia.fingerprint)
+          return recordingFileProblem(versionId, 'The KaraFun recording changed while authorizing playback. Retry preparation in Sources.');
+        media = authorized;
+      }
       const check = new AbortController(); mediaChecks.add(check);
       let sourceIdentity: MediaIdentity;
       try {
@@ -3548,9 +3574,28 @@ else {
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
   });
+  let karaFunSessionRevision = karaFunAccount.revision();
+  let karaFunWasReady = karaFunAccountReady(karaFunAccount.status());
+  let karaFunNeededReauthentication = false;
+  let karaFunOfferedReconnect = false;
   karaFunAccount.subscribe(value => {
-    if (activeKaraFun) { pauseForOutputLoss(); activeKaraFun = null; publishDisplay(); }
-    karaFunHost.accountChanged();
+    const ready = karaFunAccountReady(value);
+    if (value.reauthenticationRequired && !karaFunNeededReauthentication)
+      eventLog?.record('warning', 'Source sign-in', 'KaraFun requires a renewed connection. Re-authenticate in Sources.', undefined, 'KaraFun');
+    if (value.playbackReconnectAvailable && !karaFunOfferedReconnect)
+      eventLog?.record('warning', 'Playback', 'KaraFun accepted the account session but rejected a recording. Confirm availability or re-authenticate in Sources.', undefined, 'KaraFun');
+    karaFunNeededReauthentication = value.reauthenticationRequired === true;
+    karaFunOfferedReconnect = value.playbackReconnectAvailable === true;
+    if (value.revision !== karaFunSessionRevision) {
+      karaFunSessionRevision = value.revision;
+      if (activeKaraFun) { pauseForOutputLoss(); activeKaraFun = null; publishDisplay(); }
+      karaFunHost.accountChanged();
+    } else if (ready !== karaFunWasReady) {
+      // A playback-route warning may leave the account session and current
+      // authorized performance intact while requiring reauthentication for new turns.
+      karaFunHost.invalidateSearch(); karaFunHost.sync(); showAdvance.changed(); publishDisplay();
+    }
+    karaFunWasReady = ready;
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-account', value);
   });
   partyTymeAccount = new PartyTymeAccount({

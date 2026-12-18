@@ -1,7 +1,7 @@
 import { SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { parseRoomModerationCommand } from '../domain/room-moderation';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
-import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
+import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, parseGuestCatalogRequest } from '../domain/guest-catalog-search';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, RemoteSingerNameConflict, type RemoteQueue } from './remote-queue';
@@ -92,11 +92,12 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (roomRulesVersion !== undefined && !isRoomRulesVersion(roomRulesVersion)) throw new Error();
           const roomRules = request.headers[ROOM_RULES_CLIENT_HEADER] === '1'
             ? authority.guestRoomRules?.(bearer, undefined, roomRulesVersion) : undefined;
-          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, photoReviewRequired, photoLive, ...snapshot } = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, catalogSourceFilter, photoReviewRequired, photoLive, ...snapshot } = authority.snapshot(bearer);
           const livePhotos = photoLive && request.headers[PHOTO_LIVE_HEADER] === '1';
           result = { ...snapshot,
             ...(roomRules ? { roomRules } : {}),
             ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),
+            ...(catalogSourceFilter && request.headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] === '1' ? { catalogSourceFilter: true as const } : {}),
             ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
             ...(livePhotos ? { photoLive: true as const } :
@@ -105,10 +106,12 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           break;
         }
         case '/api/v1/catalog': {
-          if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || !bearer || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') throw new Error();
-          const page = authority.searchCatalog && payload.query
-            ? await authority.searchCatalog(bearer, payload.offset, payload.limit, payload.query as string)
-            : authority.catalog(bearer, payload.offset, payload.limit, payload.query as string | undefined);
+          const catalog = parseGuestCatalogRequest(payload);
+          if (!catalog || !bearer) throw new Error();
+          const { offset, limit, query, source } = catalog;
+          const page = authority.searchCatalog && query
+            ? await authority.searchCatalog(bearer, offset, limit, query, undefined, source)
+            : authority.catalog(bearer, offset, limit, query, undefined, source);
           if (request.headers[GUEST_CATALOG_ORDER_HEADER] === '1') result = page;
           else result = { revision: page.revision, items: page.items, nextOffset: page.nextOffset };
           break;

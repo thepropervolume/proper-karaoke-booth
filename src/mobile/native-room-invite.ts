@@ -3,7 +3,9 @@ import { INTERNET_QUEUE_ORIGIN, mobileRoomInviteSlug } from '../remote/internet-
 
 interface AppLinks {
   getLaunchUrl(): Promise<{ url?: string } | undefined>;
+  getState(): Promise<{ isActive: boolean }>;
   addListener(name: 'appUrlOpen', listener: (event: { url: string }) => void): Promise<PluginListenerHandle>;
+  addListener(name: 'appStateChange', listener: (state: { isActive: boolean }) => void): Promise<PluginListenerHandle>;
 }
 
 const app = registerPlugin<AppLinks>('App');
@@ -38,6 +40,26 @@ export function listenForNativeRoomInvites(onInvite: (slug: string) => void): ()
     if (!receivedLink && launch?.url) deliver(launch.url);
   }).catch(() => {});
 
+  return () => {
+    stopped = true;
+    void listener.then(handle => handle.remove()).catch(() => {});
+  };
+}
+
+/** The native WebView can suspend timers without a reliable browser visibility event. */
+export function listenForNativeAppState(onChange: (active: boolean) => void): () => void {
+  if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('App')) return () => {};
+  let stopped = false;
+  let received = false;
+  const listener = app.addListener('appStateChange', ({ isActive }) => {
+    received = true;
+    if (!stopped) onChange(isActive);
+  });
+  void listener.then(async () => {
+    if (received || stopped) return;
+    const state = await app.getState();
+    if (!received && !stopped) onChange(state.isActive);
+  }).catch(() => {});
   return () => {
     stopped = true;
     void listener.then(handle => handle.remove()).catch(() => {});

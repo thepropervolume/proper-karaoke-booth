@@ -3,13 +3,14 @@ import { mkdir, realpath, lstat, open, mkdtemp, link, unlink, rmdir } from 'node
 import { dirname, join, isAbsolute } from 'node:path';
 import { parseKaraFunKit, type KaraFunKit } from '../domain/karafun-kit';
 import type { KaraFunSource } from '../domain/streaming-source';
+import { KaraFunAccountError } from './karafun-account';
 
 /** Private provider URLs never enter show state, a renderer, or a sidecar. */
 export type KaraFunMediaDescriptor = { url: string; expectedBytes: number | null; md5: string | null };
 export type KaraFunPreparedMedia = { path: string; fingerprint: string; accountScope: string; source: KaraFunSource; kit: KaraFunKit; md5: string; bytes: number };
 export type KaraFunMediaProgress = { phase: 'authorizing' | 'downloading' | 'checking' | 'ready'; received: number; total: number | null };
 export class KaraFunMediaError extends Error {
-  constructor(readonly code: 'cancelled' | 'unavailable' | 'invalid-media' | 'cache-unavailable' | 'cache-miss' | 'cleanup-required', message: string) {
+  constructor(readonly code: 'cancelled' | 'unavailable' | 'invalid-media' | 'cache-unavailable' | 'cache-miss' | 'cleanup-required' | 'authorization-rejected', message: string) {
     super(message); this.name = 'KaraFunMediaError';
   }
 }
@@ -106,15 +107,27 @@ export class KaraFunMediaCache {
     try {
       output = await open(temporary, 'wx+', 0o600);
       let response: Response | undefined;
-      for (let redirects = 0; redirects <= 2; redirects++) {
-        response = await (this.dependencies.fetch ?? fetch)(url, { redirect: 'manual', signal, credentials: 'omit',
-          headers: { Accept: 'application/octet-stream', 'Accept-Encoding': 'identity' } });
-        if ([301, 302, 303, 307, 308].includes(response.status)) {
-          const location = response.headers.get('location'); await response.body?.cancel();
-          if (!location || redirects === 2) throw invalid();
-          url = privateUrl(new URL(location, url).href); continue;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        for (let redirects = 0; redirects <= 2; redirects++) {
+          response = await (this.dependencies.fetch ?? fetch)(url, { redirect: 'manual', signal, credentials: 'omit',
+            headers: { Accept: 'application/octet-stream', 'Accept-Encoding': 'identity' } });
+          if ([301, 302, 303, 307, 308].includes(response.status)) {
+            const location = response.headers.get('location'); await response.body?.cancel();
+            if (!location || redirects === 2) throw invalid();
+            url = privateUrl(new URL(location, url).href); continue;
+          }
+          break;
         }
-        break;
+        if (response?.status !== 401 && response?.status !== 403) break;
+        await response.body?.cancel();
+        if (attempt) throw new KaraFunMediaError('authorization-rejected', 'KaraFun rejected the media download even after renewing its link. Retry preparation or re-authenticate KaraFun in Sources.');
+        // A private CDN link can expire independently of the account. Request
+        // one new authorization, but never mix different recording identities.
+        report('authorizing');
+        const renewed = await authorize(signal); aborted(signal);
+        if (renewed.expectedBytes !== descriptor.expectedBytes || renewed.md5?.toLowerCase() !== descriptor.md5?.toLowerCase())
+          throw new KaraFunMediaError('invalid-media', 'The KaraFun recording changed during preparation. Retry to prepare the current recording.');
+        url = privateUrl(renewed.url);
       }
       if (!response?.ok || !response.body || ![200].includes(response.status)) { await response?.body?.cancel(); throw new KaraFunMediaError('unavailable', 'KaraFun did not provide the song. Check the account and retry preparation.'); }
       const encoding = response.headers.get('content-encoding'); if (encoding && encoding !== 'identity') { await response.body.cancel(); throw invalid(); }
@@ -172,7 +185,7 @@ export class KaraFunMediaCache {
       published = { path: destination, fingerprint, kit, accountScope: scope, source: { ...source }, md5: digest, bytes: received };
       report('ready', received, received); return published;
     } catch (error) {
-      if (error instanceof KaraFunMediaError) throw error;
+      if (error instanceof KaraFunMediaError || error instanceof KaraFunAccountError) throw error;
       aborted(signal);
       throw new KaraFunMediaError('invalid-media', 'The KaraFun song could not be prepared. Check the connection and retry.');
     } finally {

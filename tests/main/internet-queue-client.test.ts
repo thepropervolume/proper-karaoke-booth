@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, chownSync, mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { parseRoomModerationReply, ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
@@ -10,19 +11,22 @@ import { ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION, type GuestRoomRules } from 
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, InternetQueueClient, type InternetGuestCall, type InternetGuestReply } from '../../src/main/internet-queue-client';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
+import type { RemoteApplause } from '../../src/main/remote-queue';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
 import { INTERNET_QUEUE_ORIGIN } from '../../src/remote/internet-session-control';
 import { MobileHostAccess } from '../../src/relay/mobile-access';
+import { RelayBroker } from '../../src/relay/broker';
+import { RelayError, RelayStore } from '../../src/relay/store';
 
 const token = () => randomBytes(32).toString('base64url');
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 5));
 async function until(check: () => boolean) { const deadline = Date.now() + 3000; while (!check()) { if (Date.now() >= deadline) throw new Error('Test deadline exceeded.'); await pause(); } }
-function show() {
+function show(onApplause?: RemoteApplause) {
   const store = new Store<ShowState>(':memory:'); let state = createInitialState('show-00001', 'epoch-0001');
   state.versions.push({ id: 'version-clean', title: 'Popular', artist: 'Nada Surf', rating: 'clean' }); store.save(state);
-  const coordinator = new RemoteAuthorityCoordinator(store, () => DEFAULT_SETTINGS, value => { state = value; });
+  const coordinator = new RemoteAuthorityCoordinator(store, () => DEFAULT_SETTINGS, value => { state = value; }, onApplause);
   return { store, coordinator, state: () => state };
 }
 
@@ -146,6 +150,8 @@ class RelayFixture {
   pending: { resolve: (value: Response) => void; reject: (reason: Error) => void; generation: string } | undefined;
   replyFailures = 0;
   lateReplyConflict = false;
+  expiredReplyId?: string;
+  rejectReplies = false;
   ignorePollAbort = false;
   loseCloseAcknowledgement = false;
   alreadyEnded = false;
@@ -177,7 +183,10 @@ class RelayFixture {
       });
       case '/v1/relay/host/reply':
         this.replies.push(body as { roomId: string; generation: string; responses: InternetGuestReply[] });
+        if (this.rejectReplies) return response({ error: 'invalid-reply' }, 400);
         if (this.lateReplyConflict) { this.lateReplyConflict = false; return response({ error: 'unknown-reply' }, 409); }
+        if (body.responses.some((reply: InternetGuestReply) => reply.requestId === this.expiredReplyId))
+          return response({ error: 'reply-not-pending' }, 409);
         if (this.replyFailures-- > 0) throw new Error('lost acknowledgement');
         return response({ ok: true });
       case '/v1/relay/host/screen':
@@ -387,11 +396,272 @@ test('explicit internet session dispatches guests through one show authority and
   } finally { await f.dispose(); }
 });
 
-test('lost reply acknowledgement retries the exact receipt before another poll or generation', async () => {
+test('a blocked catalog lookup does not delay snapshots in its own or a subsequent host poll', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  const originalSearch = queue.searchCatalog.bind(queue);
+  let releaseSearch!: () => void, searching = false;
+  const blocked = new Promise<void>(resolve => { releaseSearch = resolve; });
+  t.mock.method(queue, 'searchCatalog', async (...args: Parameters<typeof originalSearch>) => {
+    searching = true; await blocked;
+    return originalSearch(...args);
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const session = (joined.body as { session: string }).session;
+    const catalogId = randomUUID(), snapshotId = randomUUID(), generation = f.relay.generation;
+    const reply = (requestId: string) => f.relay.replies.flatMap(batch => batch.responses).find(result => result.requestId === requestId);
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation, requests: [
+      { requestId: catalogId, operation: 'catalog', payload: { offset: 0, limit: 50, query: 'popular' }, session },
+      { requestId: snapshotId, operation: 'snapshot', payload: {}, session },
+    ] }));
+    await until(() => searching && !!reply(snapshotId) && !!f.relay.pending);
+    assert.equal(reply(snapshotId)?.status, 200);
+    assert.equal(reply(catalogId), undefined);
+    const [fresh] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'snapshot', payload: {}, session }]);
+    assert.equal(fresh.status, 200);
+    assert.equal(f.client.status().state, 'online');
+    assert.equal(f.relay.generation, generation);
+    releaseSearch();
+    await until(() => !!reply(catalogId));
+    assert.equal(reply(catalogId)?.status, 200);
+    assert.equal(f.relay.opens.length, 1);
+  } finally { releaseSearch(); await f.dispose(); }
+});
+
+test('End Session completes while a catalog provider is blocked and never sends its late reply to a reopened room', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  const originalSearch = queue.searchCatalog.bind(queue);
+  let releaseSearch!: () => void, searching = false, settled = false;
+  const blocked = new Promise<void>(resolve => { releaseSearch = resolve; });
+  t.mock.method(queue, 'searchCatalog', async (...args: Parameters<typeof originalSearch>) => {
+    searching = true;
+    try { await blocked; return await originalSearch(...args); }
+    finally { settled = true; }
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const { session } = joined.body as { session: string };
+    const catalogId = randomUUID(), oldGeneration = f.relay.generation;
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: oldGeneration, requests: [
+      { requestId: catalogId, operation: 'catalog', payload: { offset: 0, limit: 50, query: 'popular' }, session },
+    ] }));
+    await until(() => searching);
+    const stop = f.client.stop();
+    await until(() => f.client.status().state === 'stopped');
+    await stop;
+    await f.client.start({ slug: 'proper-volume' });
+    assert.notEqual(f.relay.generation, oldGeneration);
+    releaseSearch();
+    await until(() => settled);
+    const [next] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]);
+    assert.equal(next.status, 200);
+    assert.ok(!f.relay.replies.flatMap(batch => batch.responses).some(result => result.requestId === catalogId));
+  } finally { releaseSearch(); await f.dispose(); }
+});
+
+test('slow mutation preserves guest reads and later mutation order across host polls', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  const order: string[] = [];
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(queue, 'applaud', async (_token: unknown, command: unknown) => {
+    const id = (command as { commandId: string }).commandId;
+    order.push(id);
+    if (order.length === 1) await blocked;
+    return { ok: true as const, revision: f.state().revision };
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision, roomRulesVersion: ROOM_RULES_VERSION } }]);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state();
+    const first = randomUUID(), second = randomUUID(), requestId = randomUUID();
+    const applause = (commandId: string): InternetGuestCall => ({
+      requestId: randomUUID(), operation: 'applause', session, payload: { command: { commandId, showId, hostEpoch, expectedRevision: revision } },
+    });
+    const firstCall = applause(first), secondCall = applause(second);
+    const send = async (requests: InternetGuestCall[]) => {
+      await until(() => !!f.relay.pending);
+      f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: f.relay.generation, requests }));
+    };
+    const reply = (id: string) => f.relay.replies.flatMap(batch => batch.responses).find(result => result.requestId === id);
+    await send([firstCall]);
+    await until(() => order.length === 1 && !!f.relay.pending);
+    const snapId = randomUUID();
+    await send([secondCall, { requestId, operation: 'request', session,
+      payload: { command: { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision, versionId: 'version-clean' } } },
+      { requestId: snapId, operation: 'snapshot', payload: {}, session }]);
+    await until(() => !!reply(snapId) && !!f.relay.pending);
+    assert.deepEqual(order, [first]);
+    assert.equal(f.state().requests.length, 0);
+    assert.equal(reply(snapId)?.status, 200);
+    assert.equal(reply(requestId), undefined);
+    const [fresh] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'snapshot', payload: {}, session }]);
+    assert.equal(fresh.status, 200);
+    release();
+    await until(() => !!reply(firstCall.requestId) && !!reply(secondCall.requestId) && !!reply(requestId));
+    assert.deepEqual(order, [first, second]);
+    assert.equal(f.state().requests.length, 1);
+    assert.equal(f.client.status().state, 'online');
+  } finally { release(); await f.dispose(); }
+});
+
+test('End Session fences queued mutations and their old-generation replies', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  let release!: () => void, settled = false, started = 0;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(queue, 'applaud', async () => {
+    started++;
+    await blocked; settled = true;
+    return { ok: true as const, revision: f.state().revision };
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state();
+    const calls: InternetGuestCall[] = [1, 2].map(() => ({ requestId: randomUUID(), operation: 'applause', session,
+      payload: { command: { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision } } }));
+    const oldGeneration = f.relay.generation;
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: oldGeneration, requests: calls }));
+    await until(() => started === 1 && !!f.relay.pending);
+    await f.client.stop();
+    await f.client.start({ slug: 'proper-volume' });
+    assert.notEqual(f.relay.generation, oldGeneration);
+    release();
+    await until(() => settled);
+    const [next] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]);
+    assert.equal(next.status, 200);
+    assert.equal(started, 1);
+    assert.ok(!f.relay.replies.flatMap(batch => batch.responses).some(result => calls.some(call => call.requestId === result.requestId)));
+  } finally { release(); await f.dispose(); }
+});
+
+test('a blocked mutation has a bounded queue and expires work that has not started', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  let release!: () => void, started = 0, now = 0;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(queue, 'applaud', async () => {
+    started++; await blocked;
+    return { ok: true as const, revision: f.state().revision };
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state();
+    const calls: InternetGuestCall[] = Array.from({ length: 17 }, () => ({ requestId: randomUUID(), operation: 'applause', session,
+      payload: { command: { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision } } }));
+    for (let offset = 0; offset < calls.length; offset += 8) {
+      await until(() => !!f.relay.pending);
+      f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: f.relay.generation, requests: calls.slice(offset, offset + 8) }));
+    }
+    const replies = () => f.relay.replies.flatMap(batch => batch.responses).filter(reply => calls.some(call => call.requestId === reply.requestId));
+    await until(() => replies().length === 1 && !!f.relay.pending);
+    assert.equal(started, 1);
+    assert.equal(replies()[0].requestId, calls[16].requestId);
+    assert.equal(replies()[0].status, 400);
+    now = 10_001;
+    release();
+    await until(() => replies().length === calls.length);
+    assert.equal(started, 1, 'Only the already-started mutation may finish; expired queued work never runs.');
+    assert.equal(replies().filter(reply => reply.status === 200).length, 1);
+    assert.equal(f.client.status().state, 'online');
+  } finally { release(); await f.dispose(); }
+});
+
+test('actual broker stays online during a mutation past its RPC deadline and saves the original receipt without replaying', async () => {
+  let release!: () => void, actions = 0, polls = 0, acceptedReceipts = 0;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const f = show(async (_singer, _event, _show, _epoch, revision) => {
+    actions++; await blocked;
+    return { ok: true, revision };
+  });
+  const db = new DatabaseSync(':memory:'), ownerId = randomUUID(), ownerToken = token();
+  const broker = new RelayBroker(new RelayStore(db, { publicOrigin: INTERNET_QUEUE_ORIGIN }),
+    { pollTimeoutMs: 40, rpcTimeoutMs: 500, offlineAfterMs: 350 });
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-slow-mutation-'));
+  const configurationFile = join(directory, 'connection.json');
+  writeFileSync(configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken }), { mode: 0o600 });
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)), body = JSON.parse(String(init?.body));
+    try {
+      switch (url.pathname) {
+        case '/v1/relay/host/open': return response(await broker.open(ownerId, body));
+        case '/v1/relay/host/poll':
+          polls++;
+          return response({ ...body, ...await broker.poll(ownerId, body, init?.signal ?? undefined) });
+        case '/v1/relay/host/reply': {
+          const result = await broker.reply(ownerId, body);
+          if (body.responses.some((reply: InternetGuestReply) => reply.status === 200 && (reply.body as { ok?: boolean })?.ok === true))
+            acceptedReceipts++;
+          return response(result);
+        }
+        case '/v1/relay/host/close': return response(await broker.close(ownerId, body));
+        default: throw new Error('Unexpected endpoint.');
+      }
+    } catch (error) {
+      if (!(error instanceof RelayError)) throw error;
+      return response({ error: error.code }, error.status);
+    }
+  };
+  const client = new InternetQueueClient({ coordinator: f.coordinator, configurationFile, fetch: fetcher, reconnectDelayMs: 0 });
+  try {
+    await client.start({ slug: 'slow-mutation-case' });
+    await pause();
+    const room = await broker.lookup('slow-mutation-case');
+    assert.ok(room?.online);
+    const joined = await broker.invoke(room, { operation: 'join', payload: {
+      joinId: randomUUID(), resumeSecret: token(), name: 'Singer', expectedRevision: f.state().revision,
+    } });
+    assert.equal(joined.status, 200);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state(), commandId = randomUUID();
+    const call = { operation: 'applause' as const, session, payload: { command: { commandId, showId, hostEpoch, expectedRevision: revision } } };
+    const timedOut = assert.rejects(broker.invoke(room, call), (error: unknown) =>
+      error instanceof RelayError && error.code === 'request-uncertain');
+    await until(() => actions === 1);
+    const heartbeat = polls;
+    await timedOut;
+    assert.ok(polls > heartbeat, 'Host continued its authenticated polls while applause remained blocked.');
+    assert.equal((await broker.lookup('slow-mutation-case'))?.online, true);
+    assert.equal((await broker.invoke(room, { operation: 'snapshot', payload: {}, session })).status, 200);
+    assert.equal(actions, 1);
+    release();
+    const retried = await broker.invoke(room, call);
+    assert.equal(retried.status, 200);
+    assert.equal(retried.body?.ok, true);
+    await until(() => acceptedReceipts === 2);
+    const outcome = await broker.invoke(room, { operation: 'outcome', session, payload: { commandId } });
+    assert.deepEqual(outcome.body, retried.body);
+    assert.equal(actions, 1, 'The authority receipt resolves the same command without executing applause again.');
+    assert.equal(client.status().state, 'online');
+  } finally {
+    release();
+    await client.stop();
+    await broker.stop();
+    db.close(); f.store.close();
+    assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('lost reply acknowledgement retries the exact receipt while polling the same generation', async () => {
   const f = clientFixture();
   try {
     f.relay.replyFailures = 1; await f.client.start({ slug: 'proper-volume' });
     await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]);
+    await until(() => !!f.relay.pending);
     await until(() => f.relay.replies.length === 2);
     assert.deepEqual(f.relay.replies[0], f.relay.replies[1]); assert.equal(f.relay.opens.length, 1); assert.equal(f.client.status().state, 'online');
   } finally { await f.dispose(); }
@@ -425,7 +695,7 @@ test('a committed request remains recoverable by its original guest after every 
     const commandId = randomUUID(), before = f.relay.replies.length;
     f.relay.replyFailures = 3;
     await f.relay.deliver([{ requestId: randomUUID(), operation: 'request', session, payload: { command: { commandId, showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision, versionId: 'version-clean' } } }]);
-    await until(() => f.relay.replies.length === before + 3 && !!f.relay.pending && f.client.status().state === 'reconnecting');
+    await until(() => f.relay.replies.length === before + 3 && !!f.relay.pending && f.client.status().state === 'online');
     assert.equal(f.state().requests.length, 1); assert.equal(f.relay.opens.length, 1); assert.equal(f.relay.generation, generation);
     const [receipt] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'outcome', session, payload: { commandId } }]);
     assert.equal(receipt.status, 200); assert.equal((receipt.body as { ok: boolean }).ok, true);
@@ -442,6 +712,109 @@ test('an expired late reply returns 409 without ending the room or revoking its 
     await until(() => !!f.relay.pending);
     assert.equal(f.client.status().state, 'online'); assert.equal(f.relay.opens.length, 1);
     const [next] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]); assert.equal(next.status, 200);
+  } finally { await f.dispose(); }
+});
+
+test('a rejected batch containing one expired RPC still delivers its other guest replies', async () => {
+  const f = clientFixture();
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const expired = randomUUID(), valid = randomUUID();
+    f.relay.expiredReplyId = expired;
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: f.relay.generation, requests: [
+      { requestId: expired, operation: 'admission', payload: {} },
+      { requestId: valid, operation: 'admission', payload: {} },
+    ] }));
+    await until(() => f.relay.replies.length === 3 && !!f.relay.pending);
+    assert.deepEqual(f.relay.replies.map(batch => batch.responses.map(reply => reply.requestId)), [[expired, valid], [expired], [valid]]);
+    assert.equal(f.relay.replies[2].responses[0].status, 200);
+    assert.equal(f.client.status().state, 'online');
+  } finally { await f.dispose(); }
+});
+
+test('a malformed guest snapshot rejected by the real broker does not revoke the room or other guests', async () => {
+  const f = show(), db = new DatabaseSync(':memory:'), ownerId = randomUUID(), ownerToken = token();
+  const broker = new RelayBroker(new RelayStore(db, { publicOrigin: INTERNET_QUEUE_ORIGIN }), { rpcTimeoutMs: 1000 });
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-invalid-reply-'));
+  const configurationFile = join(directory, 'connection.json');
+  writeFileSync(configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken }), { mode: 0o600 });
+  let invalidReplies = 0, corruptSnapshotSinger: string | undefined;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)), body = JSON.parse(String(init?.body));
+    assert.equal(url.origin, INTERNET_QUEUE_ORIGIN);
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer ' + ownerToken);
+    try {
+      switch (url.pathname) {
+        case '/v1/relay/host/open': return response(await broker.open(ownerId, body));
+        case '/v1/relay/host/poll': return response({ ...body, ...await broker.poll(ownerId, body, init?.signal ?? undefined) });
+        case '/v1/relay/host/reply': {
+          // Inject a bad success DTO at the broker boundary. The host's normal
+          // projection sanitizes malformed imported names, but protocol
+          // rejection must still protect the rest of the room.
+          for (const reply of body.responses ?? []) {
+            if (corruptSnapshotSinger && reply.status === 200 && reply.body?.singerId === corruptSnapshotSinger)
+              reply.body.singerName = 'First \uFFFD Guest';
+          }
+          return response(await broker.reply(ownerId, body));
+        }
+        case '/v1/relay/host/close': return response(await broker.close(ownerId, body));
+        default: throw new Error('Unexpected endpoint.');
+      }
+    } catch (error) {
+      if (!(error instanceof RelayError)) throw error;
+      if (error.code === 'invalid-reply') invalidReplies++;
+      return response({ error: error.code }, error.status);
+    }
+  };
+  const client = new InternetQueueClient({ coordinator: f.coordinator, configurationFile, fetch: fetcher, reconnectDelayMs: 0 });
+  try {
+    await client.start({ slug: 'invalid-reply-case' });
+    await pause();
+    const room = await broker.lookup('invalid-reply-case');
+    assert.ok(room?.online);
+    const joinGuest = async (name: string) => {
+      const reply = await broker.invoke(room, { operation: 'join', payload: {
+        joinId: randomUUID(), resumeSecret: token(), name, expectedRevision: f.state().revision,
+      } });
+      assert.equal(reply.status, 200);
+      return reply.body as { session: string; singerId: string };
+    };
+    const singer = await joinGuest('First Guest'), other = await joinGuest('Other Guest');
+    corruptSnapshotSinger = singer.singerId;
+    const rejected = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: singer.session }).catch(error => {
+      assert.fail(`Expected a guest-only rejection after ${invalidReplies} invalid replies; room was ${client.status().state}: ${error}`);
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal(invalidReplies, 1, 'The broker must reject the original malformed success DTO.');
+    const unaffected = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: other.session });
+    assert.equal(unaffected.status, 200);
+    assert.equal(unaffected.body?.singerName, 'Other Guest');
+    assert.equal(client.status().state, 'online');
+    corruptSnapshotSinger = undefined;
+    const restored = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: singer.session });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body?.singerName, 'First Guest');
+  } finally {
+    await client.stop();
+    await broker.stop();
+    db.close(); f.store.close();
+    assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejection of even the generic fallback reply keeps the host protocol fail-closed', async () => {
+  const f = clientFixture();
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    f.relay.rejectReplies = true;
+    const requestId = randomUUID();
+    await f.relay.deliver([{ requestId, operation: 'admission', payload: {} }]);
+    await until(() => f.client.status().state === 'failed');
+    assert.deepEqual(f.relay.replies.map(batch => batch.responses.map(reply => [reply.requestId, reply.status])),
+      [[[requestId, 200]], [[requestId, 400]]]);
+    assert.equal(f.client.status().joinUrl, null);
+    assert.equal(f.relay.opens.length, 1);
   } finally { await f.dispose(); }
 });
 

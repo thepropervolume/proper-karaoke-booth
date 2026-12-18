@@ -4,7 +4,7 @@ import { isVersionAllowed, orderedFuture, type ShowState, type Version } from '.
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { karaFunRequest } from '../domain/karafun-request';
 import type { Settings } from '../domain/settings';
-import type { KaraFunPreparation, KaraFunSearchReply, KaraFunSong } from '../domain/karafun';
+import { karaFunAccountReady, type KaraFunPreparation, type KaraFunSearchReply, type KaraFunSong } from '../domain/karafun';
 import type { KaraFunSource } from '../domain/streaming-source';
 import type { KaraFunAccount } from './karafun-account';
 import { PlaybackPreparationPending } from './host-transport';
@@ -12,7 +12,7 @@ import { KaraFunMediaCache, KaraFunMediaError, type KaraFunPreparedMedia } from 
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import type { StoredMedia } from './store';
 
-type Account = Pick<KaraFunAccount, 'status' | 'revision' | 'accountScope' | 'search' | 'requestMedia'>;
+type Account = Pick<KaraFunAccount, 'status' | 'revision' | 'accountScope' | 'search' | 'requestMedia' | 'playbackDownloadRejected' | 'playbackDownloadAccepted'>;
 const sourceKey = (source: KaraFunSource) => `${source.catalog}:${source.songId}`;
 /** The host authority owns search receipts, queue commits and private acquisition. */
 export class KaraFunHost {
@@ -60,7 +60,7 @@ export class KaraFunHost {
   }
   sync(): void {
     if (this.closed) return;
-    this.queue.reconcile(this.account.status().state === 'connected' ? this.wanted() : []);
+    this.queue.reconcile(karaFunAccountReady(this.account.status()) ? this.wanted() : []);
   }
   retry(id: string): void {
     if (this.account.status().state !== 'connected') throw new Error('Sign in to KaraFun in Sources first.');
@@ -70,7 +70,8 @@ export class KaraFunHost {
   waitForPreparation(): Promise<void> { return this.queue.idle(); }
   async search(input: unknown): Promise<KaraFunSearchReply> {
     this.searchAbort?.abort(); this.receipts = null;
-    if (this.closed || this.account.status().state !== 'connected') return { status: 'disconnected', songs: [] };
+    const account = this.account.status();
+    if (this.closed || !karaFunAccountReady(account)) return { status: 'disconnected', songs: [], ...(account.message ? { message: account.message } : {}) };
     if (typeof input !== 'string' || input.trim().length < 2 || input.length > 250) return { status: 'ok', songs: [] };
     // Show allowlists expose only approved library versions, never fresh external
     // identities. Local allowed rows remain available through the host library.
@@ -80,7 +81,7 @@ export class KaraFunHost {
       const results = await this.account.search(input.trim(), abort.signal);
       const unknown = results.filter(song => song.catalog === 'catalog' && song.isDuet === undefined).map(song => song.songId);
       const catalogDuets = unknown.length ? await this.ports.lookupCatalogDuets?.(unknown, abort.signal).catch(() => undefined) : undefined;
-      if (abort.signal.aborted || revision !== this.account.revision() || this.closed) return { status: 'unavailable', songs: [] };
+      if (abort.signal.aborted || revision !== this.account.revision() || this.closed || !karaFunAccountReady(this.account.status())) return { status: 'unavailable', songs: [] };
       const state = this.ports.state();
       if (state.policy.includeVersionIds !== null) return { status: 'ok', songs: [] };
       const blacklist = compileSongBlacklist(this.ports.settings());
@@ -93,7 +94,7 @@ export class KaraFunHost {
           const isDuet = song.isDuet ?? (song.catalog === 'catalog' ? catalogDuets?.get(song.songId) : undefined);
           return isDuet === undefined ? song : { ...song, isDuet };
         });
-      if (abort.signal.aborted || revision !== this.account.revision() || this.closed) return { status: 'unavailable', songs: [] };
+      if (abort.signal.aborted || revision !== this.account.revision() || this.closed || !karaFunAccountReady(this.account.status())) return { status: 'unavailable', songs: [] };
       const id = randomUUID();
       this.receipts = { id, revision, until: Date.now() + 600_000, songs: new Map(songs.map(song => [sourceKey({ ...song, provider: 'karafun' }), song])) };
       return { status: 'ok', searchId: id, songs };
@@ -103,11 +104,13 @@ export class KaraFunHost {
   lookup(searchId: unknown, catalog: unknown, songId: unknown): KaraFunSong | undefined {
     const receipt = this.receipts;
     if (this.closed || !receipt || receipt.id !== searchId || receipt.revision !== this.account.revision() ||
-        receipt.until < Date.now() || this.account.status().state !== 'connected' ||
+        receipt.until < Date.now() || !karaFunAccountReady(this.account.status()) ||
         typeof catalog !== 'string' || typeof songId !== 'string') return;
     return receipt.songs.get(`${catalog}:${songId}`);
   }
   request(value: unknown): { ok: boolean; versionId?: string; error?: string; notice?: string } {
+    const status = this.account.status();
+    if (status.reauthenticationRequired) return { ok: false, error: status.message ?? 'Re-authenticate KaraFun in Sources before requesting another recording.' };
     if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, error: 'Choose a current KaraFun search result.' };
     const input = value as Record<string, unknown>;
     if (Object.keys(input).some(key => !['searchId', 'songId', 'catalog', 'singerId', 'coSingerId', 'additionalSingerIds', 'requestId'].includes(key)) ||
@@ -147,11 +150,13 @@ export class KaraFunHost {
       if (!this.valid(id, source, revision, scope) || JSON.stringify(this.ports.media(id)) !== JSON.stringify(baseline)) throw new Error('The recording or account changed during preparation. Retry the song.');
       this.ports.commit(this.ports.state(), [{ id, path: prepared.path, fingerprint: prepared.fingerprint }]);
       this.prepared.set(id, prepared);
+      this.account.playbackDownloadAccepted(revision, scope);
       while (this.prepared.size > 1 && (this.prepared.size > 2 || [...this.prepared.values()].reduce((sum, item) => sum + item.bytes, 0) > 128 * 1024 * 1024))
         this.prepared.delete(this.prepared.keys().next().value!);
       return prepared;
     } catch (error) {
       if (!this.closed && revision === this.account.revision()) {
+        if (error instanceof KaraFunMediaError && error.code === 'authorization-rejected') this.account.playbackDownloadRejected(revision, scope);
         this.report({ versionId: id, phase: 'failed', received: 0, total: null, message: error instanceof Error ? error.message : 'KaraFun preparation failed. Retry the song.' });
       }
       throw error;

@@ -1,10 +1,11 @@
+import { boundedGuestRequest } from './request-timeout';
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { parseRoomModerationReply } from '../domain/room-moderation';
 import { parseGuestAdmission, parseGuestJoinConflict, parseGuestOutcome } from './guest-response';
-import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
+import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
-import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
+import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
 import { PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
@@ -19,7 +20,10 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     if (path === '/api/v1/admission' || identity) headers[REMOTE_SINGER_IDENTITY_HEADER] = '1';
     if (identity?.deviceProof) headers[REMOTE_SINGER_DEVICE_HEADER] = identity.deviceProof;
     if (roomRulesVersion) headers[ROOM_RULES_ACCEPTED_HEADER] = roomRulesVersion;
-    if (path === '/api/v1/snapshot' || path === '/api/v1/catalog') headers[GUEST_CATALOG_ORDER_HEADER] = '1';
+    if (path === '/api/v1/snapshot' || path === '/api/v1/catalog') {
+      headers[GUEST_CATALOG_ORDER_HEADER] = '1';
+      headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] = '1';
+    }
     if (path === '/api/v1/snapshot') {
       headers[ROOM_RULES_CLIENT_HEADER] = '1';
       headers[PHOTO_REVIEW_HEADER] = '1';
@@ -28,17 +32,20 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
       headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
       headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
     }
-    const response = await fetcher(new URL(path, base), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
-      mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin' });
-    if (!response.ok) {
-      if (path === '/api/v1/join' && response.status === 409) {
-        const conflict = parseGuestJoinConflict(await response.json().catch(() => null));
-        if (conflict === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
-        if (identity && conflict) throw new JoinIdentityRejected(conflict);
+    return await boundedGuestRequest(async signal => {
+      const response = await fetcher(new URL(path, base), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
+        mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
+      if (!response.ok) {
+        if (path === '/api/v1/join' && response.status === 409) {
+          const conflict = parseGuestJoinConflict(await response.json().catch(() => null));
+          if (conflict === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
+          if (identity && conflict) throw new JoinIdentityRejected(conflict);
+        }
+        if (path === '/api/v1/snapshot' && (response.status === 400 || response.status === 401)) throw new GuestSessionRejected();
+        throw new Error('Connection or authorization failed.');
       }
-      throw new Error('Connection or authorization failed.');
-    }
-    return await response.json() as T;
+      return await response.json() as T;
+    }, 20_000);
   }
   return {
     admission: async invitation => parseGuestAdmission(await post('/api/v1/admission', { invitation })),
@@ -46,7 +53,10 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
       post('/api/v1/join', { invitation, joinId, resumeSecret, name, expectedRevision }, undefined, identity, roomRulesVersion),
     resume: resumeSecret => post('/api/v1/resume', { resumeSecret }),
     snapshot: (session, roomRulesVersion) => post('/api/v1/snapshot', {}, session, undefined, roomRulesVersion),
-    catalog: (session, offset, limit, query) => post('/api/v1/catalog', { offset, limit, ...(query ? { query } : {}) }, session),
+    catalog: (session, offset, limit, query, source) => {
+      const text = prepareGuestCatalogQuery(query ?? '');
+      return post('/api/v1/catalog', { offset, limit, ...(text ? { query: text } : {}), ...(source ? { source } : {}) }, session);
+    },
     songOffers: async session => parseSongOfferBoard(await post('/api/v1/song-offers', {}, session)),
     changeSongOffer: async (session, command) => parseGuestOutcome(await post('/api/v1/song-offers', { command }, session)),
     roomModeration: async (session, command) => parseRoomModerationReply(await post('/api/v1/moderation', command ? { command } : {}, session)),

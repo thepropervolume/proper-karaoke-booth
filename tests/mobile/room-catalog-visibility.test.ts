@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canShowRoomCatalogSource } from '../../src/mobile/room-catalog-visibility';
+import { canShowRoomCatalogSource, hasRoomCatalogSourceGrant } from '../../src/mobile/room-catalog-visibility';
 import type { GuestView } from '../../src/remote/client';
 
 const room: GuestView = {
@@ -30,4 +30,15 @@ test('a legacy or disabled source never gets access from a cached source or subs
   assert.equal(canShowRoomCatalogSource('karaokenerds', { ...room, connection: 'stale' }, true), true);
   assert.equal(canShowRoomCatalogSource('local', room, true), false);
   assert.equal(canShowRoomCatalogSource(undefined, { ...room, snapshot: { ...snapshot, sources: undefined } }, true), true);
+});
+
+test('the last grant preserves context during reconnect without exposing paid content and is removed on revocation', () => {
+  const reconnecting = { ...room, connection: 'stale' as const };
+  assert.equal(hasRoomCatalogSourceGrant('karafun', reconnecting), true);
+  assert.equal(canShowRoomCatalogSource('karafun', reconnecting, true), false);
+  assert.equal(hasRoomCatalogSourceGrant('partytyme', reconnecting), false);
+  const revoked = { ...room, snapshot: { ...room.snapshot!, subscribedSources: [] } };
+  assert.equal(hasRoomCatalogSourceGrant('karafun', revoked), false);
+  assert.equal(canShowRoomCatalogSource('karafun', revoked, true), false);
+  assert.equal(hasRoomCatalogSourceGrant('karafun', { ...room, joined: false }), false);
 });

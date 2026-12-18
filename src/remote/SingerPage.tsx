@@ -10,7 +10,7 @@ import { guestPhotoInstruction, prepareGuestPhoto } from './photo';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import { SingerStarButton, useSingerProfile } from '../mobile/SingerProfilePanel';
 import { singerRecordingIdentity, starredPlaylist } from '../mobile/singer-profile';
-import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { playbackDeferralMessage } from './playback-deferral';
 
 /** Embeddable page; a secure server and asset bundle are still required to use it. */
@@ -42,7 +42,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [client, view.joined]);
   const songs = view.songs;
-  const searchQuery = normalizeGuestCatalogQuery(query);
+  const searchQuery = prepareGuestCatalogQuery(query);
   const catalogActive = browsing || searchQuery.length >= 2;
   const catalogPending = view.searching || (view.catalogQuery ?? '') !== (browsing ? '' : searchQuery);
   const locked = view.busy || view.uncertain || view.connection !== 'live';
@@ -149,7 +149,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
         </section>}
         <section><h2>Song library</h2><label>Search host library<input type="search" disabled={!view.snapshot} maxLength={200} value={query} onChange={event => {
           const value = event.target.value;
-          const text = normalizeGuestCatalogQuery(value);
+          const text = prepareGuestCatalogQuery(value);
           setQuery(value);
           setBrowsing(false);
           void client.search(text.length >= 2 ? text : '', setView);

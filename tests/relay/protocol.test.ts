@@ -135,6 +135,22 @@ test('paid catalog availability is a bounded optional subset negotiated by guest
   }
 });
 
+test('catalog source scoping validates the source and is negotiated without changing legacy snapshots', () => {
+  const query = { offset: 0, limit: 50, query: '  Nada Surf  ', source: 'local' };
+  assert.deepEqual(parseGuestRequest('catalog', query, secret)?.payload, { ...query, query: 'Nada Surf' });
+  for (const source of [null, '', [], 'all', 'host', '/private', 'LOCAL']) {
+    assert.equal(parseGuestRequest('catalog', { ...query, source }, secret), null);
+  }
+  assert.deepEqual(parseGuestRequest('catalog', { offset: 0, limit: 10, source: 'dropbox' }, secret)?.payload,
+    { offset: 0, limit: 10, source: 'dropbox' });
+  const capable = { ...snapshot, catalogSourceFilter: true };
+  assert.equal(parseGuestSnapshot(projectGuestResponse('snapshot', 200, capable)?.body).catalogSourceFilter, true);
+  const legacy = projectGuestResponse('snapshot', 200, capable, true, true, true, true, true, true, true, true, true, true, true, false);
+  assert.deepEqual(legacy?.body, snapshot);
+  assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot, catalogSourceFilter: false }), null);
+  assert.throws(() => parseGuestSnapshot({ ...snapshot, catalogSourceFilter: false }));
+});
+
 test('co-host replacement search preserves verified source tags and supports legacy replies', () => {
   const show = { showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, revision: 3, liveQueue: true, volume: 1,
     singers: [], upcoming: [], pending: [], playback: null };
@@ -250,8 +266,16 @@ test('host reply envelope is bounded, strict and separately projects by the pend
 
 
 test('catalog search remains authenticated, bounded, and strictly scoped', () => {
-  assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50,query:'Nada Surf'},secret),{operation:'catalog',payload:{offset:0,limit:50,query:'Nada Surf'},session:secret});
-  for (const query of ['x'.repeat(201),'bad\nquery',12]) assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),null);
+  for (const [query, normalized] of [
+    ['Nada Surf', 'Nada Surf'], ['  Nada Surf  ', 'Nada Surf'], ['\u00a0Nada  Surf\u2003', 'Nada  Surf'],
+    ['', ''], ['   ', ''], ['x'.repeat(200), 'x'.repeat(200)],
+  ]) assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),
+    {operation:'catalog',payload:{offset:0,limit:50,query:normalized},session:secret});
+  assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50},secret),
+    {operation:'catalog',payload:{offset:0,limit:50},session:secret});
+  for (const query of ['x'.repeat(201), ' '.repeat(201), ' ' + 'x'.repeat(199) + ' ',
+    'bad\nquery', '\tsong', 'song\r', '\u0000song', 'song\u007f', 'song\ufffd', 12, null])
+    assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),null);
   assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query:'song'}),null);
   assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query:'song',path:'/private'},secret),null);
 });

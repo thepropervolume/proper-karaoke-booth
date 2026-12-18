@@ -14,7 +14,7 @@ import { RelayError } from './store';
 import { isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGuestRequest, parseHostOpen, parseRoomIdentity, projectGuestResponse } from './protocol';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
-import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
+import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER } from '../domain/guest-catalog-search';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
 import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
@@ -351,11 +351,16 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const livePhoto = request.headers[PHOTO_LIVE_HOST_HEADER];
         if (livePhoto !== undefined && (headerCount(request, PHOTO_LIVE_HOST_HEADER) !== 1 || livePhoto !== '1'))
           throw new HttpError(400, 'INVALID_LIVE_PHOTO_CAPABILITY');
+        const catalogSourceFilter = request.headers[GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER];
+        if (catalogSourceFilter !== undefined &&
+          (headerCount(request, GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER) !== 1 || catalogSourceFilter !== '1'))
+          throw new HttpError(400, 'INVALID_CATALOG_SOURCE_FILTER_CAPABILITY');
         const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
           throw new HttpError(400, 'INVALID_COHOST_EMAIL_GRANTS');
-        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1', roomRules === '1', emailProofs, livePhoto === '1');
+        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1',
+          roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1');
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
@@ -431,6 +436,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeSongOffers = request.headers[SONG_OFFERS_HEADER] === '1';
       const includeMetadata = request.headers[GUEST_SONG_METADATA_HEADER] === '1';
       const includeCatalogOrder = request.headers[GUEST_CATALOG_ORDER_HEADER] === '1';
+      const includeCatalogSourceFilter = request.headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] === '1';
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
       const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
       const includePhotoReview = request.headers[PHOTO_REVIEW_HEADER] === '1' && headerCount(request, PHOTO_REVIEW_HEADER) === 1;
@@ -440,11 +446,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const legacyRoomData = result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
         (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || !includeCatalogOrder ||
           parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources ||
+            !includeCatalogSourceFilter && result.body?.catalogSourceFilter === true ||
             !includeRoomRules && result.body?.roomRules !== undefined || !includePhotoReview && result.body?.photoReviewRequired === true ||
             !includePhotoLive && result.body?.photoLive === true));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
-          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive);
+          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive,
+          includeCatalogSourceFilter);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

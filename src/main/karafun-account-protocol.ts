@@ -37,6 +37,23 @@ export function karaFunValue(node: KaraFunXml, name: string): string | null {
   return attribute ?? children[0]?.text.trim() ?? null;
 }
 export function karaFunEnvelopeOk(node: KaraFunXml): boolean { return karaFunValue(node, 'status')?.toLowerCase() === 'ok'; }
+/** The official web player reads //session/plan and //session/user_id from
+ * session/info. S is its subscribed plan, while F is the free default. Keep
+ * the private session fields here and decline ambiguous or unknown shapes. */
+export function karaFunSessionHasSubscription(node: KaraFunXml): boolean {
+  try {
+    if (!karaFunEnvelopeOk(node)) return false;
+    const sessions = karaFunElements(node, 'session');
+    if (sessions.length !== 1) return false;
+    const [session] = sessions;
+    const plan = session.children.filter(child => child.name === 'plan');
+    const user = session.children.filter(child => child.name === 'user_id');
+    if (plan.length !== 1 || user.length !== 1 || plan[0].children.length || user[0].children.length) return false;
+    const userId = karaFunValue(session, 'user_id');
+    return karaFunValue(session, 'plan') === 'S' && userId !== null && /^[1-9]\d*$/.test(userId) &&
+      Number.isSafeInteger(Number(userId));
+  } catch { return false; }
+}
 export function karaFunSessionKey(node: KaraFunXml): string | null {
   const sessions = karaFunElements(node, 'session'); if (sessions.length > 1) throw invalid();
   const session = sessions[0] ?? node, key = karaFunValue(session, 'key');

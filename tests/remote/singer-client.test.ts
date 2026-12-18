@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { JoinIdentityRejected, JoinRevisionConflict, SingerClient, takeInvitation, type GuestJoinIdentity, type GuestSnapshot, type GuestTransport, type GuestView } from '../../src/remote/client';
+import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, SingerClient, takeInvitation, type GuestJoinIdentity, type GuestSnapshot, type GuestTransport, type GuestView } from '../../src/remote/client';
 import { httpsGuestTransport } from '../../src/remote/transport';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
 
@@ -393,4 +393,347 @@ test('source changes and definitive unavailability renew the list without resubm
   assert.deepEqual(client.state().songs, []);
   assert.match(client.state().message, /recording is no longer available/i);
   assert.equal(submits, 1);
+});
+
+
+test('refresh renews a rejected bearer for the same admitted singer without replaying an uncertain write', async () => {
+  const transport = fake();
+  let rejected = false, resumes = 0, writes = 0;
+  transport.snapshot = async session => {
+    if (rejected && session === 'private-session') throw new GuestSessionRejected();
+    return show();
+  };
+  transport.resume = async secret => {
+    assert.equal(secret, 'secret-2');
+    resumes++;
+    return { session: 'fresh-session', singerId: 'singer-123' };
+  };
+  transport.submit = async () => { writes++; throw new Error('Lost reply'); };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.request('song-123', listen);
+  rejected = true;
+  await client.refresh(listen);
+  assert.equal(resumes, 1);
+  assert.equal(writes, 1);
+  assert.equal(client.state().uncertain, true);
+  assert.equal(client.state().joined, true);
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().snapshot?.singerId, 'singer-123');
+});
+
+test('automatic resume rejects a different identity and is bounded during repeated refusal', async () => {
+  const transport = fake();
+  let rejected = false, resumes = 0;
+  transport.snapshot = async session => {
+    assert.equal(session, 'private-session');
+    if (rejected) throw new GuestSessionRejected();
+    return show();
+  };
+  transport.resume = async () => { resumes++; return { session: 'different', singerId: 'other-singer' }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const lastUpdatedAt = client.state().lastUpdatedAt;
+  rejected = true;
+  await client.refresh(listen);
+  await client.refresh(listen);
+  assert.equal(resumes, 1);
+  assert.equal(client.state().joined, true);
+  assert.equal(client.state().connection, 'stale');
+  assert.equal(client.state().lastUpdatedAt, lastUpdatedAt);
+  assert.equal(client.state().snapshot?.singerId, 'singer-123');
+});
+
+test('ordinary polling stays live while a slow catalog refresh is outstanding', async () => {
+  const transport = fake();
+  let revision = 4, changed = false, defer = false;
+  let release!: (page: Awaited<ReturnType<GuestTransport['catalog']>>) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.snapshot = async () => ({ ...show(), revision, catalogVersion: (changed ? 'b' : 'a').repeat(64) });
+  transport.catalog = async () => {
+    if (!defer) return { revision, items: show().catalog, nextOffset: null };
+    started();
+    return new Promise(resolve => { release = resolve; });
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.search('song', listen);
+  changed = true; defer = true;
+  const pending = client.refresh(listen);
+  await loading;
+  revision = 5;
+  // Before the fix this refresh was skipped while catalog work held the polling lock.
+  await client.refresh(listen);
+  assert.equal(client.state().snapshot?.revision, 5);
+  assert.equal(client.state().connection, 'live');
+  assert.deepEqual(client.state().songs, show().catalog);
+  release({ revision: 4, items: show().catalog, nextOffset: null });
+  await pending;
+});
+
+test('load more does not suspend snapshots, and late pages cannot cross a host catalog change', async () => {
+  const transport = fake();
+  let changed = false;
+  const local = { ...show().catalog[0], source: 'local' as const };
+  const removed = { id: 'provider-song', title: 'Provider', artist: 'Artist', source: 'karafun' as const };
+  transport.snapshot = async () => ({ ...show(), sources: changed ? ['local'] : ['local', 'karafun'],
+    subscribedSources: changed ? [] : ['karafun'], catalogNextOffset: 50, catalogVersion: (changed ? 'b' : 'a').repeat(64) });
+  let release!: (page: Awaited<ReturnType<GuestTransport['catalog']>>) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.catalog = async () => {
+    if (changed) return { revision: 4, items: [local], nextOffset: null, catalogVersion: 'b'.repeat(64) };
+    started();
+    return new Promise(resolve => { release = resolve; });
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const pending = client.more(listen);
+  await loading;
+  changed = true;
+  await client.refresh(listen);
+  assert.deepEqual(client.state().snapshot?.sources, ['local']);
+  release({ revision: 4, items: [removed], nextOffset: null, catalogVersion: 'a'.repeat(64) });
+  await pending;
+  assert.ok(!client.state().songs.some(song => song.id === removed.id));
+});
+
+test('source-scoped search and pagination are negotiated, and clearing invalidates a slow result', async () => {
+  const transport = fake();
+  let supported = false, delayed = false;
+  transport.snapshot = async () => ({ ...show(), sources: ['local', 'karafun'], subscribedSources: ['karafun'],
+    ...(supported ? { catalogSourceFilter: true as const } : {}) });
+  const calls: Array<{ query?: string; source?: string; offset: number }> = [];
+  let release!: (page: Awaited<ReturnType<GuestTransport['catalog']>>) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.catalog = async (_session, offset, _limit, query, source) => {
+    calls.push({ offset, query, source });
+    if (delayed) { started(); return new Promise(resolve => { release = resolve; }); }
+    return { revision: 4, items: [{ ...show().catalog[0], id: offset ? 'song-next' : 'song-123' }], nextOffset: offset ? null : 50 };
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.search('  popular  ', listen, 'karafun');
+  assert.equal(calls.at(-1)?.source, undefined, 'Old hosts must not receive a new wire field.');
+  assert.equal(client.state().catalogSource, undefined);
+  supported = true;
+  await client.refresh(listen);
+  assert.equal(client.state().catalogSource, 'karafun');
+  assert.equal(calls.at(-1)?.source, 'karafun');
+  await client.more(listen);
+  assert.deepEqual(calls.at(-1), { offset: 50, query: 'popular', source: 'karafun' });
+  delayed = true;
+  const pending = client.search('different', listen, 'local');
+  await loading;
+  client.clearSearch(listen);
+  release({ revision: 4, items: [{ ...show().catalog[0], id: 'late-song' }], nextOffset: null });
+  await pending;
+  assert.equal(client.state().catalogQuery, '');
+  assert.equal(client.state().catalogSource, undefined);
+  assert.deepEqual(client.state().songs, show().catalog);
+});
+
+
+test('a foreground wake supersedes a suspended read and ignores its late failure', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000 });
+  const transport = fake();
+  let snapshots = 0, failOld!: (reason: Error) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.snapshot = async () => {
+    snapshots++;
+    if (snapshots === 2) { started(); return new Promise((_, reject) => { failOld = reject; }); }
+    return { ...show(), revision: snapshots === 1 ? 4 : 5 };
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const old = client.refresh(listen);
+  await loading;
+  t.mock.timers.tick(60_000);
+  await client.refresh(listen, { wake: true });
+  assert.equal(client.state().lastUpdatedAt, 70_000);
+  assert.equal(client.state().snapshot?.revision, 5);
+  assert.equal(client.state().connection, 'live');
+  failOld(new Error('Read cancelled while backgrounded'));
+  await old;
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().joined, true);
+});
+
+test('a resumed snapshot checks the original uncertain command receipt automatically', async () => {
+  const transport = fake();
+  let commandId = '', writes = 0, checks = 0;
+  transport.submit = async (_session, command) => { commandId = command.commandId; writes++; throw new Error('Response lost'); };
+  transport.outcome = async (_session, id) => { assert.equal(id, commandId); checks++; return { ok: true, revision: 5 }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.request('song-123', listen);
+  assert.equal(client.state().uncertain, true);
+  await client.refresh(listen, { wake: true });
+  assert.equal(checks, 1);
+  assert.equal(writes, 1, 'Receipt recovery must never repeat the command.');
+  assert.equal(client.state().uncertain, false);
+  assert.equal(client.state().connection, 'live');
+});
+
+
+test('explicit reconnect supersedes a suspended read and keeps the restored singer live', async () => {
+  const transport = fake();
+  let snapshots = 0, failOld!: (reason: Error) => void, started!: () => void, resumed = 0;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.snapshot = async session => {
+    snapshots++;
+    if (snapshots === 2) { started(); return new Promise((_, reject) => { failOld = reject; }); }
+    if (snapshots > 2) assert.equal(session, 'fresh-session');
+    return show();
+  };
+  transport.resume = async () => { resumed++; return { session: 'fresh-session', singerId: 'singer-123' }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const old = client.refresh(listen);
+  await loading;
+  await client.reconnect(listen);
+  assert.equal(resumed, 1);
+  assert.equal(client.state().connection, 'live');
+  failOld(new Error('Old request failed'));
+  await old;
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().joined, true);
+});
+
+
+test('a buffered snapshot finishing just after a short foreground wake retains its original read start', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
+  const transport = fake();
+  let snapshots = 0, release!: (value: GuestSnapshot) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.snapshot = async () => {
+    snapshots++;
+    if (snapshots === 2) { started(); return new Promise(resolve => { release = resolve; }); }
+    return show();
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  t.mock.timers.tick(4_000);
+  const pending = client.refresh(listen);
+  await loading;
+  t.mock.timers.tick(16_000);
+  const resumedAt = Date.now();
+  // The existing read is still within its bounded timeout.
+  await client.refresh(listen, { wake: true });
+  release(show());
+  await pending;
+  assert.equal(client.state().lastUpdatedAt, resumedAt);
+  assert.ok(client.state().lastReadStartedAt! < resumedAt, 'A buffered background response cannot authorize foreground actions.');
+  t.mock.timers.tick(1_000);
+  await client.refresh(listen);
+  assert.ok(client.state().lastReadStartedAt! >= resumedAt);
+});
+
+
+test('requiring a foreground snapshot fences the old read immediately, protects writes, and retains the original receipt', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000 });
+  const transport = fake();
+  let snapshots = 0, writes = 0, commandId = '', committed = false;
+  let release!: (snapshot: GuestSnapshot) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.snapshot = async () => {
+    snapshots++;
+    if (snapshots === 2) { started(); return new Promise(resolve => { release = resolve; }); }
+    return { ...show(), revision: committed ? 5 : 4 };
+  };
+  transport.submit = async (_session, command) => { commandId = command.commandId; writes++; throw new Error('lost response'); };
+  transport.outcome = async (_session, id) => { assert.equal(id, commandId); return committed ? { ok: true, revision: 5 } : null; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.request('song-123', listen);
+  await client.checkOutcome(listen);
+  assert.equal(client.state().retryAvailable, true);
+  const pending = client.refresh(listen);
+  await loading;
+  t.mock.timers.tick(16_000);
+  client.requireFreshSnapshot(listen);
+  assert.equal(client.state().connection, 'stale');
+  await client.retryPending(listen);
+  assert.equal(writes, 1);
+  assert.equal(client.state().uncertain, true);
+  committed = true;
+  await client.refresh(listen, { wake: true });
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().snapshot?.revision, 5);
+  assert.equal(client.state().uncertain, false);
+  release({ ...show(), revision: 6 });
+  await pending;
+  assert.equal(client.state().snapshot?.revision, 5, 'Pre-foreground data cannot overwrite the new snapshot.');
+  assert.equal(writes, 1);
+});
+
+test('an outstanding request cannot block a foreground snapshot; receipt resolves after delayed command failure', async () => {
+  const transport = fake();
+  let finishWrite!: (error: Error) => void, sends = 0, seenCommand = '';
+  transport.submit = async (_session, command) => {
+    sends++;
+    seenCommand = command.commandId;
+    return new Promise((_, reject) => { finishWrite = reject; });
+  };
+  transport.outcome = async (_session, id) => { assert.equal(id, seenCommand); return { ok: true, revision: 5 }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const pending = client.request('song-123', listen);
+  client.requireFreshSnapshot(listen);
+  await client.refresh(listen, { wake: true });
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().busy, true);
+  assert.equal(await client.request('song-123', listen), false);
+  finishWrite(new Error('Buffered write reply lost'));
+  await pending;
+  assert.equal(client.state().uncertain, true);
+  await client.refresh(listen);
+  assert.equal(client.state().uncertain, false);
+  assert.equal(sends, 1);
+});
+
+
+test('a fenced empty search stays pending until its foreground catalog rebuild settles', async () => {
+  const transport = fake();
+  const replies: Array<(page: Awaited<ReturnType<GuestTransport['catalog']>>) => void> = [];
+  let startOld!: () => void, startNew!: () => void;
+  const oldLoading = new Promise<void>(resolve => { startOld = resolve; });
+  const newLoading = new Promise<void>(resolve => { startNew = resolve; });
+  transport.catalog = async () => new Promise(resolve => {
+    replies.push(resolve);
+    if (replies.length === 1) startOld();
+    if (replies.length === 2) startNew();
+  });
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const beforeWake = client.search('popular', listen);
+  await oldLoading;
+  client.requireFreshSnapshot(listen);
+  const resumed = client.refresh(listen, { wake: true });
+  await newLoading;
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().searching, true);
+  assert.equal(client.state().songs.length, 0);
+  replies[0]({ revision: 4, items: [], nextOffset: null });
+  await beforeWake;
+  assert.equal(client.state().searching, true, "The old query cannot clear the new read’s pending state.");
+  replies[1]({ revision: 4, items: show().catalog, nextOffset: null });
+  await resumed;
+  assert.equal(client.state().searching, false);
+  assert.deepEqual(client.state().songs, show().catalog);
+});
+
+
+test('foreground freshness gates new email sharing while preserving read and revocation', async () => {
+  const transport = fake();
+  const actions: string[] = [];
+  transport.roomEmail = async (_session, _accountToken, action) => { actions.push(action); return action === 'share'; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  client.requireFreshSnapshot(listen);
+  await assert.rejects(client.roomEmail('account-token', 'share'), /Reconnect/);
+  assert.equal(await client.roomEmail('account-token', 'read'), false);
+  assert.equal(await client.roomEmail('account-token', 'clear'), false);
+  await client.refresh(listen, { wake: true });
+  assert.equal(await client.roomEmail('account-token', 'share'), true);
+  assert.deepEqual(actions, ['read', 'clear', 'share']);
 });

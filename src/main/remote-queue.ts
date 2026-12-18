@@ -1,6 +1,6 @@
 import { performerIds, partnerIds } from '../domain/performers';
 import { catalogQueryMatcher, normalizeGuestCatalogQuery, orderGuestCatalog, validCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
-import type { SubscribedCatalogSource } from '../domain/guest-sources';
+import { isGuestSource, type SubscribedCatalogSource } from '../domain/guest-sources';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
@@ -18,7 +18,7 @@ import { recordingKeyFor } from '../domain/song-rating';
 import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
 import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
-import { guestCatalogDateAdded, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
+import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { GuestSnapshot, Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_PLAYBACK_DEFERRALS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
@@ -100,7 +100,7 @@ export class RemoteQueue {
   private readonly selectState: StatementSync;
   private readSnapshot?: { value: string; state: ShowState };
   private guestLibrary?: GuestLibrary;
-  private savedLibraryOrder?: SavedLibraryOrder;
+  private readonly savedLibraryOrders = new Map<SourceId | undefined, SavedLibraryOrder>();
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
   constructor(private readonly db: DatabaseSync, private readonly settings: () => RemoteQueueSettings,
     private readonly onCommitted: (state: ShowState) => void, private readonly now: () => number = Date.now,
@@ -483,7 +483,7 @@ export class RemoteQueue {
     const subscribedSources = sources?.filter((source): source is SubscribedCatalogSource => source === 'karafun' || source === 'partytyme');
     const { visible, searchable } = this.library(state, preferences);
     const catalog = this.browseCatalog(searchable.filter(version => this.catalogSourceAvailable(version, preferences, sources)), 0, 50, true, visible);
-    const singerName = state.singers.find(singer => singer.id === guest.singerId)?.name ?? '';
+    const singerName = guestCatalogText(state.singers.find(singer => singer.id === guest.singerId)?.name ?? '', 100, 'Singer');
     // Preserve active requests even when they are older than recent completed or
     // removed requests. The bound also applies to malformed/legacy state with
     // more active requests than fit in one bounded snapshot (including unlimited mode).
@@ -492,7 +492,7 @@ export class RemoteQueue {
     let visibleCount = 0;
     for (let index = state.requests.length - 1; index >= 0; index--) {
       const request = state.requests[index];
-      if (request.singerId !== guest.singerId || !visible.has(request.versionId)) continue;
+      if (request.singerId !== guest.singerId || !visible.has(request.versionId) || !validId(request.versionId)) continue;
       visibleCount++;
       const target = ['pending', 'accepted', 'staged', 'playing'].includes(request.status) ? active : recent;
       if (target.length < MAX_SNAPSHOT_REQUESTS) target.push({ index, request });
@@ -511,7 +511,7 @@ export class RemoteQueue {
       ...(stage ? { stage } : {}),
       unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: now,
       catalog: catalog.items, catalogNextOffset: catalog.nextOffset, catalogOrder: catalog.order, catalogVersion: catalog.version, requestAdjustments: true as const,
-      ...(sources ? { sources, subscribedSources } : {}),
+      ...(sources ? { sources, subscribedSources, catalogSourceFilter: true as const } : {}),
       requests: selected.map(({ request }) => {
         const version = visible.get(request.versionId);
         const metadata = this.remoteCatalog && version && !!version.title.trim() && version.title.length <= 500 && version.artist.length <= 500 &&
@@ -590,16 +590,19 @@ export class RemoteQueue {
     const songs = visibleVersions(state, settings);
     const superseded = supersededRecordingIds(state.versions, filenames);
     return this.guestLibrary = { state, blacklist, filenames, visible: new Map(songs.map(version => [version.id, version])),
-      searchable: songs.filter(version => !superseded.has(version.id)) };
+      searchable: songs.filter(version => validId(version.id) && !superseded.has(version.id)) };
   }
-  private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings, sources = this.remoteCatalog?.sources()) {
+  private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings,
+    sources = this.remoteCatalog?.sources(), source?: SourceId) {
     const matches = catalogQueryMatcher(query);
-    return this.library(state, settings).searchable.filter(version => this.catalogSourceAvailable(version, settings, sources) && matches(version));
+    return this.library(state, settings).searchable.filter(version => this.catalogSourceAvailable(version, settings, sources) &&
+      (source === undefined || guestSourceForVersion(version) === source) && matches(version));
   }
   private catalogSong(version: ShowState['versions'][number]): Song {
-    return this.remoteCatalog ? this.remoteCatalog.savedSong(version) : { id: version.id, title: version.title, artist: version.artist };
+    return this.remoteCatalog ? this.remoteCatalog.savedSong(version) : guestCatalogIdentity(version);
   }
-  private browseCatalog(versions: Version[], offset: number, limit: number, savedLibrary: boolean, visible: ReadonlyMap<string, Version>) {
+  private browseCatalog(versions: Version[], offset: number, limit: number, savedLibrary: boolean, visible: ReadonlyMap<string, Version>,
+    source?: SourceId) {
     const addedDate = (version: Version) => this.remoteCatalog?.savedDateAdded(version) ?? guestCatalogDateAdded(version);
     if (!savedLibrary) {
       const ordered = orderGuestCatalog(versions, addedDate);
@@ -608,7 +611,7 @@ export class RemoteQueue {
     // Eligibility is evaluated before reuse. Only changes to the visible identities,
     // sort fields or cached legacy addition dates invalidate this ordering.
     const dateRevision = this.remoteCatalog?.addedDateRevision();
-    let saved = this.savedLibraryOrder;
+    let saved = this.savedLibraryOrders.get(source);
     if (!saved || saved.dateRevision !== dateRevision || saved.versions.length !== versions.length ||
         !versions.every((version, index) => version === saved!.versions[index])) {
       const key = JSON.stringify([dateRevision, versions.map(version =>
@@ -617,8 +620,9 @@ export class RemoteQueue {
       if (saved?.key === key) saved.versions = versions;
       else {
         const ordered = orderGuestCatalog(versions, addedDate);
-        saved = this.savedLibraryOrder = { key, version: randomBytes(32).toString('hex'), order: ordered.order,
+        saved = { key, version: randomBytes(32).toString('hex'), order: ordered.order,
           ids: ordered.songs.map(version => version.id), versions, dateRevision };
+        this.savedLibraryOrders.set(source, saved);
       }
     }
     const { order, ids, version } = saved;
@@ -629,42 +633,48 @@ export class RemoteQueue {
     const items = versions.slice(offset, offset + limit).map(version => this.catalogSong(version));
     return { items, nextOffset: offset + limit < versions.length ? offset + limit : null };
   }
-  catalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
+  catalog(token: unknown, offset = 0, limit = 50, query = '', scope = '', source?: SourceId) {
     const { state } = this.authorizedState(token, scope);
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !validCatalogQuery(query)) throw denied();
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+      !validCatalogQuery(query) || source !== undefined && !isGuestSource(source)) throw denied();
     const settings = this.settings();
-    const versions = this.catalogVersions(state, query, settings);
-    const { items, nextOffset, version } = this.browseCatalog(versions, offset, limit, !normalizeGuestCatalogQuery(query), this.library(state, settings).visible);
+    const versions = this.catalogVersions(state, query, settings, undefined, source);
+    const { items, nextOffset, version } = this.browseCatalog(versions, offset, limit,
+      !normalizeGuestCatalogQuery(query), this.library(state, settings).visible, source);
     return { revision: state.revision, items, nextOffset, ...(version ? { catalogVersion: version } : {}) };
   }
-  async searchCatalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
-    if (!validCatalogQuery(query)) throw denied();
+  async searchCatalog(token: unknown, offset = 0, limit = 50, query = '', scope = '', source?: SourceId) {
+    if (!validCatalogQuery(query) || source !== undefined && !isGuestSource(source)) throw denied();
     const text = normalizeGuestCatalogQuery(query);
-    if (!this.remoteCatalog || text.length < 2) return this.catalog(token, offset, limit, text, scope);
+    if (!this.remoteCatalog || text.length < 2) return this.catalog(token, offset, limit, text, scope, source);
     const { guest, state: current } = this.authorizedState(token, scope);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw denied();
-    const key = JSON.stringify([guest.id, scope, text]);
-    if (this.remoteCatalog.pagesKaraokeNerds(current) || offset > 0 && this.catalogContinuations.has(key))
-      return this.paginatedCatalog(token, offset, limit, text, scope, key, current);
-    const candidates = await this.remoteCatalog.search(text, current);
+    const key = JSON.stringify([guest.id, scope, text, source]);
+    if (this.remoteCatalog.pagesKaraokeNerds(current, source) || offset > 0 && this.catalogContinuations.has(key))
+      return this.paginatedCatalog(token, offset, limit, text, scope, key, current, source);
+    const candidates = await this.remoteCatalog.search(text, current, source);
     const { state } = this.authorizedState(token, scope);
-    const { primary, fallback } = this.catalogRows(state, this.settings(), text, candidates);
+    const { primary, fallback } = this.catalogRows(state, this.settings(), text, candidates, source);
     const results = [...primary, ...fallback.map(entry => entry.row)];
     return this.projectCatalogPage(guest.id, state, offset, limit, results.slice(offset, offset + limit), offset + limit < results.length);
   }
 
-  private catalogRows(state: ShowState, settings: RemoteQueueSettings, query: string, candidates: GuestCatalogCandidate[]) {
+  private catalogRows(state: ShowState, settings: RemoteQueueSettings, query: string, candidates: GuestCatalogCandidate[], source?: SourceId) {
     const catalog = this.remoteCatalog!;
-    const local = orderGuestCatalog(this.catalogVersions(state, query, settings, catalog.sources()), version => catalog.savedDateAdded(version)).songs;
+    const local = orderGuestCatalog(this.catalogVersions(state, query, settings, catalog.sources(), source), version => catalog.savedDateAdded(version)).songs;
     const seen = new Set(local.map(version => recordingKeyFor(version.source)));
     const visible = catalog.visible(state, candidates, settings)
       .filter(candidate => {
+        if (source !== undefined && candidate.source !== source) return false;
         const key = recordingKeyFor(candidate.track.source);
         if (seen.has(key)) return false;
         seen.add(key); return true;
       });
     const saved = local.map(version => ({ source: guestSourceForVersion(version), row: { versionId: version.id } as CatalogRow, track: version }));
     const discovered = visible.map(candidate => ({ source: candidate.source, track: candidate.track, row: { candidate } as CatalogRow }));
+    // Explicit source searches retain every eligible alternate recording from
+    // that source. The generic YouTube fallback applies to the combined view.
+    if (source !== undefined) return { primary: [...saved, ...discovered].map(entry => entry.row), fallback: [] };
     const otherVersions = new Set([...saved, ...discovered].filter(row => row.source !== 'youtube')
       .map(({ track }) => songSearchIdentity(track.artist, track.title)).filter(key => key !== null));
     const savedYouTube = saved.filter(({ source, track }) => source === 'youtube' && !otherVersions.has(songSearchIdentity(track.artist, track.title) ?? ''));
@@ -703,7 +713,8 @@ export class RemoteQueue {
 
   /** Only the next authorized offset is accepted, so an arbitrary high offset
    * cannot make Booth walk the provider catalog. The provider cursor stays here. */
-  private async paginatedCatalog(token: unknown, offset: number, limit: number, query: string, scope: string, key: string, initial: ShowState): Promise<RoomCatalogPage> {
+  private async paginatedCatalog(token: unknown, offset: number, limit: number, query: string, scope: string, key: string,
+    initial: ShowState, source?: SourceId): Promise<RoomCatalogPage> {
     const catalog = this.remoteCatalog!, guest = this.authenticate(token, scope);
     const initialScope = this.catalogScope(initial);
     const previous = this.catalogContinuations.get(key);
@@ -717,8 +728,8 @@ export class RemoteQueue {
       if (previous.nextOffset !== offset) throw denied();
       next = { ...previous };
     } else {
-      const candidates = await catalog.search(query, initial);
-      const { primary, fallback } = this.catalogRows(initial, settings, query, candidates);
+      const candidates = await catalog.search(query, initial, source);
+      const { primary, fallback } = this.catalogRows(initial, settings, query, candidates, source);
       next = { scope: initialScope, revision: initial.revision, expires: 0, nextOffset: 0, cursor: undefined, buffered: primary, fallback };
     }
     this.authenticate(token, scope);
@@ -727,10 +738,10 @@ export class RemoteQueue {
     if (initialScope !== this.catalogScope(current)) throw denied();
 
     const buffered = [...next.buffered];
-    const localKeys = new Set(this.catalogVersions(initial, query, settings).map(version => recordingKeyFor(version.source)));
+    const localKeys = new Set(this.catalogVersions(initial, query, settings, undefined, source).map(version => recordingKeyFor(version.source)));
     let fetched = 0;
     try {
-      while (buffered.length <= limit && next.cursor !== null) {
+      while (buffered.length < limit && next.cursor !== null) {
         if (++fetched > MAX_PROVIDER_PAGES_PER_REQUEST) throw new Error('Karaoke Nerds search is still filtering rows. Retry to continue.');
         const chunk = await catalog.karaokeNerdsPage(query, next.cursor ?? null, signal);
         this.authenticate(token, scope);
@@ -748,18 +759,25 @@ export class RemoteQueue {
       this.authenticate(token, scope);
       current = this.state();
       if (initial.revision !== current.revision) return changed(current);
-      // A retry of the same offset can finish scanning filtered rows without
-      // refetching already checked provider pages or skipping visible rows.
-      if (initialScope === this.catalogScope(current) && this.catalogContinuations.get(key) === previous)
-        this.saveCatalogContinuation(key, { ...next, buffered });
-      throw error;
+      if (initialScope !== this.catalogScope(current)) throw denied();
+      // A provider failure must not hide already available library songs or
+      // other providers from the combined search. End this degraded result
+      // set; a fresh search can restore the failing catalog. Explicit Karaoke
+      // Nerds searches keep their existing continuation/retry behavior.
+      if (source === undefined && (buffered.length || next.fallback.length)) next.cursor = null;
+      else {
+        // A retry of the same offset can finish scanning filtered rows without
+        // refetching already checked provider pages or skipping visible rows.
+        if (this.catalogContinuations.get(key) === previous) this.saveCatalogContinuation(key, { ...next, buffered });
+        throw error;
+      }
     }
     if (next.cursor === null && next.fallback.length) {
       buffered.push(...next.fallback.map(entry => entry.row));
       next.fallback = [];
     }
     const rows = buffered.slice(0, limit);
-    const page = this.projectCatalogPage(guest.id, current, offset, limit, rows, buffered.length > limit);
+    const page = this.projectCatalogPage(guest.id, current, offset, limit, rows, buffered.length > limit || next.cursor !== null);
     next = { ...next, buffered: buffered.slice(limit), nextOffset: page.nextOffset, expires: this.now() + SEARCH_CONTINUATION_MS,
       lastPage: { offset, limit, page } };
     this.saveCatalogContinuation(key, next);
@@ -768,7 +786,7 @@ export class RemoteQueue {
   catalogItem(token: unknown, versionId: string, scope = '') {
     const state = this.state(); this.authenticate(token, scope);
     const settings = this.settings(), version = state.versions.find(v => v.id === versionId);
-    if (!version || !isVersionAllowed(state, versionId, settings) || isVersionSuperseded(state.versions, versionId, settings) ||
+    if (!version || !validId(versionId) || !isVersionAllowed(state, versionId, settings) || isVersionSuperseded(state.versions, versionId, settings) ||
       !this.catalogSourceAvailable(version, settings, this.remoteCatalog?.sources())) return null;
     return this.catalogSong(version);
   }

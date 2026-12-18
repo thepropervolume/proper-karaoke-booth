@@ -3,13 +3,13 @@ import type { RoomEmailAction } from '../domain/cohost';
 import type { SingerClient } from '../remote/client';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 
-export function RoomEmailSharing({ client, accountToken }: { client: SingerClient; accountToken: string }) {
+export function RoomEmailSharing({ client, accountToken, canShare }: { client: SingerClient; accountToken: string; canShare: boolean }) {
   const [shared, setShared] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
 
   const update = async (action: RoomEmailAction) => {
-    if (busy) return;
+    if (busy || action === 'share' && !canShare) return;
     setBusy(true);
     setUnavailable(false);
     try { setShared(await client.roomEmail(accountToken, action)); }
@@ -25,7 +25,7 @@ export function RoomEmailSharing({ client, accountToken }: { client: SingerClien
     {!unavailable && !busy && shared !== undefined && <>
       <p role="status">{shared ? 'Your email is shared with this room’s host.' : 'Your email is private.'}</p>
       <button type="button" className={shared ? 'singer-secondary-action' : 'singer-primary-action'}
-        onClick={() => void update(shared ? 'clear' : 'share')}>{shared ? 'Stop Sharing' : 'Share Email'}</button>
+        disabled={!shared && !canShare} onClick={() => void update(shared ? 'clear' : 'share')}>{shared ? 'Stop Sharing' : 'Share Email'}</button>
     </>}
   </SingerSettingsDisclosure>;
 }

@@ -557,9 +557,10 @@ test('authenticated host long-poll routes only bounded guest operations and stri
     if (capability !== 'legacy') headers['x-tpv-guest-catalog'] = 'sources';
     if (capability === 'metadata') headers['x-tpv-guest-song-metadata'] = '1';
     const nextPoll = call('/v1/relay/host/poll', identity, { token });
-    const guestCatalog = call(guestPath.replace(/admission$/, 'catalog'), { offset: 0, limit: 50, query: 'Nada Surf' },
+    const guestCatalog = call(guestPath.replace(/admission$/, 'catalog'), { offset: 0, limit: 50, query: '  Nada Surf  ' },
       { origin, token: 's'.repeat(43), headers });
     const catalogBatch = await (await nextPoll).json();
+    assert.deepEqual(catalogBatch.requests[0].payload, { offset: 0, limit: 50, query: 'Nada Surf' });
     const baseSong = { id: 'version-0001', title: 'Popular', artist: 'Nada Surf' };
     const enrichedSong = { ...baseSong, source: 'karaokenerds', recordingId: 'youtube:Video123456' };
     const metadata = { djCode: 'PVOL', bpm: 115 };
@@ -569,6 +570,26 @@ test('authenticated host long-poll routes only bounded guest operations and stri
     const expected = capability === 'metadata' ? { ...enrichedSong, metadata } : capability === 'sources' ? enrichedSong : baseSong;
     assert.deepEqual(await (await guestCatalog).json(), { revision: 1, items: [expected], nextOffset: null });
   }
+  const sourceQuery = { offset: 0, limit: 50, query: 'Nada Surf', source: 'local' };
+  assert.equal((await call(guestPath.replace(/admission$/, 'catalog'), sourceQuery, { origin, token: 's'.repeat(43) })).status, 404);
+  for (const scoped of [false, true]) {
+    const nextPoll = call('/v1/relay/host/poll', identity, { token, headers: { 'x-tpv-guest-catalog-source-filter-host': '1' } });
+    const snapshotRequest = call(guestPath.replace(/admission$/, 'snapshot'), {}, { origin, token: 's'.repeat(43),
+      headers: scoped ? { 'x-tpv-guest-catalog-source-filter': '1' } : {} });
+    const snapshotBatch = await (await nextPoll).json();
+    const snapshotReply = { ...identity, responses: [{ requestId: snapshotBatch.requests[0].requestId, status: 200,
+      body: { showId: randomUUID(), hostEpoch: randomUUID(), revision: 1, singerId: randomUUID(), singerName: 'Singer',
+        catalog: [], catalogNextOffset: null, requests: [], catalogSourceFilter: true } }] };
+    assert.equal((await call('/v1/relay/host/reply', snapshotReply, { token })).status, 200);
+    assert.equal((await (await snapshotRequest).json()).catalogSourceFilter, scoped ? true : undefined);
+  }
+  const scopedPoll = call('/v1/relay/host/poll', identity, { token, headers: { 'x-tpv-guest-catalog-source-filter-host': '1' } });
+  const scopedCatalog = call(guestPath.replace(/admission$/, 'catalog'), sourceQuery, { origin, token: 's'.repeat(43) });
+  const sourceBatch = await (await scopedPoll).json();
+  assert.deepEqual(sourceBatch.requests[0].payload, sourceQuery);
+  assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [{ requestId: sourceBatch.requests[0].requestId,
+    status: 200, body: { revision: 1, items: [], nextOffset: null } }] }, { token })).status, 200);
+  assert.equal((await scopedCatalog).status, 200);
   assert.equal((await call('/v1/relay/host/close', identity, { token })).status, 200);
   assert.equal((await call(guestPath, {}, { origin })).status, 410);
 }));

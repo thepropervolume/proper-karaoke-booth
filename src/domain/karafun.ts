@@ -16,8 +16,14 @@ export type KaraFunAccountStatus = {
   message?: string;
   retrySavedSignIn?: boolean;
   reauthenticationRequired?: boolean;
+  playbackReconnectAvailable?: boolean;
   persistence: 'memory-only' | 'os-protected';
 };
+/** A session can still be valid for catalog access after a playback route
+ * denies authorization. Until reconnect, it cannot serve new recordings. */
+export function karaFunAccountReady(status: KaraFunAccountStatus | undefined): boolean {
+  return status?.state === 'connected' && !status.reauthenticationRequired;
+}
 export type KaraFunSong = LibraryResultMetadata & {
   songId: string; catalog: 'catalog' | 'community'; title: string; artist: string;
   durationSeconds: number | null; explicit: boolean | null; isDuet?: boolean;

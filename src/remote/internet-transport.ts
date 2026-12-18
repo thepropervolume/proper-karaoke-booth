@@ -1,9 +1,10 @@
-import { JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
+import { boundedGuestRequest } from './request-timeout';
+import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
 import { PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
-import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
+import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { parseRoomModerationReply } from '../domain/room-moderation';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
@@ -33,18 +34,9 @@ async function json(response: Response, maxBytes: number): Promise<unknown> {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data)) as unknown;
 }
 
-async function bounded<T>(work: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
-  const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work(controller.signal), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { controller.abort(); reject(new Error('The show did not respond.')); }, timeoutMs);
-    })]);
-  } finally { if (timer) clearTimeout(timer); }
-}
-
 export async function lookupInternetSingerRoom(slug: string, fetcher: Fetcher = fetch): Promise<InternetSingerRoom> {
   if (validateSessionSlug(slug)) throw new Error('Invalid session address.');
-  return await bounded(async signal => {
+  return await boundedGuestRequest(async signal => {
     const response = await fetcher(`${INTERNET_QUEUE_ORIGIN}/v1/relay/lookup/${slug}`, {
       method: 'GET', credentials: 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal,
     });
@@ -77,7 +69,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
     if (identity?.accountToken && !/^[A-Za-z0-9_-]{43}$/.test(identity.accountToken)) throw new JoinIdentityRejected('SIGN_IN_REQUIRED');
     const body = JSON.stringify(payload);
     if (new TextEncoder().encode(body).byteLength > (operation === 'photo' ? MAX_PHOTO_BODY_BYTES : 8192) || session !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(session)) throw new Error('Invalid singer request.');
-    return await bounded(async signal => {
+    return await boundedGuestRequest(async signal => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (session) headers.Authorization = `Bearer ${session}`;
       if ((operation === 'cohost' || operation === 'account-contact') && accountToken && /^[A-Za-z0-9_-]{43}$/.test(accountToken)) headers['X-TPV-CoHost-Account'] = accountToken;
@@ -89,7 +81,10 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         headers[GUEST_CATALOG_HEADER] = GUEST_CATALOG_WITH_SOURCES;
         headers[GUEST_SONG_METADATA_HEADER] = '1';
       }
-      if (operation === 'snapshot' || operation === 'catalog') headers[GUEST_CATALOG_ORDER_HEADER] = '1';
+      if (operation === 'snapshot' || operation === 'catalog') {
+        headers[GUEST_CATALOG_ORDER_HEADER] = '1';
+        headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] = '1';
+      }
       if (operation === 'snapshot') {
         headers[ROOM_RULES_CLIENT_HEADER] = '1';
         headers[PHOTO_REVIEW_HEADER] = '1';
@@ -116,6 +111,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
           if (identity && conflict) throw new JoinIdentityRejected(conflict);
         } else void response.body?.cancel().catch(() => {});
         if (identity?.accountToken && response.status === 401) throw new JoinIdentityRejected('SIGN_IN_REQUIRED');
+        if (operation === 'snapshot' && (response.status === 400 || response.status === 401)) throw new GuestSessionRejected();
         throw new Error('The show could not confirm this request.');
       }
       return parse(await json(response, 2 * 1024 * 1024));
@@ -136,7 +132,10 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       if (!reply) throw new Error('Invalid co-host response.');
       return reply;
     }, session, accountToken),
-    catalog: (session, offset, limit, query) => post('catalog', { offset, limit, ...(query ? { query } : {}) }, value => parseGuestCatalog(value, offset, limit), session),
+    catalog: (session, offset, limit, query, source) => {
+      const text = prepareGuestCatalogQuery(query ?? '');
+      return post('catalog', { offset, limit, ...(text ? { query: text } : {}), ...(source ? { source } : {}) }, value => parseGuestCatalog(value, offset, limit), session);
+    },
     songOffers: session => post('song-offers', {}, value => {
       const board = parseSongOfferBoard(value);
       if (!board) throw new Error('Invalid song offer response.');
