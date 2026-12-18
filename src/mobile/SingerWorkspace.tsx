@@ -1195,6 +1195,7 @@ export function SingerWorkspace({
       : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving || sheet.kind === 'room-rules' && !!guest?.busy}
+      fullHeight={sheet.kind === 'join' && !joinUnavailable}
       onPresented={() => {
         if (sheet.kind !== 'join' || !sheet.automatic || activeSheet.current !== sheet || automaticJoins.current.has(sheet)) return;
         automaticJoins.current.add(sheet);
