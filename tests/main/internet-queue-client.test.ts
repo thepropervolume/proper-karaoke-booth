@@ -146,6 +146,7 @@ class RelayFixture {
   pending: { resolve: (value: Response) => void; reject: (reason: Error) => void; generation: string } | undefined;
   replyFailures = 0;
   lateReplyConflict = false;
+  expiredReplyId?: string;
   ignorePollAbort = false;
   loseCloseAcknowledgement = false;
   alreadyEnded = false;
@@ -178,6 +179,8 @@ class RelayFixture {
       case '/v1/relay/host/reply':
         this.replies.push(body as { roomId: string; generation: string; responses: InternetGuestReply[] });
         if (this.lateReplyConflict) { this.lateReplyConflict = false; return response({ error: 'unknown-reply' }, 409); }
+        if (body.responses.some((reply: InternetGuestReply) => reply.requestId === this.expiredReplyId))
+          return response({ error: 'reply-not-pending' }, 409);
         if (this.replyFailures-- > 0) throw new Error('lost acknowledgement');
         return response({ ok: true });
       case '/v1/relay/host/screen':
@@ -387,6 +390,75 @@ test('explicit internet session dispatches guests through one show authority and
   } finally { await f.dispose(); }
 });
 
+test('a blocked catalog lookup does not delay snapshots in its own or a subsequent host poll', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  const originalSearch = queue.searchCatalog.bind(queue);
+  let releaseSearch!: () => void, searching = false;
+  const blocked = new Promise<void>(resolve => { releaseSearch = resolve; });
+  t.mock.method(queue, 'searchCatalog', async (...args: Parameters<typeof originalSearch>) => {
+    searching = true; await blocked;
+    return originalSearch(...args);
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const session = (joined.body as { session: string }).session;
+    const catalogId = randomUUID(), snapshotId = randomUUID(), generation = f.relay.generation;
+    const reply = (requestId: string) => f.relay.replies.flatMap(batch => batch.responses).find(result => result.requestId === requestId);
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation, requests: [
+      { requestId: catalogId, operation: 'catalog', payload: { offset: 0, limit: 50, query: 'popular' }, session },
+      { requestId: snapshotId, operation: 'snapshot', payload: {}, session },
+    ] }));
+    await until(() => searching && !!reply(snapshotId) && !!f.relay.pending);
+    assert.equal(reply(snapshotId)?.status, 200);
+    assert.equal(reply(catalogId), undefined);
+    const [fresh] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'snapshot', payload: {}, session }]);
+    assert.equal(fresh.status, 200);
+    assert.equal(f.client.status().state, 'online');
+    assert.equal(f.relay.generation, generation);
+    releaseSearch();
+    await until(() => !!reply(catalogId));
+    assert.equal(reply(catalogId)?.status, 200);
+    assert.equal(f.relay.opens.length, 1);
+  } finally { releaseSearch(); await f.dispose(); }
+});
+
+test('End Session completes while a catalog provider is blocked and never sends its late reply to a reopened room', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  const originalSearch = queue.searchCatalog.bind(queue);
+  let releaseSearch!: () => void, searching = false, settled = false;
+  const blocked = new Promise<void>(resolve => { releaseSearch = resolve; });
+  t.mock.method(queue, 'searchCatalog', async (...args: Parameters<typeof originalSearch>) => {
+    searching = true;
+    try { await blocked; return await originalSearch(...args); }
+    finally { settled = true; }
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const { session } = joined.body as { session: string };
+    const catalogId = randomUUID(), oldGeneration = f.relay.generation;
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: oldGeneration, requests: [
+      { requestId: catalogId, operation: 'catalog', payload: { offset: 0, limit: 50, query: 'popular' }, session },
+    ] }));
+    await until(() => searching);
+    const stop = f.client.stop();
+    await until(() => f.client.status().state === 'stopped');
+    await stop;
+    await f.client.start({ slug: 'proper-volume' });
+    assert.notEqual(f.relay.generation, oldGeneration);
+    releaseSearch();
+    await until(() => settled);
+    const [next] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]);
+    assert.equal(next.status, 200);
+    assert.ok(!f.relay.replies.flatMap(batch => batch.responses).some(result => result.requestId === catalogId));
+  } finally { releaseSearch(); await f.dispose(); }
+});
+
 test('lost reply acknowledgement retries the exact receipt before another poll or generation', async () => {
   const f = clientFixture();
   try {
@@ -442,6 +514,24 @@ test('an expired late reply returns 409 without ending the room or revoking its 
     await until(() => !!f.relay.pending);
     assert.equal(f.client.status().state, 'online'); assert.equal(f.relay.opens.length, 1);
     const [next] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]); assert.equal(next.status, 200);
+  } finally { await f.dispose(); }
+});
+
+test('a rejected batch containing one expired RPC still delivers its other guest replies', async () => {
+  const f = clientFixture();
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const expired = randomUUID(), valid = randomUUID();
+    f.relay.expiredReplyId = expired;
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: f.relay.generation, requests: [
+      { requestId: expired, operation: 'admission', payload: {} },
+      { requestId: valid, operation: 'admission', payload: {} },
+    ] }));
+    await until(() => f.relay.replies.length === 3 && !!f.relay.pending);
+    assert.deepEqual(f.relay.replies.map(batch => batch.responses.map(reply => reply.requestId)), [[expired, valid], [expired], [valid]]);
+    assert.equal(f.relay.replies[2].responses[0].status, 200);
+    assert.equal(f.client.status().state, 'online');
   } finally { await f.dispose(); }
 });
 
