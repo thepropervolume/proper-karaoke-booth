@@ -575,6 +575,21 @@ export class InternetQueueClient {
             }
             break;
           }
+          if (error instanceof RelayFailure && error.code === 400) {
+            // A reply batch is validated atomically. Isolate a malformed
+            // guest success DTO, preserving the others and their receipts.
+            if (responses.length > 1) {
+              for (const response of responses) await this.reply(current, config, [response], controller, epoch, updateConnection);
+              break;
+            }
+            if (responses[0].status !== 400) {
+              await this.reply(current, config, [{ requestId: responses[0].requestId, status: 400,
+                body: { error: 'Request could not be completed.' } }], controller, epoch, updateConnection);
+              break;
+            }
+            // Even a generic denial was rejected: retain the original
+            // fail-closed behavior. Do not substitute a room or credential.
+          }
           if (!this.live(controller, epoch) || !(error instanceof RelayFailure) || !error.retryable || attempt >= 2) throw error;
           if (updateConnection) {
             this.state = 'reconnecting'; this.message = 'Connection lost. Reconnecting… Your requests remain saved.'; this.changed();

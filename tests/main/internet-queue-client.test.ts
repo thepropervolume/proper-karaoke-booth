@@ -3,8 +3,9 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, chownSync, mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { createInitialState, type ShowState } from '../../src/domain';
+import { applyCommand, createInitialState, type ShowState } from '../../src/domain';
 import { parseRoomModerationReply, ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION, type GuestRoomRules } from '../../src/domain/room-rules';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
@@ -14,6 +15,8 @@ import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
 import { INTERNET_QUEUE_ORIGIN } from '../../src/remote/internet-session-control';
 import { MobileHostAccess } from '../../src/relay/mobile-access';
+import { RelayBroker } from '../../src/relay/broker';
+import { RelayError, RelayStore } from '../../src/relay/store';
 
 const token = () => randomBytes(32).toString('base64url');
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
@@ -147,6 +150,7 @@ class RelayFixture {
   replyFailures = 0;
   lateReplyConflict = false;
   expiredReplyId?: string;
+  rejectReplies = false;
   ignorePollAbort = false;
   loseCloseAcknowledgement = false;
   alreadyEnded = false;
@@ -178,6 +182,7 @@ class RelayFixture {
       });
       case '/v1/relay/host/reply':
         this.replies.push(body as { roomId: string; generation: string; responses: InternetGuestReply[] });
+        if (this.rejectReplies) return response({ error: 'invalid-reply' }, 400);
         if (this.lateReplyConflict) { this.lateReplyConflict = false; return response({ error: 'unknown-reply' }, 409); }
         if (body.responses.some((reply: InternetGuestReply) => reply.requestId === this.expiredReplyId))
           return response({ error: 'reply-not-pending' }, 409);
@@ -532,6 +537,93 @@ test('a rejected batch containing one expired RPC still delivers its other guest
     assert.deepEqual(f.relay.replies.map(batch => batch.responses.map(reply => reply.requestId)), [[expired, valid], [expired], [valid]]);
     assert.equal(f.relay.replies[2].responses[0].status, 200);
     assert.equal(f.client.status().state, 'online');
+  } finally { await f.dispose(); }
+});
+
+test('a malformed guest snapshot rejected by the real broker does not revoke the room or other guests', async () => {
+  const f = show(), db = new DatabaseSync(':memory:'), ownerId = randomUUID(), ownerToken = token();
+  const broker = new RelayBroker(new RelayStore(db, { publicOrigin: INTERNET_QUEUE_ORIGIN }), { rpcTimeoutMs: 1000 });
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-invalid-reply-'));
+  const configurationFile = join(directory, 'connection.json');
+  writeFileSync(configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken }), { mode: 0o600 });
+  let invalidReplies = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)), body = JSON.parse(String(init?.body));
+    assert.equal(url.origin, INTERNET_QUEUE_ORIGIN);
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer ' + ownerToken);
+    try {
+      switch (url.pathname) {
+        case '/v1/relay/host/open': return response(await broker.open(ownerId, body));
+        case '/v1/relay/host/poll': return response({ ...body, ...await broker.poll(ownerId, body, init?.signal ?? undefined) });
+        case '/v1/relay/host/reply': return response(await broker.reply(ownerId, body));
+        case '/v1/relay/host/close': return response(await broker.close(ownerId, body));
+        default: throw new Error('Unexpected endpoint.');
+      }
+    } catch (error) {
+      if (!(error instanceof RelayError)) throw error;
+      if (error.code === 'invalid-reply') invalidReplies++;
+      return response({ error: error.code }, error.status);
+    }
+  };
+  const client = new InternetQueueClient({ coordinator: f.coordinator, configurationFile, fetch: fetcher, reconnectDelayMs: 0 });
+  try {
+    await client.start({ slug: 'invalid-reply-case' });
+    await pause();
+    const room = await broker.lookup('invalid-reply-case');
+    assert.ok(room?.online);
+    const joinGuest = async (name: string) => {
+      const reply = await broker.invoke(room, { operation: 'join', payload: {
+        joinId: randomUUID(), resumeSecret: token(), name, expectedRevision: f.state().revision,
+      } });
+      assert.equal(reply.status, 200);
+      return reply.body as { session: string; singerId: string };
+    };
+    const singer = await joinGuest('First Guest'), other = await joinGuest('Other Guest');
+    const rename = (state: ShowState, name: string) => {
+      const result = applyCommand(state, {
+        commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
+        actor: { role: 'host', id: 'fixture-host' }, command: { type: 'renameSinger', singerId: singer.singerId, name },
+      }, DEFAULT_SETTINGS, Date.now());
+      assert.equal(result.outcome.ok, true);
+      f.store.save(result.state);
+      return result.state;
+    };
+    // A valid host rename can include a replacement character. It's rejected
+    // by the strictly validated guest DTO, not by the host's show authority.
+    const malformed = rename(f.state(), 'First \uFFFD Guest');
+    const rejected = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: singer.session }).catch(error => {
+      assert.fail(`Expected a guest-only rejection after ${invalidReplies} invalid replies; room was ${client.status().state}: ${error}`);
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal(invalidReplies, 1, 'The broker must reject the original malformed success DTO.');
+    const unaffected = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: other.session });
+    assert.equal(unaffected.status, 200);
+    assert.equal(unaffected.body?.singerName, 'Other Guest');
+    assert.equal(client.status().state, 'online');
+    rename(malformed, 'First Guest');
+    const restored = await broker.invoke(room, { operation: 'snapshot', payload: {}, session: singer.session });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body?.singerName, 'First Guest');
+  } finally {
+    await client.stop();
+    await broker.stop();
+    db.close(); f.store.close();
+    assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejection of even the generic fallback reply keeps the host protocol fail-closed', async () => {
+  const f = clientFixture();
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    f.relay.rejectReplies = true;
+    const requestId = randomUUID();
+    await f.relay.deliver([{ requestId, operation: 'admission', payload: {} }]);
+    await until(() => f.client.status().state === 'failed');
+    assert.deepEqual(f.relay.replies.map(batch => batch.responses.map(reply => [reply.requestId, reply.status])),
+      [[[requestId, 200]], [[requestId, 400]]]);
+    assert.equal(f.client.status().joinUrl, null);
+    assert.equal(f.relay.opens.length, 1);
   } finally { await f.dispose(); }
 });
 
