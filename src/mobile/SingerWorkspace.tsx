@@ -1237,7 +1237,7 @@ export function SingerWorkspace({
           client={room.client} view={guest} offer={sheet.offer} listen={listener} />
         : <p>Join a room to use Room Safety.</p> : sheet.kind === 'cast-photo' ? <>
         {room && guest && canSubmitGuestPhoto(snapshot) ? <SingerPhotoSubmission client={room.client} view={guest} listen={listener} standalone />
-          : <p>Photo review is unavailable in this room.</p>}
+          : <p>Photo sharing is unavailable in this room.</p>}
         {guest?.message && <p className="singer-photo-receipt" role="status">{guest.message}</p>}
       </> : sheet.kind === 'playlist-options' ? <>
         <p>Delete {currentPlaylist?.name} from this device?</p>

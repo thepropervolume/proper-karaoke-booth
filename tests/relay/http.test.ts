@@ -17,7 +17,7 @@ import { version as appVersion } from '../../package.json';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
 import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
-import { PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
+import { PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, type InternetGuestCall } from '../../src/main/internet-queue-client';
@@ -75,6 +75,54 @@ test('room rules acknowledgements and screening capability are projected only to
   assert.equal(oldClient.roomRules, undefined);
   assert.equal(oldClient.photoReviewRequired, undefined);
   assert.equal((await sendSnapshot(guestHeaders, {})).roomRules, undefined);
+}));
+
+test('live photos preserve review for older guests and never send a live command to an older host', async () => fixture(async (call, broker) => {
+  const { roomId, generation } = await (await call('/v1/relay/host/open', { slug: 'live-photo-room', openId: randomUUID() }, { token })).json();
+  const identity = { roomId, generation };
+  const guest = `/v1/relay/rooms/${roomId}/${generation}/guest/`;
+  const hostLive = { [PHOTO_LIVE_HOST_HEADER]: '1' };
+  const guestReview = { [PHOTO_REVIEW_HEADER]: '1' };
+  const guestLive = { ...guestReview, [PHOTO_LIVE_HEADER]: '1' };
+  const poll = (headers?: Record<string, string | string[]>, owner = token) =>
+    call('/v1/relay/host/poll', identity, { token: owner, headers });
+  const command = { commandId: randomUUID(), showId: 'show-00001', hostEpoch: 'epoch-0001', expectedRevision: 0,
+    dataUrl: 'data:image/jpeg;base64,QUJD' };
+  const snapshot = { showId: command.showId, hostEpoch: command.hostEpoch, singerId: 'singer-0001', singerName: 'Guest',
+    revision: 0, catalog: [], catalogNextOffset: null, requests: [], photoEnabled: true, photoLive: true };
+  const forward = async (operation: string, payload: object, responseBody: object, headers?: Record<string, string>,
+    hostHeaders?: Record<string, string>) => {
+    const pending = call(guest + operation, payload, { origin, token: second, headers });
+    const { requests } = await (await poll(hostHeaders)).json();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].operation, operation);
+    assert.deepEqual(requests[0].payload, payload);
+    assert.equal((await call('/v1/relay/host/reply', { ...identity,
+      responses: [{ requestId: requests[0].requestId, status: 200, body: responseBody }] }, { token })).status, 200);
+    const response = await pending;
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const consent = { command: { ...command, live: true } };
+  assert.equal((await poll()).status, 200);
+  assert.equal((await poll({ [PHOTO_LIVE_HOST_HEADER]: ['1', '1'] })).status, 400);
+  assert.equal((await poll(hostLive, second)).status, 403);
+  const unsupported = await call(guest + 'photo', consent, { origin, token: second });
+  assert.equal(unsupported.status, 404);
+  assert.deepEqual(await unsupported.json(), { error: 'photo-live-unavailable' });
+  const { photoLive: _photoLive, ...legacySnapshot } = snapshot;
+  assert.deepEqual(await forward('snapshot', {}, snapshot, {}, hostLive), legacySnapshot);
+  assert.deepEqual(await forward('snapshot', {}, snapshot, guestReview, hostLive), { ...legacySnapshot, photoReviewRequired: true });
+  assert.deepEqual(await forward('snapshot', {}, snapshot, guestLive, hostLive), snapshot);
+  assert.equal((await call(guest + 'photo', { command: { ...command, live: false } }, { origin, token: second })).status, 400);
+  const accepted = { ok: true, revision: 1 };
+  assert.deepEqual(await forward('photo', consent, accepted, guestLive, hostLive), accepted);
+  // A queued cast must not leak to a legacy host that replaces a capable poll.
+  const queued = broker.invoke(identity, { operation: 'photo', payload: consent, session: second });
+  const denied = assert.rejects(queued, { status: 404, code: 'photo-live-unavailable' });
+  await setImmediate();
+  assert.deepEqual(await Promise.all([forward('snapshot', {}, legacySnapshot), denied]), [legacySnapshot, undefined]);
+  assert.deepEqual(await forward('photo', { command }, accepted), accepted);
 }));
 
 test('internet rooms deliver singer reports to capable hosts and preserve older host polls', async () => fixture(async (call, broker) => {

@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createInitialState } from '../../src/domain';
-import { PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
+import { PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { createGuestApiHandler } from '../../src/main/remote-guest-api';
 import { RemoteQueue } from '../../src/main/remote-queue';
@@ -170,9 +170,45 @@ test('a failed photo receipt invalidates the provisional review', async () => {
   } finally { db.close(); }
 });
 
+test('an explicitly live photo becomes reportable once, after its early display acknowledgement and receipt', async () => {
+  const { db, show } = photoStore();
+  let reviewRequired = false, liveAttempts = 0;
+  const queue = new RemoteQueue(db, () => ({ ...DEFAULT_SETTINGS, photoReviewRequired: reviewRequired }),
+    () => {}, () => 1000, () => {}, () => {}, undefined,
+    async (_singer, _id, _show, _epoch, revision, _value, _authorized, displayed, live) => {
+      if (live) {
+        liveAttempts++;
+        displayed();
+        assert.deepEqual(db.prepare('SELECT id FROM remote_moderation_photos').all(), []);
+      }
+      return { ok: true, revision };
+    });
+  try {
+    const invitation = queue.createInvitation(5000);
+    const join = (name: string) => queue.join(invitation, randomUUID(), secret(), name, queue.admissionInfo(invitation).revision);
+    const sender = join('Sample Sender'), viewer = join('Sample Viewer');
+    const base = { showId: show.showId, hostEpoch: show.hostEpoch, expectedRevision: queue.snapshot(sender.session).revision, dataUrl: jpeg };
+    assert.equal((await queue.submitPhoto(sender.session, { ...base, commandId: randomUUID() })).ok, true);
+    assert.deepEqual(queue.roomModeration(viewer.session).view.photos, []);
+    const live = { ...base, commandId: randomUUID(), live: true as const };
+    const acknowledged = await queue.submitPhoto(sender.session, live);
+    assert.equal(acknowledged.ok, true);
+    assert.equal(queue.roomModeration(viewer.session).view.photos.length, 1);
+    assert.deepEqual(await queue.submitPhoto(sender.session, live), acknowledged);
+    assert.equal(liveAttempts, 1);
+    const changedIntent = await queue.submitPhoto(sender.session, { ...base, commandId: live.commandId });
+    assert.ok(!changedIntent.ok && changedIntent.code === 'COMMAND_ID_REUSED');
+    reviewRequired = true;
+    const stale = await queue.submitPhoto(sender.session, { ...live, commandId: randomUUID() });
+    assert.ok(!stale.ok && stale.code === 'PHOTO');
+    assert.equal(liveAttempts, 1);
+  } finally { db.close(); }
+});
+
 test('LAN capability opt-in preserves the legacy snapshot shape', async () => {
   const { db } = photoStore();
-  const queue = new RemoteQueue(db, () => DEFAULT_SETTINGS, () => {}, () => 1000, () => {}, () => {}, undefined,
+  let reviewRequired = true;
+  const queue = new RemoteQueue(db, () => ({ ...DEFAULT_SETTINGS, photoReviewRequired: reviewRequired }), () => {}, () => 1000, () => {}, () => {}, undefined,
     async (_singer, _id, _show, _epoch, revision) => ({ ok: true, revision }));
   const handler = createGuestApiHandler(queue);
   const server = createServer((request, response) => { void handler(request, response); });
@@ -194,6 +230,10 @@ test('LAN capability opt-in preserves the legacy snapshot shape', async () => {
     assert.equal(Object.hasOwn(legacy, 'photoReviewRequired'), false);
     assert.deepEqual(await snapshot({ [PHOTO_REVIEW_HEADER]: '1' }), { ...legacy, photoReviewRequired: true });
     assert.deepEqual(await snapshot({ [PHOTO_REVIEW_HEADER]: '0' }), legacy);
+    reviewRequired = false;
+    assert.deepEqual(await snapshot(), legacy);
+    assert.deepEqual(await snapshot({ [PHOTO_REVIEW_HEADER]: '1' }), { ...legacy, photoReviewRequired: true });
+    assert.deepEqual(await snapshot({ [PHOTO_REVIEW_HEADER]: '1', [PHOTO_LIVE_HEADER]: '1' }), { ...legacy, photoLive: true });
   } finally {
     if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     db.close();

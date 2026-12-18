@@ -24,7 +24,7 @@ test('guest photo previews are bounded, idempotent and expire without presenting
     review.discard(review.snapshot().pending[0].id);
     assert.equal(review.snapshot().pending.length, 1);
     now += 60_000;
-    assert.deepEqual(review.snapshot(), { pending: [], presenting: false, showing: false });
+    assert.deepEqual(review.snapshot(), { reviewRequired: true, pending: [], presenting: false, showing: false });
   } finally { review.reset(); }
 });
 
@@ -55,6 +55,44 @@ test('only Show presents the approved image and Clear fences its pending acknowl
     finish();
     await assert.rejects(show, /no longer available/);
     assert.equal(cleared, 1);
-    assert.deepEqual(review.snapshot(), { pending: [], presenting: false, showing: false });
+    assert.deepEqual(review.snapshot(), { reviewRequired: true, pending: [], presenting: false, showing: false });
+  } finally { review.reset(); }
+});
+
+test('live photos require a host opt-in and keep the manual queue intact', async () => {
+  let displayed = 0, cleared = 0;
+  const review = new DesktopPhotoReview(() => {}, () => { cleared++; });
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  const submission = {
+    commandId: 'live-test', singerId: 'sample-singer', singer: 'Sample Singer', dataUrl: 'example',
+    fingerprint: 'live-test', authorized: () => true,
+    present: async (image: string, current: () => boolean) => {
+      assert.equal(image, 'normalized');
+      assert.ok(current());
+      displayed++;
+      await finished;
+      assert.equal(current(), false);
+    },
+  };
+  try {
+    const normalize = () => 'normalized';
+    review.submit({ ...submission, commandId: 'review-test' }, normalize);
+    await assert.rejects(review.showLive(submission, normalize), /review/i);
+    review.setRequired(false);
+    assert.equal(review.snapshot().pending.length, 1);
+    assert.equal(displayed, 0);
+    const live = review.showLive(submission, normalize);
+    assert.equal(displayed, 1);
+    assert.equal(review.snapshot().presenting, true);
+    await assert.rejects(review.showLive(submission, normalize), /already/);
+    review.setRequired(true);
+    finish();
+    await assert.rejects(live, /no longer available/);
+    assert.equal(cleared, 1);
+    assert.equal(review.snapshot().pending.length, 1);
+    review.setRequired(false);
+    review.reset();
+    assert.deepEqual(review.snapshot(), { reviewRequired: true, pending: [], presenting: false, showing: false });
   } finally { review.reset(); }
 });

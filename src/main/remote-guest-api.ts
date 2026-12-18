@@ -5,7 +5,7 @@ import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 /** Guest-only API parser. The owning server must enforce exact Host and Origin before calling it. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, RemoteSingerNameConflict, type RemoteQueue } from './remote-queue';
-import { MAX_PHOTO_BODY_BYTES, PHOTO_REVIEW_HEADER } from '../domain/photo';
+import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { isRelaySecret } from '../relay/protocol';
@@ -92,13 +92,15 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (roomRulesVersion !== undefined && !isRoomRulesVersion(roomRulesVersion)) throw new Error();
           const roomRules = request.headers[ROOM_RULES_CLIENT_HEADER] === '1'
             ? authority.guestRoomRules?.(bearer, undefined, roomRulesVersion) : undefined;
-          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, photoReviewRequired, ...snapshot } = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, photoReviewRequired, photoLive, ...snapshot } = authority.snapshot(bearer);
+          const livePhotos = photoLive && request.headers[PHOTO_LIVE_HEADER] === '1';
           result = { ...snapshot,
             ...(roomRules ? { roomRules } : {}),
             ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),
             ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
-            ...(photoReviewRequired && request.headers[PHOTO_REVIEW_HEADER] === '1' ? { photoReviewRequired } : {}),
+            ...(livePhotos ? { photoLive: true as const } :
+              (photoReviewRequired || photoLive) && request.headers[PHOTO_REVIEW_HEADER] === '1' ? { photoReviewRequired: true as const } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
           break;
         }

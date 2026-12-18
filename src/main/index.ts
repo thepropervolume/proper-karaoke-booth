@@ -2594,7 +2594,7 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
 }
 
 async function requestPhoto(singerId: string, commandId: string, showId: string, hostEpoch: string, expectedRevision: number,
-  dataUrl: string, stillAuthorized: () => boolean, onDisplayed: () => void): Promise<Outcome> {
+  dataUrl: string, stillAuthorized: () => boolean, onDisplayed: () => void, live?: true): Promise<Outcome> {
   const photoHash = createHash('sha256').update(dataUrl).digest('hex');
   const fingerprint = JSON.stringify([singerId, showId, hostEpoch, expectedRevision, photoHash]);
   const envelope = { commandId, showId, hostEpoch, expectedRevision, actor: { role: 'singer' as const, id: singerId },
@@ -2607,26 +2607,34 @@ async function requestPhoto(singerId: string, commandId: string, showId: string,
     return { ok: false, code: 'PHOTO', message: 'This photo could not be submitted.', revision: state.revision };
   const authorized = () => !shuttingDown && state.showId === showId && state.hostEpoch === hostEpoch && stillAuthorized();
   try {
-    photoReview.submit({ commandId, singerId, singer, dataUrl, fingerprint, authorized, present: async (clean, current) => {
-      await ensureSingerDisplayReady();
-      if (!current()) throw new Error('The photo is no longer available for display.');
-      const command = { ...envelope, expectedRevision: state.revision };
-      const ready = applyCommand(state, command, settings, Date.now());
-      if (!ready.outcome.ok) throw new Error(ready.outcome.message);
-      await photoOutput.show(clean);
-      if (!current()) throw new Error('The photo is no longer available for display.');
-      const result = applyCommand(state, { ...command, expectedRevision: state.revision }, settings, Date.now());
-      if (!result.outcome.ok) throw new Error(result.outcome.message);
-      const receipt = result.state.receipts.find(item => item.id === commandId);
-      if (!receipt) throw new Error('Could not record the photo.');
-      receipt.fingerprint = originalFingerprint;
-      store.save(result.state);
-      installShowState(result.state);
-      try { onDisplayed(); } catch { /* The display and award are already committed. */ }
-      writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
-      eventLog?.record('info', 'Show', 'A reviewed photo appeared on the singer display.');
-      try { broadcast(); } catch { /* The photo award is already committed. */ }
-    } }, normalizeGuestPhoto);
+    const submission: Parameters<DesktopPhotoReview['submit']>[0] = {
+      commandId, singerId, singer, dataUrl, fingerprint, authorized,
+      present: async (clean, current) => {
+        if (live) {
+          if (!display || display.isDestroyed() || !displayReady)
+            throw new Error('The singer display is closed. Ask the host to open it or send your photo for review.');
+        } else await ensureSingerDisplayReady();
+        if (!current()) throw new Error('The photo is no longer available for display.');
+        const command = { ...envelope, expectedRevision: state.revision };
+        const ready = applyCommand(state, command, settings, Date.now());
+        if (!ready.outcome.ok) throw new Error(ready.outcome.message);
+        await photoOutput.show(clean);
+        if (!current()) throw new Error('The photo is no longer available for display.');
+        const result = applyCommand(state, { ...command, expectedRevision: state.revision }, settings, Date.now());
+        if (!result.outcome.ok) throw new Error(result.outcome.message);
+        const receipt = result.state.receipts.find(item => item.id === commandId);
+        if (!receipt) throw new Error('Could not record the photo.');
+        receipt.fingerprint = originalFingerprint;
+        store.save(result.state);
+        installShowState(result.state);
+        try { onDisplayed(); } catch { /* The display and award are already committed. */ }
+        writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
+        eventLog?.record('info', 'Show', live ? 'A live photo appeared on the singer display.' : 'A reviewed photo appeared on the singer display.');
+        try { broadcast(); } catch { /* The photo award is already committed. */ }
+      },
+    };
+    if (live) await photoReview.showLive(submission, normalizeGuestPhoto);
+    else photoReview.submit(submission, normalizeGuestPhoto);
     return { ok: true, revision: state.revision };
   } catch (error) {
     return { ok: false, code: 'PHOTO', message: error instanceof Error ? error.message : 'Could not submit the photo.', revision: state.revision };
@@ -3614,7 +3622,8 @@ else {
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
-    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, recordingFilenames, versionAvailable: connectedRecordingAvailable }), installCommitted,
+    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, recordingFilenames,
+      versionAvailable: connectedRecordingAvailable, photoReviewRequired: photoReview.requiresReview() }), installCommitted,
       (singerId, commandId, showId, hostEpoch, revision, authorized) => requestApplause({ role: 'singer', id: singerId }, commandId, showId, hostEpoch, revision, authorized),
       requestPhoto, new RemoteCatalog(guestProviderCatalog, Date.now), () => {
         const downloads = queuedDownloads.snapshot();
@@ -4015,6 +4024,12 @@ else {
   }
   ipcMain.handle('host:photo-review-list', (event, showId: unknown) => {
     guardPhotoReview(event, showId);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-set-required', (event, showId: unknown, required: unknown) => {
+    guardPhotoReview(event, showId);
+    if (restorePending || restoreRequest || typeof required !== 'boolean') throw new Error('The photo display setting is unavailable.');
+    photoReview.setRequired(required);
     return photoReview.snapshot();
   });
   ipcMain.handle('host:photo-review-show', async (event, showId: unknown, id: unknown) => {

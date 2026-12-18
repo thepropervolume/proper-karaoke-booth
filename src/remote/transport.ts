@@ -7,7 +7,7 @@ import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
-import { PHOTO_REVIEW_HEADER } from '../domain/photo';
+import { PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 
 /** Same-origin HTTPS only. This adapter exposes no host operations. */
 export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetch): GuestTransport {
@@ -23,6 +23,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     if (path === '/api/v1/snapshot') {
       headers[ROOM_RULES_CLIENT_HEADER] = '1';
       headers[PHOTO_REVIEW_HEADER] = '1';
+      headers[PHOTO_LIVE_HEADER] = '1';
       headers[SONG_OFFERS_HEADER] = '1';
       headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
       headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
