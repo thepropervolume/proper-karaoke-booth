@@ -598,3 +598,142 @@ test('explicit reconnect supersedes a suspended read and keeps the restored sing
   assert.equal(client.state().connection, 'live');
   assert.equal(client.state().joined, true);
 });
+
+
+test('a buffered snapshot finishing just after a short foreground wake retains its original read start', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
+  const transport = fake();
+  let snapshots = 0, release!: (value: GuestSnapshot) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.snapshot = async () => {
+    snapshots++;
+    if (snapshots === 2) { started(); return new Promise(resolve => { release = resolve; }); }
+    return show();
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  t.mock.timers.tick(4_000);
+  const pending = client.refresh(listen);
+  await loading;
+  t.mock.timers.tick(16_000);
+  const resumedAt = Date.now();
+  // The existing read is still within its bounded timeout.
+  await client.refresh(listen, { wake: true });
+  release(show());
+  await pending;
+  assert.equal(client.state().lastUpdatedAt, resumedAt);
+  assert.ok(client.state().lastReadStartedAt! < resumedAt, 'A buffered background response cannot authorize foreground actions.');
+  t.mock.timers.tick(1_000);
+  await client.refresh(listen);
+  assert.ok(client.state().lastReadStartedAt! >= resumedAt);
+});
+
+
+test('requiring a foreground snapshot fences the old read immediately, protects writes, and retains the original receipt', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000 });
+  const transport = fake();
+  let snapshots = 0, writes = 0, commandId = '', committed = false;
+  let release!: (snapshot: GuestSnapshot) => void, started!: () => void;
+  const loading = new Promise<void>(resolve => { started = resolve; });
+  transport.snapshot = async () => {
+    snapshots++;
+    if (snapshots === 2) { started(); return new Promise(resolve => { release = resolve; }); }
+    return { ...show(), revision: committed ? 5 : 4 };
+  };
+  transport.submit = async (_session, command) => { commandId = command.commandId; writes++; throw new Error('lost response'); };
+  transport.outcome = async (_session, id) => { assert.equal(id, commandId); return committed ? { ok: true, revision: 5 } : null; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.request('song-123', listen);
+  await client.checkOutcome(listen);
+  assert.equal(client.state().retryAvailable, true);
+  const pending = client.refresh(listen);
+  await loading;
+  t.mock.timers.tick(16_000);
+  client.requireFreshSnapshot(listen);
+  assert.equal(client.state().connection, 'stale');
+  await client.retryPending(listen);
+  assert.equal(writes, 1);
+  assert.equal(client.state().uncertain, true);
+  committed = true;
+  await client.refresh(listen, { wake: true });
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().snapshot?.revision, 5);
+  assert.equal(client.state().uncertain, false);
+  release({ ...show(), revision: 6 });
+  await pending;
+  assert.equal(client.state().snapshot?.revision, 5, 'Pre-foreground data cannot overwrite the new snapshot.');
+  assert.equal(writes, 1);
+});
+
+test('an outstanding request cannot block a foreground snapshot; receipt resolves after delayed command failure', async () => {
+  const transport = fake();
+  let finishWrite!: (error: Error) => void, sends = 0, seenCommand = '';
+  transport.submit = async (_session, command) => {
+    sends++;
+    seenCommand = command.commandId;
+    return new Promise((_, reject) => { finishWrite = reject; });
+  };
+  transport.outcome = async (_session, id) => { assert.equal(id, seenCommand); return { ok: true, revision: 5 }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const pending = client.request('song-123', listen);
+  client.requireFreshSnapshot(listen);
+  await client.refresh(listen, { wake: true });
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().busy, true);
+  assert.equal(await client.request('song-123', listen), false);
+  finishWrite(new Error('Buffered write reply lost'));
+  await pending;
+  assert.equal(client.state().uncertain, true);
+  await client.refresh(listen);
+  assert.equal(client.state().uncertain, false);
+  assert.equal(sends, 1);
+});
+
+
+test('a fenced empty search stays pending until its foreground catalog rebuild settles', async () => {
+  const transport = fake();
+  const replies: Array<(page: Awaited<ReturnType<GuestTransport['catalog']>>) => void> = [];
+  let startOld!: () => void, startNew!: () => void;
+  const oldLoading = new Promise<void>(resolve => { startOld = resolve; });
+  const newLoading = new Promise<void>(resolve => { startNew = resolve; });
+  transport.catalog = async () => new Promise(resolve => {
+    replies.push(resolve);
+    if (replies.length === 1) startOld();
+    if (replies.length === 2) startNew();
+  });
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const beforeWake = client.search('popular', listen);
+  await oldLoading;
+  client.requireFreshSnapshot(listen);
+  const resumed = client.refresh(listen, { wake: true });
+  await newLoading;
+  assert.equal(client.state().connection, 'live');
+  assert.equal(client.state().searching, true);
+  assert.equal(client.state().songs.length, 0);
+  replies[0]({ revision: 4, items: [], nextOffset: null });
+  await beforeWake;
+  assert.equal(client.state().searching, true, "The old query cannot clear the new read’s pending state.");
+  replies[1]({ revision: 4, items: show().catalog, nextOffset: null });
+  await resumed;
+  assert.equal(client.state().searching, false);
+  assert.deepEqual(client.state().songs, show().catalog);
+});
+
+
+test('foreground freshness gates new email sharing while preserving read and revocation', async () => {
+  const transport = fake();
+  const actions: string[] = [];
+  transport.roomEmail = async (_session, _accountToken, action) => { actions.push(action); return action === 'share'; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  client.requireFreshSnapshot(listen);
+  await assert.rejects(client.roomEmail('account-token', 'share'), /Reconnect/);
+  assert.equal(await client.roomEmail('account-token', 'read'), false);
+  assert.equal(await client.roomEmail('account-token', 'clear'), false);
+  await client.refresh(listen, { wake: true });
+  assert.equal(await client.roomEmail('account-token', 'share'), true);
+  assert.deepEqual(actions, ['read', 'clear', 'share']);
+});

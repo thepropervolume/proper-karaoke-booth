@@ -14,9 +14,9 @@ export function SingerRequests({ client, view, listen, names }: Props & { names:
   return <section className="singer-catalog-group">
     <h2>My Requests</h2>
     {view.uncertain && <div className="singer-inline-actions">
-      <button type="button" className="singer-secondary-action" disabled={view.busy} onClick={() => void client.checkOutcome(listen)}>Check Request Outcome</button>
+      <button type="button" className="singer-secondary-action" disabled={view.busy || view.connection !== 'live'} onClick={() => void client.checkOutcome(listen)}>Check Request Outcome</button>
       {view.retryAvailable && <button type="button" className="singer-secondary-action"
-        disabled={view.busy} onClick={() => void client.retryPending(listen)}>Retry Original Request</button>}
+        disabled={view.busy || view.connection !== 'live'} onClick={() => void client.retryPending(listen)}>Retry Original Request</button>}
     </div>}
     {requests.length > 0 ? <ul className="mobile-songs">
       {requests.map(request => {

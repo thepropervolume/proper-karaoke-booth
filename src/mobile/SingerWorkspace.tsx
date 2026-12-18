@@ -282,10 +282,11 @@ export function SingerWorkspace({
     if (!joined && tab === 'queue') navigate({ tab: 'room', playlist: null, sheet: null }, true);
   }, [joined, tab, navigate]);
   // After the network returns, wait for a fresh snapshot from this host.
-  const hostSnapshotCurrent = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
+  const hostSnapshotCurrent = online && (guest?.lastReadStartedAt ?? guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
   const roomLive = joined && guest?.connection === 'live' && hostSnapshotCurrent;
   const pollLive = useRef(roomLive);
   pollLive.current = roomLive;
+  const confirmedView = (view: GuestView): GuestView => roomLive ? view : { ...view, connection: 'stale' };
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
   const playbackDeferrals = roomLive ? snapshot?.stage?.playbackDeferrals?.length ?? 0 : 0;
   const roomRules = snapshot?.roomRules;
@@ -399,12 +400,15 @@ export function SingerWorkspace({
       return;
     }
     const text = queryReady ? normalizedQuery : '';
+    const current = room.client.state();
+    const sameSearch = (current.catalogQuery ?? '') === text && current.catalogSource === roomSearchSource;
     if (!roomLive) {
-      const current = room.client.state();
-      if ((current.catalogQuery ?? '') !== text || current.catalogSource !== roomSearchSource) room.client.clearSearch(listen);
+      if (!sameSearch) room.client.clearSearch(listen);
       return;
     }
-    void room.client.search(text, listen, roomSearchSource);
+    // The client's foreground refresh restores the current page depth. Search
+    // again only when the singer actually changes text or the negotiated source.
+    if (!sameSearch) void room.client.search(text, listen, roomSearchSource);
   }, [room, joined, singerId, queryReady, normalizedQuery, browsingHost, roomSearchSource, roomLive]);
 
   useEffect(() => {
@@ -413,6 +417,7 @@ export function SingerWorkspace({
     let inactiveSince: number | undefined;
     let nativeActive: boolean | undefined;
     const inForeground = () => nativeActive ?? !document.hidden;
+    const requireFresh = () => room.client.requireFreshSnapshot(view => updateRoom(room.number, view));
     const refresh = (wake = false) => {
       if (!inForeground() || inactiveSince !== undefined || (!navigator.onLine && nativeActive !== true)) return;
       const startedAt = Date.now();
@@ -422,7 +427,7 @@ export function SingerWorkspace({
         updateRoom(room.number, view);
         // Native HTTP may be reachable before the WebView delivers its online event.
         if (connection.current === room.number && nativeActive === true && view.connection === 'live' &&
-            (view.lastUpdatedAt ?? 0) >= startedAt) {
+            (view.lastReadStartedAt ?? 0) >= startedAt) {
           setNetwork(previous => previous.online ? previous : { online: true, reconnectedAt: startedAt });
         }
       }, { wake });
@@ -430,7 +435,8 @@ export function SingerWorkspace({
     const active = () => {
       if (!inForeground()) return;
       const now = Date.now();
-      const needsRefresh = (inactiveSince !== undefined && now - inactiveSince >= 15_000) || now - lastRefresh >= 20_000;
+      const needsRefresh = inactiveSince !== undefined || now - lastRefresh >= 20_000;
+      if (needsRefresh) requireFresh();
       const connected = navigator.onLine;
       setNetwork(previous => {
         if (connected && (needsRefresh || !previous.online)) return { online: true, reconnectedAt: now };
@@ -441,7 +447,11 @@ export function SingerWorkspace({
       // Native foreground, pageshow and visibility events can arrive together.
       if (needsRefresh || now - lastRefresh >= 1_000) refresh(true);
     };
-    const inactive = () => { inactiveSince ??= Date.now(); };
+    const inactive = () => {
+      if (inactiveSince !== undefined) return;
+      inactiveSince = Date.now();
+      requireFresh();
+    };
     const visibilityChanged = () => {
       if (nativeActive === undefined) {
         if (document.hidden) inactive();
@@ -449,7 +459,7 @@ export function SingerWorkspace({
       }
     };
     const pageHidden = () => { if (nativeActive === undefined) inactive(); };
-    const networkReturned = () => refresh(true);
+    const networkReturned = () => { requireFresh(); refresh(true); };
     const unsubscribeNative = listenForNativeAppState(isActive => {
       nativeActive = isActive;
       if (isActive) active();
@@ -465,6 +475,7 @@ export function SingerWorkspace({
     window.addEventListener('pagehide', pageHidden);
     window.addEventListener('pageshow', active);
     window.addEventListener('online', networkReturned);
+    window.addEventListener('offline', requireFresh);
     return () => {
       unsubscribeNative();
       clearInterval(timer);
@@ -472,6 +483,7 @@ export function SingerWorkspace({
       window.removeEventListener('pagehide', pageHidden);
       window.removeEventListener('pageshow', active);
       window.removeEventListener('online', networkReturned);
+      window.removeEventListener('offline', requireFresh);
     };
   }, [room, joined]);
 
@@ -937,7 +949,7 @@ export function SingerWorkspace({
         {joined && room && guest ? <section className="singer-room-options" aria-labelledby="singer-room-options-heading">
           <h2 className="singer-subheading" id="singer-room-options-heading">Room Options</h2>
           {!kiosk && <SingerInviteActions slug={room.slug} name={label} />}
-          <SingerRoomActions client={room.client} view={guest} listen={listener} openPhoto={() => openSheet({ kind: 'cast-photo' })} />
+          <SingerRoomActions client={room.client} view={confirmedView(guest)} listen={listener} openPhoto={() => openSheet({ kind: 'cast-photo' })} />
           <IonList className="singer-settings-list" aria-label="Room connection">
             {!kiosk && <IonItem className="singer-settings-row" button lines="none" detail detailIcon={chevronForwardOutline}
               aria-haspopup="dialog" onClick={() => openSheet({ kind: 'room-safety' })}>
@@ -1026,7 +1038,7 @@ export function SingerWorkspace({
           })}
         </>}
         {!kiosk && ((!queryReady && !joined && recentSearches.length > 0) || (!resultCount && queryReady &&
-          (joined ? roomLive && !roomSearchPending : browseComplete))) && <div className="singer-search-help">
+          (joined ? roomLive && !roomSearchPending && guest?.nextOffset == null : browseComplete))) && <div className="singer-search-help">
           {recentSearches.some(item => item !== query.trim()) && <>
             <h2 className="singer-subheading" id="singer-recent-searches-title">Recent Searches</h2>
             <ul className="singer-result-list singer-recent-searches" aria-labelledby="singer-recent-searches-title">
@@ -1069,9 +1081,9 @@ export function SingerWorkspace({
             </ol> : <p className="mobile-quiet">No songs are queued yet.</p>}
           </>}
           {!stage && <p className="mobile-quiet">This host shares your requests. Live room rotation requires a compatible host and relay.</p>}
-          {!kiosk && <SingerSongOffers client={room.client} view={guest} listen={listener}
+          {!kiosk && <SingerSongOffers client={room.client} view={confirmedView(guest)} listen={listener}
             onReport={offer => openSheet({ kind: 'room-safety', offer })} />}
-          <SingerRequests client={room.client} view={guest} listen={listener} names={requestNames.current} />
+          <SingerRequests client={room.client} view={confirmedView(guest)} listen={listener} names={requestNames.current} />
         </> : <><p className="mobile-quiet">Join a room to see the queue and request songs.</p>
           <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room', true)}>Find a Room</IonButton></>}
       </section>}
@@ -1096,7 +1108,7 @@ export function SingerWorkspace({
               {!kiosk && <SingerStarButton store={store} recording={playingRecording} displayName={snapshot?.singerName} showLabel />}
             </div>
             {!kiosk && <SaveToSingerPlaylist key={playing.versionId} store={store} recording={playingRecording} />}
-            {!kiosk && <SingerPhotoSubmission client={room.client} view={guest} listen={listener} />}
+            {!kiosk && <SingerPhotoSubmission client={room.client} view={confirmedView(guest)} listen={listener} />}
           </div>
           {next && <section className="singer-playing-next"><h2>Up Next</h2>
             <ListLink icon={listOutline} title={next.title} subtitle={next.singer || next.artist} onClick={() => changeTab('queue')} />
@@ -1166,7 +1178,7 @@ export function SingerWorkspace({
           </SingerSettingsDisclosure>
           {cohostRoom && accountSession && <RoomEmailSharing
             key={cohostRoom.number + ':' + accountSession.token}
-            client={cohostRoom.client} accountToken={accountSession.token} />}
+            client={cohostRoom.client} accountToken={accountSession.token} canShare={roomLive} />}
           <SingerSettingsDisclosure title="Room Tips">
             <ul className="singer-room-tips-list">
               <li>When you’re in a room, tap the microphone in the header to open Room &amp; Account.</li>
@@ -1248,7 +1260,7 @@ export function SingerWorkspace({
                   dismissSheet();
                 }}>Find in This Room</IonButton> : <p role="status">{roomSearchPending || !roomLive
                   ? 'Checking this recording in the room…' : 'This recording is no longer available in this room.'}</p>}
-              {!kiosk && sheetCanQueue && sheetSong && <SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={guest} listen={listener} />}
+              {!kiosk && sheetCanQueue && sheetSong && <SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={confirmedView(guest)} listen={listener} />}
               {!roomLive && <div className="singer-connection-notice">
                 <p role="status">Reconnect before sending a request.</p>
                 <button type="button" className="singer-text-action" disabled={guest.busy}
@@ -1323,9 +1335,9 @@ export function SingerWorkspace({
       </form> : <p>{roomRules?.acceptedAt === null ? 'Update KaraBooth to accept the current Room Rules.' : 'Room Rules are up to date.'}</p>
         : sheet.kind === 'room-safety' ? room && guest?.joined
         ? <SingerRoomModeration key={`${room.number}:${snapshot?.hostEpoch ?? ''}:${sheet.offer?.id ?? ''}`}
-          client={room.client} view={guest} offer={sheet.offer} listen={listener} />
+          client={room.client} view={confirmedView(guest)} offer={sheet.offer} listen={listener} />
         : <p>Join a room to use Room Safety.</p> : sheet.kind === 'cast-photo' ? <>
-        {room && guest && canSubmitGuestPhoto(snapshot) ? <SingerPhotoSubmission client={room.client} view={guest} listen={listener} standalone />
+        {room && guest && canSubmitGuestPhoto(snapshot) ? <SingerPhotoSubmission client={room.client} view={confirmedView(guest)} listen={listener} standalone />
           : <p>Photo sharing is unavailable in this room.</p>}
         {guest?.message && <p className="singer-photo-receipt" role="status">{guest.message}</p>}
       </> : sheet.kind === 'playlist-options' ? <>
