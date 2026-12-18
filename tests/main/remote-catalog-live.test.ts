@@ -129,7 +129,7 @@ test('the real relay keeps room snapshots responsive and scopes catalog searches
     assert.ok(room.online);
     const legacy = internetGuestTransport(room, { fetch: guestFetch, rotation: true });
     const admission = await legacy.admission('');
-    const joined = await legacy.join('', randomUUID(), ownerToken(), 'Synthetic Singer', admission.revision, { roomRulesVersion: ROOM_RULES_VERSION });
+    const joined = await legacy.join('', randomUUID(), ownerToken(), 'Synthetic Singer', admission.revision, undefined, ROOM_RULES_VERSION);
     const base = `${INTERNET_QUEUE_ORIGIN}/v1/relay/rooms/${room.roomId}/${room.generation}/guest/`;
     const call = async (operation: string, payload: unknown, modern = true) => {
       const response = await guestFetch(base + operation, { method: 'POST', body: JSON.stringify(payload),
@@ -190,7 +190,7 @@ test('the real relay keeps room snapshots responsive and scopes catalog searches
       const current = await snapshot();
       const receipt = await call('request', { command: { commandId: randomUUID(), showId: current.showId, hostEpoch: current.hostEpoch,
         expectedRevision: current.revision, versionId: song.id } });
-      assert.equal(receipt.ok, true, `Queue ${source}`);
+      assert.equal(receipt.ok, true, `Queue ${source}: ${JSON.stringify(receipt)}`);
     }
     assert.equal(store.load()!.requests.length, cases.length);
     assert.equal(store.load()!.playback, null);
