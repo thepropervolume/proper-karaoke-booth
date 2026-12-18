@@ -76,7 +76,10 @@ const onlyApp = async directory => {
 const inspect = async (app, architecture) => {
   const contents = join(app, 'Contents');
   const information = plist(join(contents, 'Info.plist'));
+  assert.equal(basename(app), config.executableName + '.app');
   assert.equal(information.CFBundleIdentifier, config.appId);
+  assert.equal(information.CFBundleName, config.productName);
+  assert.equal(information.CFBundleDisplayName, config.mac.extendInfo.CFBundleDisplayName);
   assert.equal(information.CFBundleShortVersionString, metadata.version);
   assert.equal(information.CFBundleExecutable, config.executableName);
   assert.equal(information.LSMinimumSystemVersion, config.mac.minimumSystemVersion);

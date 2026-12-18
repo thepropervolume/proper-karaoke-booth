@@ -16,6 +16,13 @@ test('Windows Start menu uses the KaraBooth brand and retains the installed appl
   assert.equal(desktopConfig.executableName, 'proper-karaoke-booth');
 });
 
+test('macOS bundle display name uses the KaraBooth brand and preserves the installed application identity', () => {
+  assert.equal(desktopConfig.mac.extendInfo.CFBundleDisplayName, 'KaraBooth');
+  assert.equal(desktopConfig.appId, 'com.thepropervolume.karaokebooth');
+  assert.equal(desktopConfig.productName, 'The Proper Volume Karaoke Booth');
+  assert.equal(desktopConfig.executableName, 'proper-karaoke-booth');
+});
+
 const version = '0.8.0', commit = 'a'.repeat(40), otherCommit = 'b'.repeat(40), sourceSha256 = 'c'.repeat(64);
 const save = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value) + '\n');
 async function fixture() {
