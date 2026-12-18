@@ -21,7 +21,7 @@ See [Playback Controls](playback-controls.md) and [Sources and Accounts](source-
 ## A search, recording or account is unavailable
 
 - Type a song or artist and press **Enter** when the library prompts you to search connected catalogs. Wait for **Searching** to finish. On a phone, start with a search or choose **Browse Host Library**. Source filters and the host's show policy determine what singers can see or queue.
-- When a connected source asks you to sign in again, choose **Re-authenticate** from the launch notice or open the source card. Check that the account still has playback access before retrying the affected song.
+- When a connected source asks you to sign in again, choose **Re-authenticate** from the red source notice or open the source card. KaraFun checks account access separately from each recording's playback authorization. If KaraFun reports **Playback Sign-In Required**, use **Re-authenticate** in Sources to renew the session without first signing out. Retry the affected song after sign-in. A temporary connection or recording failure should give its own error and can be retried without deleting saved credentials.
 - If Karaoke Nerds or YouTube finds the song but the video fails to download, open the failed item, read the reason, and use **Retry Download** after checking the connection and media tools. Keep any YouTube cookies file private. See [Video Downloads](youtube-downloads.md).
 - Check free space if a cache cannot write the file. Use the app's cache review to free space from recordings KaraBooth owns. Keep original library media and review the list before removing anything.
 
