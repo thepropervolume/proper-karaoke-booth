@@ -2,49 +2,49 @@
   "schemaVersion": 1,
   "product": "booth",
   "version": "0.10.50",
-  "sourceCommit": "6751a82b709958b62fbaea0502412dc6cc0152a3",
+  "sourceCommit": "d28337babb5c2d18e3b1e5e8560b6a54e0508139",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-6b1e9f904a62.png",
+      "file": "screenshot-booth-desktop-host-7a05a0d14dde.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194757,
-      "sha256": "6b1e9f904a62d501ac86bec6302a97f60659760c0f74a93e38450ac768eea7ad",
+      "bytes": 194733,
+      "sha256": "7a05a0d14dde679ac09a49389d538cb225c2870911d6bd77b0121b943e99aaca",
       "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-b3063478a13c.png",
+      "file": "screenshot-booth-desktop-singer-68ef9c71875f.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145197,
-      "sha256": "b3063478a13c4bc8a146dd160db76d197b6c01d501d5366e977bbe58aacd08b7",
+      "bytes": 145332,
+      "sha256": "68ef9c71875fdf587e7e66e03d78a47df671f8ab4468b89dbb1834e931b0552f",
       "alt": "KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.",
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-bf96154f61a8.png",
+      "file": "screenshot-booth-desktop-preferences-14a88096a7e7.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115318,
-      "sha256": "bf96154f61a89f7371fcd2ae45bcc5588b2c6622779ca4a84b94444aeaa4aa4b",
+      "bytes": 115336,
+      "sha256": "14a88096a7e7b30ccb1288c8f5c3d4e0ca3a51900793358baeb61dde2665365a",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
       "caption": "Set up the room and singer access."
     },
     {
-      "file": "screenshot-booth-mobile-web-karafun-search-0e8eec21765a.png",
+      "file": "screenshot-booth-mobile-web-karafun-search-58d607e0fc4b.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 76830,
-      "sha256": "0e8eec21765a9d16a1c23bd1fe1749224162dc2d4d93979b0c51437bfa4d3f05",
+      "bytes": 76816,
+      "sha256": "58d607e0fc4b15b7818ac7255bdcced18c7cd20e9cc08aea7d245e7553c1776e",
       "alt": "KaraBooth mobile Search with the enabled KaraFun source selected and fictional results.",
       "caption": "Search a specific connected catalog."
     },
@@ -82,5 +82,5 @@
       "caption": "Follow the live rotation and see your upcoming turn."
     }
   ],
-  "captureTree": "807375a0d520166a070fd31897c84bac6e5954b7388b50edb5bf9d02607e6af4"
+  "captureTree": "7ad88676d918e1262bbc853d87608167b1403c05bca7a468c6d4d2d1148ace3c"
 }
