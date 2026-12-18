@@ -1,6 +1,6 @@
 import type { Song } from '../remote/client';
 import type { SourceId } from '../domain/settings';
-import { normalizeGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
+import { prepareGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 import { karaokeBrand } from '../domain/karaoke-brand';
 import { mobileJson, MobileHttpError } from './api';
@@ -44,7 +44,7 @@ export function parseBrowsePage(value: unknown, source: BrowseSource): BrowsePag
 
 export async function browseCatalog(source: BrowseSource, query: string, cursor: string | null, signal: AbortSignal,
   browsing = false, previousOrder?: GuestCatalogOrder): Promise<BrowsePage> {
-  const text = normalizeGuestCatalogQuery(query);
+  const text = prepareGuestCatalogQuery(query);
   if (text.length < 2 && !browsing) return { items: [], nextCursor: null };
   const request = { query: text, ...(cursor && { cursor }) };
   const read = async (recent: boolean) => parseBrowsePage(await mobileJson('/v1/mobile/catalog',

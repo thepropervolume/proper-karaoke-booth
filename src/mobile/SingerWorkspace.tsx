@@ -6,7 +6,7 @@ import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chev
   optionsOutline, refreshOutline, searchOutline, serverOutline, shieldOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
-import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { GuestNowPlaying } from '../domain/guest-stage';
 import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
@@ -19,7 +19,8 @@ import { mobileFetch } from './api';
 import { cohostUnavailable, type ConnectCohost } from './cohost-connection';
 import { RoomEmailSharing } from './RoomEmailSharing';
 import { createRoomCohostConnection } from './room-cohost-connection';
-import { canShowRoomCatalogSource } from './room-catalog-visibility';
+import { canShowRoomCatalogSource, hasRoomCatalogSourceGrant } from './room-catalog-visibility';
+import { listenForNativeAppState } from './native-room-invite';
 import { CohostPlayback } from './CohostPlayback';
 import { BROWSE_LABELS, BROWSE_SOURCES, SINGER_SOURCE_LABELS, browseCatalog, chooseBrowseSources, type BrowseSong,
   type BrowseSource } from './browse-catalog';
@@ -214,6 +215,8 @@ export function SingerWorkspace({
     setJoinUnavailable(false);
   });
   const { tab, playlist, sheet } = route;
+  const activeTab = useRef(tab);
+  activeTab.current = tab;
   useEffect(() => { setRequestKey(undefined); setRequestTempo(undefined); }, [sheet]);
   const activeSheet = useRef(sheet);
   activeSheet.current = sheet;
@@ -227,7 +230,7 @@ export function SingerWorkspace({
   const searchStatusRef = useRef<HTMLParagraphElement>(null);
   const [query, setQuery] = useState('');
   const [browseLibrary, setBrowseLibrary] = useState<'host' | 'karaokenerds' | null>(null);
-  const normalizedQuery = normalizeGuestCatalogQuery(query);
+  const normalizedQuery = prepareGuestCatalogQuery(query);
   const queryReady = normalizedQuery.length >= 2;
   const [{ online, reconnectedAt }, setNetwork] = useState(() => ({ online: navigator.onLine, reconnectedAt: 0 }));
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -241,6 +244,8 @@ export function SingerWorkspace({
   const [accountRoom, setAccountRoom] = useState<{ email: string; slug: string } | null>(null);
   const [room, setRoom] = useState<CurrentRoom | null>(null);
   const [guest, setGuest] = useState<GuestView | null>(null);
+  const pollConnection = useRef(guest?.connection);
+  pollConnection.current = guest?.connection;
   const switchingTo = useRef<CurrentRoom | null>(null);
   const [switchView, setSwitchView] = useState<GuestView | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -299,6 +304,8 @@ export function SingerWorkspace({
   const canBrowseKaraokeNerds = !kiosk && sources.includes('karaokenerds') &&
     (!joined || guest?.snapshot?.sources?.includes('karaokenerds') === true);
   const browsingHost = joined && browseLibrary === 'host';
+  const roomSearchSource = queryReady && snapshot?.catalogSourceFilter && sourceFilter !== 'all' &&
+    hasRoomCatalogSourceGrant(sourceFilter, guest) ? sourceFilter : undefined;
   const browsingKaraokeNerds = canBrowseKaraokeNerds && browseLibrary === 'karaokenerds';
   const browse = useBrowseResults(sources, normalizedQuery, !joined || browsingKaraokeNerds, browsingKaraokeNerds);
   useEffect(() => {
@@ -385,24 +392,68 @@ export function SingerWorkspace({
   }, [account?.email, joined, kiosk, lastRoom]);
 
   useEffect(() => {
-    if (!room || !singerId || !queryReady) return;
-    void room.client.search(normalizedQuery, view => updateRoom(room.number, view));
-  // Different room identities must start a fresh search; ordinary queue revisions are handled by the singer client.
-  }, [room, singerId]);
+    if (!room || !joined || !singerId) return;
+    const listen = (view: GuestView) => updateRoom(room.number, view);
+    if (!queryReady && !browsingHost) {
+      room.client.clearSearch(listen);
+      return;
+    }
+    const text = queryReady ? normalizedQuery : '';
+    if (!roomLive) {
+      const current = room.client.state();
+      if ((current.catalogQuery ?? '') !== text || current.catalogSource !== roomSearchSource) room.client.clearSearch(listen);
+      return;
+    }
+    void room.client.search(text, listen, roomSearchSource);
+  }, [room, joined, singerId, queryReady, normalizedQuery, browsingHost, roomSearchSource, roomLive]);
+
   useEffect(() => {
     if (!room || !joined) return;
-    const refresh = () => {
-      if (!document.hidden) void room.client.refresh(view => updateRoom(room.number, view));
+    let lastRefresh = 0;
+    let inactiveSince: number | undefined;
+    const refresh = (wake = false) => {
+      if (document.hidden || inactiveSince !== undefined || !navigator.onLine) return;
+      lastRefresh = Date.now();
+      setNetwork(previous => previous.online ? previous : { online: true, reconnectedAt: lastRefresh });
+      void room.client.refresh(view => updateRoom(room.number, view), { wake });
     };
-    const timer = setInterval(refresh, tab === 'playing' ? 5_000 : tab === 'queue' ? 10_000 : 15_000);
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('online', refresh);
+    const active = () => {
+      if (document.hidden) return;
+      const now = Date.now();
+      const needsRefresh = (inactiveSince !== undefined && now - inactiveSince >= 15_000) || now - lastRefresh >= 20_000;
+      const connected = navigator.onLine;
+      setNetwork(previous => {
+        if (connected && (needsRefresh || !previous.online)) return { online: true, reconnectedAt: now };
+        if (connected !== previous.online) return { ...previous, online: connected };
+        return previous;
+      });
+      inactiveSince = undefined;
+      // Native foreground, pageshow and visibility events can arrive together.
+      if (needsRefresh || now - lastRefresh >= 1_000) refresh(true);
+    };
+    const inactive = () => { inactiveSince ??= Date.now(); };
+    const visibilityChanged = () => document.hidden ? inactive() : active();
+    const networkReturned = () => refresh(true);
+    const unsubscribeNative = listenForNativeAppState(isActive => isActive ? active() : inactive());
+    refresh();
+    const timer = setInterval(() => {
+      const current = activeTab.current;
+      const interval = pollConnection.current !== 'live' ? 3_000 : current === 'playing' ? 5_000 : current === 'queue' ? 10_000 : 15_000;
+      if (Date.now() - lastRefresh >= interval) refresh();
+    }, 1_000);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('pagehide', inactive);
+    window.addEventListener('pageshow', active);
+    window.addEventListener('online', networkReturned);
     return () => {
+      unsubscribeNative();
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      window.removeEventListener('pagehide', inactive);
+      window.removeEventListener('pageshow', active);
+      window.removeEventListener('online', networkReturned);
     };
-  }, [room, joined, tab]);
+  }, [room, joined]);
 
   function updateRoom(number: number, view: GuestView) {
     if (connection.current !== number) return;
@@ -602,8 +653,7 @@ export function SingerWorkspace({
     setBrowseLibrary(null);
     scrollOffsets.current.set('library', 0);
     if (tab === 'library') workspace.current?.scrollTo(0, 0);
-    const text = normalizeGuestCatalogQuery(value);
-    if (room && snapshot) void room.client.search(text.length >= 2 ? text : '', view => updateRoom(room.number, view));
+    // The room search effect sends only the settled, normalized query.
   }
 
   function toggleBrowse(library: 'host' | 'karaokenerds') {
@@ -704,14 +754,16 @@ export function SingerWorkspace({
   const availableSources: SourceId[] = joined
     ? (snapshot?.sources ?? []).filter(source => canShowRoomCatalogSource(source, guest, hostSnapshotCurrent))
     : sources;
-  const activeFilter = sourceFilter !== 'all' && availableSources.includes(sourceFilter) ? sourceFilter : 'all';
+  const activeFilter = sourceFilter !== 'all' && (joined
+    ? hasRoomCatalogSourceGrant(sourceFilter, guest) : availableSources.includes(sourceFilter)) ? sourceFilter : 'all';
   useEffect(() => {
-    if (sourceFilter !== activeFilter) setSourceFilter(activeFilter);
-  }, [sourceFilter, activeFilter]);
+    if ((!joined || roomLive) && sourceFilter !== activeFilter) setSourceFilter(activeFilter);
+  }, [sourceFilter, activeFilter, joined, roomLive]);
   const roomSongs = guest?.songs.filter(song => canShowRoomCatalogSource(song.source, guest, hostSnapshotCurrent)) ?? [];
   const roomSearchActive = joined && (queryReady || browsingHost);
   const roomSearchPending = roomSearchActive && (guest?.searching ||
-    (guest?.catalogQuery ?? '') !== (queryReady ? normalizedQuery : ''));
+    (guest?.catalogQuery ?? '') !== (queryReady ? normalizedQuery : '') ||
+    guest?.catalogSource !== roomSearchSource);
   const liveSongs = !roomSearchActive || roomSearchPending ? [] :
     browsingHost || activeFilter === 'all' ? roomSongs : roomSongs.filter(song => song.source === activeFilter);
   const stage = snapshot?.stage;
@@ -741,18 +793,24 @@ export function SingerWorkspace({
   const publicCatalogActive = browsingKaraokeNerds || (!joined && queryReady);
   const order = browsingHost ? snapshot?.catalogOrder : publicCatalogActive ? visibleBrowsePages[0]?.order : undefined;
   const roomSearchFailed = roomSearchActive && !roomSearchPending && roomLive && guest?.message === 'Could not search songs. Check your connection.';
-  const searchStatus = resultCount
+  const searchStatus = joined && roomSearchActive && !roomLive
+    ? 'Reconnecting to the room…'
+    : resultCount
     ? resultCount + (resultCount === 1 ? ' result' : ' results')
     : publicCatalogActive
       ? !visibleBrowseSources.length ? '' : browseComplete ? (browsingKaraokeNerds ? 'No songs available to browse.' : 'No matching songs.')
         : visibleBrowsePages.some(page => !page) ? (browsingKaraokeNerds ? 'Loading Karaoke Nerds…' : 'Searching…') : ''
       : joined && roomSearchActive
-      ? !roomLive ? 'Reconnect to load songs from this room.' : roomSearchFailed ? '' : roomSearchPending ? (browsingHost ? 'Loading the host library…' : 'Searching the room…')
+      ? roomSearchFailed ? '' : roomSearchPending ? (browsingHost ? 'Loading the host library…' : 'Searching the room…')
         : browsingHost ? (guest?.nextOffset != null ? '' : 'The host has no saved songs to browse.')
-        : 'No matching songs in this room.' : '';
+        : activeFilter !== 'all' && !snapshot?.catalogSourceFilter && guest?.nextOffset != null
+          ? 'No matching songs from this source on this page. Load more songs to continue.'
+          : 'No matching songs in this room.' : '';
   const revokedSongSheet = sheet?.kind === 'song' && isSubscribedCatalogSource(sheet.song.source) &&
-    (sheet.roomNumber !== room?.number || sheet.hostEpoch !== snapshot?.hostEpoch ||
-      !canShowRoomCatalogSource(sheet.song.source, guest, hostSnapshotCurrent));
+    (!joined || sheet.roomNumber !== room?.number || !!snapshot && sheet.hostEpoch !== snapshot.hostEpoch ||
+      roomLive && !hasRoomCatalogSourceGrant(sheet.song.source, guest));
+  const waitingForSongGrant = sheet?.kind === 'song' && isSubscribedCatalogSource(sheet.song.source) &&
+    !revokedSongSheet && !roomLive;
   useLayoutEffect(() => {
     if (revokedSongSheet) navigate({ ...route, sheet: null }, true);
   }, [revokedSongSheet, route, navigate]);
@@ -815,7 +873,8 @@ export function SingerWorkspace({
           onClick={() => dismissRoomTip(true)}>Got it</button>}
       </div>
       {notice && <p role="status" className="singer-workspace-status">{notice}</p>}
-      {joined && guest?.message && !sheet && <p role="status" className="singer-workspace-status">{guest.message}</p>}
+      {joined && guest?.message && !sheet && (roomLive || guest.uncertain) && !(tab === 'library' && roomSearchFailed) &&
+        <p role="status" className="singer-workspace-status">{guest.message}</p>}
       {!kiosk && playbackDeferrals > 0 && <div className="singer-connection-notice" role="status">
         <p>{playbackDeferralMessage(playbackDeferrals)}</p>
       </div>}
@@ -832,7 +891,7 @@ export function SingerWorkspace({
           </button>
         </div>}
       {joined && room && guest && !roomLive && <div className="singer-connection-notice">
-        <p role="status">Room connection interrupted.{lastUpdated ? ' Last updated at ' + lastUpdated + '.' : ''}</p>
+        <p role="status">Reconnecting to this room automatically.{lastUpdated ? ' Last updated at ' + lastUpdated + '.' : ''}</p>
         <button type="button" className="singer-text-action" disabled={guest.busy} onClick={() => void room.client.reconnect(listener)}>Reconnect</button>
       </div>}
 
@@ -925,7 +984,7 @@ export function SingerWorkspace({
         <p className="singer-result-count" ref={searchStatusRef} tabIndex={-1} role="status" aria-atomic="true">{searchStatus}</p>
         {joined && !browsingKaraokeNerds ? room && guest && roomSearchActive && !roomSearchPending && <>
           {roomSearchFailed && <p role="status">Could not load songs from this room. <button type="button"
-            onClick={() => void room.client.search(normalizedQuery, listener)}>Try Again</button></p>}
+            onClick={() => void room.client.search(queryReady ? normalizedQuery : '', listener, roomSearchSource)}>Try Again</button></p>}
           {liveSongs.length > 0 && <ul className="singer-result-list">{liveSongs.map(song => songRow(song))}</ul>}
           {guest.nextOffset !== null && <button type="button" className="singer-secondary-action"
             disabled={!roomLive || guest.busy || guest.searching} onClick={() => void room.client.more(listener)}>Load More Songs</button>}
@@ -1132,9 +1191,13 @@ export function SingerWorkspace({
         <header className="singer-screen-heading">
           <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="Back to Search"
             disabled={saving} onClick={dismissSheet}><IonIcon icon={chevronBackOutline} aria-hidden="true" /></IonButton>
-          <h1 ref={songHeading} id="singer-song-title" tabIndex={-1}>{sheet.song.title}</h1>
+          <h1 ref={songHeading} id="singer-song-title" tabIndex={-1}>{waitingForSongGrant ? 'Song Details' : sheet.song.title}</h1>
         </header>
-        <SongDetails song={sheetSong ?? sheet.song} brand={sheet.browseSong?.brand}>
+        {waitingForSongGrant && room && guest ? <div className="singer-connection-notice" role="status">
+          <p>Reconnecting to verify this recording.</p>
+          <button type="button" className="singer-text-action" disabled={guest.busy}
+            onClick={() => void room.client.reconnect(listener)}>Reconnect</button>
+        </div> : <SongDetails song={sheetSong ?? sheet.song} brand={sheet.browseSong?.brand}>
           <div className="singer-song-requests">
             {joined && room && guest ? <>
               {canAdjustRequest && <div className="singer-request-adjustments">
@@ -1163,9 +1226,14 @@ export function SingerWorkspace({
                 sheet.browseSong ? <IonButton type="button" className="singer-ion-action" expand="block" fill="outline" shape="round" onClick={() => {
                   search(sheet.song.title.slice(0, 200));
                   dismissSheet();
-                }}>Find in This Room</IonButton> : <p role="status">This recording is no longer available in this room.</p>}
+                }}>Find in This Room</IonButton> : <p role="status">{roomSearchPending || !roomLive
+                  ? 'Checking this recording in the room…' : 'This recording is no longer available in this room.'}</p>}
               {!kiosk && sheetCanQueue && sheetSong && <SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={guest} listen={listener} />}
-              {!roomLive && <p className="mobile-quiet">Reconnect before sending a request.</p>}
+              {!roomLive && <div className="singer-connection-notice">
+                <p role="status">Reconnect before sending a request.</p>
+                <button type="button" className="singer-text-action" disabled={guest.busy}
+                  onClick={() => void room.client.reconnect(listener)}>Reconnect</button>
+              </div>}
               {sheetError && <p role="alert">{sheetError}</p>}
             </> : <IonButton type="button" className="singer-ion-action" expand="block" fill="outline" shape="round" onClick={() => {
               setPendingSong(sheet.song);
@@ -1177,7 +1245,7 @@ export function SingerWorkspace({
             <SingerStarButton store={store} recording={saveRecording(sheet.song, sheet.browseSong)} displayName={snapshot?.singerName} />
             <SaveToSingerPlaylist store={store} recording={saveRecording(sheet.song, sheet.browseSong)} />
           </div>}
-        </SongDetails>
+        </SongDetails>}
       </section>}
     </main>
 

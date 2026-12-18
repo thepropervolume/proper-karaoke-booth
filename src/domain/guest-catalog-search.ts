@@ -10,6 +10,14 @@ export function normalizeGuestCatalogQuery(query: string): string {
   return /(?:^|\s)(?:\p{L}\.)+\p{L}$/u.test(withoutTerminalPeriods) ? trimmed : withoutTerminalPeriods;
 }
 
+/** Normalize typed or pasted input before applying the guest wire length limit. */
+export function prepareGuestCatalogQuery(query: string): string {
+  const normalized = normalizeGuestCatalogQuery(query.replace(/\s+/gu, ' '));
+  if (normalized.length <= 200) return normalized;
+  // Keep Unicode characters intact when the wire limit falls within a surrogate pair.
+  return normalizeGuestCatalogQuery(normalized.slice(0, 200).replace(/[\ud800-\udbff]$/u, ''));
+}
+
 export function matchesCatalogQuery(song: { artist: string; title: string }, query: string): boolean {
   return catalogQueryMatcher(query)(song);
 }
@@ -24,6 +32,7 @@ export function catalogQueryMatcher(query: string): (song: { artist: string; tit
 }
 
 export const GUEST_CATALOG_ORDER_HEADER = 'x-tpv-guest-catalog-order';
+export const GUEST_CATALOG_SOURCE_FILTER_HEADER = 'x-tpv-guest-catalog-source-filter';
 export type GuestCatalogOrder = 'recent' | 'title';
 export const isGuestCatalogVersion = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 

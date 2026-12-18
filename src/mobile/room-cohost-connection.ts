@@ -1,4 +1,5 @@
 import type { CoHostCommand, CoHostReply, CoHostShow } from '../domain/cohost';
+import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import type { SingerClient } from '../remote/client';
 import { canSelectCohostReplacement, cohostUnavailable, type CohostAction, type CohostConnection, type CohostSnapshot, type CohostState } from './cohost-connection';
 
@@ -180,8 +181,10 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
         throw new Error('Reconnect to search the host library.');
       }
       if (show.subscribedSources === undefined) throw new Error('Update the desktop host to search for replacement songs.');
+      const text = prepareGuestCatalogQuery(query);
+      if (text.length < 2) return [];
       const active = lifecycle, sequence = ++issued;
-      const command = { ...commandBase(show), action: 'search' as const, query };
+      const command = { ...commandBase(show), action: 'search' as const, query: text };
       let reply: CoHostReply;
       try {
         reply = await client.coHost(accountToken, command);

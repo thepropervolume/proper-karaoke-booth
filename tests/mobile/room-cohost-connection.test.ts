@@ -103,6 +103,7 @@ test('co-host replacement search rejects legacy hosts and requires the current s
     async coHost(_account, command) {
       if (!command) return { role: 'session', show: snapshot };
       assert.equal(command.action, 'search');
+      assert.equal(command.action === 'search' && command.query, 'track');
       searches++;
       return { role: 'session', show: snapshot, outcome: 'applied', songs: [
         { id: 'local-test', title: 'Local track', artist: 'Example', source: 'local' },
@@ -113,7 +114,7 @@ test('co-host replacement search rejects legacy hosts and requires the current s
     },
   });
   const stop = connection.subscribe(() => {});
-  const search = async () => (await connection.searchSongs('track', new AbortController().signal)).map(song => song.id);
+  const search = async () => (await connection.searchSongs(' '.repeat(250) + 'track...  ', new AbortController().signal)).map(song => song.id);
   try {
     await nextTurn();
     await assert.rejects(search, /Update the desktop host/);
@@ -122,6 +123,8 @@ test('co-host replacement search rejects legacy hosts and requires the current s
     page.dispatchEvent(new Event('visibilitychange'));
     await nextTurn();
     assert.deepEqual(await search(), ['local-test', 'karafun-test']);
+    assert.deepEqual(await connection.searchSongs(' \n... ', new AbortController().signal), []);
+    assert.equal(searches, 1);
     // A command reply can announce revocation before the next regular poll.
     snapshot = { ...show, subscribedSources: ['partytyme'] };
     assert.deepEqual(await search(), ['local-test', 'partytyme-test']);

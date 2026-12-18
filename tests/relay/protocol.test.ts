@@ -250,8 +250,16 @@ test('host reply envelope is bounded, strict and separately projects by the pend
 
 
 test('catalog search remains authenticated, bounded, and strictly scoped', () => {
-  assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50,query:'Nada Surf'},secret),{operation:'catalog',payload:{offset:0,limit:50,query:'Nada Surf'},session:secret});
-  for (const query of ['x'.repeat(201),'bad\nquery',12]) assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),null);
+  for (const [query, normalized] of [
+    ['Nada Surf', 'Nada Surf'], ['  Nada Surf  ', 'Nada Surf'], ['\u00a0Nada  Surf\u2003', 'Nada  Surf'],
+    ['', ''], ['   ', ''], ['x'.repeat(200), 'x'.repeat(200)],
+  ]) assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),
+    {operation:'catalog',payload:{offset:0,limit:50,query:normalized},session:secret});
+  assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50},secret),
+    {operation:'catalog',payload:{offset:0,limit:50},session:secret});
+  for (const query of ['x'.repeat(201), ' '.repeat(201), ' ' + 'x'.repeat(199) + ' ',
+    'bad\nquery', '\tsong', 'song\r', '\u0000song', 'song\u007f', 'song\ufffd', 12, null])
+    assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),null);
   assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query:'song'}),null);
   assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query:'song',path:'/private'},secret),null);
 });
