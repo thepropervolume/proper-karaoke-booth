@@ -1,0 +1,258 @@
+[
+  {
+    "file": "booth-play-link-regular-day-390.png",
+    "channel": "regular",
+    "theme": "day",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "url": "https://release.thepropervolume.com/booth/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "20501c60dbe54f5b629c2ad05c8c5063564c73a6c07500a12794b78c8f61d6e9",
+    "bytes": 62294,
+    "sectionBounds": {
+      "x": 14,
+      "y": 15.796875,
+      "width": 362,
+      "height": 258.78125
+    }
+  },
+  {
+    "file": "booth-play-link-regular-day-1440.png",
+    "channel": "regular",
+    "theme": "day",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "url": "https://release.thepropervolume.com/booth/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "4b04d991486c3009ee518044f3cccf42760ecc6e6f70233f27b8a71193897d0d",
+    "bytes": 115334,
+    "sectionBounds": {
+      "x": 176,
+      "y": 16.453125,
+      "width": 1088,
+      "height": 113.703125
+    }
+  },
+  {
+    "file": "booth-play-link-regular-night-390.png",
+    "channel": "regular",
+    "theme": "night",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "url": "https://release.thepropervolume.com/booth/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "604c1f41f26830b3b134bf52ac878fb5afc95d44987ae19a6606b173786b282b",
+    "bytes": 60144,
+    "sectionBounds": {
+      "x": 14,
+      "y": 15.796875,
+      "width": 362,
+      "height": 258.78125
+    }
+  },
+  {
+    "file": "booth-play-link-regular-night-1440.png",
+    "channel": "regular",
+    "theme": "night",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "url": "https://release.thepropervolume.com/booth/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "30ff2af8c61d4d151fe94f09389513e16cb34ac1afe847ee352b5d0995f38028",
+    "bytes": 112469,
+    "sectionBounds": {
+      "x": 176,
+      "y": 16.453125,
+      "width": 1088,
+      "height": 113.703125
+    }
+  },
+  {
+    "file": "booth-play-link-beta-day-390.png",
+    "channel": "beta",
+    "theme": "day",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "url": "https://release.thepropervolume.com/booth/beta/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "2d5d9d7e42f9327626576454b74dec107b6e9b2517b0ac52c1cbe13c01d37774",
+    "bytes": 67918,
+    "sectionBounds": {
+      "x": 14,
+      "y": 16.21875,
+      "width": 362,
+      "height": 258.78125
+    }
+  },
+  {
+    "file": "booth-play-link-beta-day-1440.png",
+    "channel": "beta",
+    "theme": "day",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "url": "https://release.thepropervolume.com/booth/beta/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "bfe74326fb1eeb6531ea269110cd88b68986ad5607d0a8445ad02a8558b2a26e",
+    "bytes": 121470,
+    "sectionBounds": {
+      "x": 176,
+      "y": 16.421875,
+      "width": 1088,
+      "height": 169.703125
+    }
+  },
+  {
+    "file": "booth-play-link-beta-night-390.png",
+    "channel": "beta",
+    "theme": "night",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "url": "https://release.thepropervolume.com/booth/beta/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "2f0c6fde93b75504039531477598b417b712e1be6c657dc0f5af74fe9b9749d0",
+    "bytes": 66843,
+    "sectionBounds": {
+      "x": 14,
+      "y": 16.21875,
+      "width": 362,
+      "height": 258.78125
+    }
+  },
+  {
+    "file": "booth-play-link-beta-night-1440.png",
+    "channel": "beta",
+    "theme": "night",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "url": "https://release.thepropervolume.com/booth/beta/#mobile",
+    "links": [
+      {
+        "text": "Download on the App Store",
+        "url": "https://apps.apple.com/app/id6838505810"
+      },
+      {
+        "text": "Get it on Google Play",
+        "url": "https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"
+      },
+      {
+        "text": "Open Live Queue in your browser",
+        "url": "https://queue.thepropervolume.com/app/"
+      }
+    ],
+    "sha256": "edab79e8a71a3ab6424875a82552fcc87cb27f045b7a41bde12c1a3944fe68e1",
+    "bytes": 118324,
+    "sectionBounds": {
+      "x": 176,
+      "y": 16.421875,
+      "width": 1088,
+      "height": 169.703125
+    }
+  }
+]
