@@ -77,7 +77,7 @@ import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { guestKaraokeNerdsPage, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
 import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
-import { karaFunCatalogNumber } from '../domain/karafun';
+import { karaFunAccountReady, karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
@@ -462,7 +462,7 @@ function recordShowEvents(previous: ShowState, next: ShowState, origin: 'desktop
     eventLog.record('debug', 'Queue', next.manualQueueOrder?.length ? 'Manual rotation order updated.' : 'Automatic rotation order restored.');
 }
 
-const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabled: settings.providerCatalogEnabled, providerCatalogProfiles: settings.providerCatalogProfiles, sourceVisibility: settings.sourceVisibility, policy: state.policy, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist, karaFunConnected: karaFunAccount?.status().state === 'connected' }));
+const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabled: settings.providerCatalogEnabled, providerCatalogProfiles: settings.providerCatalogProfiles, sourceVisibility: settings.sourceVisibility, policy: state.policy, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist, karaFunConnected: karaFunAccountReady(karaFunAccount?.status()) }));
 const youtubeSearch = new YouTubeSearchService(() => ({ ...settings, youtubeSearchEnabled: settings.youtubeSearchEnabled && settings.sourceVisibility.youtube, policy: state.policy }), { resolveExecutable: resolveMediaDownloader });
 // In-flight discovery replies must not reappear after a source is toggled.
 let sourceVisibilityRevision = 0;
@@ -1279,7 +1279,7 @@ function queueDisplaySnapshot(surface: 'venue' | 'intermission'): SingerQueueDis
   const showSongsSung = venue ? settings.showQueueDisplaySongsSung : settings.showIntermissionSongsSung;
   const now = Date.now();
   const queue = projectSingerQueue(state, settings, now, { content, showPoints, showSongsSung }, (id, provider) => {
-    if (provider === 'karafun' && karaFunAccount?.status().state !== 'connected') return false;
+    if (provider === 'karafun' && !karaFunAccountReady(karaFunAccount?.status())) return false;
     if (provider === 'partytyme') {
       const account = partyTymeAccount?.status();
       if (account?.state !== 'connected' || !account.premium) return false;
@@ -2351,7 +2351,7 @@ async function reconcileLocalControl(): Promise<void> {
     getLibrary: (query, signal) => {
       available(signal);
       const saved = searchableVersions(state, { ...settings, recordingFilenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
-        (version.source?.provider !== 'karafun' || karaFunAccount?.status().state === 'connected') &&
+        (version.source?.provider !== 'karafun' || karaFunAccountReady(karaFunAccount?.status())) &&
         (version.source?.provider !== 'partytyme' || partyTymeAccount?.status().state === 'connected'));
       return projectControlLibrary(state, saved, query);
     },
@@ -2775,6 +2775,11 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
         return { ok: true, versionId: version.id, notice: 'Song saved to the library. Choose Play Song Now again to start it.' };
       if (ready) {
         if (queueMediaReady(version.id)) return hostPlayNow(version.id);
+        const sourceProblem = queuedSourceProblem(version);
+        if (sourceProblem) return { ...sourceProblem, versionId: version.id };
+        const failure = (source === 'karafun' ? karaFunHost.status() : source === 'partytyme' ? partyTymeHost.status() : [])
+          .find(item => item.versionId === version.id && item.phase === 'failed');
+        if (failure?.message) return { ...fileProblem(version.id, failure.message), versionId: version.id };
         return { ...fileProblem(version.id, 'This song could not be prepared.'), versionId: version.id };
       }
     }
@@ -2879,6 +2884,8 @@ function queuedSourceProblem(version: Version): TransportResult | null {
     const account = provider === 'karafun' ? karaFunAccount?.status() : partyTymeAccount?.status();
     const name = provider === 'karafun' ? 'KaraFun' : 'Party Tyme';
     if (account?.state === 'connecting') return { ok: false, preparing: true, error: `Connecting to ${name}.` };
+    if (provider === 'karafun' && !karaFunAccountReady(account)) return recordingFileProblem(version.id,
+      account?.message ?? 'Sign in to KaraFun in Sources before playing this recording.');
     if (account?.state !== 'connected') return recordingFileProblem(version.id, `Sign in to ${name} in Sources before playing this recording.`);
     if (provider === 'partytyme' && !partyTymeAccount?.status().premium)
       return recordingFileProblem(version.id, 'Connect Party Tyme Premium in Sources before playing this recording.');
@@ -3049,6 +3056,14 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
           error instanceof Error ? error.message : 'This provider could not authorize the recording. Try again in Sources.');
       }
       if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+      // Authorization may have verified and installed a newer protected cache
+      // entry. Check the actual authorized recording before hashing it.
+      if (nativeMedia && versionId) {
+        const authorized = store.media(versionId);
+        if (!authorized || authorized.path !== nativeMedia.path || authorized.fingerprint !== nativeMedia.fingerprint)
+          return recordingFileProblem(versionId, 'The KaraFun recording changed while authorizing playback. Retry preparation in Sources.');
+        media = authorized;
+      }
       const check = new AbortController(); mediaChecks.add(check);
       let sourceIdentity: MediaIdentity;
       try {
@@ -3559,9 +3574,17 @@ else {
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
   });
+  let karaFunSessionRevision = karaFunAccount.revision();
   karaFunAccount.subscribe(value => {
-    if (activeKaraFun) { pauseForOutputLoss(); activeKaraFun = null; publishDisplay(); }
-    karaFunHost.accountChanged();
+    if (value.revision !== karaFunSessionRevision) {
+      karaFunSessionRevision = value.revision;
+      if (activeKaraFun) { pauseForOutputLoss(); activeKaraFun = null; publishDisplay(); }
+      karaFunHost.accountChanged();
+    } else {
+      // A playback-route warning may leave the account session and current
+      // authorized performance intact while requiring reauthentication for new turns.
+      karaFunHost.invalidateSearch(); karaFunHost.sync(); showAdvance.changed(); publishDisplay();
+    }
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-account', value);
   });
   partyTymeAccount = new PartyTymeAccount({

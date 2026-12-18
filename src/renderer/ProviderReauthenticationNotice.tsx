@@ -18,7 +18,7 @@ export function ProviderReauthenticationNotice({ karaFun, partyTyme, karaFunStat
   partyTymeStatus: PartyTymeStatus;
   enabled: { karafun: boolean; partytyme: boolean };
 }) {
-  const [dismissed, setDismissed] = useState<ProviderName[]>([]);
+  const [dismissed, setDismissed] = useState<Partial<Record<ProviderName, number>>>({});
   const [active, setActive] = useState<ProviderName>();
   const [failure, setFailure] = useState<ProviderName>();
   const inFlight = useRef(false);
@@ -29,13 +29,15 @@ export function ProviderReauthenticationNotice({ karaFun, partyTyme, karaFunStat
     name: 'Party Tyme', enabled: enabled.partytyme, status: partyTymeStatus,
     reconnect: () => partyTymeStatus.retrySavedSignIn ? partyTyme.retrySavedSignIn() : partyTyme.signIn()
   });
-  const visible = providers.filter(provider => provider.enabled && !dismissed.includes(provider.name));
+  const visible = providers.filter(provider => provider.enabled && dismissed[provider.name] !== provider.status.revision);
   // A provider still restoring its session cannot hide a confirmed expiry
   // from a different provider. An expired state also covers older snapshots.
   const needsSignIn = visible.filter(({ name, status }) => status.state === 'expired' ||
     (status.reauthenticationRequired && (status.state !== 'connecting' || name === active)));
   if (!needsSignIn.length) return null;
-  const message = needsSignIn.length === 1 ? `${needsSignIn[0].name} needs you to sign in again.` : 'KaraFun and Party Tyme need you to sign in again.';
+  const message = needsSignIn.length === 1
+    ? needsSignIn[0].status.message || `${needsSignIn[0].name} needs you to sign in again.`
+    : 'KaraFun and Party Tyme need you to sign in again.';
 
   async function reconnect(provider: Provider) {
     if (inFlight.current) return;
@@ -47,7 +49,7 @@ export function ProviderReauthenticationNotice({ karaFun, partyTyme, karaFunStat
 
   return <div className="provider-reauthentication-notice">
     <HostNotice label="Source sign-in" tone="error" title="Source sign-in required" message={message}
-      onDismiss={() => setDismissed(current => [...current, ...needsSignIn.map(({ name }) => name)])}>
+      onDismiss={() => setDismissed(current => ({ ...current, ...Object.fromEntries(needsSignIn.map(({ name, status }) => [name, status.revision])) }))}>
       <div className="host-notice__actions">
         {needsSignIn.map(provider => <button type="button" key={provider.name} disabled={!!active}
           aria-label={`Re-authenticate ${provider.name}`} onClick={() => void reconnect(provider)}>
