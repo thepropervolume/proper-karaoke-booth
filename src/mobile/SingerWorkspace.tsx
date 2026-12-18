@@ -244,8 +244,6 @@ export function SingerWorkspace({
   const [accountRoom, setAccountRoom] = useState<{ email: string; slug: string } | null>(null);
   const [room, setRoom] = useState<CurrentRoom | null>(null);
   const [guest, setGuest] = useState<GuestView | null>(null);
-  const pollConnection = useRef(guest?.connection);
-  pollConnection.current = guest?.connection;
   const switchingTo = useRef<CurrentRoom | null>(null);
   const [switchView, setSwitchView] = useState<GuestView | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -286,6 +284,8 @@ export function SingerWorkspace({
   // After the network returns, wait for a fresh snapshot from this host.
   const hostSnapshotCurrent = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
   const roomLive = joined && guest?.connection === 'live' && hostSnapshotCurrent;
+  const pollLive = useRef(roomLive);
+  pollLive.current = roomLive;
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
   const playbackDeferrals = roomLive ? snapshot?.stage?.playbackDeferrals?.length ?? 0 : 0;
   const roomRules = snapshot?.roomRules;
@@ -411,14 +411,24 @@ export function SingerWorkspace({
     if (!room || !joined) return;
     let lastRefresh = 0;
     let inactiveSince: number | undefined;
+    let nativeActive: boolean | undefined;
+    const inForeground = () => nativeActive ?? !document.hidden;
     const refresh = (wake = false) => {
-      if (document.hidden || inactiveSince !== undefined || !navigator.onLine) return;
-      lastRefresh = Date.now();
-      setNetwork(previous => previous.online ? previous : { online: true, reconnectedAt: lastRefresh });
-      void room.client.refresh(view => updateRoom(room.number, view), { wake });
+      if (!inForeground() || inactiveSince !== undefined || (!navigator.onLine && nativeActive !== true)) return;
+      const startedAt = Date.now();
+      lastRefresh = startedAt;
+      if (navigator.onLine) setNetwork(previous => previous.online ? previous : { online: true, reconnectedAt: startedAt });
+      void room.client.refresh(view => {
+        updateRoom(room.number, view);
+        // Native HTTP may be reachable before the WebView delivers its online event.
+        if (connection.current === room.number && nativeActive === true && view.connection === 'live' &&
+            (view.lastUpdatedAt ?? 0) >= startedAt) {
+          setNetwork(previous => previous.online ? previous : { online: true, reconnectedAt: startedAt });
+        }
+      }, { wake });
     };
     const active = () => {
-      if (document.hidden) return;
+      if (!inForeground()) return;
       const now = Date.now();
       const needsRefresh = (inactiveSince !== undefined && now - inactiveSince >= 15_000) || now - lastRefresh >= 20_000;
       const connected = navigator.onLine;
@@ -432,24 +442,34 @@ export function SingerWorkspace({
       if (needsRefresh || now - lastRefresh >= 1_000) refresh(true);
     };
     const inactive = () => { inactiveSince ??= Date.now(); };
-    const visibilityChanged = () => document.hidden ? inactive() : active();
+    const visibilityChanged = () => {
+      if (nativeActive === undefined) {
+        if (document.hidden) inactive();
+        else active();
+      }
+    };
+    const pageHidden = () => { if (nativeActive === undefined) inactive(); };
     const networkReturned = () => refresh(true);
-    const unsubscribeNative = listenForNativeAppState(isActive => isActive ? active() : inactive());
+    const unsubscribeNative = listenForNativeAppState(isActive => {
+      nativeActive = isActive;
+      if (isActive) active();
+      else inactive();
+    });
     refresh();
     const timer = setInterval(() => {
       const current = activeTab.current;
-      const interval = pollConnection.current !== 'live' ? 3_000 : current === 'playing' ? 5_000 : current === 'queue' ? 10_000 : 15_000;
+      const interval = !pollLive.current ? 3_000 : current === 'playing' ? 5_000 : current === 'queue' ? 10_000 : 15_000;
       if (Date.now() - lastRefresh >= interval) refresh();
     }, 1_000);
     document.addEventListener('visibilitychange', visibilityChanged);
-    window.addEventListener('pagehide', inactive);
+    window.addEventListener('pagehide', pageHidden);
     window.addEventListener('pageshow', active);
     window.addEventListener('online', networkReturned);
     return () => {
       unsubscribeNative();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', visibilityChanged);
-      window.removeEventListener('pagehide', inactive);
+      window.removeEventListener('pagehide', pageHidden);
       window.removeEventListener('pageshow', active);
       window.removeEventListener('online', networkReturned);
     };
