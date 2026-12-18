@@ -68,11 +68,13 @@ export function compileSongBlacklist(value: GlobalSongBlacklist): SongBlacklistM
   const artists = new Set(parseArtistBlacklist(value.artistBlacklist).map(normalizeBlacklistIdentity));
   const songs = new Set(parseSongBlacklist(value.songBlacklist).map(song => songKey(song.artist, song.title)));
   const match = (song: SongIdentity): BlacklistMatch => {
-    const artist = typeof song.artist === 'string' ? song.artist : '';
-    if (artists.has(normalizeBlacklistIdentity(artist)) ||
-        song.artists?.some(name => typeof name === 'string' && artists.has(normalizeBlacklistIdentity(name)))) return 'artist';
-    if (typeof song.title !== 'string' || !normalizeBlacklistIdentity(song.title)) return null;
-    return songs.has(songKey(artist, song.title)) ? 'song' : null;
+    if (!artists.size && !songs.size) return null;
+    const artist = typeof song.artist === 'string' ? normalizeBlacklistIdentity(song.artist) : '';
+    if (artists.size && (artists.has(artist) ||
+        song.artists?.some(name => typeof name === 'string' && artists.has(normalizeBlacklistIdentity(name))))) return 'artist';
+    if (!songs.size || typeof song.title !== 'string') return null;
+    const title = normalizeBlacklistIdentity(song.title);
+    return title && songs.has(JSON.stringify([artist, title])) ? 'song' : null;
   };
   return Object.freeze({ match, isBlocked: (song: SongIdentity) => match(song) !== null });
 }

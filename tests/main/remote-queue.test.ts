@@ -48,6 +48,38 @@ test('singer presence follows authenticated room refreshes and expires without a
   } finally { s.db.close(); }
 });
 
+test('cached guest library sees updated source access, blacklist rules and persisted content', () => {
+  let allowed = true;
+  const filenames = Object.freeze({});
+  const preferences = { ...DEFAULT_SETTINGS, artistBlacklist: [] as string[], versionAvailable: () => allowed,
+    recordingFilenames: () => filenames };
+  const s = setup(preferences);
+  try {
+    const queue = s.service();
+    const { session } = queue.join(queue.createInvitation(5000), 'join-guest-cache', secret(), 'Example Singer', 0);
+    const snapshot = () => queue.snapshot(session);
+    const first = snapshot();
+    assert.deepEqual(first.catalog.map(song => song.id), ['version-clean']);
+    assert.equal(snapshot().catalogVersion, first.catalogVersion);
+    allowed = false;
+    assert.deepEqual(snapshot().catalog, []);
+    allowed = true;
+    preferences.artistBlacklist.push('Artist');
+    assert.deepEqual(snapshot().catalog, []);
+    preferences.artistBlacklist.length = 0;
+    assert.deepEqual(snapshot().catalog.map(song => song.id), ['version-clean']);
+
+    const state = s.read();
+    state.versions[0].title = 'Renamed clean song';
+    s.db.prepare('UPDATE show_state SET value = ?').run(JSON.stringify(state));
+    assert.equal(snapshot().catalog[0].title, 'Renamed clean song');
+    assert.equal(queue.catalog(session, 0, 50, 'Renamed.').items[0].id, 'version-clean');
+    state.singers[0].archived = true;
+    s.db.prepare('UPDATE show_state SET value = ?').run(JSON.stringify(state));
+    assert.throws(snapshot, /Guest access denied/);
+  } finally { s.db.close(); }
+});
+
 test('admission and resume credentials are scoped, revocable and time limited', () => {
   const s = setup();
   try {
