@@ -49,7 +49,13 @@ jobs:
           $cliName = if ([version]$candidate -ge [version]'0.10.22') { 'karabooth-cli' } else { 'tpv-karaoke-booth' }
           $originalUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           $programsDirectory = [Environment]::GetFolderPath('Programs')
-          $shortcutName = 'The Proper Volume Karaoke Booth.lnk'
+          function Get-StartShortcutName($version) {
+            if ([version]$version -gt [version]'0.10.49') { return 'KaraBooth.lnk' }
+            return 'The Proper Volume Karaoke Booth.lnk'
+          }
+          $baselineShortcutName = Get-StartShortcutName $baseline
+          $baselineShortcut = Join-Path $programsDirectory $baselineShortcutName
+          $shortcutName = Get-StartShortcutName $candidate
           $shortcut = Join-Path $programsDirectory $shortcutName
           $shell = New-Object -ComObject WScript.Shell
 
@@ -93,6 +99,10 @@ jobs:
               }
               throw "Fresh setup did not install both executables at $defaultDir."
             }
+            $machineShortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $shortcutName
+            if (!(Test-Path -LiteralPath $machineShortcut -PathType Leaf) -or $shell.CreateShortcut($machineShortcut).TargetPath -ine $defaultExe) {
+              throw 'Fresh system setup did not register the expected Start menu shortcut.'
+            }
             $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
             if (@($machinePath.Split(';') | Where-Object { $_ -ieq $defaultDir }).Count -ne 1) {
               throw 'Default setup did not register machine PATH exactly once.'
@@ -104,6 +114,7 @@ jobs:
             Invoke-SilentProcess $uninstaller[0].FullName '/S'
             for ($attempt = 0; $attempt -lt 15 -and (Test-Path -LiteralPath $defaultExe); $attempt++) { Start-Sleep -Seconds 1 }
             if (Test-Path -LiteralPath $defaultExe) { throw 'Uninstall left the default executable in place.' }
+            if (Test-Path -LiteralPath $machineShortcut) { throw 'Uninstall left the system Start shortcut in place.' }
             if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $originalMachinePath) {
               throw 'Uninstall failed to restore the original machine PATH.'
             }
@@ -117,9 +128,9 @@ jobs:
             if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Expected installed program is missing.' }
             $mode = if ($version -eq $baseline) { 'seed' } else { 'verify' }
             if ($mode -eq 'seed' -and $cliName -eq 'karabooth-cli') {
-              if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'The baseline Start shortcut is missing.' }
+              if (!(Test-Path -LiteralPath $baselineShortcut -PathType Leaf)) { throw 'The baseline Start shortcut is missing.' }
               # Use a property independent of description/search metadata to detect recreation.
-              $originalLink = $shell.CreateShortcut($shortcut)
+              $originalLink = $shell.CreateShortcut($baselineShortcut)
               $originalLink.WindowStyle = 3
               $originalLink.Save()
             }
@@ -133,6 +144,9 @@ jobs:
             if ($installed.Count -ne 1 -or $installed[0].DisplayName -cne 'The Proper Volume Karaoke Booth' -or
                 $installed[0].DisplayVersion -ne $candidate) { throw 'Installed Apps must show one stable name and a separate version.' }
             if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'The registered Start shortcut is missing after upgrade.' }
+            if ($baselineShortcutName -ne $shortcutName -and (Test-Path -LiteralPath $baselineShortcut)) {
+              throw 'The old Start shortcut was left behind after upgrade.'
+            }
             $updatedLink = $shell.CreateShortcut($shortcut)
             if ($updatedLink.TargetPath -ine $exe -or $updatedLink.WindowStyle -ne 3) {
               throw 'The in-place upgrade changed the existing Start shortcut target or window style.'
@@ -166,6 +180,7 @@ jobs:
           Invoke-SilentProcess $uninstaller[0].FullName '/S'
           for ($attempt = 0; $attempt -lt 15 -and (Test-Path -LiteralPath $exe); $attempt++) { Start-Sleep -Seconds 1 }
           if (Test-Path -LiteralPath $exe) { throw 'The installed executable remains after uninstall.' }
+          if (Test-Path -LiteralPath $shortcut) { throw 'The Start shortcut remains after uninstall.' }
           if (!(Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'tpv-install-qa-profile/show.sqlite'))) { throw 'The isolated show disappeared after uninstall.' }
           if ($expectCli -and [Environment]::GetEnvironmentVariable('Path', 'User') -cne $originalUserPath) {
             throw 'Uninstall failed to restore the original user PATH.'

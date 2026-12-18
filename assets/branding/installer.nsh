@@ -103,7 +103,7 @@ FunctionEnd
   FunctionEnd
 !macroend
 
-; Update the existing Start shortcut in place so upgrades preserve its identity.
+; Update the Start shortcut after the stock installer preserves or renames it.
 !macro UpdateStartMenuSearchTerms
   ; Recover a missing Start entry while retaining the existing link in-place.
   ${IfNot} ${FileExists} "$newStartMenuLink"

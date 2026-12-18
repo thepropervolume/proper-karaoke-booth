@@ -5,6 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collectRelease, fileRecord, installerNames, mobileInstallerNames, MOBILE_PLATFORMS, PLANNING_NAMES, PLATFORMS, releaseAssetNames, releaseIdentity, releaseVersion, sha256, versionChanged } from '../../scripts/release-artifacts.mjs';
 import { GitHubReleaseApi, publishRelease, releasePlan } from '../../scripts/github-release.mjs';
+import desktopConfig from '../../electron-builder.config.mjs';
+
+test('Windows Start menu uses the KaraBooth brand and retains the installed application identity', () => {
+  assert.equal(desktopConfig.nsis.shortcutName, 'KaraBooth');
+  assert.equal(desktopConfig.nsis.createStartMenuShortcut, true);
+  assert.equal(desktopConfig.appId, 'com.thepropervolume.karaokebooth');
+  assert.equal(desktopConfig.productName, 'The Proper Volume Karaoke Booth');
+  assert.equal(desktopConfig.nsis.uninstallDisplayName, desktopConfig.productName);
+  assert.equal(desktopConfig.executableName, 'proper-karaoke-booth');
+});
 
 const version = '0.8.0', commit = 'a'.repeat(40), otherCommit = 'b'.repeat(40), sourceSha256 = 'c'.repeat(64);
 const save = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value) + '\n');
