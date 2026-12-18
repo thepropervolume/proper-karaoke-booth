@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { KaraFunAccountStatus, KaraFunBridge } from '../domain/karafun';
 import type { PartyTymeBridge, PartyTymeStatus } from '../domain/partytyme';
 import { HostNotice } from './HostNotice';
@@ -22,6 +22,16 @@ export function ProviderReauthenticationNotice({ karaFun, partyTyme, karaFunStat
   const [active, setActive] = useState<ProviderName>();
   const [failure, setFailure] = useState<ProviderName>();
   const inFlight = useRef(false);
+  const karaFunNeedsSignIn = karaFunStatus.state === 'expired' || karaFunStatus.reauthenticationRequired === true;
+  const partyTymeNeedsSignIn = partyTymeStatus.state === 'expired' || partyTymeStatus.reauthenticationRequired === true;
+  useEffect(() => {
+    setDismissed(current => {
+      const next = { ...current };
+      if (!karaFunNeedsSignIn) delete next.KaraFun;
+      if (!partyTymeNeedsSignIn) delete next['Party Tyme'];
+      return Object.keys(next).length === Object.keys(current).length ? current : next;
+    });
+  }, [karaFunNeedsSignIn, partyTymeNeedsSignIn]);
   const providers: Provider[] = [{
     name: 'KaraFun', enabled: enabled.karafun, status: karaFunStatus, reconnect: () => karaFun.signIn()
   }];
