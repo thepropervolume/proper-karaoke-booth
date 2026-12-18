@@ -77,12 +77,13 @@ test('the real relay keeps room snapshots responsive and scopes catalog searches
   );
   store.save(initial);
 
-  let plan = 'S';
+  let plan = 'S', playbackRejected = false;
   const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'synthetic-session-key' }), fetch: async input => {
     const url = new URL(String(input));
     assert.equal(url.origin, 'https://api.karafun.com');
     if (url.pathname === '/session/info') return envelope(`<session><key>synthetic-session-key</key><user_id>123</user_id><plan>${plan}</plan></session>`);
     if (url.pathname === '/search/top') return envelope('<list><song id="123"/></list>');
+    if (url.pathname === '/song/request' && playbackRejected) return new Response(null, { status: 401 });
     assert.equal(url.pathname, '/song/info');
     return envelope('<song id="123" len="180" explicit="0"><title>Midnight Premium</title><artist>Example Band</artist></song>');
   } });
@@ -196,6 +197,25 @@ test('the real relay keeps room snapshots responsive and scopes catalog searches
     assert.equal(store.load()!.playback, null);
 
     const paidSelection = parseGuestCatalog(await call('catalog', { offset: 0, limit: 10, query: 'Midnight Premium', source: 'karafun' }), 0, 10).items[0];
+    // The search/session endpoint may continue to accept a subscription while
+    // playback authorization has ceased to work. The same room must withdraw
+    // that source and refuse a selection issued before the rejection.
+    playbackRejected = true;
+    await assert.rejects(account.requestMedia({ catalog: 'catalog', songId: '123' }), { code: 'playback-authorization' });
+    assert.equal(account.status().state, 'connected');
+    assert.equal(account.status().reauthenticationRequired, true);
+    const authorizationLost = await snapshot();
+    assert.ok(!authorizationLost.sources?.includes('karafun'));
+    const denied = await call('request', { command: { commandId: randomUUID(), showId: authorizationLost.showId, hostEpoch: authorizationLost.hostEpoch,
+      expectedRevision: authorizationLost.revision, versionId: paidSelection.id } });
+    assert.equal(denied.ok, false);
+    playbackRejected = false;
+    assert.equal((await account.connect()).reauthenticationRequired, undefined);
+    const authorizationRestored = await snapshot();
+    assert.ok(authorizationRestored.subscribedSources?.includes('karafun'));
+    assert.equal(authorizationRestored.singerId, first.singerId);
+    assert.equal(store.load()!.requests.length, cases.length);
+
     await account.disconnect();
     plan = 'F';
     await account.connect();
