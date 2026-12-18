@@ -54,7 +54,7 @@ async function executable(stage, temp, platform, provenance) {
   assert.equal(versionLine, 'karabooth-cli ' + provenance.version, 'Packaged CLI version does not match its build.');
   assert.equal(commitLine, 'Commit: ' + provenance.commit, 'Packaged CLI commit does not match its build.');
   assert.equal(builtLine, 'Build date: ' + provenance.builtAt, 'Packaged CLI build date does not match its source provenance.');
-  assert.match(run(program, ['--help']), /Usage: karabooth-cli/);
+  assert.match(run(program, ['--help', '--quiet']), /Usage: karabooth-cli/);
   await writeCliCompletions(join(stage, 'completions'), shell => run(program, ['completion', shell]));
   await copyFile(join(ROOT, 'LICENSE'), join(stage, 'LICENSE'));
   await copyFile(join(ROOT, 'LICENSING.md'), join(stage, 'LICENSING.md'));
