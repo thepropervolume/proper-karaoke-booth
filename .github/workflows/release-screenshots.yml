@@ -41,5 +41,8 @@ jobs:
           PUBLISHED_COMMIT: ${{ inputs.published_commit }}
         run: |
           version=$(node -p 'require("./package.json").version')
+          beta_tag=$(node --input-type=module -e 'import { createRequire } from "node:module"; import { releaseIdentity } from "./scripts/release-artifacts.mjs"; console.log(releaseIdentity(createRequire(import.meta.url)("./package.json")).betaTag ?? "")')
+          beta_args=()
+          if [[ -n "$beta_tag" ]]; then beta_args+=(--beta-tag "$beta_tag"); fi
           python3 scripts/sync-github-releases.py booth --apply --screenshots-only \
-            --expected-version "$version" --expected-commit "$PUBLISHED_COMMIT"
+            --expected-version "$version" --expected-commit "$PUBLISHED_COMMIT" "${beta_args[@]}"

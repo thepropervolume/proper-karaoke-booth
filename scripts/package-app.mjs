@@ -12,7 +12,7 @@ import { build as bundle } from 'esbuild';
 import electronBuilder from 'electron-builder';
 import configuration from '../electron-builder.config.mjs';
 import { productionDependencyNotices } from './production-notices.mjs';
-import { installerNames } from './release-artifacts.mjs';
+import { installerNames, releaseIdentity } from './release-artifacts.mjs';
 import { controlCliBuildMetadata, controlCliDefines, writeCliCompletions } from './control-cli-build.mjs';
 import { boothAppStream, readScreenshotGallery } from './release-screenshots.mjs';
 
@@ -78,6 +78,7 @@ async function buildMacInstaller(app, architecture, version) {
 
 try {
   const metadata = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
+  const { betaTag } = releaseIdentity(metadata);
   const sourceCommit = git('rev-parse', 'HEAD');
   const sourceStatus = git('status', '--porcelain');
   if (!/^0\.\d+\.\d+$/.test(metadata.version)) throw new Error('Development packaging expects a 0.x.y version until official release approval.');
@@ -87,7 +88,7 @@ try {
     const directory = join(repo, 'docs', 'screenshots');
     const gallery = await readScreenshotGallery(directory, 'booth', metadata.version);
     const metainfo = join(stage, configuration.appId + '.metainfo.xml');
-    await writeFile(metainfo, boothAppStream(gallery, configuration));
+    await writeFile(metainfo, boothAppStream(gallery, configuration, betaTag !== null));
     linuxPackageFiles.push(metainfo + '=/usr/share/metainfo/' + basename(metainfo));
     for (const image of gallery.screenshots.filter(item => item.platform === 'desktop')) {
       linuxPackageFiles.push(join(directory, image.file) + '=/usr/share/' + configuration.executableName + '/screenshots/' + image.file);

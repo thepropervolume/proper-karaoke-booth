@@ -12,6 +12,9 @@ on:
       commit:
         required: true
         type: string
+      github_assets:
+        type: boolean
+        default: false
     outputs:
       stage-attempt:
         value: ${{ jobs.package.outputs.stage-attempt }}
@@ -83,8 +86,18 @@ jobs:
           if-no-files-found: error
           retention-days: 2
       - name: Stage verified release assets on the download server
+        if: ${{ !inputs.github_assets }}
         id: upload
         env:
           BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
           BOOTH_RELEASE_KNOWN_HOST: ${{ vars.BOOTH_RELEASE_KNOWN_HOST }}
         run: node scripts/upload-booth-release.mjs upload "$TPV_RELEASE_PLATFORM"
+      - name: Stage verified beta binaries for GitHub publication
+        if: inputs.github_assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: beta-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: release/ci-assets/${{ inputs.platform }}/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2

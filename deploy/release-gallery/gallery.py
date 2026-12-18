@@ -317,8 +317,8 @@ def _write_atomic(path, body, mode=0o644):
         Path(temporary).unlink(missing_ok=True)
 
 
-def _staging(root, now):
-    incoming = _private_directory(root / "gallery-incoming", create=True)
+def _staging(root, now, beta_tag=None):
+    incoming = _private_directory(root / ("beta-gallery-incoming" if beta_tag else "gallery-incoming"), create=True)
     for item in incoming.iterdir():
         info = item.lstat()
         if not stat.S_ISDIR(info.st_mode) or item.is_symlink() or not (SESSION.fullmatch(item.name) or item.name.startswith(".upload-")):
@@ -392,11 +392,11 @@ def _extract(stream, destination, product, budget):
         raise GalleryError("Gallery archive is missing its manifest.")
 
 
-def stage_gallery(root, product, version, source_commit, session, stream, *, now=None):
+def stage_gallery(root, product, version, source_commit, session, stream, *, now=None, beta_tag=None):
     """Import a screenshot-only USTAR stream. Requires caller's publisher lock."""
     _identity(product, version, source_commit, session)
     root = _directory(root)
-    incoming, budget = _staging(root, time.time() if now is None else now)
+    incoming, budget = _staging(root, time.time() if now is None else now, beta_tag)
     if budget <= 0:
         raise GalleryError("No gallery staging space is available.")
     target = incoming / session
@@ -415,12 +415,16 @@ def stage_gallery(root, product, version, source_commit, session, stream, *, now
     return _receipt(manifest, target, "staged")
 
 
-def _published(root, product, version, source_commit):
+def _published(root, product, version, source_commit, beta_tag=None):
     public = _directory(root / "public")
+    if beta_tag:
+        public = _directory(public / "beta")
     release = _directory(public / f"v{version}")
     manifest = _parse_json(_read_regular(release / "release-manifest.json", 4 * 1024 * 1024, links=True))
     if not isinstance(manifest, dict) or manifest.get("version") != version or manifest.get("sourceCommit") != source_commit:
         raise GalleryError("Gallery version/source must match an existing published release.")
+    if beta_tag and (manifest.get("tag") != beta_tag or manifest.get("channel") != "beta"):
+        raise GalleryError("Gallery tag must match the published beta.")
     return public
 
 
@@ -467,7 +471,7 @@ def _install_image(path, body):
     _sync_directory(path.parent)
 
 
-def promote_gallery(root, product, version, source_commit, session, *, now=None):
+def promote_gallery(root, product, version, source_commit, session, *, now=None, beta_tag=None):
     """Publish an already-staged gallery after its package release exists.
 
     Images are immutable. On refresh install new images before atomically replacing
@@ -476,10 +480,10 @@ def promote_gallery(root, product, version, source_commit, session, *, now=None)
     """
     _identity(product, version, source_commit, session)
     root = _directory(root)
-    incoming, _ = _staging(root, time.time() if now is None else now)
+    incoming, _ = _staging(root, time.time() if now is None else now, beta_tag)
     source = _private_directory(incoming / session)
     manifest = validate_gallery(source, product, version, source_commit)
-    public = _published(root, product, version, source_commit)
+    public = _published(root, product, version, source_commit, beta_tag)
     galleries = _public_directory(public / "screenshots", create=True)
     _clean_publish_temporary(galleries, directories=True)
     destination = galleries / version

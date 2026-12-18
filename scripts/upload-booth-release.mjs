@@ -4,7 +4,8 @@ import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmd
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MOBILE_PLATFORMS, PLANNING_NAMES, mobilePlatformNames, platformNames, releaseVersion, sha256, versionChanged } from './release-artifacts.mjs';
+import { MOBILE_PLATFORMS, PLANNING_NAMES, fileRecord, mobilePlatformNames, platformNames, releaseIdentity, sha256, versionChanged } from './release-artifacts.mjs';
+import { checkPublicBetaAssets } from './check-mac-downloads.mjs';
 import { readScreenshotGallery, screenshotManifest, screenshotPath, screenshotSourceTree } from './release-screenshots.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -15,13 +16,29 @@ const windows = process.platform === 'win32';
 const quiet = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true };
 const git = (...args) => execFileSync('git', args, { ...quiet, cwd: repo }).trim();
 
-async function isHosted(version) {
-  const url = new URL(`${publicBase}/v${version}/release-manifest.json`);
+function versionPage(version, betaTag) {
+  return `${publicBase}${betaTag ? '/beta' : ''}/v${version}/`;
+}
+
+function releaseCommand(command, betaTag, ...args) {
+  return [betaTag ? 'beta-' + command : command, ...args, ...(betaTag ? [betaTag] : [])];
+}
+
+async function isHosted(version, betaTag, commit = null) {
+  const url = new URL(versionPage(version, betaTag) + 'release-manifest.json');
   // The server verifies completeness and commit identity before exposing the
   // public manifest; a failed check never causes a version to be overwritten.
-  const response = await fetch(url, { method: 'HEAD', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+  const response = await fetch(url, { method: betaTag ? 'GET' : 'HEAD', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
   if (response.status === 404) return false;
   assert.equal(response.status, 200, `Could not check the hosted release (HTTP ${response.status}).`);
+  if (betaTag) {
+    const hosted = await response.json();
+    assert.equal(hosted.version, version);
+    assert.equal(hosted.tag, betaTag);
+    assert.equal(hosted.channel, 'beta');
+    assert.match(hosted.sourceCommit, /^[a-f0-9]{40}$/);
+    if (commit) assert.equal(hosted.sourceCommit, commit);
+  }
   return true;
 }
 
@@ -36,7 +53,7 @@ async function verifyScreenshotInputs(version) {
   return { source, gallery };
 }
 
-async function publishScreenshots({ source, gallery }, commit, runId, attempt, key, latest = false) {
+async function publishScreenshots({ source, gallery }, commit, runId, attempt, key, betaTag = null, latest = false) {
   const root = join(repo, 'release');
   await mkdir(root, { recursive: true });
   const directory = await mkdtemp(join(root, 'screenshots-upload-'));
@@ -46,27 +63,28 @@ async function publishScreenshots({ source, gallery }, commit, runId, attempt, k
   try {
     await Promise.all(images.map(async file => copyFile(join(source, file), join(directory, file))));
     await writeFile(join(directory, screenshotManifest), JSON.stringify(publicGallery, null, 2) + '\n');
-    await sendSsh(['gallery-upload', gallery.version, commit, runId, attempt], key, { directory, names });
-    await sendSsh(['gallery-publish', gallery.version, commit, runId, attempt], key);
+    await sendSsh(releaseCommand('gallery-upload', betaTag, gallery.version, commit, runId, attempt), key, { directory, names });
+    await sendSsh(releaseCommand('gallery-publish', betaTag, gallery.version, commit, runId, attempt), key);
   } finally {
     await Promise.all(names.map(name => rm(join(directory, name), { force: true })));
     await rmdir(directory);
   }
-  const url = new URL(screenshotPath('booth', gallery.version) + screenshotManifest, publicBase);
+  const galleryPath = screenshotPath('booth', gallery.version, betaTag !== null);
+  const url = new URL(galleryPath + screenshotManifest, publicBase);
   const response = await fetch(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
   assert.equal(response.status, 200, 'The published gallery is unavailable over HTTPS.');
   assert.deepEqual(await response.json(), publicGallery, 'Published screenshot manifest differs from the staged gallery.');
-  const pages = [`${publicBase}/v${gallery.version}/`, ...(latest ? [publicBase + '/'] : [])];
+  const pages = [versionPage(gallery.version, betaTag), ...(latest ? [publicBase + (betaTag ? '/beta/' : '/')] : [])];
   await Promise.all(pages.map(async page => {
     const result = await fetch(page, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
     assert.equal(result.status, 200, 'Could not check the release download page.');
     const html = await result.text();
-    for (const file of images) assert.ok(html.includes(screenshotPath('booth', gallery.version) + file),
+    for (const file of images) assert.ok(html.includes(galleryPath + file),
       'The release download page is missing a published screenshot: ' + file);
   }));
 }
 
-async function writePlan({ version, commit }) {
+async function writePlan({ version, betaTag, betaAssets, commit }) {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'));
   assert.equal(process.env.GITHUB_REF, `refs/heads/${event.repository.default_branch}`);
   const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch';
@@ -77,11 +95,12 @@ async function writePlan({ version, commit }) {
     previous = JSON.parse(git('show', `${event.before}:package.json`)).version;
   }
   const unchanged = !manual && !versionChanged(previous, version);
-  const published = !unchanged && await isHosted(version);
+  const published = !unchanged && await isHosted(version, betaTag);
   const publish = !unchanged && !published;
   if (publish) await verifyScreenshotInputs(version);
-  await appendFile(process.env.GITHUB_OUTPUT, `publish=${publish}\nversion=${version}\ncommit=${commit}\n`);
-  console.log(publish ? `Prepare release ${version} from ${commit}.` : unchanged ? 'Version unchanged.' : `Version ${version} is already hosted.`);
+  await appendFile(process.env.GITHUB_OUTPUT, `publish=${publish}\nversion=${version}\ncommit=${commit}\nbeta_tag=${betaTag ?? ''}\nbeta_assets=${betaAssets ?? ''}\n`);
+  const label = betaTag ? `${betaTag} (build ${version})` : version;
+  console.log(publish ? `Prepare release ${label} from ${commit}.` : unchanged ? 'Version unchanged.' : `Version ${label} is already hosted.`);
 }
 
 function processExit(child, name) {
@@ -150,18 +169,19 @@ async function main() {
   delete process.env.BOOTH_RELEASE_SSH_KEY;
   const metadata = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
   const lock = JSON.parse(await readFile(join(repo, 'package-lock.json'), 'utf8'));
-  const version = releaseVersion(metadata.version);
+  const { version, betaTag, betaAssets } = releaseIdentity(metadata);
   assert.equal(lock.version, version);
   assert.equal(lock.packages[''].version, version);
   const commit = git('rev-parse', 'HEAD');
   assert.match(commit, /^[a-f0-9]{40}$/);
   assert.equal(commit, process.env.GITHUB_SHA);
-  if (mode === 'plan') return writePlan({ version, commit });
+  if (mode === 'plan') return writePlan({ version, betaTag, betaAssets, commit });
 
   const runId = process.env.GITHUB_RUN_ID, attempt = process.env.GITHUB_RUN_ATTEMPT;
   assert.match(runId ?? '', /^[1-9]\d{0,19}$/);
   assert.match(attempt ?? '', /^[1-9]\d{0,9}$/);
   if (mode === 'upload') {
+    assert.notEqual(betaAssets, 'github', 'This beta stages its packages in GitHub Actions.');
     const platform = process.argv[3];
     const names = platform === 'planning' ? PLANNING_NAMES : MOBILE_PLATFORMS.includes(platform) ? mobilePlatformNames(version, platform) : platformNames(version, platform);
     const directory = join(repo, 'release', 'ci-assets', platform);
@@ -170,33 +190,83 @@ async function main() {
       const status = await lstat(join(directory, name));
       assert.ok(status.isFile() && status.size > 0 && status.size < 2 * 1024 ** 3, `Invalid release file ${name}.`);
     }
-    await sendSsh(['upload', version, commit, runId, attempt, platform], key, { directory, names });
+    await sendSsh(releaseCommand('upload', betaTag, version, commit, runId, attempt, platform), key, { directory, names });
     await appendFile(process.env.GITHUB_OUTPUT, `attempt=${attempt}\n`);
     return;
   }
 
   if (mode === 'gallery') {
-    const url = new URL(`${publicBase}/v${version}/release-manifest.json`);
+    const url = new URL(versionPage(version, betaTag) + 'release-manifest.json');
     const response = await fetch(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
     assert.equal(response.status, 200, 'Publish the matching package version before updating its screenshots.');
     const hosted = await response.json();
     assert.equal(hosted.version, version);
+    assert.equal(hosted.tag, betaTag ?? 'v' + version);
+    if (betaTag) assert.equal(hosted.channel, 'beta');
     assert.match(hosted.sourceCommit, /^[a-f0-9]{40}$/);
     assert.equal(process.argv[3], hosted.sourceCommit, 'The requested gallery commit must match the published release.');
-    return publishScreenshots(await verifyScreenshotInputs(version), hosted.sourceCommit, runId, attempt, key);
+    return publishScreenshots(await verifyScreenshotInputs(version), hosted.sourceCommit, runId, attempt, key, betaTag);
   }
 
-  assert.equal(mode, 'publish', 'Use plan, upload <platform>, publish, or gallery <published-commit>.');
+  if (mode === 'beta-web') {
+    assert.ok(betaTag && betaAssets === 'github', 'Only a GitHub-hosted beta may publish metadata separately.');
+    const directory = join(repo, 'release', 'beta-site-metadata');
+    const names = ['release-manifest.json', 'SHA256SUMS.txt', 'RELEASE_NOTES.md'];
+    const manifest = JSON.parse(await readFile(join(directory, names[0]), 'utf8'));
+    assert.equal(manifest.version, version);
+    assert.equal(manifest.sourceCommit, commit);
+    assert.equal(manifest.tag, betaTag);
+    assert.equal(manifest.channel, 'beta');
+    assert.equal(manifest.hosting, 'github');
+    const screenshots = await verifyScreenshotInputs(version);
+    const records = [...manifest.artifacts, ...await Promise.all(names.slice(0, 2).map(name => fileRecord(directory, name)))];
+    // The release API verifies uploaded SHA-256 hashes before publication;
+    // check anonymous public downloads as well, before the origin links to them.
+    for (let retry = 0; ; retry++) {
+      try {
+        await checkPublicBetaAssets(version, betaTag, records);
+        break;
+      } catch (error) {
+        if (retry === 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+    }
+    await sendSsh(releaseCommand('web-upload', betaTag, version, commit, runId, attempt), key, { directory, names });
+    await sendSsh(releaseCommand('web-publish', betaTag, version, commit, runId, attempt), key);
+    assert.ok(await isHosted(version, betaTag, commit), 'The published beta manifest is unavailable over HTTPS.');
+    const page = versionPage(version, betaTag);
+    const options = { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) };
+    for (const name of names) {
+      const response = await fetch(page + name, options);
+      assert.equal(response.status, 200, 'The beta page could not serve ' + name);
+      const actual = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(actual, await readFile(join(directory, name)), 'Hosted beta metadata differs: ' + name);
+    }
+    await publishScreenshots(screenshots, commit, runId, attempt, key, betaTag, true);
+    const response = await fetch(page, options);
+    assert.equal(response.status, 200, 'The beta download page is unavailable.');
+    const html = await response.text();
+    const githubDownloads = `https://github.com/thepropervolume/proper-karaoke-booth/releases/download/${betaTag}/`;
+    for (const item of manifest.artifacts.filter(item => /\.(?:dmg|zip|pkg|exe|deb|AppImage|apk|aab)$/.test(item.file)))
+      assert.ok(html.includes(githubDownloads + item.file), 'The beta page is missing a verified installer link: ' + item.file);
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `[Karaoke Booth ${betaTag} downloads](${page})\n`);
+    console.log(`Verified beta ${betaTag} at ${page}`);
+    return;
+  }
+
+  assert.equal(mode, 'publish', 'Use plan, upload <platform>, publish, beta-web, or gallery <published-commit>.');
+  assert.notEqual(betaAssets, 'github', 'This beta publishes its packages through GitHub.');
   for (const name of ['WIN_STAGE_ATTEMPT', 'LINUX_STAGE_ATTEMPT', 'MAC_STAGE_ATTEMPT', 'ANDROID_STAGE_ATTEMPT', 'IOS_STAGE_ATTEMPT', 'PLANNING_STAGE_ATTEMPT']) {
     assert.equal(process.env[name], attempt, 'All six upload jobs must use this run attempt. Select Re-run all jobs.');
   }
   const screenshots = await verifyScreenshotInputs(version);
   const sourceSha256 = await sha256(join(repo, 'docs', 'product-specification.md'));
-  await sendSsh(['publish', version, commit, runId, attempt, sourceSha256], key);
-  assert.ok(await isHosted(version), 'The published release manifest is unavailable over HTTPS.');
-  await publishScreenshots(screenshots, commit, runId, attempt, key, true);
-  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `[Karaoke Booth ${version} downloads](${publicBase}/)\n`);
-  console.log(`Verified release ${version} at ${publicBase}/`);
+  await sendSsh(releaseCommand('publish', betaTag, version, commit, runId, attempt, sourceSha256), key);
+  assert.ok(await isHosted(version, betaTag, commit), 'The published release manifest is unavailable over HTTPS.');
+  await publishScreenshots(screenshots, commit, runId, attempt, key, betaTag, true);
+  const page = betaTag ? versionPage(version, betaTag) : publicBase + '/';
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `[Karaoke Booth ${betaTag ?? version} downloads](${page})\n`);
+  console.log(`Verified release ${betaTag ?? version} at ${page}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

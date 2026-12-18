@@ -4,7 +4,8 @@ import { createReadStream } from 'node:fs';
 import { appendFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectRelease, fileRecord, PLANNING_NAMES, releaseAssetNames, releaseVersion, sha256, versionChanged } from './release-artifacts.mjs';
+import { collectRelease, fileRecord, PLANNING_NAMES, releaseAssetNames, releaseBetaTag, releaseIdentity, releaseVersion, sha256, versionChanged } from './release-artifacts.mjs';
+import { readScreenshotGallery, screenshotManifest, screenshotSourceTree, xmlText } from './release-screenshots.mjs';
 
 /** Publish only deliberately committed notes, never private commit subjects or
  * untracked workspace content. Missing notes get an explicit plain fallback. */
@@ -70,11 +71,12 @@ export class GitHubReleaseApi {
   }
 }
 
-export async function releasePlan({ previous, version, commit, manual, branch, defaultBranch }, api) {
+export async function releasePlan({ previous, version, commit, manual, branch, defaultBranch, betaTag = null }, api) {
   releaseVersion(version); assert.match(commit, /^[a-f0-9]{40}$/);
   assert.equal(branch, `refs/heads/${defaultBranch}`, 'Releases can only run from the default branch.');
   if (!manual && !versionChanged(previous, version)) return { publish: false, reason: 'Version unchanged', version, commit };
-  const tag = `v${version}`, existing = await api.request('GET', `releases/tags/${tag}`);
+  const tag = betaTag === null ? `v${version}` : releaseBetaTag(betaTag);
+  const existing = await api.request('GET', `releases/tags/${tag}`);
   if (existing && !existing.draft) return { publish: false, reason: 'Version already published', version, commit, url: existing.html_url };
   const tagged = await api.tagCommit(tag);
   assert.ok(!tagged || tagged === commit, 'This version tag points elsewhere. Increase the version or rerun the original release workflow.');
@@ -100,20 +102,35 @@ See the repository installation guide for setup and verification scope. GitHub a
 
 /** A draft is the staging area. No release becomes visible as published until
  * every platform is present and GitHub confirms the bytes uploaded match. */
-export async function publishRelease({ directory, version, commit, records }, api, pause = ms => new Promise(resolve => setTimeout(resolve, ms))) {
-  const tag = `v${releaseVersion(version)}`;
+export async function publishRelease({ directory, version, commit, records, betaTag = null, notes, betaGallery = '' }, api, pause = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  releaseVersion(version);
+  const tag = betaTag === null ? `v${version}` : releaseBetaTag(betaTag);
+  const prerelease = betaTag !== null || version.startsWith('0.');
   assert.match(commit, /^[a-f0-9]{40}$/);
   assert.deepEqual(records.map(record => record.file).sort(), releaseAssetNames(version).sort(), 'All platform assets must be verified before publication.');
   assert.ok(records.every(record => /^[a-f0-9]{64}$/.test(record.sha256) && Number.isSafeInteger(record.bytes) && record.bytes > 0));
+  const known = new Map(records.map(record => [record.file, record]));
+  assert.equal(known.size, records.length);
+  const matches = assets => assets.length === records.length && new Set(assets.map(asset => asset.name)).size === records.length && assets.every(asset => {
+    const expected = known.get(asset.name);
+    return expected && asset.state === 'uploaded' && asset.size === expected.bytes && asset.digest === `sha256:${expected.sha256}`;
+  });
   let release = await api.request('GET', `releases/tags/${tag}`);
-  if (release && !release.draft) return { url: release.html_url, alreadyPublished: true };
+  if (release && !release.draft) {
+    if (betaTag) {
+      assert.equal(release.prerelease, true, 'Existing beta must be a prerelease.');
+      assert.equal(await api.tagCommit(tag), commit, 'Existing beta belongs to a different source commit.');
+      assert.ok(matches(await api.assets(release.id)), 'Published beta assets differ from this build; recover the published metadata rather than rebuilding this tag.');
+    }
+    return { url: release.html_url, alreadyPublished: true };
+  }
   const tagged = await api.tagCommit(tag);
   assert.ok(!tagged || tagged === commit, 'Release tag points to a different source commit.');
   if (release) assert.equal(release.target_commitish, commit, 'A draft for this version belongs to a different source commit.');
-  else release = await api.request('POST', 'releases', { tag_name: tag, target_commitish: commit, name: `The Proper Volume Karaoke Booth ${version}`,
-    draft: true, prerelease: version.startsWith('0.'), body: releaseNotes(version, commit), generate_release_notes: true });
-  const known = new Map(records.map(record => [record.file, record]));
-  assert.equal(known.size, records.length);
+  else release = await api.request('POST', 'releases', { tag_name: tag, target_commitish: commit,
+    name: `The Proper Volume Karaoke Booth ${betaTag ?? version}`, draft: true, prerelease,
+    body: betaTag ? `# ${betaTag}\n\nBeta test release. Application and installer build number: ${version}.\n\n[Official beta download page](https://release.thepropervolume.com/booth/beta/v${version}/)\n\n${notes ?? ''}\n\n${betaGallery}`.trim() : releaseNotes(version, commit),
+    generate_release_notes: !betaTag });
   let assets = await api.assets(release.id);
   assert.ok(assets.every(asset => known.has(asset.name)), 'Unexpected draft assets: review them before publishing.');
   for (const record of records) {
@@ -126,18 +143,16 @@ export async function publishRelease({ directory, version, commit, records }, ap
   let verified = false;
   for (let attempt = 0; attempt < 5; ++attempt) {
     assets = await api.assets(release.id);
-    verified = assets.length === records.length && new Set(assets.map(asset => asset.name)).size === records.length && assets.every(asset => {
-      const expected = known.get(asset.name);
-      return expected && asset.state === 'uploaded' && asset.size === expected.bytes && asset.digest === `sha256:${expected.sha256}`;
-    });
+    verified = matches(assets);
     if (verified) break;
     await pause(1000);
   }
   assert.ok(verified, 'Release assets are incomplete or their GitHub checksums differ. The release remains a draft.');
   const finalTag = await api.tagCommit(tag);
   assert.ok(!finalTag || finalTag === commit, 'The release tag changed during upload.');
-  release = await api.request('PATCH', `releases/${release.id}`, { draft: false, prerelease: version.startsWith('0.'), make_latest: version.startsWith('0.') ? 'false' : 'true' });
+  release = await api.request('PATCH', `releases/${release.id}`, { draft: false, prerelease, make_latest: prerelease ? 'false' : 'true' });
   assert.equal(release.draft, false);
+  assert.equal(release.prerelease, prerelease);
   assert.equal(await api.tagCommit(tag), commit, 'Published tag must identify the built source.');
   return { url: release.html_url, alreadyPublished: false };
 }
@@ -146,7 +161,8 @@ async function main() {
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const metadata = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
   const lock = JSON.parse(await readFile(join(repo, 'package-lock.json'), 'utf8'));
-  const version = releaseVersion(metadata.version), git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const { version, betaTag, betaAssets } = releaseIdentity(metadata);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   assert.equal(lock.version, version); assert.equal(lock.packages[''].version, version, 'Update package-lock.json with the package version.');
   const commit = git('rev-parse', 'HEAD');
   if (process.env.GITHUB_SHA) assert.equal(commit, process.env.GITHUB_SHA);
@@ -160,7 +176,7 @@ async function main() {
       assert.match(event.before, /^[a-f0-9]{40}$/);
       previous = JSON.parse(git('show', `${event.before}:package.json`)).version;
     }
-    const plan = await releasePlan({ previous, version, commit, manual, branch: process.env.GITHUB_REF, defaultBranch: event.repository.default_branch }, new GitHubReleaseApi(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN));
+    const plan = await releasePlan({ previous, version, commit, manual, branch: process.env.GITHUB_REF, defaultBranch: event.repository.default_branch, betaTag }, new GitHubReleaseApi(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN));
     await appendFile(process.env.GITHUB_OUTPUT, `publish=${plan.publish}\nversion=${version}\ncommit=${commit}\n`);
     console.log(JSON.stringify(plan));
   } else if (mode === 'platform') {
@@ -177,9 +193,33 @@ async function main() {
     const stage = join(repo, 'release/ci-assets/planning'); await mkdir(stage, { recursive: true });
     for (const name of PLANNING_NAMES) await cp(join(directory, name), join(stage, name), { force: false, errorOnExist: true });
   } else if (mode === 'publish') {
+    assert.ok(!betaTag || betaAssets === 'github', 'Only GitHub-hosted beta packages can use this publisher.');
     const directory = join(repo, 'release-assets');
-    const records = await collectRelease(directory, version, commit, await sha256(join(repo, 'docs/product-specification.md')));
-    const result = await publishRelease({ directory, version, commit, records }, new GitHubReleaseApi(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN));
+    const records = await collectRelease(directory, version, commit, await sha256(join(repo, 'docs/product-specification.md')), betaTag, betaAssets);
+    const notes = betaTag ? await readFile(join(directory, 'RELEASE_NOTES.md'), 'utf8') : undefined;
+    let betaGallery;
+    if (betaTag) {
+      const source = join(repo, 'docs', 'screenshots');
+      const gallery = await readScreenshotGallery(source, 'booth', version);
+      assert.equal(gallery.captureTree, screenshotSourceTree(repo), 'Recapture release screenshots from the current app source tree.');
+      const { captureTree, ...publicGallery } = { ...gallery, sourceCommit: commit };
+      const raw = `https://raw.githubusercontent.com/thepropervolume/proper-karaoke-booth/${commit}/docs/screenshots/`;
+      betaGallery = ['<!-- tpv-screenshots:start -->', '## Screenshots',
+        ...gallery.screenshots.map(image => {
+          const url = raw + image.file;
+          const width = /^(android|ios|mobile)(-|$)/.test(image.platform) ? 240 : 720;
+          return `<p><a href="${url}"><img src="${url}" alt="${xmlText(image.alt)}" width="${width}"></a><br>${xmlText(image.caption ?? image.alt)}</p>`;
+        }), '<!-- tpv-screenshots:end -->'].join('\n\n');
+      const destination = join(repo, 'release', 'beta-site-metadata');
+      const screenshots = join(destination, 'screenshots');
+      await mkdir(destination, { recursive: true });
+      await mkdir(screenshots);
+      await Promise.all(records.filter(record => /\.(?:json|txt|md)$/.test(record.file)).map(record =>
+        cp(join(directory, record.file), join(destination, record.file), { force: false, errorOnExist: true })));
+      await Promise.all(gallery.screenshots.map(image => cp(join(source, image.file), join(screenshots, image.file), { force: false, errorOnExist: true })));
+      await writeFile(join(screenshots, screenshotManifest), JSON.stringify(publicGallery, null, 2) + '\n', { flag: 'wx' });
+    }
+    const result = await publishRelease({ directory, version, commit, records, betaTag, notes, betaGallery }, new GitHubReleaseApi(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN));
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `[${version} release](${result.url}) — ${records.length} verified assets.\n`);
     console.log(JSON.stringify(result));
   } else throw new Error('Usage: node scripts/github-release.mjs plan|platform <win|linux|mac>|planning|publish');

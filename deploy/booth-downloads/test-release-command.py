@@ -346,6 +346,66 @@ class GalleryCommandTests(unittest.TestCase):
         self.helper.stage_gallery.assert_not_called()
         self.helper.promote_gallery.assert_not_called()
 
+    def test_beta_web_publication_keeps_stable_packages_aliases_and_feed_unchanged(self):
+        beta_version, beta_tag = '0.10.48', 'v1.0.0-beta.1'
+        beta_commit = 'c' * 40
+        session = self.root / 'beta-session'
+        staged = session / 'web'
+        staged.mkdir(parents=True)
+        (staged / 'release-manifest.json').write_text(json.dumps({
+            'version': beta_version, 'sourceCommit': beta_commit, 'tag': beta_tag,
+            'channel': 'beta', 'hosting': 'github', 'artifacts': [],
+        }))
+        for name in ('SHA256SUMS.txt', 'RELEASE_NOTES.md'):
+            (staged / name).write_text(name)
+        before = self.snapshot()
+        verified = []
+
+        def simulate_node(binary, script, *args, **kwargs):
+            if script == 'publish-release.mjs':
+                self.assertEqual(args[0], 'verify-beta-web')
+                self.assertEqual(args[1], beta_version)
+                self.assertEqual(set(path.name for path in args[2].iterdir()), self.publisher.BETA_WEB_FILES)
+                self.assertEqual(args[3:], (beta_commit, beta_tag))
+                verified.append(True)
+            else:
+                self.node(binary, script, *args, **kwargs)
+
+        with patch.object(self.publisher, 'node', side_effect=simulate_node):
+            self.publisher.publish_beta(session, self.public, beta_version, beta_commit, 'web', NODE, beta_tag, web=True)
+        self.assertEqual(verified, [True])
+        after = self.snapshot()
+        unchanged = {name: body for name, body in before.items()
+                     if name.startswith('public/') and name != 'public/index.html'}
+        self.assertTrue(all(after[name] == body for name, body in unchanged.items()))
+        self.assertEqual(set(self.publisher.published_versions(self.public)), {self.selected, self.latest})
+        self.assertEqual(set(path.name for path in (self.public / 'beta' / f'v{beta_version}').iterdir()),
+                         self.publisher.BETA_WEB_FILES | {'index.html'})
+        self.assertIn((beta_version, ['--version-page']), self.renders)
+        with self.assertRaisesRegex(ValueError, 'other release channel'):
+            self.publisher.check_channel_version(self.public, beta_version)
+        with self.assertRaisesRegex(ValueError, 'other release channel'):
+            self.publisher.check_channel_version(self.public, self.latest, beta_tag)
+
+    def test_beta_gallery_refresh_remains_in_beta_root(self):
+        beta_version, beta_tag = '0.10.48', 'v1.0.0-beta.1'
+        beta = self.public / 'beta'
+        target = beta / f'v{beta_version}'
+        target.mkdir(parents=True)
+        (target / 'release-manifest.json').write_text(json.dumps({
+            'version': beta_version, 'sourceCommit': self.commit, 'tag': beta_tag,
+            'channel': 'beta', 'artifacts': [],
+        }))
+        (target / 'index.html').write_text('original beta version')
+        (beta / 'index.html').write_text('original beta landing')
+        (beta / 'screenshots').mkdir()
+        before = self.snapshot()
+        with patch.object(self.publisher, 'node', side_effect=self.node):
+            self.publisher.refresh_beta_gallery_pages(self.public, self.incoming, beta_version, self.commit, NODE, beta_tag)
+        after = self.snapshot()
+        self.assertEqual({name for name in before if before[name] != after[name]},
+                         {'public/beta/index.html', f'public/beta/v{beta_version}/index.html'})
+
 
 if __name__ == '__main__':
     unittest.main()

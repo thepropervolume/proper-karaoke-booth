@@ -37,6 +37,29 @@ class ReleaseIndexTest(unittest.TestCase):
             "0.10.28": SITE + "/booth/archive/v0.10.28/",
         })
 
+    def test_regular_sync_does_not_discover_the_beta_channel(self):
+        html = '<a href="/booth/beta/v0.10.48/">Beta 1</a><a href="v0.10.45/">Current</a>'
+        self.assertEqual(mirror.index_versions("booth", html), {"0.10.45": SITE + "/booth/v0.10.45/"})
+
+    def test_github_hosted_beta_sync_only_updates_the_pinned_gallery(self):
+        with patch.object(mirror, "json_request", return_value={"hosting": "github"}) as request:
+            with patch.object(mirror, "sync_gallery") as gallery:
+                mirror.sync_beta("booth", True, "0.10.48", COMMIT, "fixture-token", "v1.0.0-beta.1")
+                request.assert_called_once_with(SITE + "/booth/beta/v0.10.48/release-manifest.json")
+                gallery.assert_called_once_with("booth", True, "0.10.48", COMMIT, "fixture-token", "v1.0.0-beta.1")
+
+    def test_beta_manifest_must_match_the_requested_release_tag_and_channel(self):
+        root = SITE + "/booth/beta/v0.10.48/"
+        manifest = {"tag": "v1.0.0-beta.2", "channel": "beta", "version": "0.10.48", "sourceCommit": COMMIT}
+        with patch.object(mirror, "request", return_value=(json.dumps(manifest).encode(), {})):
+            with self.assertRaisesRegex(ValueError, "Unexpected Booth tag"):
+                mirror.load_release("booth", "0.10.48", root, [], "v1.0.0-beta.1")
+        manifest["tag"] = "v1.0.0-beta.1"
+        manifest["channel"] = "stable"
+        with patch.object(mirror, "request", return_value=(json.dumps(manifest).encode(), {})):
+            with self.assertRaisesRegex(ValueError, "beta release identity"):
+                mirror.load_release("booth", "0.10.48", root, [], "v1.0.0-beta.1")
+
     def test_links_keep_page_order_and_only_accept_pinned_manifest_artifacts(self):
         root = SITE + "/booth/v0.10.33/"
         page = """

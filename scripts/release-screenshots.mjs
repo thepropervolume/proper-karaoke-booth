@@ -13,9 +13,10 @@ export const xmlText = value => value.replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;',
 })[character]);
 
-export function screenshotPath(product, version) {
+export function screenshotPath(product, version, beta = false) {
   assert.ok(['booth', 'studio'].includes(product));
-  return '/' + product + '/screenshots/' + releaseVersion(version) + '/';
+  assert.ok(typeof beta === 'boolean' && (!beta || product === 'booth'), 'Unknown screenshot release channel.');
+  return '/' + product + (beta ? '/beta' : '') + '/screenshots/' + releaseVersion(version) + '/';
 }
 
 export function screenshotSourceTree(repo, revision = 'HEAD') {
@@ -68,9 +69,9 @@ export async function readScreenshotGallery(directory, product, version, { optio
   return gallery;
 }
 
-export function renderScreenshotGallery(gallery) {
+export function renderScreenshotGallery(gallery, beta = false) {
   if (!gallery) return '';
-  const path = screenshotPath(gallery.product, gallery.version);
+  const path = screenshotPath(gallery.product, gallery.version, beta);
   const figures = gallery.screenshots.map(image =>
     '<figure><a href="' + path + image.file + '"><img src="' + path + image.file +
     '" alt="' + xmlText(image.alt) + '" width="' + image.width + '" height="' + image.height +
@@ -81,10 +82,10 @@ export function renderScreenshotGallery(gallery) {
     figures.join('\n') + '</div></section>';
 }
 
-export function boothAppStream(gallery, { appId, executableName }) {
+export function boothAppStream(gallery, { appId, executableName }, beta = false) {
   const desktop = gallery.screenshots.filter(image => image.platform === 'desktop');
   assert.ok(desktop.length, 'AppStream needs desktop screenshots.');
-  const assets = 'https://release.thepropervolume.com' + screenshotPath('booth', gallery.version);
+  const assets = 'https://release.thepropervolume.com' + screenshotPath('booth', gallery.version, beta);
   const pictures = desktop.map((image, index) => [
     '    <screenshot' + (index === 0 ? ' type="default"' : '') + '>',
     '      <caption>' + xmlText(image.caption ?? image.alt) + '</caption>',

@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PLANNING_NAMES, releaseAssetNames, releaseVersion } from './release-artifacts.mjs';
+import { PLANNING_NAMES, releaseAssetNames, releaseBetaTag, releaseVersion } from './release-artifacts.mjs';
 import { readScreenshotGallery, renderScreenshotGallery } from './release-screenshots.mjs';
 
 const repository = 'https://github.com/thepropervolume/proper-karaoke-booth';
@@ -64,7 +64,8 @@ function byPlatform(version, records) {
 
 function manifestRecords(manifest, version) {
   assert.match(manifest.sourceCommit, /^[a-f0-9]{40}$/, 'A full source commit is required.');
-  assert.equal(manifest.tag, `v${version}`, 'The release tag must match its version.');
+  if (manifest.channel === 'beta') releaseBetaTag(manifest.tag);
+  else assert.equal(manifest.tag, `v${version}`, 'The release tag must match its version.');
   assert.ok(Array.isArray(manifest.artifacts), 'The release manifest must list its artifacts.');
   const allowed = new Set(releaseAssetNames(version));
   const records = new Map();
@@ -183,15 +184,26 @@ async function loadNotes(input, manifest, { earlierVersions, publicDirectory }) 
   return notes;
 }
 
-export async function renderDownloads(manifest, { versionPage = false, earlierVersions = [], archivedVersions = [], notes = new Map(), gallery = null } = {}) {
+export async function renderDownloads(manifest, { versionPage = false, earlierVersions = [], archivedVersions = [], notes = new Map(), gallery = null,
+  betaAvailable = false } = {}) {
   const version = releaseVersion(manifest.version);
   const assets = manifestRecords(manifest, version);
+  const beta = manifest.channel === 'beta';
+  const githubAssets = manifest.hosting === 'github';
+  assert.ok(beta || manifest.hosting === undefined, 'GitHub-hosted preview assets require a beta release.');
+  assert.ok(manifest.hosting === undefined || githubAssets, 'Unknown beta asset hosting.');
+  assert.ok(!beta || (earlierVersions.length === 0 && archivedVersions.length === 0), 'A beta release cannot advertise stable release history.');
   assert.ok(!versionPage || (earlierVersions.length === 0 && archivedVersions.length === 0), 'Release history belongs on the latest downloads page.');
   const history = releaseHistory(earlierVersions, version);
   const archived = releaseHistory(archivedVersions, version);
   assert.ok(!archived.some(item => history.includes(item)), 'An archived version cannot also be retained.');
   const root = versionPage ? './' : `./v${version}/`;
-  const assetUrl = file => versionPage ? `./${file}` : `./latest/${file.replace(`-${version}-`, '-')}`;
+  const assetUrl = file => {
+    if (githubAssets && !['SHA256SUMS.txt', 'release-manifest.json', NOTES_NAME].includes(file)) {
+      return `${repository}/releases/download/${manifest.tag}/${encodeURIComponent(file)}`;
+    }
+    return beta || versionPage ? root + file : `./latest/${file.replace(`-${version}-`, '-')}`;
+  };
   const platforms = byPlatform(version, assets);
   const documents = [
     [PLANNING_NAMES[0], 'Product specification', 'Word'],
@@ -231,7 +243,7 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Karaoke Booth ${version} downloads · The Proper Volume</title>
+  <title>Karaoke Booth ${beta ? manifest.tag + ' preview' : version} downloads · The Proper Volume</title>
   <link rel="icon" href="/assets/karaoke-booth.png">
   <link rel="stylesheet" href="/assets/releases.css">
 </head>
@@ -249,12 +261,15 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
   <main class="shell" id="downloads">
     <section class="hero release-hero">
       <div class="hero-copy">
-        <p class="eyebrow">${Number(version.split('.')[0]) === 0 ? 'Development release' : 'Release'} ${version}</p>
+        <p class="eyebrow">${beta ? `Beta preview ${manifest.tag} · Build ${version}` :
+          (Number(version.split('.')[0]) === 0 ? 'Development release' : 'Release') + ' ' + version}</p>
         <h1>The Proper Volume Karaoke Booth <span class="short-name">(KaraBooth)</span> downloads</h1>
-        <p class="lede">Desktop installers and mobile development builds.</p>
+        <p class="lede">${beta ? 'Pre-release installers and mobile development builds for testing.' : 'Desktop installers and mobile development builds.'}</p>
+        ${beta ? '<p><a href="/booth/">View regular KaraBooth downloads</a></p>' : ''}
       </div>
       <img class="product-icon" src="/assets/karaoke-booth.png" width="96" height="96" alt="">
     </section>
+    ${!beta && !versionPage && betaAvailable ? '<section class="card mobile-downloads" aria-labelledby="beta-preview-title"><div><h2 id="beta-preview-title">KaraBooth beta preview</h2><p class="muted">Try the pre-release and test upcoming changes.</p></div><a class="primary" href="./beta/">View beta preview downloads</a></section>' : ''}
     <section class="card mobile-downloads" id="mobile" aria-labelledby="mobile-title" tabindex="-1">
       <div>
         <h2 id="mobile-title">Get KaraBooth Mobile</h2>
@@ -268,8 +283,9 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
         <p class="mobile-status muted">Android is in Google Play review.</p>
       </div>
     </section>
+    ${beta ? '<p class="notice">Back up your show before installing this beta. Preview builds may have issues and are intended for testing. Windows and Linux development builds are unsigned. macOS development builds use ad hoc signing, have no Apple notarization and require macOS 13 or later.</p>' : ''}
     <div class="grid">${platformCards}</div>
-    <p class="notice">Back up your show before upgrading. Windows and Linux development builds are unsigned. macOS development builds use ad hoc signing and have no Apple notarization.</p>
+    ${!beta ? '<p class="notice">Back up your show before upgrading. Windows and Linux development builds are unsigned. macOS development builds use ad hoc signing and have no Apple notarization.</p>' : ''}
     ${planning ? `<section class="card documents"><h2>Planning documents</h2><ul class="files">${planning}</ul></section>` : ''}
     <details class="verification">
       <summary>Checksums and build receipts</summary>
@@ -280,11 +296,12 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
       </ul>
     </details>
     ${changes}
-    ${renderScreenshotGallery(gallery)}
+    ${renderScreenshotGallery(gallery, beta)}
     ${history.length ? `<section class="card history"><h2>Earlier versions</h2><ul>${history.map(earlier => `<li><a href="./v${earlier}/">Version ${earlier}</a></li>`).join('')}</ul></section>` : ''}
     ${archived.length ? `<section class="card history"><h2>Archived release history</h2><p>Installers are retained for the five most recent versions.</p><ul>${archived.map(earlier => `<li><a href="./archive/v${earlier}/">Version ${earlier}</a></li>`).join('')}</ul></section>` : ''}
     <footer class="release-footer">
-      ${versionPage ? '<a href="../">Latest release</a>' : `<a href="${root}">Permanent link to this version</a>`}
+      ${versionPage ? '<a href="../">' + (beta ? 'Latest beta preview' : 'Latest release') + '</a>' : `<a href="${root}">Permanent link to this version</a>`}
+      ${beta ? `<a href="${repository}/releases/tag/${manifest.tag}">Beta release on GitHub</a>` : ''}
       <a href="${repository}" target="_blank" rel="noopener noreferrer">KaraBooth on GitHub</a>
       <a href="https://github.com/thepropervolume/proper-karaoke-studio" target="_blank" rel="noopener noreferrer">KaraStudio on GitHub</a>
       <a href="${repository}/commit/${manifest.sourceCommit}">Source commit <code>${manifest.sourceCommit.slice(0, 7)}</code></a>
@@ -315,5 +332,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const galleryRoot = screenshotsRoot ?? (publicDirectory && join(publicDirectory, 'screenshots'));
   const gallery = galleryRoot ? await readScreenshotGallery(join(galleryRoot, version), 'booth', version,
     { optional: true, sourceCommit: manifest.sourceCommit }) : null;
-  await writeFile(output, await renderDownloads(manifest, { versionPage, earlierVersions, archivedVersions, notes, gallery }), 'utf8');
+  const betaAvailable = publicDirectory && !versionPage && manifest.channel !== 'beta' &&
+    await lstat(join(publicDirectory, 'beta', 'index.html')).then(info => info.isFile(), error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    });
+  await writeFile(output, await renderDownloads(manifest, { versionPage, earlierVersions, archivedVersions, notes, gallery,
+    betaAvailable }), 'utf8');
 }

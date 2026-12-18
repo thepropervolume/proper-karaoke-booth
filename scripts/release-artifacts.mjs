@@ -11,6 +11,24 @@ export function releaseVersion(value) {
   assert.ok(value.length <= 40 && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value), 'Use a numeric major.minor.patch package version.');
   return value;
 }
+export function releaseBetaTag(value) {
+  assert.equal(typeof value, 'string', 'The beta release tag must be a string.');
+  assert.ok(value === value.trim() && value.length <= 64 && /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})-beta\.[1-9]\d{0,8}$/.test(value),
+    'Use a beta tag such as v1.0.0-beta.1.');
+  return value;
+}
+export function releaseIdentity(metadata) {
+  const version = releaseVersion(metadata.version);
+  if (!Object.hasOwn(metadata, 'releaseBeta')) return { version, betaTag: null, betaAssets: null };
+  const marker = metadata.releaseBeta;
+  assert.ok(marker && typeof marker === 'object' && !Array.isArray(marker), 'Invalid beta release metadata.');
+  assert.deepEqual(Object.keys(marker).sort(), Object.hasOwn(marker, 'hosting') ? ['hosting', 'tag', 'version'] : ['tag', 'version'],
+    'Invalid beta release metadata fields.');
+  assert.equal(marker.version, version, 'Update or remove the beta release marker when the package version changes.');
+  const betaAssets = Object.hasOwn(marker, 'hosting') ? marker.hosting : 'origin';
+  assert.ok(['origin', 'github'].includes(betaAssets), 'Unknown beta release hosting mode.');
+  return { version, betaTag: releaseBetaTag(marker.tag), betaAssets };
+}
 export function versionChanged(previous, current) {
   releaseVersion(current);
   if (previous === null) return true;
@@ -121,8 +139,9 @@ export async function verifyMobilePlatform(directory, version, platform, commit)
 
 /** The allowlist is also the publication boundary: no show profiles, caches,
  * test credentials or arbitrary files from a runner can become release assets. */
-export async function collectRelease(directory, version, commit, sourceSha256) {
+export async function collectRelease(directory, version, commit, sourceSha256, betaTag = null, betaAssets = null) {
   assert.match(commit, /^[a-f0-9]{40}$/);
+  assert.ok(betaAssets === null || (betaTag !== null && ['origin', 'github'].includes(betaAssets)), 'Invalid beta release asset location.');
   const expected = [...PLATFORMS.flatMap(platform => platformNames(version, platform)), ...MOBILE_PLATFORMS.flatMap(platform => mobilePlatformNames(version, platform)), ...PLANNING_NAMES];
   exactNames(await readdir(directory), expected, 'The release must contain every platform and no extra files.');
   for (const platform of PLATFORMS) await verifyPlatform(directory, version, platform, commit);
@@ -130,7 +149,8 @@ export async function collectRelease(directory, version, commit, sourceSha256) {
   await verifyPlanning(directory, version, commit, sourceSha256);
   const files = [];
   for (const name of expected.sort()) files.push(await fileRecord(directory, name));
-  const manifest = { version, sourceCommit: commit, tag: `v${version}`, artifacts: files };
+  const manifest = { version, sourceCommit: commit, tag: betaTag === null ? `v${version}` : releaseBetaTag(betaTag),
+    ...(betaTag === null ? {} : { channel: 'beta' }), ...(betaAssets === 'github' ? { hosting: 'github' } : {}), artifacts: files };
   await writeFile(join(directory, 'release-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   await writeFile(join(directory, 'SHA256SUMS.txt'), [...files, await fileRecord(directory, 'release-manifest.json')]
     .map(item => `${item.sha256}  ${item.file}`).join('\n') + '\n');

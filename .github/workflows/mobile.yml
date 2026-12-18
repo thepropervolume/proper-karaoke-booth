@@ -8,6 +8,9 @@ on:
       apple_hosted_fallback:
         type: boolean
         default: false
+      github_assets:
+        type: boolean
+        default: false
     outputs:
       android-attempt:
         value: ${{ jobs.android.outputs.stage-attempt }}
@@ -66,11 +69,21 @@ jobs:
       - name: Prepare checksummed Android development packages
         run: node scripts/mobile-release.mjs stage android
       - name: Stage Android packages on the release server
+        if: ${{ !inputs.github_assets }}
         id: upload
         env:
           BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
           BOOTH_RELEASE_KNOWN_HOST: ${{ vars.BOOTH_RELEASE_KNOWN_HOST }}
         run: node scripts/upload-booth-release.mjs upload android
+      - name: Stage verified Android beta packages for GitHub publication
+        if: inputs.github_assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: beta-android-${{ github.run_attempt }}
+          path: release/ci-assets/android/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
   ios:
     runs-on: ${{ inputs.apple_hosted_fallback && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 35
@@ -105,8 +118,18 @@ jobs:
       - name: Prepare checksummed iOS Simulator build
         run: node scripts/mobile-release.mjs stage ios
       - name: Stage iOS Simulator build on the release server
+        if: ${{ !inputs.github_assets }}
         id: upload
         env:
           BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
           BOOTH_RELEASE_KNOWN_HOST: ${{ vars.BOOTH_RELEASE_KNOWN_HOST }}
         run: node scripts/upload-booth-release.mjs upload ios
+      - name: Stage verified iOS beta packages for GitHub publication
+        if: inputs.github_assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: beta-ios-${{ github.run_attempt }}
+          path: release/ci-assets/ios/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
