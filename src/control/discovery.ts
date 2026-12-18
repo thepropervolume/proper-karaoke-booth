@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdtemp, open, realpath } from 'node:fs/promises';
 import { constants, closeSync, fstatSync, linkSync, lstatSync, openSync, readSync, realpathSync, rmdirSync, unlinkSync, type Stats } from 'node:fs';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { CONTROL_DISCOVERY_NAME, HOME_ASSISTANT_DISCOVERY_NAME, ControlError, type ControlDiscovery } from './protocol';

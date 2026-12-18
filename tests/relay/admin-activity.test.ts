@@ -272,7 +272,7 @@ test('nonloopback peers and foreign Host are rejected even with a valid capabili
   assert.equal(calls, 0);
 });
 
-test('public relay never mounts the admin endpoint, with or without an enabled separate listener', async t => {
+test('public relay never mounts the admin endpoint, with or without an enabled separate listener', async () => {
   for (const enabled of [false, true]) {
     const { broker } = fixture();
     const service = await startQueueRelayService({ publicOrigin: 'https://queue.thepropervolume.com', owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update(randomBytes(32)).digest('hex') }],

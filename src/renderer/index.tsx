@@ -12,7 +12,7 @@ import type { Command, ShowState, SongRequest, Version } from '../domain/index';
 import { isVersionAllowed, requestSingersAvailable, orderedFuture, remainingPauseSeconds, visibleVersions } from '../domain/index';
 import { supersededRecordingIds, SUPERSEDED_RECORDING } from '../domain/preferred-recordings';
 import { SINGER_ON_HOLD, timedSingerReturnAt } from '../domain/singer-availability';
-import { DEFAULT_SETTINGS, SOURCE_IDS, nextAccentColor, type Settings } from '../domain/settings';
+import { DEFAULT_SETTINGS, SOURCE_IDS, type Settings } from '../domain/settings';
 import { appearanceFontStack } from '../domain/appearance-font';
 import type { LibraryFilter, LibrarySort } from '../domain/library-view';
 import type { LibraryMediaEntry, LibraryMediaRemoval, MediaReviewResult } from '../domain/media-review';
