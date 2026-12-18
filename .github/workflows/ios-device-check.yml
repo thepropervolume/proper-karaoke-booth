@@ -99,8 +99,6 @@ jobs:
           "$openssl" x509 -in "$scratch/root.crt" -noout -subject -issuer -fingerprint -sha256 | tee -a "$evidence/source.txt"
           "$openssl" x509 -in "$scratch/leaf.crt" -noout -subject -issuer -fingerprint -sha256 | tee -a "$evidence/source.txt"
           cat "$scratch/leaf.crt" "$scratch/root.crt" > "$scratch/chain.crt"
-          node_modules/.bin/tsx scripts/qa-ios-lifecycle/fixture.mts "$scratch/chain.crt" "$scratch/leaf.key" > "$evidence/fixture.log" 2>&1 &
-          fixture_pid="$!"
           # Test the private root against the exact fixture using Node's explicit
           # CA transport. Apple curl builds can use the host trust store differently.
           probe() {
@@ -133,15 +131,27 @@ jobs:
           req.on('error', error => { console.error(error.code, error.message); process.exitCode = 1; });
           NODE
           }
-          for attempt in $(seq 1 15); do
-            if probe > "$evidence/before.json" 2>> "$evidence/probe.log"; then break; fi
-            kill -0 "$fixture_pid"
-            sleep 1
-          done
-          if [[ ! -s "$evidence/before.json" ]]; then
-            cat "$evidence/probe.log" "$evidence/fixture.log"
-            exit 1
-          fi
+          start_fixture() {
+            local label="$1"
+            node_modules/.bin/tsx scripts/qa-ios-lifecycle/fixture.mts "$scratch/chain.crt" "$scratch/leaf.key" > "$evidence/$label-fixture.log" 2>&1 &
+            fixture_pid="$!"
+            for attempt in $(seq 1 15); do
+              if probe > "$evidence/$label.json" 2>> "$evidence/probe.log"; then break; fi
+              kill -0 "$fixture_pid"
+              sleep 1
+            done
+            if [[ ! -s "$evidence/$label.json" ]]; then
+              cat "$evidence/probe.log" "$evidence/$label-fixture.log"
+              exit 1
+            fi
+          }
+          stop_fixture() {
+            kill "$fixture_pid" 2>/dev/null || true
+            wait "$fixture_pid" || true
+            fixture_pid=''
+          }
+          start_fixture tls-preflight
+          stop_fixture
           runtime="$(xcrun simctl list -j runtimes | jq -er '[.runtimes[] | select(.isAvailable and (.identifier | contains("iOS")))] | sort_by(.version | split(".") | map(tonumber)) | last.identifier')"
           types="$(xcrun simctl list -j devicetypes)"
           for name in 'iPhone 17 Pro Max' 'iPhone 18 Pro Max' 'iPhone 16 Pro Max' 'iPhone 16'; do
@@ -156,13 +166,17 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl ui "$device" appearance dark
           xcrun simctl keychain "$device" add-root-cert "$scratch/root.crt"
-          probe > "$evidence/after-boot.json"
-          test -s "$evidence/before.json"
+          # Finish the CPU-heavy compile before opening the actual test room.
+          xcodebuild -project mobile/ios/App/App.xcodeproj -scheme WarmRoomLifecycleQA \
+            -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$scratch/build" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build-for-testing \
+            2>&1 | tee "$evidence/xcodebuild-build.log"
+          start_fixture native-test
           set +e
           xcodebuild -project mobile/ios/App/App.xcodeproj -scheme WarmRoomLifecycleQA \
             -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$scratch/build" \
             -resultBundlePath "$evidence/TestResults.xcresult" -parallel-testing-enabled NO \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test 2>&1 | tee "$evidence/xcodebuild.log"
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test-without-building 2>&1 | tee "$evidence/xcodebuild-test.log"
           result=${PIPESTATUS[0]}
           set -e
           probe > "$evidence/after.json"
