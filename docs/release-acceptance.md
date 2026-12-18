@@ -63,9 +63,11 @@ The 0.10.46 runtime tree at `6d5bc774bb566197a2c58b4e5fdae4a2860f03b1` passed th
 | Debian 13 x64 under WSLg, native Linux Electron | Offline import, queue playback and real MP4 decoding, pause, seek and paused position preserved after restart. |
 | Focused source suites | 61 tests covering restoration, snapshot safety, queue recovery, cloud preparation and relay behavior passed. |
 
-Physical macOS and mobile devices, normal installation and upgrade across every platform, venue audio, long-running room recovery under real network changes, and production provider entitlements still need their own results.
+Native installer lifecycle across platforms, physical mobile devices, venue audio, long-running room recovery under real network changes, and production provider entitlements still need their own results.
 
 The 0.10.47 release tree at `e9460b11858b5d527a7d778cdfd1173de3829281` also passed the desktop and mobile web builds and the Windows/Chromium co-host rehearsal against the isolated relay.
+
+The same 0.10.47 tree passed a physical Apple silicon rehearsal on macOS 26.6.2. The packaged app launched from a disposable profile, retained a seeded singer after restart, stayed stopped, and ran its bundled CLI. Both Mac architectures passed DMG, ZIP and PKG payload checks. The regular build uses ad hoc app signatures and unsigned PKGs, and Gatekeeper rejected the Apple silicon bundle. Release signing and notarization remain open. The reachable Intel Mac runs Monterey 12.7.6, while the regular packages require Ventura 13 or later. Native Intel launch on a supported system and normal package installation still need verification. [Mac signing work](https://github.com/thepropervolume/proper-karaoke-booth/pull/73)
 
 - [ ] Install, upgrade and uninstall on supported Windows, Linux and macOS systems. Verify signing and launch behavior for the intended public distribution and cover both supported Mac architectures. Rehearse rollback against a copy of a representative show. [Handoff](handoff.md)
 - [ ] Rehearse a show on the intended audio mixer, output device and external singer display. Check audible vocals and backing audio, bumper and applause levels, mute and output routing, HDMI or USB device loss and reconnect, fullscreen, and deliberate recovery without autoplay. Complete songs from representative real local codecs and lyric formats, and record what the equipment actually played. [QA test guide](qa/qa-test-guide.md) · [Screen sharing](singer-screen-sharing.md)
