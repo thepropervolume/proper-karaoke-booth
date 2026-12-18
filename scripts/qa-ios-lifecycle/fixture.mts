@@ -48,9 +48,10 @@ class HostHttpError extends Error {
 const hostPost = (operation: string, payload: unknown, signal?: AbortSignal): Promise<any> =>
   new Promise((resolve, reject) => {
     const body = JSON.stringify(payload);
-    const request = httpRequest({ hostname: '127.0.0.1', port: relay.port, path: '/v1/relay/host/' + operation,
+    const request = httpRequest({ hostname: '127.0.0.1', port: relay.port, path: '/v1/relay/host/' + operation, agent: false,
       method: 'POST', signal, headers: { host: new URL(origin).host, Authorization: 'Bearer ' + token,
-        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), [ROOM_RULES_HOST_HEADER]: '1' } }, response => {
+        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Connection: 'close',
+        [ROOM_RULES_HOST_HEADER]: '1' } }, response => {
       const chunks: Buffer[] = [];
       response.on('data', chunk => chunks.push(chunk));
       response.once('error', reject);
@@ -79,8 +80,10 @@ const poll = (async () => {
       consecutiveRetries = 0;
     } catch (error) {
       if (stopping.signal.aborted) return;
-      if (!(error instanceof HostHttpError) || error.status !== 503 || ++consecutiveRetries > 8) throw error;
-      console.log('Retrying transient synthetic host poll response', error.message);
+      const transient = error instanceof HostHttpError && error.status === 503 ||
+        error instanceof Error && 'code' in error && ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNREFUSED'].includes(String(error.code));
+      if (!transient || ++consecutiveRetries > 12) throw error;
+      console.log('Retrying transient synthetic host poll response', error instanceof Error ? error.message : String(error));
       await delay(300);
       continue;
     }
@@ -127,7 +130,8 @@ const server = createHttpsServer({ cert: readFileSync(cert), key: readFileSync(k
   // private proxy rewrites the loopback test application's Origin envelope.
   const headers = { ...request.headers, host: new URL(origin).host,
     ...(request.headers.origin !== undefined && { origin }) };
-  const proxy = httpRequest({ host: '127.0.0.1', port: relay.port, method: request.method, path: request.url, headers },
+  const proxy = httpRequest({ host: '127.0.0.1', port: relay.port, agent: false, method: request.method, path: request.url,
+    headers: { ...headers, connection: 'close' } },
     remoteReply => { response.writeHead(remoteReply.statusCode ?? 500, remoteReply.headers); remoteReply.pipe(response); });
   proxy.on('error', () => response.destroy());
   request.pipe(proxy);

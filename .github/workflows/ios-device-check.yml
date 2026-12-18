@@ -156,6 +156,7 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl ui "$device" appearance dark
           xcrun simctl keychain "$device" add-root-cert "$scratch/root.crt"
+          probe > "$evidence/after-boot.json"
           test -s "$evidence/before.json"
           set +e
           xcodebuild -project mobile/ios/App/App.xcodeproj -scheme WarmRoomLifecycleQA \

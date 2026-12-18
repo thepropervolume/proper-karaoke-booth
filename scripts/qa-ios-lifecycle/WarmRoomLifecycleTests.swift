@@ -45,6 +45,9 @@ final class WarmRoomLifecycleTests: XCTestCase {
     @MainActor
     func testWarmBackgroundThenRecoverAndQueue() async throws {
         continueAfterFailure = false
+        let initialHealth = try await metrics()
+        XCTAssertEqual(initialHealth.guests, 0, "Native test must begin in a fresh fixture")
+        print("PASS: native Simulator can reach isolated TLS fixture before launching KaraBooth.")
         let app = XCUIApplication(bundleIdentifier: "com.thepropervolume.karaoke")
         app.launch()
         tap(app, "Continue as Guest")
@@ -64,7 +67,13 @@ final class WarmRoomLifecycleTests: XCTestCase {
         let join = app.buttons.matching(NSPredicate(format: "label == %@", "Join Room")).firstMatch
         XCTAssertTrue(join.waitForExistence(timeout: 20))
         join.tap()
-        XCTAssertTrue(find(app, "Queue").waitForExistence(timeout: 25))
+        guard find(app, "Queue").waitForExistence(timeout: 25) else {
+            capture("join_navigation_failed")
+            print("KaraBooth accessibility at failed join:", app.debugDescription)
+            let counters = try await metrics()
+            XCTFail("Queue did not appear after Join Room. Host joins: \(counters.joins); snapshots: \(counters.snapshots).")
+            return
+        }
         let tip = find(app, "Got it")
         if tip.exists && tip.isHittable { tip.tap() }
         let notNow = find(app, "Not Now")
