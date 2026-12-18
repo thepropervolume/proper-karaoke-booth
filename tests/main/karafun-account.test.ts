@@ -339,6 +339,10 @@ test('playback route denial revokes guest availability and allows reconnect with
   account.playbackDownloadRejected(account.revision(), account.accountScope()!);
   assert.equal(account.status().reauthenticationRequired, true);
   assert.equal(account.guestPremiumAvailable(), false);
+  await account.requestMedia(source);
+  assert.equal(account.status().reauthenticationRequired, true, 'a fresh URL alone cannot verify a previously denied media download');
+  account.playbackDownloadAccepted(account.revision(), account.accountScope()!);
+  assert.equal(account.status().reauthenticationRequired, undefined);
   await account.disconnect();
 });
 

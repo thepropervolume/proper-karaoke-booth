@@ -26,6 +26,8 @@ function fixture(lookupCatalogDuets?: (ids: readonly string[], signal: AbortSign
   const account = {
     status: () => ({ state: connected ? 'connected' as const : 'disconnected' as const, revision, persistence: 'memory-only' as const }),
     revision: () => revision, accountScope: () => connected ? scope : null,
+    playbackDownloadAccepted: () => {},
+    playbackDownloadRejected: () => {},
     search: (value: string, signal: AbortSignal) => query(value, signal),
     requestMedia: async (source: KaraFunSource, signal: AbortSignal) => {
       authorizations++; if (!connected || signal.aborted) throw new Error('The KaraFun account is unavailable.');

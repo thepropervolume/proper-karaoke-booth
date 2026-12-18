@@ -11,6 +11,7 @@ import { ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION, type GuestRoomRules } from 
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, InternetQueueClient, type InternetGuestCall, type InternetGuestReply } from '../../src/main/internet-queue-client';
 import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coordinator';
+import type { RemoteApplause } from '../../src/main/remote-queue';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
 import { INTERNET_QUEUE_ORIGIN } from '../../src/remote/internet-session-control';
@@ -22,10 +23,10 @@ const token = () => randomBytes(32).toString('base64url');
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 5));
 async function until(check: () => boolean) { const deadline = Date.now() + 3000; while (!check()) { if (Date.now() >= deadline) throw new Error('Test deadline exceeded.'); await pause(); } }
-function show() {
+function show(onApplause?: RemoteApplause) {
   const store = new Store<ShowState>(':memory:'); let state = createInitialState('show-00001', 'epoch-0001');
   state.versions.push({ id: 'version-clean', title: 'Popular', artist: 'Nada Surf', rating: 'clean' }); store.save(state);
-  const coordinator = new RemoteAuthorityCoordinator(store, () => DEFAULT_SETTINGS, value => { state = value; });
+  const coordinator = new RemoteAuthorityCoordinator(store, () => DEFAULT_SETTINGS, value => { state = value; }, onApplause);
   return { store, coordinator, state: () => state };
 }
 
@@ -464,11 +465,203 @@ test('End Session completes while a catalog provider is blocked and never sends 
   } finally { releaseSearch(); await f.dispose(); }
 });
 
-test('lost reply acknowledgement retries the exact receipt before another poll or generation', async () => {
+test('slow mutation preserves guest reads and later mutation order across host polls', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  const order: string[] = [];
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(queue, 'applaud', async (_token: unknown, command: unknown) => {
+    const id = (command as { commandId: string }).commandId;
+    order.push(id);
+    if (order.length === 1) await blocked;
+    return { ok: true as const, revision: f.state().revision };
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision, roomRulesVersion: ROOM_RULES_VERSION } }]);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state();
+    const first = randomUUID(), second = randomUUID(), requestId = randomUUID();
+    const applause = (commandId: string): InternetGuestCall => ({
+      requestId: randomUUID(), operation: 'applause', session, payload: { command: { commandId, showId, hostEpoch, expectedRevision: revision } },
+    });
+    const firstCall = applause(first), secondCall = applause(second);
+    const send = async (requests: InternetGuestCall[]) => {
+      await until(() => !!f.relay.pending);
+      f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: f.relay.generation, requests }));
+    };
+    const reply = (id: string) => f.relay.replies.flatMap(batch => batch.responses).find(result => result.requestId === id);
+    await send([firstCall]);
+    await until(() => order.length === 1 && !!f.relay.pending);
+    const snapId = randomUUID();
+    await send([secondCall, { requestId, operation: 'request', session,
+      payload: { command: { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision, versionId: 'version-clean' } } },
+      { requestId: snapId, operation: 'snapshot', payload: {}, session }]);
+    await until(() => !!reply(snapId) && !!f.relay.pending);
+    assert.deepEqual(order, [first]);
+    assert.equal(f.state().requests.length, 0);
+    assert.equal(reply(snapId)?.status, 200);
+    assert.equal(reply(requestId), undefined);
+    const [fresh] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'snapshot', payload: {}, session }]);
+    assert.equal(fresh.status, 200);
+    release();
+    await until(() => !!reply(firstCall.requestId) && !!reply(secondCall.requestId) && !!reply(requestId));
+    assert.deepEqual(order, [first, second]);
+    assert.equal(f.state().requests.length, 1);
+    assert.equal(f.client.status().state, 'online');
+  } finally { release(); await f.dispose(); }
+});
+
+test('End Session fences queued mutations and their old-generation replies', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  let release!: () => void, settled = false, started = 0;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(queue, 'applaud', async () => {
+    started++;
+    await blocked; settled = true;
+    return { ok: true as const, revision: f.state().revision };
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state();
+    const calls: InternetGuestCall[] = [1, 2].map(() => ({ requestId: randomUUID(), operation: 'applause', session,
+      payload: { command: { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision } } }));
+    const oldGeneration = f.relay.generation;
+    await until(() => !!f.relay.pending);
+    f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: oldGeneration, requests: calls }));
+    await until(() => started === 1 && !!f.relay.pending);
+    await f.client.stop();
+    await f.client.start({ slug: 'proper-volume' });
+    assert.notEqual(f.relay.generation, oldGeneration);
+    release();
+    await until(() => settled);
+    const [next] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]);
+    assert.equal(next.status, 200);
+    assert.equal(started, 1);
+    assert.ok(!f.relay.replies.flatMap(batch => batch.responses).some(result => calls.some(call => call.requestId === result.requestId)));
+  } finally { release(); await f.dispose(); }
+});
+
+test('a blocked mutation has a bounded queue and expires work that has not started', async t => {
+  const f = clientFixture(), queue = f.coordinator.getAuthority();
+  let release!: () => void, started = 0, now = 0;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(queue, 'applaud', async () => {
+    started++; await blocked;
+    return { ok: true as const, revision: f.state().revision };
+  });
+  try {
+    await f.client.start({ slug: 'proper-volume' });
+    const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join',
+      payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision } }]);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state();
+    const calls: InternetGuestCall[] = Array.from({ length: 17 }, () => ({ requestId: randomUUID(), operation: 'applause', session,
+      payload: { command: { commandId: randomUUID(), showId, hostEpoch, expectedRevision: revision } } }));
+    for (let offset = 0; offset < calls.length; offset += 8) {
+      await until(() => !!f.relay.pending);
+      f.relay.pending!.resolve(response({ roomId: f.relay.roomId, generation: f.relay.generation, requests: calls.slice(offset, offset + 8) }));
+    }
+    const replies = () => f.relay.replies.flatMap(batch => batch.responses).filter(reply => calls.some(call => call.requestId === reply.requestId));
+    await until(() => replies().length === 1 && !!f.relay.pending);
+    assert.equal(started, 1);
+    assert.equal(replies()[0].requestId, calls[16].requestId);
+    assert.equal(replies()[0].status, 400);
+    now = 10_001;
+    release();
+    await until(() => replies().length === calls.length);
+    assert.equal(started, 1, 'Only the already-started mutation may finish; expired queued work never runs.');
+    assert.equal(replies().filter(reply => reply.status === 200).length, 1);
+    assert.equal(f.client.status().state, 'online');
+  } finally { release(); await f.dispose(); }
+});
+
+test('actual broker stays online during a mutation past its RPC deadline and saves the original receipt without replaying', async () => {
+  let release!: () => void, actions = 0, polls = 0, acceptedReceipts = 0;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const f = show(async (_singer, _event, _show, _epoch, revision) => {
+    actions++; await blocked;
+    return { ok: true, revision };
+  });
+  const db = new DatabaseSync(':memory:'), ownerId = randomUUID(), ownerToken = token();
+  const broker = new RelayBroker(new RelayStore(db, { publicOrigin: INTERNET_QUEUE_ORIGIN }),
+    { pollTimeoutMs: 40, rpcTimeoutMs: 500, offlineAfterMs: 350 });
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-slow-mutation-'));
+  const configurationFile = join(directory, 'connection.json');
+  writeFileSync(configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken }), { mode: 0o600 });
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)), body = JSON.parse(String(init?.body));
+    try {
+      switch (url.pathname) {
+        case '/v1/relay/host/open': return response(await broker.open(ownerId, body));
+        case '/v1/relay/host/poll':
+          polls++;
+          return response({ ...body, ...await broker.poll(ownerId, body, init?.signal ?? undefined) });
+        case '/v1/relay/host/reply': {
+          const result = await broker.reply(ownerId, body);
+          if (body.responses.some((reply: InternetGuestReply) => reply.status === 200 && (reply.body as { ok?: boolean })?.ok === true))
+            acceptedReceipts++;
+          return response(result);
+        }
+        case '/v1/relay/host/close': return response(await broker.close(ownerId, body));
+        default: throw new Error('Unexpected endpoint.');
+      }
+    } catch (error) {
+      if (!(error instanceof RelayError)) throw error;
+      return response({ error: error.code }, error.status);
+    }
+  };
+  const client = new InternetQueueClient({ coordinator: f.coordinator, configurationFile, fetch: fetcher, reconnectDelayMs: 0 });
+  try {
+    await client.start({ slug: 'slow-mutation-case' });
+    await pause();
+    const room = await broker.lookup('slow-mutation-case');
+    assert.ok(room?.online);
+    const joined = await broker.invoke(room, { operation: 'join', payload: {
+      joinId: randomUUID(), resumeSecret: token(), name: 'Singer', expectedRevision: f.state().revision,
+    } });
+    assert.equal(joined.status, 200);
+    const { session } = joined.body as { session: string };
+    const { showId, hostEpoch, revision } = f.state(), commandId = randomUUID();
+    const call = { operation: 'applause' as const, session, payload: { command: { commandId, showId, hostEpoch, expectedRevision: revision } } };
+    const timedOut = assert.rejects(broker.invoke(room, call), (error: unknown) =>
+      error instanceof RelayError && error.code === 'request-uncertain');
+    await until(() => actions === 1);
+    const heartbeat = polls;
+    await timedOut;
+    assert.ok(polls > heartbeat, 'Host continued its authenticated polls while applause remained blocked.');
+    assert.equal((await broker.lookup('slow-mutation-case'))?.online, true);
+    assert.equal((await broker.invoke(room, { operation: 'snapshot', payload: {}, session })).status, 200);
+    assert.equal(actions, 1);
+    release();
+    const retried = await broker.invoke(room, call);
+    assert.equal(retried.status, 200);
+    assert.equal(retried.body?.ok, true);
+    await until(() => acceptedReceipts === 2);
+    const outcome = await broker.invoke(room, { operation: 'outcome', session, payload: { commandId } });
+    assert.deepEqual(outcome.body, retried.body);
+    assert.equal(actions, 1, 'The authority receipt resolves the same command without executing applause again.');
+    assert.equal(client.status().state, 'online');
+  } finally {
+    release();
+    await client.stop();
+    await broker.stop();
+    db.close(); f.store.close();
+    assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('lost reply acknowledgement retries the exact receipt while polling the same generation', async () => {
   const f = clientFixture();
   try {
     f.relay.replyFailures = 1; await f.client.start({ slug: 'proper-volume' });
     await f.relay.deliver([{ requestId: randomUUID(), operation: 'admission', payload: {} }]);
+    await until(() => !!f.relay.pending);
     await until(() => f.relay.replies.length === 2);
     assert.deepEqual(f.relay.replies[0], f.relay.replies[1]); assert.equal(f.relay.opens.length, 1); assert.equal(f.client.status().state, 'online');
   } finally { await f.dispose(); }
@@ -502,7 +695,7 @@ test('a committed request remains recoverable by its original guest after every 
     const commandId = randomUUID(), before = f.relay.replies.length;
     f.relay.replyFailures = 3;
     await f.relay.deliver([{ requestId: randomUUID(), operation: 'request', session, payload: { command: { commandId, showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision, versionId: 'version-clean' } } }]);
-    await until(() => f.relay.replies.length === before + 3 && !!f.relay.pending && f.client.status().state === 'reconnecting');
+    await until(() => f.relay.replies.length === before + 3 && !!f.relay.pending && f.client.status().state === 'online');
     assert.equal(f.state().requests.length, 1); assert.equal(f.relay.opens.length, 1); assert.equal(f.relay.generation, generation);
     const [receipt] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'outcome', session, payload: { commandId } }]);
     assert.equal(receipt.status, 200); assert.equal((receipt.body as { ok: boolean }).ok, true);

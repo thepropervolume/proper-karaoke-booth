@@ -12,7 +12,7 @@ import { KaraFunMediaCache, KaraFunMediaError, type KaraFunPreparedMedia } from 
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import type { StoredMedia } from './store';
 
-type Account = Pick<KaraFunAccount, 'status' | 'revision' | 'accountScope' | 'search' | 'requestMedia' | 'playbackDownloadRejected'>;
+type Account = Pick<KaraFunAccount, 'status' | 'revision' | 'accountScope' | 'search' | 'requestMedia' | 'playbackDownloadRejected' | 'playbackDownloadAccepted'>;
 const sourceKey = (source: KaraFunSource) => `${source.catalog}:${source.songId}`;
 /** The host authority owns search receipts, queue commits and private acquisition. */
 export class KaraFunHost {
@@ -150,6 +150,7 @@ export class KaraFunHost {
       if (!this.valid(id, source, revision, scope) || JSON.stringify(this.ports.media(id)) !== JSON.stringify(baseline)) throw new Error('The recording or account changed during preparation. Retry the song.');
       this.ports.commit(this.ports.state(), [{ id, path: prepared.path, fingerprint: prepared.fingerprint }]);
       this.prepared.set(id, prepared);
+      this.account.playbackDownloadAccepted(revision, scope);
       while (this.prepared.size > 1 && (this.prepared.size > 2 || [...this.prepared.values()].reduce((sum, item) => sum + item.bytes, 0) > 128 * 1024 * 1024))
         this.prepared.delete(this.prepared.keys().next().value!);
       return prepared;

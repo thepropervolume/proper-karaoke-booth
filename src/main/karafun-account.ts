@@ -43,6 +43,7 @@ export class KaraFunAccount {
   private guestPremiumRefresh: Promise<void> | null = null;
   private guestPremiumStatus = false;
   private guestPremiumEpoch = 0;
+  private playbackDownloadWarning = false;
   constructor(private readonly dependencies: {
     onChange?: (value: KaraFunAccountStatus) => void;
     authenticate?: (parent?: BrowserWindow, signal?: AbortSignal, credentials?: ProviderCredentials, submitSavedCredentials?: boolean) => Promise<KaraFunAccountSession>;
@@ -136,10 +137,22 @@ export class KaraFunAccount {
     this.notify();
   }
   playbackDownloadRejected(revision: number, scope: string): void {
-    if (revision === this.revision() && scope === this.accountScope())
+    if (revision === this.revision() && scope === this.accountScope()) {
+      this.playbackDownloadWarning = true;
       this.requirePlaybackSignIn('KaraFun rejected the refreshed media link. Re-authenticate KaraFun in Sources or retry preparation.');
+    }
   }
-  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; this.clearGuestPremium(); try { await material?.dispose?.(); } catch {} }
+  playbackDownloadAccepted(revision: number, scope: string): void {
+    if (this.playbackDownloadWarning && revision === this.revision() && scope === this.accountScope()) this.clearPlaybackWarning();
+  }
+  private clearPlaybackWarning(): void {
+    if (!this.current.reauthenticationRequired && !this.current.playbackReconnectAvailable) return;
+    this.playbackDownloadWarning = false;
+    const { reauthenticationRequired: _required, playbackReconnectAvailable: _reconnect, message: _message, ...rest } = this.current;
+    this.current = rest;
+    this.notify();
+  }
+  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; this.playbackDownloadWarning = false; this.clearGuestPremium(); try { await material?.dispose?.(); } catch {} }
   async disconnect(): Promise<KaraFunAccountStatus> {
     this.controller?.abort(); this.controller = null; this.signingIn = null;
     // Enqueue forgetting before any new connection can save its own session.
@@ -215,6 +228,7 @@ export class KaraFunAccount {
     if (karaFunAccountReady(this.current) && !this.current.playbackReconnectAvailable) return Promise.resolve(this.status());
     if (this.signingIn) return this.signingIn;
     const previousStatus = this.status(), previousMaterial = this.material, previousScope = this.accountScope();
+    const previousDownloadWarning = this.playbackDownloadWarning;
     const previous = this.current.state === 'connected' ? this.forget() : undefined;
     const controller = new AbortController(); this.controller = controller;
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
@@ -284,6 +298,7 @@ export class KaraFunAccount {
             // encrypted saved session remain available for subsequent checks.
             this.material = { sessionKey: previousMaterial.sessionKey, ...(previousMaterial.clientId ? { clientId: previousMaterial.clientId } : {}) };
             this.scope = previousScope; this.persistence = previousStatus.persistence;
+            this.playbackDownloadWarning = previousDownloadWarning;
             this.publish('connected', `${message} Your previous sign-in has been retained for retry.`, retrySaved,
               previousStatus.reauthenticationRequired, previousStatus.playbackReconnectAvailable);
           } else {
@@ -427,11 +442,7 @@ export class KaraFunAccount {
       if (rawSize !== null && !/^[1-9]\d*$/.test(rawSize)) throw failure('invalid-response');
       const bytes = rawSize === null ? null : Number(rawSize);
       if (bytes !== null && (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 512 * 1024 * 1024)) throw failure('invalid-response');
-      if (recovering && (this.current.reauthenticationRequired || this.current.playbackReconnectAvailable)) {
-        const { reauthenticationRequired: _required, playbackReconnectAvailable: _reconnect, message: _message, ...rest } = this.current;
-        this.current = rest;
-        this.notify();
-      }
+      if (recovering && !this.playbackDownloadWarning) this.clearPlaybackWarning();
       return { url: url.href, expectedBytes: bytes, md5: md5.toLowerCase(), accountScope: context.scope, revision: context.revision };
     });
   }
