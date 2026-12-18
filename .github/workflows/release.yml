@@ -108,7 +108,9 @@ jobs:
         run: node scripts/verify-mac-package.mjs --native-intel-zip
 
   mobile:
-    needs: plan
+    # The desktop and simulator share hosted Apple runner capacity. Start the
+    # simulator queue only after the desktop releases its runner.
+    needs: [plan, macos]
     if: needs.plan.outputs.publish == 'true'
     uses: ./.github/workflows/mobile.yml
     with:
