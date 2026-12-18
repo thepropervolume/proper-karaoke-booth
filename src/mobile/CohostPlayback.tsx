@@ -3,14 +3,16 @@ import { IonButton } from '@ionic/react';
 import { CohostQueue } from './CohostQueue';
 import { CohostTransport } from './CohostTransport';
 import { SingerSheet } from './SingerSheet';
+import type { OpenSingerSong } from './SingerRoomActions';
 import type { CohostAction, CohostConnection, CohostState, CohostTrack } from './cohost-connection';
 import './cohost-playback.css';
 
 type Confirmation = { kind: 'skip'; track: CohostTrack } | { kind: 'live-queue'; enabled: boolean };
 
-export function CohostPlayback({ connection, state }: {
+export function CohostPlayback({ connection, state, onOpenSong }: {
   connection: CohostConnection;
   state: Exclude<CohostState, { kind: 'unavailable' }>;
+  onOpenSong?: OpenSingerSong;
 }) {
   const { snapshot } = state;
   const [pending, setPending] = useState(false);
@@ -61,8 +63,9 @@ export function CohostPlayback({ connection, state }: {
     {stale && <p className="singer-workspace-status" role="status">Reconnecting to the host. Controls are paused.</p>}
     {feedback && !confirmation && <p className="singer-workspace-status" role="alert">{feedback}</p>}
     <CohostTransport snapshot={snapshot} disabled={disabled} dispatch={dispatch}
-      requestSkip={track => openConfirmation({ kind: 'skip', track })} />
-    <CohostQueue snapshot={snapshot} disabled={disabled} live={!stale} dispatch={dispatch} searchSongs={searchSongs} />
+      requestSkip={track => openConfirmation({ kind: 'skip', track })} onOpenSong={onOpenSong} />
+    <CohostQueue snapshot={snapshot} disabled={disabled} live={!stale} dispatch={dispatch}
+      searchSongs={searchSongs} onOpenSong={onOpenSong} />
     <section className="cohost-live-queue" aria-labelledby="cohost-live-queue-title">
       <div>
         <h2 className="singer-subheading" id="cohost-live-queue-title">Live Queue</h2>

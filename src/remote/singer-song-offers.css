@@ -9,6 +9,31 @@
 .song-offers details { padding: .5rem 0; }
 .song-offers details ul { margin-top: .45rem; }
 .song-offers-note { color: var(--muted, #b9c4d4); font-size: .86rem; margin: 0; }
+.song-offers-song-link {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  inline-size: 100%;
+  min-block-size: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.song-offers-song-link > span { display: grid; flex: 1; min-inline-size: 0; gap: .13rem; }
+.song-offers-song-link small { color: var(--muted, #b9c4d4); font-size: .875rem; }
+.song-offers-song-link::after {
+  content: "";
+  flex: none;
+  inline-size: .5rem;
+  block-size: .5rem;
+  margin-inline-end: .25rem;
+  border-block-start: 2px solid var(--muted, #b9c4d4);
+  border-inline-end: 2px solid var(--muted, #b9c4d4);
+  transform: rotate(45deg);
+}
+.song-offers-song-link:focus-visible { outline: 2px solid var(--accent, #0eb7ff); outline-offset: 2px; }
 .song-offers-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .song-offers-button {
   min-height: 44px; width: fit-content; max-width: 100%; padding: .4rem .7rem; border-radius: .45rem;

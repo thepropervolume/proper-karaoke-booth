@@ -14,7 +14,7 @@ type TrackMenuAction = { kind: 'move'; anchor: string; position: 'before' | 'aft
 export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
   playlist: SingerPlaylist;
   store: SingerProfileStore;
-  onOpenRecording?: (recording: SingerPlaylistRecording) => void;
+  onOpenRecording?: (recording: SingerPlaylistRecording, opener: HTMLButtonElement) => void;
 }) {
   const rows = playlist.recordings.flatMap(recording => {
     const key = singerRecordingIdentity(recording);
@@ -106,7 +106,9 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
           <IonItem className="singer-playlist-item" lines="none">
             <div className="singer-result-row singer-playlist-track">
               {onOpenRecording ? <button type="button" className="singer-song-link"
-                aria-label={'Find ' + recording.title + ' in Room'} onClick={() => onOpenRecording(recording)}>
+                aria-label={'Song details for ' + recording.title + (recording.artist ? ' by ' + recording.artist : '') +
+                  (sourceLabel ? ' · ' + sourceLabel : '')}
+                onClick={event => { void closeSlider(); onOpenRecording(recording, event.currentTarget); }}>
                 {song}
               </button> : <div className="singer-song-link">{song}</div>}
               <button type="button" className="singer-icon-button singer-icon-quiet singer-playlist-track-menu"

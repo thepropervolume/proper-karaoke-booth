@@ -10,7 +10,7 @@ Enter your Booth or Proper Volume email and password together, or fill both from
 
 Use **Show password** to check what you typed. If sign-in fails, KaraBooth keeps your email, clears the password, restores masking, and shows the error in red.
 
-Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Help & Support** at the bottom of Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. The **Singer Name** row shows the name this device offers when joining a room. Tap the row to change it.
+Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Help & Support** at the bottom of Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. The **Singer Name** row shows the name this device offers when joining a room. Tap the row to select your saved name and start typing.
 
 The dark interface starts with Pink. Use **Account → Theme** to choose Blue, Purple, or Pink. The choice is saved on this device.
 
@@ -50,11 +50,11 @@ Star a recording to save it to your starred playlist, or choose **Save to Playli
 
 Tap a playlist title to select the heading text, then type its replacement. Press **Done** or tap outside the title to save. **Escape** restores the original title. Use **Playlist options** to delete a custom playlist.
 
-In a room, tap a saved track to find a version your host can queue. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
+Tap a saved track to open Song Details. In a room, KaraBooth checks whether the host offers the saved recording and lets you queue it or select an available version. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
 
 ## Queue and Now Playing
 
-Queue the exact version from your search results. For supported local and YouTube-backed recordings, an updated desktop host lets you ask for a key or speed change for your performance. Internet rooms also need an updated relay. **Rooms** switches to **Queue** in the tab bar after joining. Queue shows your request statuses and lets you withdraw eligible requests. Compatible hosts also share the room's current singer, upcoming tracks, and playback timing. Tap **Now Playing** to follow the performance, star the recording, or save it to a playlist.
+Queue the exact version from your search results. For supported local and YouTube-backed recordings, an updated desktop host lets you ask for a key or speed change for your performance. Internet rooms also need an updated relay. **Rooms** switches to **Queue** in the tab bar after joining. Queue shows your request statuses and lets you withdraw eligible requests. Compatible hosts also share the room's current singer, upcoming tracks, and playback timing. Tap a song title in Queue, Up Next, My Requests, Performance History, or Playback to open Song Details and queue it again. If the original recording is not identified, choose from the matching versions made available by the host. Tap the mini-player’s waveform button to open **Now Playing**, follow the performance, star the recording, or save it to a playlist. The header microphone pulses in your selected theme while a confirmed live song is playing.
 
 Room actions such as applause, attendance, unavailable-song requests, and photo submission depend on what the host enables. If the connection drops or you return to KaraBooth after switching apps, KaraBooth checks the same joined room and attempts recovery automatically. It retains the last confirmed room view, search and source choice while reconnecting. Requests wait for a fresh host response, and a subscribed recording’s details return after access is confirmed. **Reconnect** also retries manually if the interruption persists. If the host has ended or replaced the room, join the new session when it is available. **Leave Room** returns to public catalog browsing.
 

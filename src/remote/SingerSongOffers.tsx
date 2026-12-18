@@ -2,6 +2,7 @@ import React, { useId, useRef, useState } from 'react';
 import { SONG_OFFER_BONUS } from '../domain/song-offers';
 import type { GuestView, SingerClient, Song } from './client';
 import type { SingerOfferReport } from './SingerRoomModeration';
+import type { OpenSingerSong, SingerSongReference } from '../mobile/SingerRoomActions';
 import './singer-song-offers.css';
 
 type Props = { client: SingerClient; view: GuestView; listen: (view: GuestView) => void };
@@ -54,13 +55,23 @@ export function SingerSongOfferComposer({ client, view, listen, song }: Props & 
   </div>;
 }
 
-export function SingerSongOffers({ client, view, listen, onReport }: Props & { onReport?: (offer: SingerOfferReport) => void }) {
+export function SingerSongOffers({ client, view, listen, onReport, onOpenSong }: Props & {
+  onReport?: (offer: SingerOfferReport) => void;
+  onOpenSong?: OpenSingerSong;
+}) {
   const board = view.songOffers;
   if (!board) return null;
   const incoming = board.offers.filter(row => row.direction === 'incoming');
   const available = board.offers.filter(row => row.direction === 'open');
   const sent = board.offers.filter(row => row.direction === 'sent');
   if (!incoming.length && !available.length && !sent.length) return null;
+  const songTitle = (song: SingerSongReference) => onOpenSong
+    ? <button type="button" className="song-offers-song-link"
+      aria-label={'Song details for ' + song.title + (song.artist ? ' by ' + song.artist : '')}
+      onClick={event => onOpenSong(song, event.currentTarget)}>
+      <span><strong>{song.title}</strong>{song.artist && <small>{song.artist}</small>}</span>
+    </button>
+    : <><strong>{song.title}</strong>{song.artist && <span>{song.artist}</span>}</>;
   const reportButton = (offer: SingerOfferReport) => onReport && <button type="button"
     className="song-offers-button song-offers-cancel" aria-label={'Report request for ' + offer.title} disabled={locked(view)}
     onClick={() => onReport(offer)}>Report Request</button>;
@@ -68,8 +79,7 @@ export function SingerSongOffers({ client, view, listen, onReport }: Props & { o
     {incoming.length > 0 && <>
       <h2>Requests for you</h2>
       <ul>{incoming.map(offer => <li key={offer.id}>
-        <strong>{offer.title}</strong>
-        {offer.artist && <span>{offer.artist}</span>}
+        {songTitle({ title: offer.title, artist: offer.artist })}
         <p className="song-offers-note">{offer.requester} requested this song for you. Declining opens it to other singers.</p>
         <div className="song-offers-actions">
           <button type="button" className="song-offers-button song-offers-primary" disabled={locked(view)}
@@ -83,8 +93,7 @@ export function SingerSongOffers({ client, view, listen, onReport }: Props & { o
     {available.length > 0 && <>
       <h2>Open Requests</h2>
       <ul>{available.map(offer => <li key={offer.id}>
-        <strong>{offer.title}</strong>
-        {offer.artist && <span>{offer.artist}</span>}
+        {songTitle({ title: offer.title, artist: offer.artist })}
         <p className="song-offers-note">Requested by {offer.requester}</p>
         <button type="button" className="song-offers-button" disabled={locked(view)}
           onClick={() => void client.respondToSongOffer(offer.id, 'claim', listen)}>Claim request</button>
@@ -94,7 +103,7 @@ export function SingerSongOffers({ client, view, listen, onReport }: Props & { o
     {sent.length > 0 && <details>
       <summary>Offers you sent ({sent.length})</summary>
       <ul>{sent.map(offer => <li key={offer.id}>
-        <strong>{offer.title}</strong>
+        {onOpenSong ? songTitle({ title: offer.title, artist: offer.artist }) : <strong>{offer.title}</strong>}
         <span>{offer.target ? offer.target + ' · ' : ''}{statusLabels[offer.status]}</span>
       </li>)}</ul>
     </details>}

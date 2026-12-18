@@ -1,24 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
-import { chevronDownOutline, optionsOutline, pauseOutline, playOutline, playSkipForwardOutline } from 'ionicons/icons';
+import { chevronDownOutline, chevronForwardOutline, optionsOutline, pauseOutline, playOutline, playSkipForwardOutline } from 'ionicons/icons';
 import { formatPlaybackTime } from '../domain/playback-timeline';
 import type { CohostAction, CohostSnapshot, CohostTrack } from './cohost-connection';
 import { SongArtwork } from './SingerSongArtwork';
+import type { OpenSingerSong } from './SingerRoomActions';
 import './cohost-transport.css';
 
 const percent = (value: number) => Math.round(value) + '%';
 
-export function CohostTransport({ snapshot, disabled, dispatch, requestSkip }: {
+export function CohostTransport({ snapshot, disabled, dispatch, requestSkip, onOpenSong }: {
   snapshot: CohostSnapshot;
   disabled: boolean;
   dispatch: (action: CohostAction) => Promise<boolean>;
   requestSkip: (track: CohostTrack) => void;
+  onOpenSong?: OpenSingerSong;
 }) {
   const { playback } = snapshot;
   const playing = playback?.status === 'playing';
   const duration = playback?.durationSeconds ?? 0;
   const seekable = playback?.positionSeconds != null && duration > 0;
   const primaryLabel = playing ? 'Pause' : playback ? 'Resume' : 'Play Next';
+  const track = playback && <>
+    <SongArtwork source={playback.source} />
+    <span className="cohost-transport-track-text">
+      <strong>{playback.title}</strong>
+      {playback.artist && <span>{playback.artist}</span>}
+      {playback.singers.length > 0 && <span className="cohost-transport-singer">{playback.singers.join(' & ')}</span>}
+    </span>
+  </>;
 
   function playOrPause() {
     if (playback) void dispatch({ type: playing ? 'pause' : 'resume', requestId: playback.requestId });
@@ -31,14 +41,13 @@ export function CohostTransport({ snapshot, disabled, dispatch, requestSkip }: {
         <h2>Now Playing</h2>
         {playback && <span className="cohost-transport-status" data-playing={playing}>{playing ? 'Playing' : 'Paused'}</span>}
       </div>
-      {playback ? <div className="cohost-transport-track">
-        <SongArtwork source={playback.source} />
-        <div className="cohost-transport-track-text">
-          <strong>{playback.title}</strong>
-          {playback.artist && <span>{playback.artist}</span>}
-          {playback.singers.length > 0 && <span className="cohost-transport-singer">{playback.singers.join(' & ')}</span>}
-        </div>
-      </div> : <p className="cohost-transport-idle">No song is playing.</p>}
+      {playback ? onOpenSong ? <button type="button" className="cohost-transport-track singer-song-link"
+        aria-label={'Song details for ' + playback.title + (playback.artist ? ' by ' + playback.artist : '')}
+        onClick={event => onOpenSong({ title: playback.title, artist: playback.artist, source: playback.source }, event.currentTarget)}>
+        {track}
+        <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
+      </button> : <div className="cohost-transport-track">{track}</div>
+        : <p className="cohost-transport-idle">No song is playing.</p>}
       {playback && (seekable ? <CohostSlider key={playback.requestId} label="Playback Position"
         disabled={disabled} value={playback.positionSeconds ?? 0} max={duration} step={0.1}
         display={value => formatPlaybackTime(value) + ' / ' + formatPlaybackTime(duration)}
