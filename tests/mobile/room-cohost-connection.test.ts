@@ -206,3 +206,36 @@ test('co-host write buffered across native foreground requires a fresh read, wit
     Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+
+test('native foreground recovers an overdue co-host poll even without an inactive event', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000 });
+  const page = roomDocument();
+  let stateChange!: (active: boolean) => void, reads = 0, oldReply!: (reply: CoHostReply) => void;
+  const connection = createRoomCohostConnection({
+    async coHost() {
+      reads++;
+      if (reads === 2) return new Promise(resolve => { oldReply = resolve; });
+      return { role: 'session', show: { ...show, revision: reads === 1 ? 22 : 23 } };
+    },
+  }, undefined, onChange => { stateChange = onChange; return () => {}; });
+  const stop = connection.subscribe(() => {});
+  try {
+    await nextTurn();
+    page.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(reads, 2);
+    t.mock.timers.tick(60_000);
+    stateChange(true);
+    assert.equal(connection.getState().kind, 'stale');
+    await nextTurn();
+    const fresh = connection.getState();
+    assert.equal(fresh.kind, 'ready');
+    assert.ok('snapshot' in fresh && fresh.snapshot.revision === 23);
+    oldReply({ role: 'guest' });
+    await nextTurn();
+    assert.equal(connection.getState().kind, 'ready');
+  } finally {
+    stop();
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+});

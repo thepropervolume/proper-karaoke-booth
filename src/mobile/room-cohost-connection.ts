@@ -6,6 +6,7 @@ import { canSelectCohostReplacement, cohostUnavailable, type CohostAction, type 
 
 const controllerRefreshMs = 3_000;
 const guestRoleRefreshMs = 10_000;
+const suspendedReadMs = 20_000;
 const changed = 'The host changed the show. Review the current state and try again.';
 const accessEnded = 'Co-host access ended.';
 
@@ -95,6 +96,7 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
   let freshness = 0;
   let schedule = 0;
   let nativeActive: boolean | undefined;
+  let lastReadStartedAt: number | undefined;
   let unsubscribeNative: (() => void) | undefined;
 
   function publish(next: CohostState) {
@@ -121,6 +123,7 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
     if (polling || writing || !listeners.size || !foreground) return;
     const active = lifecycle, readFreshness = freshness, sequence = ++issued, poll = {};
     polling = poll;
+    lastReadStartedAt = Date.now();
     const current = () => lifecycle === active && freshness === readFreshness && polling === poll;
     try {
       const reply = await client.coHost(accountToken);
@@ -154,6 +157,9 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
 
   function foregroundChanged() {
     if (!(nativeActive ?? !document.hidden)) { suspend(); return; }
+    // An OS-suspended WebView may never deliver its inactive event. A late
+    // foreground signal still invalidates a read older than its transport bound.
+    if (foreground && lastReadStartedAt !== undefined && Date.now() - lastReadStartedAt >= suspendedReadMs) suspend();
     foreground = true;
     startRefresh();
   }
@@ -200,6 +206,7 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
         unsubscribeNative?.();
         unsubscribeNative = undefined;
         nativeActive = undefined;
+        lastReadStartedAt = undefined;
         ++lifecycle;
         ++schedule;
         polling = undefined;
