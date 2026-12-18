@@ -6,6 +6,7 @@ import '@fontsource/nunito-sans/400.css';
 import '@fontsource/nunito-sans/700.css';
 import '@fontsource/nunito-sans/800.css';
 import { createRoot } from 'react-dom/client';
+import packageMetadata from '../../package.json';
 import brandLogoDark from '../../assets/branding/logo-dark.svg';
 import brandLogoLight from '../../assets/branding/logo-light.svg';
 import type { Command, ShowState, SongRequest, Version } from '../domain/index';
@@ -280,6 +281,8 @@ declare global {
 // ShowState is a projection from the authority, while selections, open dialogs
 // and search text are local UI state. Never write SQLite or infer a committed
 // queue change merely because a button was clicked.
+const releaseBeta = (packageMetadata as { releaseBeta?: { version: string; tag: string } }).releaseBeta;
+
 function App() {
   const [internetStatus, setInternetStatus] = useState<InternetSessionStatus>();
   const coHosts = internetStatus?.coHosts;
@@ -1299,7 +1302,10 @@ function App() {
       </div>
       <div className="topbar__identity">
         <h1>{settings.boothName}</h1>
-        {appVersion && <span className="topbar__version" aria-label="Application version">v{appVersion}</span>}
+        {appVersion && <span className="topbar__version" aria-label="Application version"
+          title={releaseBeta?.version === appVersion ? `Build v${appVersion}` : undefined}>
+          {releaseBeta?.version === appVersion ? releaseBeta.tag : `v${appVersion}`}
+        </span>}
       </div>
       <div className="topbar__status" role="status" aria-live="polite">
         <span className={`status-dot ${state?.playback?.status === 'playing' ? 'is-live' : state?.playback?.status === 'paused' ? 'is-paused' : ''}`} aria-hidden="true" />
