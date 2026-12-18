@@ -56,6 +56,7 @@ export class DropboxCloud {
   }
 
   hasSelection(): boolean { return this.statusState === 'connected' && !!this.connection?.selection; }
+  connectionStatus() { return { state: this.statusState, folderSelected: this.hasSelection() }; }
 
   hasShutdownWork(): boolean { return !!this.operation || !!this.directory || !!this.pendingMedia; }
 

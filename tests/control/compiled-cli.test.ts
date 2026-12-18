@@ -13,7 +13,7 @@ const exec=promisify(execFile);
 test('a bundled standalone Node CLI reaches the real loopback adapter using native owner-only discovery',async()=>privateFixture(async profile=>{
   const entry=join(profile,'tpv-control.cjs');
   await build({entryPoints:[resolve('src/control/entry.ts')],outfile:entry,bundle:true,platform:'node',format:'cjs',target:'node22',logLevel:'silent'});
-  const help=await exec(process.execPath,[entry,'--help'],{windowsHide:true,timeout:15000});assert.match(help.stdout,/off by default/);
+  const help=await exec(process.execPath,[entry,'--help','--quiet'],{windowsHide:true,timeout:15000});assert.match(help.stdout,/off by default/);
   let opened=0;
   const server=new LocalControlServer({profileDirectory:profile,enabled:true,adapter:{getState:()=>({showId:'compiled-cli-synthetic'}),getSettings:()=>DEFAULT_SETTINGS,getShortcuts:()=>DEFAULT_SHORTCUTS,openSettings:()=>{opened++;}}});
   try{

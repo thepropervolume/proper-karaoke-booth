@@ -10,15 +10,15 @@ import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { DEFAULT_SHORTCUTS } from '../../src/domain/shortcuts';
 import { fixtureAccess, privateFixture, serverFixture } from './fixtures';
 
-test('CLI help and usage are structured without reading discovery or making network calls',async()=>{
+test('CLI help and usage are structured without reading discovery or making network calls',async()=>privateFixture(async profile=>{
   let stdout='',stderr='',calls=0;
-  const io={out:(s:string)=>{stdout+=s;},err:(s:string)=>{stderr+=s;},fetch:async()=>{calls++;throw Error('must not fetch');}};
+  const io={home:profile,env:{APPDATA:profile},out:(s:string)=>{stdout+=s;},err:(s:string)=>{stderr+=s;},fetch:async()=>{calls++;throw Error('must not fetch');}};
   assert.equal(await runControlCli(['--help'],io),0);assert.match(stdout,/off by default/);assert.equal(stderr,'');
   stdout='';assert.equal(await runControlCli(['--json','--token','not-allowed'],io),CONTROL_CLI_EXIT.usage);assert.equal(stdout,'');assert.equal(JSON.parse(stderr).error.code,'invalid-request');assert.equal(calls,0);
   assert.equal(defaultControlProfile({XDG_CONFIG_HOME:'/config'},'linux','/home/test'),join('/config','proper-karaoke-booth'));
   assert.equal(defaultControlProfile({},'darwin','/home/test'),join('/home/test','Library','Application Support','proper-karaoke-booth'));
   assert.equal(defaultControlProfile({APPDATA:'/appdata'},'win32','/home/test'),join('/appdata','proper-karaoke-booth'));
-});
+}));
 
 test('CLI discovers one profile, returns JSON snapshots and uses only advertised navigation actions',async()=>{
   let opened=0;

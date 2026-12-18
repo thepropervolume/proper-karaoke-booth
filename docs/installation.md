@@ -28,6 +28,8 @@ The Debian package installs FFmpeg as a dependency. For an AppImage, install it 
 
 Open a new terminal after installing KaraBooth and run `karabooth-cli --help`.
 
+Run `man karabooth-cli` after installing a desktop DEB or macOS PKG, or a standalone CLI package that installs the manual page. The portable archive includes `karabooth-cli.1`. The [CLI guide](local-control-api.md#cli-usage) also lists commands, options, and troubleshooting steps.
+
 Desktop installers bundle completion files in `control/completions` under their application resources. Use `karabooth-cli completion bash`, `zsh`, `fish` or `powershell` to print a copy for your shell. See the [setup examples](local-control-api.md#profiles-configuration-and-completion).
 
 | Package | CLI installation |
@@ -66,7 +68,7 @@ Select **Help â†’ Check for Updates** for a manual check. Under **Preferences â†
 
 For an installable release, **Upgrade Now** downloads and verifies the update, then starts the upgrade. Finish the show, imports and rooms before upgrading. Windows Setup can restart KaraBooth. A writable AppImage updates in place and relaunches. The DEB and macOS PKG open in the system installer and may require approval. For the Windows portable ZIP, use **Show Download** and extract the update manually.
 
-With KaraBooth 0.10.38 or later open and the Local API enabled, run `karabooth-cli upgrade` or `karabooth-cli update install` for the same verified upgrade of the desktop and its bundled CLI. Check `karabooth-cli --version` after the installer completes. Upgrade a separately installed CLI through its original package manager or archive. [CLI update commands](local-control-api.md#cli-usage)
+Run `karabooth-cli upgrade` or `karabooth-cli update install` with the CLI bundled with an installed desktop. It can perform a verified upgrade with KaraBooth closed. Finish live playback, rooms and imports first. When KaraBooth is already open with the Local API enabled, the CLI can request the normal desktop upgrade handoff. Complete any system prompts and check `karabooth-cli --version` afterward. For Windows portable ZIPs, download and extract the verified package. Update an independently installed CLI through its package manager or archive. [CLI update commands](local-control-api.md#cli-usage)
 
 ## Upgrade and back up a show
 

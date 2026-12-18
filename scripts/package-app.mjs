@@ -28,6 +28,7 @@ if (platform === 'win' && process.platform !== 'win32') throw new Error('Build t
 const temporaryRoot = await realpath(tmpdir());
 const stage = await mkdtemp(join(temporaryRoot, 'tpv-package-'));
 const cliName = 'karabooth-cli';
+const cliManual = join(repo, 'docs', cliName + '.1');
 const oldCliName = 'tpv-karaoke-booth';
 
 function buildWindowsCli(output, source) {
@@ -49,6 +50,9 @@ async function buildMacInstaller(app, architecture, version) {
     await cp(join(stage, 'assets/cli/mac-system-cli'), launcher);
     await chmod(launcher, 0o755);
   }
+  const manualDirectory = join(root, 'usr/local/share/man/man1');
+  await mkdir(manualDirectory, { recursive: true });
+  await cp(cliManual, join(manualDirectory, basename(cliManual)));
   const components = join(stage, `pkg-components-${architecture}.plist`);
   await writeFile(components, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -144,7 +148,8 @@ try {
     },
     mac: { ...configuration.mac, icon: join(stage, configuration.mac.icon) },
     ...(platform === 'linux' ? { deb: { ...configuration.deb, fpm: [
-      ...[cliName, oldCliName].map(name => `${linuxSystemCli}=/usr/bin/${name}`), ...linuxPackageFiles,
+      ...[cliName, oldCliName].map(name => `${linuxSystemCli}=/usr/bin/${name}`),
+      cliManual + '=/usr/share/man/man1/' + basename(cliManual), ...linuxPackageFiles,
     ] } } : {}),
     nsis: { ...configuration.nsis, installerIcon: join(stage, configuration.nsis.installerIcon),
       uninstallerIcon: join(stage, configuration.nsis.uninstallerIcon),
@@ -153,6 +158,7 @@ try {
       uninstallerSidebar: join(stage, configuration.nsis.uninstallerSidebar),
       include: join(stage, configuration.nsis.include) },
     extraResources: [...configuration.extraResources.map(resource => ({ ...resource, from: join(stage, resource.from) })),
+      { from: cliManual, to: 'control/' + basename(cliManual) },
       ...(platform === 'mac' ? ['tpv-karaoke', oldCliName, cliName].map(name => ({ from: unixCli, to: `control/${name}` })) : [])],
     extraFiles: platform === 'mac' ? [] : [...configuration.extraFiles.map(resource => ({ ...resource, from: join(stage, resource.from) })),
       ...[cliName, oldCliName].map(name => platform === 'win' ? { from: winCli, to: name + '.exe' } : { from: unixCli, to: name })],

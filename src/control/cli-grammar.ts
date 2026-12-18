@@ -31,7 +31,7 @@ const upgrade = leaf('Upgrade the desktop and bundled CLI from a signed release.
   undefined, 'update install');
 
 export const grammar: Command = {
-  summary: 'Control the running KaraBooth desktop app.',
+  summary: 'Control KaraBooth and upgrade an installed desktop from the command line.',
   options: [
     flag(['-h', '--help']), flag(['-v', '--version']), flag(['-q', '--quiet']), flag(['--verbose', '--debug']),
     flag(['-F', '--format', '--output'], formats), flag(['--json']), flag(['--no-color']),
@@ -108,7 +108,7 @@ export const grammar: Command = {
       list: leaf('List active singers in the current show, 100 per page.', '[--page N]', [0, 0], [readPage]),
     } },
     cache: { summary: 'Inspect cached media.', defaultAction: 'status', commands: { status: leaf('Show cached video and lyric kit counts and total bytes.') } },
-    providers: { summary: 'Inspect connected services.', defaultAction: 'status', commands: { status: leaf('Check provider connection states without revealing credentials.') } },
+    providers: { summary: 'Inspect connected services.', defaultAction: 'status', commands: { status: leaf('Check karaoke subscriptions and Dropbox, Google Drive and FTP/SFTP source status.') } },
     reports: { summary: 'Read local show reports.', defaultAction: 'list', commands: {
       list: leaf('List local show metrics for a period.', '[--period all|30|90] [--page N]', [0, 0], [choice('--period', ['all', '30', '90']), readPage]),
       tracks: leaf('List played tracks in a show report.', 'SHOW_ID [--page N]', [1, 1], [readPage], 'reports tracks 96efad3d-b5e8-4d2e-9e71-a34abf89cb00'),
@@ -166,7 +166,9 @@ export function helpFor(path: string[], node: Command): string {
     '      --profile-dir DIR       Select a desktop profile',
     '      --discovery FILE        Select a protected control-api.json',
     '      --endpoint URL          Require the discovered loopback URL to match',
-    '', 'Use -- to end option parsing. Local API, queue changes and playback control are off by default. Enable them in desktop Preferences as needed.');
+    '', 'Use -- to end option parsing. Live show commands require the running desktop.',
+    'The Local API and its queue and playback permissions are off by default. Enable them in desktop Preferences as needed.',
+    'The CLI bundled with an installed desktop can upgrade KaraBooth while it is closed.');
   return lines.join('\n') + '\n';
 }
 
