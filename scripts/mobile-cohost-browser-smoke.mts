@@ -113,13 +113,22 @@ async function assertTabs(page: Page, expected: string[]) {
   assert.deepEqual((await nav(page).getByRole('tab').allTextContents()).map(label => label.trim()), expected);
 }
 
-async function joinRoom(page: Page) {
+async function joinRoom(page: Page, capture: boolean) {
   await page.getByLabel('Room code or invitation link').fill(slug);
   await button(page, 'Go').click();
   const roomSheet = page.locator('ion-modal.singer-sheet').filter({ has: page.getByRole('heading', { name: 'Join Room' }) });
   await roomSheet.getByRole('textbox', { name: 'Singer name' }).fill('Marin');
   await page.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
-  await button(roomSheet, 'Join Room').click();
+  const submit = button(roomSheet, 'Join Room');
+  await submit.scrollIntoViewIfNeeded();
+  const bounds = await submit.boundingBox();
+  const viewport = page.viewportSize();
+  assert.ok(bounds && viewport && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height + 1,
+    'The room consent form must expose its Join Room button at the narrow phone viewport.');
+  if (capture && process.env.TPV_QA_JOIN_SCREENSHOT) {
+    await page.screenshot({ path: process.env.TPV_QA_JOIN_SCREENSHOT });
+  }
+  await submit.click();
   await tab(page, 'Queue').waitFor();
   await page.waitForFunction(() => window.cohostFixture.rooms.length > 0);
   const connections = await page.evaluate(() => window.cohostFixture.rooms);
@@ -232,7 +241,7 @@ try {
       await tab(page, 'Rooms').waitFor();
       // A bookmarked controller route never grants access to an ordinary singer.
       await assertTabs(page, ['Rooms', 'Playlists', 'Account', 'Search']);
-      await joinRoom(page);
+      await joinRoom(page, platform === 'web');
       await assertTabs(page, ['Queue', 'Playlists', 'Account', 'Search']);
       assert.deepEqual(await commands(page), []);
       await publish(page, 'ready');
