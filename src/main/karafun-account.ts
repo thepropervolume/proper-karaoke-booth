@@ -377,7 +377,7 @@ export class KaraFunAccount {
             this.offerPlaybackReconnect();
             throw failure('not-entitled');
           }
-          if (error.playback) throw new KaraFunAccountError('unavailable', 'KaraFun rejected playback authorization and could not verify your sign-in. Check the connection and retry.');
+          if (error.playback) throw new KaraFunAccountError('unavailable', 'KaraFun rejected playback and could not verify your sign-in. Check the connection and retry.');
           throw failure('unavailable');
         }
       }

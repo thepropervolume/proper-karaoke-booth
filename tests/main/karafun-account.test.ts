@@ -313,7 +313,7 @@ test('playback route denial revokes guest availability and allows reconnect with
   const revision = account.revision(), scope = account.accountScope()!;
   assert.equal((await account.guestSearch('KV-23')).length, 1);
   infoDown = true;
-  await assert.rejects(account.requestMedia(source), { code: 'unavailable' });
+  await assert.rejects(account.requestMedia(source), { code: 'unavailable', message: 'KaraFun rejected playback and could not verify your sign-in. Check the connection and retry.' });
   assert.equal(account.status().reauthenticationRequired, undefined);
   assert.equal(account.guestPremiumAvailable(), true);
   infoDown = false;
