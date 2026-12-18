@@ -4,7 +4,8 @@ import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmd
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MOBILE_PLATFORMS, PLANNING_NAMES, mobilePlatformNames, platformNames, releaseIdentity, sha256, versionChanged } from './release-artifacts.mjs';
+import { MOBILE_PLATFORMS, PLANNING_NAMES, fileRecord, mobilePlatformNames, platformNames, releaseIdentity, sha256, versionChanged } from './release-artifacts.mjs';
+import { checkPublicBetaAssets } from './check-mac-downloads.mjs';
 import { readScreenshotGallery, screenshotManifest, screenshotPath, screenshotSourceTree } from './release-screenshots.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -218,6 +219,18 @@ async function main() {
     assert.equal(manifest.channel, 'beta');
     assert.equal(manifest.hosting, 'github');
     const screenshots = await verifyScreenshotInputs(version);
+    const records = [...manifest.artifacts, ...await Promise.all(names.slice(0, 2).map(name => fileRecord(directory, name)))];
+    // The release API verifies uploaded SHA-256 hashes before publication;
+    // check anonymous public downloads as well, before the origin links to them.
+    for (let retry = 0; ; retry++) {
+      try {
+        await checkPublicBetaAssets(version, betaTag, records);
+        break;
+      } catch (error) {
+        if (retry === 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+    }
     await sendSsh(releaseCommand('web-upload', betaTag, version, commit, runId, attempt), key, { directory, names });
     await sendSsh(releaseCommand('web-publish', betaTag, version, commit, runId, attempt), key);
     assert.ok(await isHosted(version, betaTag, commit), 'The published beta manifest is unavailable over HTTPS.');

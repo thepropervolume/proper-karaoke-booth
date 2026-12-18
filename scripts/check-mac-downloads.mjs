@@ -1,10 +1,38 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { installerNames, releaseBetaTag, releaseVersion, versionChanged } from './release-artifacts.mjs';
+import { installerNames, releaseAssetNames, releaseBetaTag, releaseVersion, versionChanged } from './release-artifacts.mjs';
 
 const origin = 'https://release.thepropervolume.com/booth';
 const digest = /^[a-f0-9]{64}$/;
 const commitSha = /^[a-f0-9]{40}$/;
+
+/** GitHub-backed beta assets are publicly downloadable without an API token.
+ * Follow only the expected GitHub CDN redirects and verify actual byte sizes. */
+export async function checkPublicBetaAssets(version, betaTag, records, fetcher = fetch) {
+  const tag = releaseBetaTag(betaTag);
+  assert.deepEqual(records.map(item => item.file).sort(), releaseAssetNames(version).sort());
+  const githubRoot = 'https://github.com/thepropervolume/proper-karaoke-booth/releases/download/' + tag + '/';
+  const cdnHosts = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
+  async function verify({ file, bytes }) {
+    assert.ok(Number.isSafeInteger(bytes) && bytes > 0);
+    let response;
+    let url = new URL(githubRoot + file);
+    for (let redirects = 0; redirects <= 2; redirects++) {
+      response = await fetcher(url, { method: 'HEAD', cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(30_000) });
+      if (![301, 302, 303, 307, 308].includes(response.status)) break;
+      const location = response.headers.get('location');
+      assert.ok(location, 'Missing beta asset redirect: ' + file);
+      url = new URL(location, url);
+      assert.ok(url.protocol === 'https:' && !url.username && !url.password && !url.port && cdnHosts.has(url.hostname),
+        'Unexpected beta asset download host: ' + file);
+    }
+    assert.equal(response.status, 200, 'Public beta download unavailable: ' + file);
+    assert.equal(Number(response.headers.get('content-length')), bytes, 'Public beta download size differs: ' + file);
+  }
+  for (let index = 0; index < records.length; index += 6) {
+    await Promise.all(records.slice(index, index + 6).map(verify));
+  }
+}
 
 export async function checkMacDownloads(version, commit, fetcher = fetch, betaTag = null) {
   releaseVersion(version);
