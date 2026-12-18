@@ -51,21 +51,44 @@ final class WarmRoomLifecycleTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.thepropervolume.karaoke")
         app.launch()
         tap(app, "Continue as Guest")
-        let code = find(app, "Room code or invitation link")
+        let code = app.textFields.matching(NSPredicate(format: "label == %@", "Room code or invitation link")).firstMatch
         XCTAssertTrue(code.waitForExistence(timeout: 20))
         code.tap()
         code.typeText("qa-native-lifecycle\n")
-        let singer = find(app, "Singer name")
+        let singer = app.textFields.matching(NSPredicate(format: "label == %@", "Singer name")).firstMatch
         XCTAssertTrue(singer.waitForExistence(timeout: 25))
-        if (singer.value as? String ?? "").isEmpty { singer.tap(); singer.typeText("Lifecycle QA") }
+        let initialName = singer.value as? String ?? ""
+        if initialName.isEmpty || initialName == "Singer name" {
+            singer.tap()
+            singer.typeText("Lifecycle QA")
+            XCTAssertEqual(singer.value as? String, "Lifecycle QA")
+        }
+        XCTAssertFalse((singer.value as? String ?? "").isEmpty)
+        XCTAssertNotEqual(singer.value as? String, "Singer name")
         // Dismiss the keyboard before reaching the agreement and submit button.
         if app.keyboards.firstMatch.exists {
-            let heading = find(app, "Join Room")
+            let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Join Room")).firstMatch
             if heading.isHittable { heading.tap() }
         }
-        tap(app, "I agree to the Room Rules")
+        let agreement = app.switches.matching(NSPredicate(format: "label == %@", "I agree to the Room Rules")).firstMatch
+        XCTAssertTrue(agreement.waitForExistence(timeout: 15))
+        if String(describing: agreement.value ?? "") != "1" {
+            // WKWebView exposes the entire row as a switch; target the actual
+            // checkbox glyph rather than its static text or row midpoint.
+            agreement.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+        }
+        guard String(describing: agreement.value ?? "") == "1" else {
+            capture("room_rules_toggle_failed")
+            XCTFail("The native test did not check Room Rules.")
+            return
+        }
         let join = app.buttons.matching(NSPredicate(format: "label == %@", "Join Room")).firstMatch
         XCTAssertTrue(join.waitForExistence(timeout: 20))
+        guard join.isEnabled else {
+            capture("join_button_disabled")
+            XCTFail("Join Room remained disabled after the test name and agreement.")
+            return
+        }
         join.tap()
         guard find(app, "Queue").waitForExistence(timeout: 25) else {
             capture("join_navigation_failed")
@@ -79,7 +102,8 @@ final class WarmRoomLifecycleTests: XCTestCase {
         let notNow = find(app, "Not Now")
         if notNow.exists && notNow.isHittable { notNow.tap() }
         tap(app, "Search")
-        let input = find(app, "Song or artist")
+        let search = app.searchFields.matching(NSPredicate(format: "label == %@", "Song or artist")).firstMatch
+        let input = search.exists ? search : app.textFields.matching(NSPredicate(format: "label == %@", "Song or artist")).firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 25))
         input.tap()
         input.typeText("  Native Resume  \n")
