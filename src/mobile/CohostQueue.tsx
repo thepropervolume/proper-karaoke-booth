@@ -6,6 +6,7 @@ import { SINGER_SOURCE_LABELS } from './browse-catalog';
 import { canSelectCohostReplacement, type CohostAction, type CohostQueueEntry, type CohostSinger, type CohostSnapshot, type CohostSong } from './cohost-connection';
 import { SingerSheet } from './SingerSheet';
 import { SongArtwork } from './SingerSongArtwork';
+import type { OpenSingerSong } from './SingerRoomActions';
 import './cohost-queue.css';
 
 type Props = {
@@ -14,12 +15,13 @@ type Props = {
   live: boolean;
   dispatch: (action: CohostAction) => Promise<boolean>;
   searchSongs: (query: string, signal: AbortSignal) => Promise<readonly CohostSong[]>;
+  onOpenSong?: OpenSingerSong;
 };
 
 type Editor = { kind: 'request'; initial: CohostQueueEntry } | { kind: 'singer'; initial: CohostSinger };
 type Move = Extract<CohostAction, { type: 'move-request' }>;
 
-export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }: Props) {
+export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs, onOpenSong }: Props) {
   const { queue, singers } = snapshot;
   const [editor, setEditor] = useState<Editor | null>(null);
   const [moveError, setMoveError] = useState('');
@@ -59,14 +61,19 @@ export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }:
         {queue.map((entry, index) => {
           const names = entry.singers.map(value => value.name).join(' & ');
           const canManage = entry.canEdit || entry.canRemove || (entry.canMove && movable.length > 1);
-          return <div className="singer-result-row cohost-track-row" key={entry.id} role="listitem">
-            <span className="cohost-position">{index + 1}</span>
+          const song = <>
             <SongArtwork source={entry.song.source} />
             <span className="singer-copy">
               <strong>{entry.song.title}</strong>
               {entry.song.artist && <small>{entry.song.artist}</small>}
               <small>{names || 'Unassigned'}{entry.status === 'staged' ? ' · Staged' : ''}</small>
             </span>
+          </>;
+          return <div className="singer-result-row cohost-track-row" key={entry.id} role="listitem">
+            <span className="cohost-position">{index + 1}</span>
+            {onOpenSong ? <button type="button" className="singer-song-link"
+              aria-label={'Song details for ' + entry.song.title + (entry.song.artist ? ' by ' + entry.song.artist : '')}
+              onClick={event => onOpenSong(entry.song, event.currentTarget)}>{song}</button> : song}
             {canManage && <button type="button" className="singer-icon-button singer-icon-quiet"
               aria-label={'Edit ' + entry.song.title} aria-haspopup="dialog" disabled={disabled || moving}
               onClick={() => setEditor({ kind: 'request', initial: entry })}>
