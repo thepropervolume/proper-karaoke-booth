@@ -14,6 +14,24 @@ Starting in 0.10.14, the packaged desktop app reads the signed update feed for i
 
 Before release, add reviewed notes at `docs/release-notes/vVERSION.md`. The workflow includes that text as `RELEASE_NOTES.md` in the verified release; if the file is absent it uses an explicit no-notes message.
 
+### Publish a beta for testing
+
+Use a new numeric desktop and mobile build version, such as `0.10.48`, and add this release metadata to the root package:
+
+```json
+"releaseBeta": {
+  "version": "0.10.48",
+  "tag": "v1.0.0-beta.1",
+  "hosting": "github"
+}
+```
+
+The host identifies itself by the beta tag. The internal numeric version keeps native installer metadata and signed desktop update compatibility intact, so the later 1.0.0 release can upgrade the beta normally. Increment both the build version and the beta tag for subsequent candidates.
+
+Beta publication verifies the same complete package set, records the release as a GitHub prerelease, and places its download page and gallery under `/booth/beta/`. With GitHub hosting, the page links to the checksum-verified release assets. The regular `/booth/latest/` aliases and signed desktop feeds continue to serve the existing release. Use the beta's versioned page for testing and leave the official release version for maintainer approval.
+
+Remove the `releaseBeta` property when cutting the regular release. The release check rejects metadata that still identifies a different build version.
+
 ### Release screenshots
 
 1. Capture the version being released. Build the desktop app, have FFmpeg on PATH and run `node --import tsx scripts/capture-release-screenshots.mts` from the repository root. The capture opens a disposable, muted show and writes PNGs to `release/screenshots/`. Review the host, singer display and Day-mode Preferences at full size. Use the native iOS and Android candidate builds for store screenshots. Keep the original device-sized files for their respective stores.
