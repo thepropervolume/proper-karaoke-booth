@@ -278,9 +278,9 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
       <div>
         <ul class="mobile-links">
           <li><a href="https://apps.apple.com/app/id6838505810">Download on the App Store</a></li>
+          <li><a href="https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke">Get it on Google Play</a></li>
           <li><a href="https://queue.thepropervolume.com/app/">Open Live Queue in your browser</a></li>
         </ul>
-        <p class="mobile-status muted">Android is in Google Play review.</p>
       </div>
     </section>
     ${beta ? '<p class="notice">Back up your show before installing this beta. Preview builds may have issues and are intended for testing. Windows and Linux development builds are unsigned. macOS development builds use ad hoc signing, have no Apple notarization and require macOS 13 or later.</p>' : ''}
