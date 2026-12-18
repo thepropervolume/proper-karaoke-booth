@@ -183,7 +183,7 @@ export function SingerNotificationInvitation({ controller }: { controller: Contr
     <div className="singer-notification-invitation-illustration" aria-hidden="true">
       <IonIcon icon={notificationsOutline} />
     </div>
-    <p>While KaraBooth is open, get alerts for your turn, available song requests, and nearby rooms.</p>
+    <p>While KaraBooth is open, get alerts for your turn, song request updates, and nearby rooms.</p>
     <div className="singer-notification-invitation-actions">
       <button type="button" className="mobile-primary" onClick={() => void controller.enable()}>Turn On Notifications</button>
       <button type="button" onClick={controller.dismissInvitation}>Not Now</button>

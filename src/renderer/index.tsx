@@ -133,7 +133,7 @@ type BrandSearchResults = {
 type LibraryBrowseSession = { facet: LibraryBrowse | null; sources: SongResultProvider[]; brandResults: BrandSearchResults | null;
   discoverTrack?: CatalogRequestTrack };
 type Screen = 'library' | 'sources' | 'requests' | 'singers' | 'playlists' | 'remote';
-type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true; mediaRecovery?: MediaRecovery };
+type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true; mediaRecovery?: MediaRecovery; noticeReported?: true };
 type QueueSelection = LibrarySearchVersion & { youtubeSearchReceipt?: { searchId: string; videoId: string }; partyTymeReceipt?: { searchId: string; videoId: string }; karaFunReceipt?: { searchId: string; songId: string; catalog: 'catalog' | 'community' } };
 declare global {
   interface Window {
@@ -978,6 +978,7 @@ function App() {
       : request.status === 'staged' ? (unavailable ? 'Next · unavailable under current policy' : 'Next in queue')
       : returnAt > clockMs ? `Unavailable · back in ${Math.ceil((returnAt - clockMs) / 60000)} min`
       : unavailable ? 'Unavailable under current policy'
+      : request.playbackDeferredAt !== undefined ? 'Playback failed · moved back'
       : state?.promotedRequestId === request.id ? 'Promoted · next'
       : settings.rotationMode === 'singer' ? `Round ${request.round}` : 'In request order';
     return <div className={`queue-row ${request.id === featuredNext?.id ? 'queue-row--featured' : ''} ${preparation?.pending ? 'queue-row--preparing' : ''} ${selectedRequestId === request.id ? 'selected' : ''}`} key={request.id} role="option" aria-selected={selectedRequestId === request.id} tabIndex={(selectedFuture?.id ?? future[0]?.id) === request.id ? 0 : -1} onClick={() => setSelectedRequestId(request.id)} onFocus={() => setSelectedRequestId(request.id)}
@@ -1093,7 +1094,7 @@ function App() {
     transportBusyRef.current = true; setTransportBusy(true);
     try {
       const result = await window.tpv.playPause();
-      if (!result.ok) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
+      if (!result.ok && !result.noticeReported) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
       else if (noticeRecovery) dismissNotice();
     }
     catch (error) { setNotice(error instanceof Error ? error.message : String(error), 'error'); }

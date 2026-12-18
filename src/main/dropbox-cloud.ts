@@ -251,10 +251,10 @@ export class DropboxCloud {
     void deleting.finally(() => this.retired.delete(deleting));
   }
 
-  prune(playingId?: string) {
+  prune(playingId?: string, retainedIds?: ReadonlySet<string>) {
     if (this.pendingMedia) return;
     for (const [id, media] of this.media) {
-      if (playingId === id) continue;
+      if (playingId === id || retainedIds?.has(id)) continue;
       this.media.delete(id);
       this.remove(media.path);
     }

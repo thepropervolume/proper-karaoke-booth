@@ -5,6 +5,7 @@ import { isGuestRecordingId, isGuestSource } from './guest-sources';
 const MAX_GUEST_SINGER_LABEL = 203;
 export const MAX_GUEST_ROTATION = 30;
 export const MAX_GUEST_FULFILLMENTS = 20;
+export const MAX_GUEST_PLAYBACK_DEFERRALS = 20;
 
 export type GuestRotationEntry = {
   title: string;
@@ -26,10 +27,11 @@ export type GuestNowPlaying = {
   timing?: { position: number; duration: number };
 };
 export type GuestSongFulfillment = { id: string; title: string };
+export type GuestPlaybackDeferral = { requestId: string; revision: number };
 export type GuestApplause = { id: string; atMs: number };
 export const GUEST_APPLAUSE_WINDOW_MS = 6500;
 export type GuestStage = { applause?: GuestApplause; nowPlaying: GuestNowPlaying | null; queue: GuestRotationEntry[]; queueTruncated: boolean;
-  fulfilledSuggestions?: GuestSongFulfillment[] };
+  fulfilledSuggestions?: GuestSongFulfillment[]; playbackDeferrals?: GuestPlaybackDeferral[] };
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export const guestStageText = (value: unknown, max: number, empty = false): value is string =>
@@ -96,5 +98,18 @@ export function projectGuestStage(value: unknown): GuestStage | null {
   const applause = object(pulse) && typeof pulse.id === 'string' && /^[a-f0-9-]{36}$/.test(pulse.id) &&
     typeof pulse.atMs === 'number' && Number.isSafeInteger(pulse.atMs) && pulse.atMs > 0
     ? { id: pulse.id, atMs: pulse.atMs } : undefined;
-  return { nowPlaying, queue, queueTruncated: value.queueTruncated, ...(applause ? { applause } : {}), ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}) };
+  let playbackDeferrals: GuestPlaybackDeferral[] | undefined;
+  if (value.playbackDeferrals !== undefined) {
+    if (!Array.isArray(value.playbackDeferrals) || value.playbackDeferrals.length > MAX_GUEST_PLAYBACK_DEFERRALS) return null;
+    const seen = new Set<string>();
+    playbackDeferrals = [];
+    for (const deferral of value.playbackDeferrals) {
+      if (!object(deferral) || !guestStageText(deferral.requestId, 500) || seen.has(deferral.requestId) ||
+          typeof deferral.revision !== 'number' || !Number.isSafeInteger(deferral.revision) || deferral.revision < 1) return null;
+      seen.add(deferral.requestId);
+      playbackDeferrals.push({ requestId: deferral.requestId, revision: deferral.revision });
+    }
+  }
+  return { nowPlaying, queue, queueTruncated: value.queueTruncated, ...(applause ? { applause } : {}),
+    ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}), ...(playbackDeferrals?.length ? { playbackDeferrals } : {}) };
 }

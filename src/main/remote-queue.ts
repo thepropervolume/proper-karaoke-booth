@@ -20,7 +20,7 @@ import { songSearchIdentity } from '../domain/song-identity';
 import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
 import { guestCatalogDateAdded, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { GuestSnapshot, Song } from '../remote/client';
-import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
+import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_PLAYBACK_DEFERRALS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
 import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 import { isCoHostAccountKey } from '../domain/cohost';
@@ -536,10 +536,20 @@ export class RemoteQueue {
     } : null;
     const fulfilledSuggestions = this.guestFulfillments?.all(guest.id, guest.singerId, guest.showId, MAX_GUEST_FULFILLMENTS)
       .filter((row): row is GuestSongFulfillment => guestStageText(row.id, 100) && guestStageText(row.title, 200));
+    // These are private to a performer in the affected request. A failed
+    // source may hide the song from public rotation without hiding its notice.
+    const playbackDeferrals = state.requests.flatMap(request => {
+      const at = 'playbackDeferredAt' in request ? request.playbackDeferredAt : undefined;
+      return (request.status === 'accepted' || request.status === 'staged') && visible.has(request.versionId) &&
+        typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= state.revision &&
+        guestStageText(request.id, 500) && performerIds(request).includes(guest.singerId)
+        ? [{ requestId: request.id, revision: at }] : [];
+    }).sort((left, right) => right.revision - left.revision).slice(0, MAX_GUEST_PLAYBACK_DEFERRALS);
     const pulse = telemetry?.applause;
     const age = pulse ? this.now() - pulse.atMs : Infinity;
     const applause = playing && pulse?.generation === state.playback?.generationId && age >= 0 && age < GUEST_APPLAUSE_WINDOW_MS ? pulse : undefined;
     return projectGuestStage({ nowPlaying: playing, ...(applause ? { applause } : {}), ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}),
+      ...(playbackDeferrals.length ? { playbackDeferrals } : {}),
       queue: all.slice(0, MAX_GUEST_ROTATION).map((row, index) => ({ ...row, position: index + 1 })),
       queueTruncated: all.length > MAX_GUEST_ROTATION });
   }

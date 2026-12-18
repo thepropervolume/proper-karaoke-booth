@@ -741,7 +741,7 @@ test('a named audience offer is private until declined, claimed once, and reward
   } finally { s.db.close(); }
 });
 
-test('each guest in a host-assigned group sees one turn without gaining withdrawal rights', () => {
+test('each guest in a host-assigned group receives its private deferral without gaining withdrawal rights', () => {
   const s = setup();
   try {
     const service = new RemoteQueue(s.db, () => DEFAULT_SETTINGS, () => {}, () => 1000, undefined, undefined, undefined, undefined, undefined,
@@ -758,15 +758,22 @@ test('each guest in a host-assigned group sees one turn without gaining withdraw
         versionId: 'version-clean', singerId: lead.singerId, additionalSingerIds: [second.singerId, third.singerId] },
     }, DEFAULT_SETTINGS, 1000);
     assert.ok(group.outcome.ok);
-    s.db.prepare('UPDATE show_state SET value = ?').run(JSON.stringify(group.state));
-    assert.equal(service.snapshot(lead.session).stage?.queue[0]?.ownRequestId, 'group-request');
+    const deferred = { requestId: 'group-request', revision: group.state.revision };
+    const requests = group.state.requests.map(request => ({ ...request, playbackDeferredAt: deferred.revision }));
+    s.db.prepare('UPDATE show_state SET value = ?').run(JSON.stringify({ ...group.state, requests }));
+    const leadStage = service.snapshot(lead.session).stage;
+    assert.equal(leadStage?.queue[0]?.ownRequestId, 'group-request');
+    assert.deepEqual(leadStage?.playbackDeferrals, [deferred]);
     for (const singer of [second, third]) {
       const snapshot = service.snapshot(singer.session);
       assert.deepEqual(snapshot.stage?.queue, [{ title: 'Clean', artist: 'Artist', singer: 'Alex & Jules & Robin',
         position: 1, status: 'queued', participating: true }]);
       assert.equal(snapshot.requests.length, 0);
+      assert.deepEqual(snapshot.stage?.playbackDeferrals, [deferred]);
     }
-    assert.equal(service.snapshot(visitor.session).stage?.queue[0]?.participating, undefined);
+    const visitorStage = service.snapshot(visitor.session).stage;
+    assert.equal(visitorStage?.queue[0]?.participating, undefined);
+    assert.equal(visitorStage?.playbackDeferrals, undefined);
   } finally { s.db.close(); }
 });
 

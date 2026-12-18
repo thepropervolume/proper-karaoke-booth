@@ -30,7 +30,7 @@ export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'com
 // null means a song has no assigned person. Do not create a shared "anonymous"
 // singer: that would accidentally share request limits and fair-rotation turns.
 export type SongRequest = SingerPartners & { id: string; singerId: string | null; versionId: string; status: RequestStatus; round: number | null; order: number | null;
-  catalogRequestVideoId?: string; adjustments?: SingerRequestAdjustments };
+  catalogRequestVideoId?: string; adjustments?: SingerRequestAdjustments; playbackDeferredAt?: number };
 export type Playback = { requestId: string; generationId: string; status: 'playing' | 'paused' };
 export type Command =
   | { type: 'addVersion'; version: Version }
@@ -55,6 +55,7 @@ export type Command =
   | { type: 'withdrawRequest'; requestId: string }
   | { type: 'stage'; requestId?: string }
   | { type: 'release' }
+  | { type: 'deferPlayback'; requestId: string; generationId?: string }
   | { type: 'start'; generationId: string }
   | { type: 'playNow'; versionId: string; requestId: string; generationId: string }
   | { type: 'pause' } | { type: 'resume' } | { type: 'stop' } | { type: 'applause' } | { type: 'photo'; photoHash: string }
@@ -223,8 +224,10 @@ export function orderedFuture(state: ShowState, mode: Settings['rotationMode'], 
   return future.sort((left, right) => {
     const a = left.request, b = right.request;
     return (a.status === 'staged' ? -1 : 0) - (b.status === 'staged' ? -1 : 0) ||
+      Number(a.playbackDeferredAt !== undefined) - Number(b.playbackDeferredAt !== undefined) ||
       (requestAvailable(a) ? 0 : 1) - (requestAvailable(b) ? 0 : 1) ||
       (!requestAvailable(a) && !requestAvailable(b) ? requestDeadline(a) - requestDeadline(b) : 0) ||
+      (a.playbackDeferredAt ?? 0) - (b.playbackDeferredAt ?? 0) ||
       (a.id === state.promotedRequestId ? -1 : 0) - (b.id === state.promotedRequestId ? -1 : 0) ||
       (manual.get(a.id) ?? Infinity) - (manual.get(b.id) ?? Infinity) ||
       // Request arrays are append-only, so this also preserves FIFO for older
@@ -500,6 +503,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else {
         const staged = state.requests.find(r => r.id === state.stagedRequestId && r.status === 'staged');
         if (staged && staged.id !== request.id) { staged.status = 'accepted'; state.stagedRequestId = null; }
+        delete request.playbackDeferredAt;
         state.promotedRequestId = request.id;
       }
       break;
@@ -521,6 +525,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         // Keep an interrupted/active turn's place for Stop, without changing playback.
         const active = state.playback?.requestId;
         state.manualQueueOrder = [...(active ? [active] : []), ...order];
+        delete request.playbackDeferredAt;
         state.promotedRequestId = null;
       }
       break;
@@ -554,7 +559,10 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         assignPartners(request, partners);
         const nextIds = performerIds(request);
         const membershipChanged = previousIds.length !== nextIds.length || nextIds.some(id => !previousIds.includes(id));
-        if (changingRecording || membershipChanged || previousPrimary !== cmd.singerId) delete request.adjustments;
+        if (changingRecording || membershipChanged || previousPrimary !== cmd.singerId) {
+          delete request.adjustments;
+          delete request.playbackDeferredAt;
+        }
         if (membershipChanged && request.status !== 'pending') {
           const previous = request.status;
           acceptRequest(state, request);
@@ -580,6 +588,25 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       const staged = state.requests.find(r => r.id === state.stagedRequestId && r.status === 'staged');
       if (!staged) reject('INVALID_STATE', 'No queued next song');
       else { staged.status = 'accepted'; state.stagedRequestId = null; }
+      break;
+    }
+    case 'deferPlayback': {
+      const active = cmd.generationId !== undefined;
+      const playback = state.playback;
+      const request = state.requests.find(r => r.id === cmd.requestId && (active
+        ? playback && playback.generationId === cmd.generationId && playback.status === 'playing' && playback.requestId === r.id && r.status === 'playing'
+        : !playback && state.stagedRequestId === r.id && r.status === 'staged'));
+      if (!request || !versionAllowed(request.versionId) || !requestSingersAvailable(state, request, nowMs)) {
+        reject('INVALID_STATE', 'The failed turn is no longer selected for playback');
+      } else {
+        if (active) {
+          state.playback = null;
+          if (request.round === state.currentRound) state.finalTurnBegun = false;
+        } else state.stagedRequestId = null;
+        request.status = 'accepted';
+        request.playbackDeferredAt = state.revision + 1;
+        if (state.promotedRequestId === request.id) state.promotedRequestId = null;
+      }
       break;
     }
     case 'start': case 'playNow': {
@@ -619,11 +646,12 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         // earlier eligible turns. A singer on an open-ended hold retains their
         // original slot without keeping a round open indefinitely.
         const heldSingers = new Set(state.singers.filter(singer => singer.unavailableUntilMs === SINGER_ON_HOLD).map(singer => singer.id));
-        const waitingForRound = (r: SongRequest) => r.status === 'accepted' &&
+        const waitingForRound = (r: SongRequest) => r.status === 'accepted' && r.playbackDeferredAt === undefined &&
           performerIds(r).every(id => !heldSingers.has(id));
         const earlierWaiting = state.requests.some(r => waitingForRound(r) && r.round !== null &&
           r.round < staged.round! && versionAllowed(r.versionId));
         if (cmd.type === 'start' && staged.round! > state.currentRound && !earlierWaiting) { state.currentRound = staged.round!; state.finalTurnBegun = false; }
+        delete staged.playbackDeferredAt;
         staged.status = 'playing'; state.stagedRequestId = null;
         state.playback = { requestId: staged.id, generationId: cmd.generationId, status: 'playing' };
         state.usedGenerationIds.push(cmd.generationId);
@@ -698,7 +726,9 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       }
     }
     const options = { pointsEnabled: settings.pointsEnabled !== false, applauseEnabled: settings.applauseEnabled !== false };
-    const relevant = !!audienceQueue || ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'playNow', 'applause', 'photo', 'complete', 'skip', 'stop'].includes(cmd.type);
+    const finishesPerformance = cmd.type === 'complete' || cmd.type === 'skip' || cmd.type === 'stop' ||
+      cmd.type === 'playNow' || cmd.type === 'deferPlayback' && cmd.generationId !== undefined;
+    const relevant = !!audienceQueue || finishesPerformance || ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'applause', 'photo'].includes(cmd.type);
     if (relevant) {
       try {
         let points = state.points ?? newPointsLedger(state.showId);
@@ -750,7 +780,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           }
         }
         const oldPlayback = original.playback;
-        if (oldPlayback && ['applause', 'complete', 'skip', 'stop', 'playNow'].includes(cmd.type) && !points.performances.some(item => item.generationId === oldPlayback.generationId)) {
+        if (oldPlayback && (finishesPerformance || cmd.type === 'applause') && !points.performances.some(item => item.generationId === oldPlayback.generationId)) {
           const request = original.requests.find(item => item.id === oldPlayback.requestId);
           start(oldPlayback.generationId, request);
         }
@@ -758,7 +788,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           actor: envelope.actor.role === 'singer' ? { role: 'singer', singerId: envelope.actor.id } : { role: 'host' },
           generationId: oldPlayback?.status === 'playing' ? oldPlayback.generationId : null });
         if (cmd.type === 'photo') record({ type: 'photo', eventId: `photo:${envelope.commandId}`, singerId: envelope.actor.id });
-        if (oldPlayback && (cmd.type === 'complete' || cmd.type === 'skip' || cmd.type === 'stop' || cmd.type === 'playNow'))
+        if (oldPlayback && finishesPerformance)
           record({ type: 'finish', eventId: `finish:${oldPlayback.generationId}`, generationId: oldPlayback.generationId, completed: cmd.type === 'complete' });
         if (fulfilledOffer?.claim) record({ type: 'fulfilledSongOffer', eventId: 'song-offer:' + fulfilledOffer.id,
           requesterId: fulfilledOffer.requesterId, singerId: fulfilledOffer.claim.singerId });

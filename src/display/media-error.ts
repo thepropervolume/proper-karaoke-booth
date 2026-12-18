@@ -1,5 +1,10 @@
 export type MediaFailure = 'MEDIA_ERR_ABORTED' | 'MEDIA_ERR_NETWORK' | 'MEDIA_ERR_DECODE' | 'MEDIA_ERR_SRC_NOT_SUPPORTED' | 'PLAY_FAILED' | 'PLAY_BLOCKED';
 
+export function isInitialVideoFailure(value: { initialLoad?: unknown; code?: unknown; position?: unknown }): boolean {
+  return value.initialLoad === true && value.position === 0 &&
+    (value.code === 'MEDIA_ERR_DECODE' || value.code === 'MEDIA_ERR_SRC_NOT_SUPPORTED');
+}
+
 /** HTML media error codes are standardized; never send decoder messages or paths to the host. */
 export function mediaFailure(code: number | undefined): MediaFailure {
   switch (code) {

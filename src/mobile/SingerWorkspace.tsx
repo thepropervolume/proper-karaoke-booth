@@ -33,6 +33,7 @@ import { SingerSheet } from './SingerSheet';
 import { SingerInviteActions, CustomSongRequestAction } from './SingerInvite';
 import { SingerHistory, useSingerHistory } from './SingerHistory';
 import { SingerNotificationInvitation, SingerNotificationSettings, useSingerNotifications } from './SingerNotifications';
+import { playbackDeferralMessage } from '../remote/playback-deferral';
 import { SingerLiveActivitySetting, useSingerLiveActivity } from './SingerLiveActivity';
 import { SingerApplause, useSingerApplause } from './SingerApplause';
 import { SingerAccountProfile } from './SingerProfileDetailsEditor';
@@ -281,6 +282,7 @@ export function SingerWorkspace({
   const hostSnapshotCurrent = online && (guest?.lastUpdatedAt ?? 0) >= reconnectedAt;
   const roomLive = joined && guest?.connection === 'live' && hostSnapshotCurrent;
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
+  const playbackDeferrals = roomLive ? snapshot?.stage?.playbackDeferrals?.length ?? 0 : 0;
   const roomRules = snapshot?.roomRules;
   const roomTipVisible = !roomTipSeen && !kiosk && roomLive && roomRules?.acceptedAt !== null && !sheet &&
     !notificationInvitationBlocked && !connecting && (tab === 'room' || tab === 'library' || tab === 'queue');
@@ -814,6 +816,9 @@ export function SingerWorkspace({
       </div>
       {notice && <p role="status" className="singer-workspace-status">{notice}</p>}
       {joined && guest?.message && !sheet && <p role="status" className="singer-workspace-status">{guest.message}</p>}
+      {!kiosk && playbackDeferrals > 0 && <div className="singer-connection-notice" role="status">
+        <p>{playbackDeferralMessage(playbackDeferrals)}</p>
+      </div>}
       {joined && roomRules?.acceptedAt === null && <div className="singer-connection-notice">
         <p>Accept the Room Rules before sharing in this room.</p>
         <button type="button" className="singer-text-action" onClick={() => openSheet({ kind: 'room-rules' })}>

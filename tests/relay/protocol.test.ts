@@ -263,10 +263,12 @@ test('guest stage projection strips private metadata and tolerates legacy negoti
       timing: { position: 90, duration: 240 } },
     queue: [{ title: 'Next song', artist: 'Artist', singer: 'Singer', position: 1, status: 'preparing', ownRequestId }],
     queueTruncated: false,
+    playbackDeferrals: [{ requestId: ownRequestId, revision: snapshot.revision }],
   };
   const result = projectGuestResponse('snapshot', 200, { ...snapshot, stage: {
     ...stage, image: 'private-image', nowPlaying: { ...stage.nowPlaying, email: 'private@example.com', timing: { ...stage.nowPlaying.timing, generation: 'private-generation' } },
     queue: [{ ...stage.queue[0], session: secret, singerId: 'private-id' }],
+    playbackDeferrals: [{ ...stage.playbackDeferrals[0], reason: '/private/media.mp4' }],
   } });
   assert.deepEqual(result, { status: 200, body: { ...snapshot, stage } });
   assert.deepEqual(parseGuestSnapshot(result?.body).stage, stage);
@@ -275,4 +277,7 @@ test('guest stage projection strips private metadata and tolerates legacy negoti
   assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot,
     stage: { ...stage, nowPlaying: { ...stage.nowPlaying, timing: { position: 999, duration: 240 } } } }), null);
   assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot, stage: { ...stage, queue: Array(31).fill(stage.queue[0]) } }), null);
+  assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot, stage: {
+    ...stage, playbackDeferrals: [stage.playbackDeferrals[0], stage.playbackDeferrals[0]],
+  } }), null);
 });

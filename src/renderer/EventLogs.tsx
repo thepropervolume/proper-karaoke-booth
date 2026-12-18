@@ -36,7 +36,7 @@ export function EventLogs({ bridge }: { bridge: EventLogsBridge }) {
   const term = query.trim().toLocaleLowerCase();
   const entries = view?.events.filter(row => levels.includes(row.level) &&
     (allEvents || !view.context || row.context === view.context) &&
-    (!term || (row.category + ' ' + row.message).toLocaleLowerCase().includes(term))) ?? [];
+    (!term || [row.category, row.source, row.message].join(' ').toLocaleLowerCase().includes(term))) ?? [];
 
   return <main className="event-logs" aria-labelledby="event-logs-heading">
     <header><h1 id="event-logs-heading">Event Logs</h1>
@@ -61,11 +61,15 @@ export function EventLogs({ bridge }: { bridge: EventLogsBridge }) {
       const panel = event.currentTarget;
       if (autoScroll && panel.scrollHeight - panel.scrollTop - panel.clientHeight > 16) setAutoScroll(false);
     }}>
-      {entries.length ? <ol>{entries.map((row, index) => <li key={row.time + ':' + index}>
-        <time dateTime={row.time}>{timestamps.format(new Date(row.time))}</time>
-        <span className={`event-logs__${row.level}`}>{row.level}</span>
-        <span className="event-logs__message"><strong>{row.category}</strong> {row.message}</span>
-      </li>)}</ol> : <p>{failed ? 'The event log could not be loaded.' : view ? 'No events match these filters.' : 'Loading event logs…'}</p>}
+      {entries.length ? <table aria-label="Events">
+        <thead><tr><th scope="col">Time</th><th scope="col">Severity</th><th scope="col">Source</th><th scope="col">Event</th></tr></thead>
+        <tbody>{entries.map((row, index) => <tr key={row.time + ':' + index}>
+          <td><time dateTime={row.time}>{timestamps.format(new Date(row.time))}</time></td>
+          <td className={`event-logs__${row.level}`}>{row.level}</td>
+          <td>{row.source || '—'}</td>
+          <td className="event-logs__message"><strong>{row.category}</strong> {row.message}</td>
+        </tr>)}</tbody>
+      </table> : <p>{failed ? 'The event log could not be loaded.' : view ? 'No events match these filters.' : 'Loading event logs…'}</p>}
     </div>
     <p className="event-logs__count">{entries.length} {entries.length === 1 ? 'event' : 'events'}{view?.context && !allEvents ? ' in this cache batch' : ''}</p>
   </main>;
