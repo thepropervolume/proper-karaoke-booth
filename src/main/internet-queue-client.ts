@@ -9,6 +9,7 @@ import { JoinRevisionConflict, RemoteSingerNameConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
 import type { GuestAuthority } from './remote-guest-api';
 import { parseGuestRequest, RELAY_OPERATIONS } from '../relay/protocol';
+import { GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER, parseGuestCatalogRequest } from '../domain/guest-catalog-search';
 import { COHOST_EMAIL_GRANTS_HEADER } from '../relay/cohost-email-proof';
 import type { CoHostAuthority, PermanentCoHosts } from './cohost-access';
 import type { LocalPresenceIdentity } from './local-show-presence-http';
@@ -76,9 +77,11 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
         body = { ...authority.snapshot(token), ...(roomRules ? { roomRules } : {}) };
         break;
       }
-      case 'catalog':
-        if (!(exact(payload, ['offset', 'limit']) || exact(payload, ['offset', 'limit', 'query'])) || (payload.query !== undefined && typeof payload.query !== 'string') || typeof payload.offset !== 'number' || typeof payload.limit !== 'number') return denied();
-        body = authority.catalog(guest(), payload.offset, payload.limit, payload.query as string | undefined); break;
+      case 'catalog': {
+        const catalog = parseGuestCatalogRequest(payload);
+        if (!catalog) return denied();
+        body = authority.catalog(guest(), catalog.offset, catalog.limit, catalog.query, undefined, catalog.source); break;
+      }
       case 'song-offers':
         if (exact(payload, []) && authority.songOffers) body = authority.songOffers(guest());
         else if (exact(payload, ['command']) && authority.changeSongOffer) body = authority.changeSongOffer(guest(), payload.command);
@@ -139,11 +142,11 @@ export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, 
     const denied: InternetGuestReply = { requestId: call.requestId, status: 400, body: { error: 'Request could not be completed.' } };
     const payload = call.payload;
     try {
+      const catalog = parseGuestCatalogRequest(payload);
       if (typeof call.requestId !== 'string' || !UUID.test(call.requestId) ||
         Object.keys(call).some(key => !['requestId', 'operation', 'payload', 'session'].includes(key)) ||
-        !exact(payload, ['offset', 'limit', 'query']) || typeof payload.query !== 'string' || bytes(payload) > MAX_PAYLOAD ||
-        typeof payload.offset !== 'number' || typeof payload.limit !== 'number' || typeof call.session !== 'string' || !SECRET.test(call.session)) return denied;
-      const body = await authority.searchCatalog(call.session, payload.offset, payload.limit, payload.query);
+        !catalog || bytes(payload) > MAX_PAYLOAD || typeof call.session !== 'string' || !SECRET.test(call.session)) return denied;
+      const body = await authority.searchCatalog(call.session, catalog.offset, catalog.limit, catalog.query, undefined, catalog.source);
       return bytes(body) > MAX_REPLY - 1024 ? denied : { requestId: call.requestId, status: 200, body };
     } catch { return denied; }
   }
@@ -232,7 +235,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
       const response = await fetcher(INTERNET_QUEUE_ORIGIN + path, {
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
-          ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1' } : {}),
+          ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER]: '1' } : {}),
           ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}) },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',

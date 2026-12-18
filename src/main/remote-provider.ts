@@ -159,10 +159,10 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
             return queue!.requireRoomRules(token) ?? queue!.changeSongOffer(token, command);
           },
           roomModeration: (token, command) => { requireActive(); return queue!.roomModeration(token, command); },
-          catalog: (token, offset, limit, query) => { requireActive(); return queue!.catalog(token, offset, limit, query); },
-          searchCatalog: async (token, offset, limit, query) => {
+          catalog: (token, offset, limit, query, _scope, source) => { requireActive(); return queue!.catalog(token, offset, limit, query, undefined, source); },
+          searchCatalog: async (token, offset, limit, query, _scope, source) => {
             requireActive();
-            const result = await queue!.searchCatalog(token, offset, limit, query);
+            const result = await queue!.searchCatalog(token, offset, limit, query, undefined, source);
             requireActive();
             return result;
           },

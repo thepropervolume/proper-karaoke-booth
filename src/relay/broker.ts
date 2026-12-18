@@ -16,7 +16,7 @@ type Rpc = { envelope: RpcEnvelope; delivered: boolean; verifiedEmailProof?: str
   livePhoto?: true;
   resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
-  coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean; roomRulesEnabled?: boolean; livePhotoSupported?: boolean;
+  coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean; roomRulesEnabled?: boolean; livePhotoSupported?: boolean; catalogSourceFilterSupported?: boolean;
   coHostEmailProofs?: ReadonlySet<string>;
   queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
@@ -210,7 +210,9 @@ export class RelayBroker {
       const rpc = room.pending.get(id);
       if (!rpc) continue;
       const unsupported = rpc.envelope.operation === 'moderation' && !room.roomModerationEnabled ? 'moderation-unavailable'
-        : rpc.livePhoto && !room.livePhotoSupported ? 'photo-live-unavailable' : undefined;
+        : rpc.livePhoto && !room.livePhotoSupported ? 'photo-live-unavailable'
+          : rpc.envelope.operation === 'catalog' && rpc.envelope.payload.source !== undefined && !room.catalogSourceFilterSupported
+            ? 'catalog-source-filter-unavailable' : undefined;
       if (unsupported) {
         // A queued call might outlast the poll that advertised support.
         room.pending.delete(id); this.outstanding--;
@@ -252,7 +254,8 @@ export class RelayBroker {
     });
   }
   async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
-    roomModerationEnabled = false, roomRulesEnabled = false, coHostEmailProofs: readonly string[] = [], livePhotoSupported = false): Promise<{ requests: RpcEnvelope[] }> {
+    roomModerationEnabled = false, roomRulesEnabled = false, coHostEmailProofs: readonly string[] = [], livePhotoSupported = false,
+    catalogSourceFilterSupported = false): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -265,6 +268,7 @@ export class RelayBroker {
     room.roomModerationEnabled = roomModerationEnabled;
     room.roomRulesEnabled = roomRulesEnabled;
     room.livePhotoSupported = livePhotoSupported;
+    room.catalogSourceFilterSupported = catalogSourceFilterSupported;
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
@@ -295,6 +299,8 @@ export class RelayBroker {
       throw new RelayError(403, 'live-queue-paused');
     if (request.operation === 'song-offers' && !room.songOffersEnabled) throw new RelayError(404, 'song-offers-unavailable');
     if (request.operation === 'moderation' && !room.roomModerationEnabled) throw new RelayError(404, 'moderation-unavailable');
+    if (request.operation === 'catalog' && request.payload.source !== undefined && !room.catalogSourceFilterSupported)
+      throw new RelayError(404, 'catalog-source-filter-unavailable');
     const livePhoto = request.operation === 'photo' && (request.payload.command as { live?: true }).live === true;
     if (livePhoto && !room.livePhotoSupported) throw new RelayError(404, 'photo-live-unavailable');
     if (room.pending.size >= 16 || this.outstanding >= 1000) throw new RelayError(503, 'request-capacity');
@@ -377,7 +383,15 @@ export class RelayBroker {
       }
       this.remember(entry.key, { operation: entry.operation, hash: entry.hash, expiresAt: this.now() + 60_000 });
     }
-    for (const entry of prepared) entry.rpc?.resolve(entry.projected);
+    for (const entry of prepared) {
+      // Preserve the canonical receipt hash, but do not offer a request field
+      // to guests if the currently authenticated polling host cannot accept it.
+      if (entry.rpc && entry.operation === 'snapshot' && !room?.catalogSourceFilterSupported &&
+          entry.projected.body?.catalogSourceFilter === true) {
+        const { catalogSourceFilter: _unsupported, ...body } = entry.projected.body;
+        entry.rpc.resolve({ ...entry.projected, body });
+      } else entry.rpc?.resolve(entry.projected);
+    }
     return { ok: true };
   }
   private pruneReceipts(): void {
