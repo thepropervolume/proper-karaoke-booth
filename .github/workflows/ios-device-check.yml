@@ -10,7 +10,7 @@ jobs:
   ios-lifecycle:
     if: github.ref == 'refs/heads/qa/ios-warm-room-recovery'
     name: Disposable iPhone Simulator warm-background recovery
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -65,39 +65,58 @@ jobs:
           trap cleanup EXIT
           echo "QA check commit: $(git rev-parse HEAD)" | tee "$evidence/source.txt"
           xcodebuild -version >> "$evidence/source.txt"
-          runtime="$(xcrun simctl list -j runtimes | jq -er '[.runtimes[] | select(.isAvailable and (.identifier | contains("iOS")))] | sort_by(.version | split(".") | map(tonumber)) | last.identifier')"
-          types="$(xcrun simctl list -j devicetypes)"
-          for name in 'iPhone 17 Pro Max' 'iPhone 18 Pro Max' 'iPhone 16 Pro Max' 'iPhone 16'; do
-            type="$(jq -r --arg name "$name" '.devicetypes[] | select(.name==$name)|.identifier' <<< "$types")"
-            if [[ -n "$type" ]] && device="$(xcrun simctl create 'KaraBooth disposable warm recovery' "$type" "$runtime")"; then
-              printf 'Simulator: %s %s\n' "$name" "$runtime" | tee -a "$evidence/source.txt"
-              break
-            fi
-            device=''
-          done
-          test -n "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl ui "$device" appearance dark
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 \
-            -subj '/CN=KaraBooth disposable lifecycle test root' -keyout "$scratch/root.key" -out "$scratch/root.crt" \
-            -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
-          openssl req -newkey rsa:2048 -nodes -sha256 -subj '/CN=127.0.0.1' \
-            -keyout "$scratch/leaf.key" -out "$scratch/leaf.csr"
-          printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n' > "$scratch/leaf.ext"
-          openssl x509 -req -in "$scratch/leaf.csr" -CA "$scratch/root.crt" -CAkey "$scratch/root.key" \
+          openssl="$(brew --prefix openssl@3)/bin/openssl"
+          test -x "$openssl"
+          "$openssl" version | tee -a "$evidence/source.txt"
+          cat > "$scratch/root.cnf" <<'EOF'
+          [req]
+          distinguished_name = dn
+          x509_extensions = root
+          prompt = no
+          [dn]
+          CN = KaraBooth disposable lifecycle test root
+          [root]
+          basicConstraints = critical,CA:TRUE,pathlen:0
+          keyUsage = critical,keyCertSign,cRLSign
+          subjectKeyIdentifier = hash
+          authorityKeyIdentifier = keyid:always,issuer
+          EOF
+          cat > "$scratch/leaf.ext" <<'EOF'
+          basicConstraints = critical,CA:FALSE
+          keyUsage = critical,digitalSignature,keyEncipherment
+          extendedKeyUsage = serverAuth
+          subjectAltName = IP:127.0.0.1
+          subjectKeyIdentifier = hash
+          authorityKeyIdentifier = keyid:always,issuer
+          EOF
+          "$openssl" req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 \
+            -config "$scratch/root.cnf" -keyout "$scratch/root.key" -out "$scratch/root.crt" 2>/dev/null
+          "$openssl" req -newkey rsa:2048 -nodes -sha256 -subj '/CN=127.0.0.1' \
+            -keyout "$scratch/leaf.key" -out "$scratch/leaf.csr" 2>/dev/null
+          "$openssl" x509 -req -in "$scratch/leaf.csr" -CA "$scratch/root.crt" -CAkey "$scratch/root.key" \
             -CAcreateserial -days 1 -sha256 -extfile "$scratch/leaf.ext" -out "$scratch/leaf.crt"
-          xcrun simctl keychain "$device" add-root-cert "$scratch/root.crt"
-          node_modules/.bin/tsx scripts/qa-ios-lifecycle/fixture.mts "$scratch/leaf.crt" "$scratch/leaf.key" > "$evidence/fixture.log" 2>&1 &
+          "$openssl" verify -CAfile "$scratch/root.crt" -purpose sslserver -verify_ip 127.0.0.1 "$scratch/leaf.crt"
+          "$openssl" x509 -in "$scratch/root.crt" -noout -subject -issuer -fingerprint -sha256 | tee -a "$evidence/source.txt"
+          "$openssl" x509 -in "$scratch/leaf.crt" -noout -subject -issuer -fingerprint -sha256 | tee -a "$evidence/source.txt"
+          cat "$scratch/leaf.crt" "$scratch/root.crt" > "$scratch/chain.crt"
+          node_modules/.bin/tsx scripts/qa-ios-lifecycle/fixture.mts "$scratch/chain.crt" "$scratch/leaf.key" > "$evidence/fixture.log" 2>&1 &
           fixture_pid="$!"
           # Test the private root against the exact fixture using Node's explicit
           # CA transport. Apple curl builds can use the host trust store differently.
           probe() {
-            FIXTURE_CA="$scratch/root.crt" node --input-type=module <<'NODE'
+            FIXTURE_CA="$scratch/root.crt" FIXTURE_LEAF="$scratch/leaf.crt" node --input-type=module <<'NODE'
           import { get } from 'node:https';
           import { readFileSync } from 'node:fs';
+          import { X509Certificate } from 'node:crypto';
+          const expected = new X509Certificate(readFileSync(process.env.FIXTURE_LEAF)).fingerprint256;
           const req = get('https://127.0.0.1:18443/qa/metrics', {
             ca: readFileSync(process.env.FIXTURE_CA), timeout: 3000,
           }, response => {
+            if (response.socket.getPeerCertificate().fingerprint256 !== expected) {
+              req.destroy(new Error('Unexpected fixture TLS peer certificate.'));
+              return;
+            }
+            console.error('Verified intended fixture TLS leaf', expected);
             let text = '';
             response.setEncoding('utf8');
             response.on('data', chunk => text += chunk);
@@ -123,6 +142,20 @@ jobs:
             cat "$evidence/probe.log" "$evidence/fixture.log"
             exit 1
           fi
+          runtime="$(xcrun simctl list -j runtimes | jq -er '[.runtimes[] | select(.isAvailable and (.identifier | contains("iOS")))] | sort_by(.version | split(".") | map(tonumber)) | last.identifier')"
+          types="$(xcrun simctl list -j devicetypes)"
+          for name in 'iPhone 17 Pro Max' 'iPhone 18 Pro Max' 'iPhone 16 Pro Max' 'iPhone 16'; do
+            type="$(jq -r --arg name "$name" '.devicetypes[] | select(.name==$name)|.identifier' <<< "$types")"
+            if [[ -n "$type" ]] && device="$(xcrun simctl create 'KaraBooth disposable warm recovery' "$type" "$runtime")"; then
+              printf 'Simulator: %s %s\n' "$name" "$runtime" | tee -a "$evidence/source.txt"
+              break
+            fi
+            device=''
+          done
+          test -n "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance dark
+          xcrun simctl keychain "$device" add-root-cert "$scratch/root.crt"
           test -s "$evidence/before.json"
           set +e
           xcodebuild -project mobile/ios/App/App.xcodeproj -scheme WarmRoomLifecycleQA \
