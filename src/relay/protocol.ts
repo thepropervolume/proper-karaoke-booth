@@ -142,7 +142,7 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
         payload = { resumeSecret: input.resumeSecret }; break;
       case 'catalog':
         if (!(exact(input, ['offset', 'limit']) || exact(input, ['offset', 'limit', 'query'])) || (input.query !== undefined && !text(input.query, 200, true)) || !integer(input.offset) || !integer(input.limit) || input.limit < 1 || input.limit > 100) return null;
-        payload = { offset: input.offset, limit: input.limit, ...(input.query === undefined ? {} : { query: input.query }) }; break;
+        payload = { offset: input.offset, limit: input.limit, ...(input.query === undefined ? {} : { query: input.query.trim() }) }; break;
       case 'song-offers': {
         if (exact(input, [])) { payload = {}; break; }
         const command = exact(input, ['command']) ? parseSongOfferInput(input.command) : null;

@@ -557,9 +557,10 @@ test('authenticated host long-poll routes only bounded guest operations and stri
     if (capability !== 'legacy') headers['x-tpv-guest-catalog'] = 'sources';
     if (capability === 'metadata') headers['x-tpv-guest-song-metadata'] = '1';
     const nextPoll = call('/v1/relay/host/poll', identity, { token });
-    const guestCatalog = call(guestPath.replace(/admission$/, 'catalog'), { offset: 0, limit: 50, query: 'Nada Surf' },
+    const guestCatalog = call(guestPath.replace(/admission$/, 'catalog'), { offset: 0, limit: 50, query: '  Nada Surf  ' },
       { origin, token: 's'.repeat(43), headers });
     const catalogBatch = await (await nextPoll).json();
+    assert.deepEqual(catalogBatch.requests[0].payload, { offset: 0, limit: 50, query: 'Nada Surf' });
     const baseSong = { id: 'version-0001', title: 'Popular', artist: 'Nada Surf' };
     const enrichedSong = { ...baseSong, source: 'karaokenerds', recordingId: 'youtube:Video123456' };
     const metadata = { djCode: 'PVOL', bpm: 115 };
