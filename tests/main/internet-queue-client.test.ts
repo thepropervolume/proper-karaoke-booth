@@ -13,6 +13,7 @@ import { RemoteAuthorityCoordinator } from '../../src/main/remote-authority-coor
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { Store } from '../../src/main/store';
 import { INTERNET_QUEUE_ORIGIN } from '../../src/remote/internet-session-control';
+import { MobileHostAccess } from '../../src/relay/mobile-access';
 
 const token = () => randomBytes(32).toString('base64url');
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
@@ -148,6 +149,7 @@ class RelayFixture {
   ignorePollAbort = false;
   loseCloseAcknowledgement = false;
   alreadyEnded = false;
+  closeStatus?: (authorization: string) => number | undefined;
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     assert.equal(url.origin, INTERNET_QUEUE_ORIGIN); assert.equal(init?.redirect, 'error'); assert.equal(init?.credentials, 'omit');
@@ -182,6 +184,8 @@ class RelayFixture {
         this.screens.push(body); return this.screenUnavailable ? response({ error: 'NOT_FOUND' }, 404) : response({ ok: true, ...(body.action === 'start' && this.screenViewerOrigin ? { viewerOrigin: this.screenViewerOrigin } : {}) });
       case '/v1/relay/host/close':
         this.closes.push(body);
+        const closeStatus = this.closeStatus?.(new Headers(init?.headers).get('Authorization') ?? '');
+        if (closeStatus !== undefined) return response({ error: 'close rejected' }, closeStatus);
         if (this.alreadyEnded) return response({ error: 'room-ended' }, 410);
         if (this.loseCloseAcknowledgement) { this.loseCloseAcknowledgement = false; this.alreadyEnded = true; throw new Error('lost close acknowledgement'); }
         return response({ ok: true });
@@ -195,7 +199,9 @@ class RelayFixture {
     return this.replies.at(-1)!.responses;
   }
 }
-function clientFixture(screenFrame?: () => Buffer | null, device?: { proof: string; legacy?: boolean; requests: unknown[] }) {
+function clientFixture(screenFrame?: () => Buffer | null, device?: {
+  proof: string; legacy?: boolean; requests: unknown[]; issue?: (deviceProof?: string) => Response
+}) {
   const f = show(), relay = new RelayFixture(), directory = mkdtempSync(join(tmpdir(), 'tpv-internet-client-'));
   const configurationFile = join(directory, 'connection.json'), owner = token();
   writeFileSync(configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken: owner }), { mode: 0o600 });
@@ -209,7 +215,7 @@ function clientFixture(screenFrame?: () => Buffer | null, device?: { proof: stri
     const payload = JSON.parse(String(init?.body));
     device.requests.push(payload);
     if (device.legacy && payload.deviceProof) return response({ error: 'INVALID_REQUEST' }, 400);
-    return response({ token: owner, expiresAt: Date.now() + 3600_000 });
+    return device.issue?.(payload.deviceProof) ?? response({ token: owner, expiresAt: Date.now() + 3600_000 });
   };
   const client = new InternetQueueClient({ coordinator: f.coordinator, configurationFile, fetch: fetcher, reconnectDelayMs: 0, screenFrame,
     ...(device ? { deviceProof: async () => device.proof } : {}), writeClipboard: value => { copied = value; } });
@@ -236,6 +242,72 @@ test('missing operator profiles acquire scoped access, with an old-relay fallbac
       assert.deepEqual(device.requests, [{ deviceProof: device.proof }, ...(legacy ? [{}] : [])]);
       assert.doesNotMatch(JSON.stringify(f.client.status()), new RegExp(device.proof));
     } finally { await f.dispose(); }
+  }
+});
+
+test('End Session recovers an expired managed credential without reopening or substituting the room', async t => {
+  let now = Date.now(), expiry = 0, renewalStatus = 404;
+  t.mock.method(Date, 'now', () => now);
+  const access = new MobileHostAccess(() => now);
+  const originalProof = token();
+  let originalOwner: string | undefined;
+  const device = { proof: originalProof, requests: [] as unknown[], issue: (proof?: string) => {
+    if (expiry && renewalStatus !== 200) return response({ error: 'NOT_FOUND' }, renewalStatus);
+    const issued = access.issue(proof);
+    originalOwner ??= access.authenticate(issued.token);
+    expiry = issued.expiresAt;
+    return response(issued);
+  } };
+  const f = clientFixture(undefined, device);
+  const closeTokens: string[] = [];
+  f.relay.closeStatus = authorization => {
+    const accessToken = authorization.replace(/^Bearer /, '');
+    closeTokens.push(accessToken);
+    const owner = access.authenticate(accessToken);
+    return owner && owner === originalOwner ? 410 : 401;
+  };
+  try {
+    unlinkSync(f.configurationFile);
+    assert.equal(await f.client.start({ slug: 'known-managed-room' }), 'known-managed-room');
+    now = expiry + 1;
+    // Replacing the profile file or changing the proof getter must not redirect
+    // cleanup to a different owner than the one used to open the room.
+    device.proof = token();
+    writeFileSync(f.configurationFile, JSON.stringify({ baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken: token() }), { mode: 0o600 });
+    await assert.rejects(f.client.stop(), /cleanup is incomplete/);
+    assert.deepEqual(device.requests, [{ deviceProof: originalProof }, { deviceProof: originalProof }]);
+    assert.equal(f.client.needsShutdownWait(), true, 'A 404 from the registration route does not confirm closure.');
+    renewalStatus = 200;
+    await f.client.stop();
+    assert.equal(f.client.needsShutdownWait(), false);
+    assert.equal(f.client.status().state, 'stopped');
+    assert.deepEqual(device.requests, Array(3).fill({ deviceProof: originalProof }));
+    assert.equal(f.relay.opens.length, 1);
+    assert.deepEqual(f.relay.closes, Array(3).fill({ roomId: f.relay.roomId, generation: f.relay.generation }));
+    assert.equal(closeTokens[0], closeTokens[1]);
+    assert.notEqual(closeTokens[0], closeTokens[2]);
+  } finally { f.relay.closeStatus = undefined; await f.dispose(); }
+});
+
+test('End Session never replaces a provisioned, anonymous, or still-current credential on 401', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const kind of ['provisioned', 'anonymous', 'current'] as const) {
+    const device = { proof: token(), legacy: kind === 'anonymous', requests: [] as unknown[] };
+    const f = clientFixture(undefined, device);
+    f.relay.closeStatus = () => 401;
+    try {
+      if (kind !== 'provisioned') unlinkSync(f.configurationFile);
+      assert.equal(await f.client.start({ slug: 'test-' + kind }), 'test-' + kind);
+      if (kind !== 'current') now += 12 * 3600_000;
+      const registrationCount = device.requests.length;
+      await assert.rejects(f.client.stop(), /cleanup is incomplete/);
+      assert.equal(f.client.status().state, 'failed');
+      assert.equal(f.client.needsShutdownWait(), true);
+      assert.equal(device.requests.length, registrationCount);
+      assert.equal(f.relay.opens.length, 1);
+      assert.equal(f.relay.closes.length, 1);
+    } finally { f.relay.closeStatus = undefined; await f.dispose(); }
   }
 });
 
