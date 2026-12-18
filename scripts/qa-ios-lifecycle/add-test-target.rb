@@ -14,6 +14,7 @@ target.add_dependency(app)
 target.build_configurations.each do |configuration|
   configuration.build_settings.merge!({
     'SWIFT_VERSION' => '5.0',
+    'PRODUCT_NAME' => 'WarmRoomLifecycleTests',
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.thepropervolume.karaoke.qa.lifecycle',
     'GENERATE_INFOPLIST_FILE' => 'YES',
     'TEST_TARGET_NAME' => 'App',

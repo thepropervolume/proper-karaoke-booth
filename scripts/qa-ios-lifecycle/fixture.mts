@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { ROOM_RULES_HOST_HEADER } from '../../src/domain/room-rules';
@@ -22,7 +23,7 @@ const port = 18443;
 const [cert, key] = process.argv.slice(2);
 assert.ok(cert && key);
 const relayDb = new DatabaseSync(':memory:');
-const broker = new RelayBroker(new RelayStore(relayDb, { publicOrigin: origin }), { pollTimeoutMs: 300, rpcTimeoutMs: 3000 });
+const broker = new RelayBroker(new RelayStore(relayDb, { publicOrigin: origin }));
 const token = randomBytes(32).toString('base64url');
 const relay = await startQueueRelayService({
   publicOrigin: origin,
@@ -39,6 +40,11 @@ const remote = new RemoteCatalog({ sources: () => ['local'], generation: () => '
 const queue = store.openRemoteQueue(() => settings, () => {}, Date.now, undefined, undefined, undefined, remote);
 const scope = new RemoteRelayScope(queue);
 const invitation = scope.createInvitation(3_600_000);
+class HostHttpError extends Error {
+  constructor(readonly status: number | undefined, operation: string, code: string) {
+    super('Synthetic host ' + operation + ': ' + status + ' ' + code);
+  }
+}
 const hostPost = (operation: string, payload: unknown, signal?: AbortSignal): Promise<any> =>
   new Promise((resolve, reject) => {
     const body = JSON.stringify(payload);
@@ -51,8 +57,8 @@ const hostPost = (operation: string, payload: unknown, signal?: AbortSignal): Pr
       response.once('end', () => {
         try {
           const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          assert.equal(response.statusCode, 200, 'Synthetic host ' + operation +
-            (typeof result?.error === 'string' ? ' ' + result.error : ''));
+          if (response.statusCode !== 200) throw new HostHttpError(response.statusCode, operation,
+            typeof result?.error === 'string' ? result.error : '');
           resolve(result);
         } catch (error) { reject(error); }
       });
@@ -65,8 +71,19 @@ let joins = 0, resumes = 0, snapshots = 0, failures = 0, failNext = false;
 let lastQuery = '';
 const stopping = new AbortController();
 const poll = (async () => {
+  let consecutiveRetries = 0;
   while (!stopping.signal.aborted) {
-    const batch = await hostPost('poll', room, stopping.signal);
+    let batch;
+    try {
+      batch = await hostPost('poll', room, stopping.signal);
+      consecutiveRetries = 0;
+    } catch (error) {
+      if (stopping.signal.aborted) return;
+      if (!(error instanceof HostHttpError) || error.status !== 503 || ++consecutiveRetries > 8) throw error;
+      console.log('Retrying transient synthetic host poll response', error.message);
+      await delay(300);
+      continue;
+    }
     const responses = await Promise.all((batch.requests as InternetGuestCall[]).map(async call => {
       const reply = await dispatchInternetGuestCallAsync(scope.authority, call, () => invitation);
       if (reply.status === 200) {
