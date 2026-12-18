@@ -5,6 +5,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 ## Downloads
 
 - [KaraBooth Desktop for Windows, Linux and macOS](https://release.thepropervolume.com/booth/)
+- [KaraBooth 1.0 Beta 1](https://release.thepropervolume.com/booth/beta/v0.10.48/) — preview packages for testing
 - [KaraBooth Mobile Karaoke for iPhone and iPad](https://apps.apple.com/app/id6838505810)
 
 ## Hosting features
@@ -30,19 +31,19 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.47 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 1.0 Beta 1 (build 0.10.48) on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-15a47f6df30f.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-663f4435f3ed.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-b3063478a13c.png)
+![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-8177a37e04d6.png)
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-97cabb48bb2a.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-bc9644a244bd.png)
 
 ### Singer companion on mobile web
 

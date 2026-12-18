@@ -1,39 +1,39 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.47",
-  "sourceCommit": "4e9b49d255326aa25453b1a9aefe2070b0917ab0",
+  "version": "0.10.48",
+  "sourceCommit": "d9f8ff42dd3a8972f3034c876a5f7d6491085a6f",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-15a47f6df30f.png",
+      "file": "screenshot-booth-desktop-host-663f4435f3ed.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194781,
-      "sha256": "15a47f6df30fe6f1f81f399378e1670d71b8d2bf7c0654a3799884d96b87d881",
+      "bytes": 195127,
+      "sha256": "663f4435f3ed3f436797dc90ec747f71f600b0c931a87c1cf264ca187ea15ad0",
       "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-b3063478a13c.png",
+      "file": "screenshot-booth-desktop-singer-8177a37e04d6.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145197,
-      "sha256": "b3063478a13c4bc8a146dd160db76d197b6c01d501d5366e977bbe58aacd08b7",
+      "bytes": 145236,
+      "sha256": "8177a37e04d6e4100c8876918aa3441a3c91ead350f442c1b117c5745b968331",
       "alt": "KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.",
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-97cabb48bb2a.png",
+      "file": "screenshot-booth-desktop-preferences-bc9644a244bd.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115348,
-      "sha256": "97cabb48bb2a22e80bc39fd0aa6bc4b789f99d87a0d40efde98bf5ce83497832",
+      "bytes": 115579,
+      "sha256": "bc9644a244bd30fed157cc9b7c8357cb0785575aac3e9c2ba3f2c1d5871513de",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
       "caption": "Set up the room and singer access."
     },
@@ -60,5 +60,5 @@
       "caption": "The affected singer can choose another song."
     }
   ],
-  "captureTree": "0e7eb4b97439f36d40f5f3ba9e553e7b6dfc233a9794335ca91e5119d83c2fc9"
+  "captureTree": "998e8f0960524f583718d3f75d5c3b852ee49d2dd10b60a9e6c913d69e5c6975"
 }
