@@ -78,11 +78,13 @@ test('Dropbox indexes metadata, preserves versions and retains prepared queued m
   const cloud = new DropboxCloud(options);
   t.after(() => cloud.shutdown());
   await cloud.connect();
+  assert.deepEqual(cloud.connectionStatus(), { state: 'connected', folderSelected: false });
   assert.deepEqual(await cloud.folders(null), [{ id: folder.id, name: folder.name, path: folder.path_display }]);
   const select = () => cloud.select(folder.id, (selected, owner, videos) => {
     state = indexDropboxFolder(state, selected.id, owner, videos, DEFAULT_SETTINGS);
   });
   await select();
+  assert.deepEqual(cloud.connectionStatus(), { state: 'connected', folderSelected: true });
   const [song] = state.versions;
   assert.equal(song.title, 'Demo Song');
   assert.equal(song.artist, 'Demo Artist');

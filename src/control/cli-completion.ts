@@ -13,6 +13,7 @@ export const CONTROL_COMPLETION_FILENAMES: Readonly<Record<ControlCompletionShel
   fish: 'karabooth-cli.fish',
   powershell: 'karabooth-cli.ps1',
 };
+export const CONTROL_COMPLETION_COMMAND = { commandName: 'karabooth-cli', aliases: ['tpv-karaoke-booth'] } as const;
 
 export type ControlCompletionValue = 'file' | 'directory' | readonly string[];
 export interface ControlCompletionOption {
@@ -130,5 +131,5 @@ export function formatControlCompletions(root: ControlCompletionNode, words: rea
 
 /** Keep Booth's grammar and let Core write the native shell adapters. */
 export function renderControlCompletion(shell: ControlCompletionShell): string {
-  return renderShellCompletion(shell, { commandName: 'karabooth-cli', aliases: ['tpv-karaoke-booth'] });
+  return renderShellCompletion(shell, CONTROL_COMPLETION_COMMAND);
 }

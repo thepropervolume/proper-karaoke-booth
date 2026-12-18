@@ -94,7 +94,7 @@ import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from 
 import { DropboxCloud } from './dropbox-cloud';
 import { DropboxApiError } from './dropbox-api';
 import { DROPBOX_PUBLIC_APP_KEY, dropboxAppKey } from './dropbox-authorization';
-import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryProvider } from '../domain/managed-library';
+import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryProvider, type ManagedLibrarySourceState } from '../domain/managed-library';
 import { ManagedLibrary } from './managed-library';
 import { QueuedCloudMedia, type CloudRecording, type PreparedCloudMedia } from './queued-cloud-media';
 import { indexManagedLibrary, type ManagedLibraryEntry } from './managed-library-index';
@@ -2289,9 +2289,15 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
         partyTyme: retainedProviderCacheDirectory('partytyme') });
     case 'providers.status': {
       const partyTyme = partyTymeAccount?.status();
+      const sources = managedLibrary?.status([]).sources;
+      const cloudSource = (source: ManagedLibrarySourceState | undefined) =>
+        ({ supported: source?.supported ?? false, connected: source?.connected ?? false, indexedTracks: source?.count ?? 0 });
       return {
         karaFun: { state: karaFunAccount?.status().state ?? 'unavailable' },
         partyTyme: { state: partyTyme?.state ?? 'unavailable', premium: partyTyme?.premium === true },
+        dropbox: dropboxCloud?.connectionStatus() ?? { state: 'unavailable', folderSelected: false },
+        googleDrive: cloudSource(sources?.['google-drive']),
+        ftp: cloudSource(sources?.ftp),
         enabledSources: settings.sourceVisibility,
       };
     }

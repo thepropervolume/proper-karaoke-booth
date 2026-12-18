@@ -3,11 +3,10 @@ import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { createDesktopUpdater } from '@thepropervolume/karaoke-core/desktop-updates';
+import { createDesktopUpdater, runDesktopUpgrade, type PreparedUpdate } from '@thepropervolume/karaoke-core/desktop-updates';
 import { ControlError } from './protocol';
 
 type Action = 'status' | 'check' | 'download' | 'install';
-type Updater = ReturnType<typeof createDesktopUpdater>;
 type Kind = NonNullable<Parameters<typeof createDesktopUpdater>[0]['preferredKind']>;
 type Runtime = { platform: NodeJS.Platform; executable: string; resources?: string; entry?: string; electron?: string; appImage?: string };
 export type BundledDesktop = { kind: Kind; installable: boolean; appImage?: string };
@@ -100,8 +99,8 @@ try {
 }
 
 function start(program: string, args: string[], options: { detached?: boolean; showOutput?: boolean } = {}): Promise<void> {
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:ELECTRON_RUN_AS_NODE|NODE_OPTIONS|NODE_PATH)$/i.test(key)));
   const child = spawn(program, args, { env, detached: options.detached, windowsHide: true,
     stdio: options.showOutput ? ['inherit', process.stderr, process.stderr] : 'ignore' });
   return new Promise((done, fail) => {
@@ -111,30 +110,24 @@ function start(program: string, args: string[], options: { detached?: boolean; s
   });
 }
 
-async function install(desktop: BundledDesktop, updater: Updater, update: Parameters<Updater['prepareInstall']>[0]) {
-  if (desktop.kind === 'appimage' && desktop.appImage) {
-    await ensureDesktopClosed();
-    await updater.applyAppImageUpdate(update, desktop.appImage);
-    return 'installed';
-  }
-  const verified = await updater.prepareInstall(update);
-  await ensureDesktopClosed();
+async function launchInstaller({ path, update: { artifact } }: PreparedUpdate): Promise<'installed' | 'install-requested'> {
   try {
-    if (desktop.kind === 'nsis') {
+    if (artifact.kind === 'nsis') {
       await start(powershell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
-        windowsUpgradeCommand(verified.path, update.artifact.sha256, process.pid, process.ppid)], { detached: true });
+        windowsUpgradeCommand(path, artifact.sha256, process.pid, process.ppid)], { detached: true });
       return 'install-requested';
     }
-    if (desktop.kind === 'pkg') {
-      await start('/usr/bin/open', [verified.path]);
+    if (artifact.kind === 'pkg') {
+      await start('/usr/bin/open', [path]);
       return 'install-requested';
     }
-    const apt = '/usr/bin/apt-get', args = ['install', verified.path];
+    if (artifact.kind !== 'deb') throw new Error('Unsupported package type.');
+    const apt = '/usr/bin/apt-get', args = ['install', path];
     if (process.getuid?.() === 0) await start(apt, args, { showOutput: true });
-    else await start('/usr/bin/sudo', [apt, ...args], { showOutput: true });
+    else await start('/usr/bin/sudo', [...(process.stdin.isTTY ? [] : ['-n']), '--', apt, ...args], { showOutput: true });
     return 'installed';
   } catch {
-    throw new ControlError('adapter-failed', 'The system installer did not complete. Install the verified package at ' + verified.path + ' or retry.');
+    throw new ControlError('adapter-failed', 'The system installer did not complete. Install the verified package at ' + path + ' or retry.');
   }
 }
 
@@ -144,24 +137,27 @@ export async function closedDesktopUpdate(action: Action, version: string, progr
   if (!desktop) throw new ControlError('unsupported',
     'Use the CLI bundled with your KaraBooth installation to update it while closed. Update standalone CLI packages through their package manager.');
   if (action === 'status') return { phase: 'idle', version, message: 'Run karabooth-cli update check for the latest signed release.' };
-  if (action === 'install') {
-    if (!desktop.installable) throw new ControlError('unsupported',
-      'Run karabooth-cli update download and use the verified package to update this copy manually.');
-    await ensureDesktopClosed();
-  }
+  if (action === 'install' && !desktop.installable) throw new ControlError('unsupported',
+    'Run karabooth-cli update download and use the verified package to update this copy manually.');
   const updater = createDesktopUpdater({ product: 'booth', runningVersion: version, preferredKind: desktop.kind, mode: 'notify', cacheDirectory: cacheDirectory() });
+  const current = { phase: 'current', version, message: 'No newer signed package is available for this installation.' };
+  const checking = () => progress?.('Checking for a signed KaraBooth update…');
+  const downloading = (update: { version: string }) => progress?.('Downloading and verifying KaraBooth ' + update.version + '…');
   try {
-    progress?.('Checking for a signed KaraBooth update…');
+    if (action === 'install') {
+      const result = await runDesktopUpgrade(updater, { ensureClosed: ensureDesktopClosed, launchInstaller, appImage: desktop.appImage, checking, downloading });
+      if (!('update' in result)) return current;
+      return { phase: result.status, version: result.update.version, message: result.status === 'installed' ? 'KaraBooth was updated.' :
+        'The verified installer was handed off. Follow any system prompts, then run karabooth-cli --version.' };
+    }
+    checking();
     const reply = await updater.check({ manual: true });
-    if (!('update' in reply)) return { phase: 'current', version, message: 'No newer signed package is available for this installation.' };
+    if (!('update' in reply)) return current;
     const update = reply.update;
     if (action === 'check') return { phase: 'available', version: update.version, installable: desktop.installable };
-    progress?.('Downloading and verifying KaraBooth ' + update.version + '…');
+    downloading(update);
     const downloaded = await updater.download(update);
-    if (action === 'download') return { phase: 'downloaded', version: update.version, installable: desktop.installable, path: downloaded.path };
-    const phase = await install(desktop, updater, update);
-    return { phase, version: update.version, message: phase === 'installed' ? 'KaraBooth was updated.' :
-      'The verified installer was handed off. Follow any system prompts, then run karabooth-cli --version.' };
+    return { phase: 'downloaded', version: update.version, installable: desktop.installable, path: downloaded.path };
   } catch (error) {
     if (error instanceof ControlError) throw error;
     throw new ControlError('adapter-failed', 'The signed KaraBooth update could not be verified or applied. Check your connection and retry.');

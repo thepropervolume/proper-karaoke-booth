@@ -1,0 +1,214 @@
+.TH KARABOOTH-CLI 1 "" "The Proper Volume" "User Commands"
+.SH NAME
+karabooth-cli \- control KaraBooth and upgrade an installed desktop
+.SH SYNOPSIS
+.B karabooth-cli
+.RI [ command " [" arguments "]] [" options ]
+.br
+.B karabooth-cli
+.RI [ command " [" subcommand "]] " \-\-help
+.br
+.B karabooth-cli upgrade
+.SH DESCRIPTION
+Talk to the authenticated local API of a running KaraBooth desktop.
+Enable the API under Preferences, Advanced Settings, API.
+Queue changes and playback controls require their respective permissions.
+The default command is
+.BR status .
+The desktop bundle also supports verified upgrades when the desktop is closed.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show help for the selected command. If a recognized shell completion script is out of date, print a refresh hint to standard error.
+.TP
+.BR \-v ", " \-\-version
+Print the CLI version, commit, and build date.
+.TP
+.BR \-F ", " \-\-format ", " \-\-output " " \fIFORMAT\fP
+Select table, text, json, or tsv. The default is table.
+.B \-\-json
+selects json.
+.TP
+.BR \-q ", " \-\-quiet
+Suppress optional diagnostics and completion refresh hints.
+.TP
+.BR \-\-verbose ", " \-\-debug
+Trace local API operations to standard error.
+.TP
+.B \-\-no-color
+Disable color. The CLI also respects NO_COLOR.
+.TP
+.BI \-\-profile-dir " DIR"
+Select a desktop profile directory.
+.TP
+.BI \-\-discovery " FILE"
+Select a protected control-api.json discovery file. Use one profile selector.
+.TP
+.BI \-\-endpoint " URL"
+Require the discovered loopback endpoint to match the specified URL.
+.TP
+.B \-\-
+Treat following arguments as literal operands.
+.SH COMMANDS
+.TP
+.BR status ", " capabilities ", " state
+Check the connection, read advertised operations, or read the current show.
+.TP
+.BI "library search " "[QUERY] [\-\-cursor CURSOR] [\-\-limit N]"
+Find saved recordings and version IDs. Continue with the next cursor and the same query.
+.TP
+.BI "queue list"
+List pending and upcoming requests with their request and singer IDs.
+Requests held after failed playback have a playbackDeferred field.
+Inspect the desktop Event Logs and promote the request after resolving the recording issue.
+.TP
+.BI "queue add " "VERSION_ID [\-\-singer ID] [\-\-with ID,ID]"
+Request a saved track. Omit the singer for an unassigned request.
+.B queue edit
+takes REQUEST_ID, VERSION_ID, and the same singer flags. This command sets the requested recording and performers.
+Use
+.B \-\-co-singer
+for the older single-partner form.
+.TP
+.BR "queue accept" ", " "queue reject" ", " "queue remove" ", " "queue promote"
+Apply the action to REQUEST_ID.
+.B queue move
+takes REQUEST_ID and an optional
+.BR \-\-before " REQUEST_ID."
+.B queue reset-order
+restores automatic ordering.
+.TP
+.BI "queue command " "JSON"
+Submit an exact revisioned queue envelope. Use
+.B \-
+to read the envelope from standard input.
+.TP
+.BR "room status" ", " "room start" ", " "room stop" ", " "room toggle"
+Read or change Live Queue.
+.B room start
+accepts an optional room code. Check
+.B room status
+for the resulting connection state.
+.B live-queue
+is an alias for
+.BR room .
+.TP
+.BI "home-assistant status " "[\-\-include-token]"
+Read the registered bridge endpoint and device ID. Request the token only for trusted local pairing.
+.TP
+.BR "settings list" ", " "settings get" ", " "settings explain"
+Read preferences. Get takes KEY and explain accepts an optional KEY.
+List and get accept
+.BR \-\-include-private-paths .
+Explain shows types, defaults and write restrictions.
+.TP
+.BR "settings set" ", " "settings toggle"
+Set KEY VALUE or toggle a Boolean KEY. Pass literal strings or JSON for arrays, objects, booleans and numbers.
+.TP
+.BR "shortcuts list" ", " "shortcuts get" ", " "shortcuts explain"
+Read effective bindings and defaults. Get takes ACTION and explain accepts an optional ACTION.
+.TP
+.BR "shortcuts set" ", " "shortcuts reset"
+Set ACTION BINDINGS or reset ACTION. Use comma-separated bindings or
+.B none
+to disable a binding.
+.TP
+.BR "playback status" ", " "playback play" ", " "playback pause" ", " "playback stop"
+Read and control the player. Play accepts an optional VERSION_ID. Without it, start the staged song or resume.
+.TP
+.BR "playback skip" ", " "playback restart" ", " "playback seek"
+Skip the active song, start it again, or seek to a nonnegative number of SECONDS.
+.TP
+.BR "bumper status" ", " "bumper on" ", " "bumper off" ", " "bumper toggle"
+Show or control the selected bumper track. Bumper playback uses its own volume preference.
+.TP
+.BR "tempo status" ", " "tempo set" ", " "tempo reset" ", " "tempo check" ", " "tempo save"
+Read, change, reset, confirm, or save supported tempo adjustments.
+Set accepts 75 to 125 percent. Use
+.B \-\-generation ID
+to scope a change to the current performance.
+Save accepts
+.BR \-\-scope " track or singer."
+.TP
+.BI "singers list " "[\-\-page N]"
+List current show singers and IDs. Page numbering starts at zero.
+.TP
+.BR "cache status" ", " "providers status"
+Inspect the desktop cache or source connection status.
+Provider status includes KaraFun, Party Tyme, Dropbox, Google Drive and FTP/SFTP.
+.TP
+.BI "reports list " "[\-\-period all|30|90] [\-\-page N]"
+List saved show reports.
+.B reports tracks
+takes SHOW_ID and an optional page.
+.TP
+.BR "update status" ", " "update check" ", " "update download"
+Read status, check the signed feed, or download a verified update.
+.TP
+.BR upgrade ", " "update install"
+Upgrade the desktop and its bundled CLI. Finish the show, imported media jobs and Live Queue sessions before installing.
+.TP
+.BR "open settings" ", " "open keybindings"
+Open the corresponding desktop preference view.
+.TP
+.B quit
+Request a clean desktop shutdown.
+.TP
+.BI "completion generate " "[SHELL]"
+Print an offline shell adapter. The shorter
+.B completion SHELL
+form also works.
+.TP
+.BI "completion install " "[SHELL]"
+Write to the current user's standard completion location. Load the script with the printed activation command when required.
+Supported shells are bash, zsh, fish, and powershell.
+The desktop and its local API can be closed during both completion commands.
+.SH UPGRADES
+Use the CLI bundled with the installation. Close KaraBooth for an offline upgrade, or use the normal desktop handoff when the local API is enabled.
+Follow system installer prompts and use
+.B karabooth-cli \-\-version
+to confirm the result.
+For a portable ZIP, use
+.B update download
+and extract the verified package. Use the package manager for a standalone CLI.
+.SH CONFIGURATION
+Flags take precedence over KARABOOTH_PROFILE_DIR, KARABOOTH_DISCOVERY, KARABOOTH_ENDPOINT and KARABOOTH_FORMAT, then .karaboothrc in the current directory, then the user's karabooth/config.json.
+The settings keys are profileDir, discovery, endpoint and format.
+The selected discovery file must be protected and belong to the selected desktop profile.
+Use a trusted working directory and keep authentication credentials out of CLI configuration.
+.SH TROUBLESHOOTING
+Use
+.B karabooth-cli COMMAND \-\-help
+to see exact arguments.
+If the host is unavailable, check the selected profile, its Local API permission, and any saved endpoint override.
+If an operation is refused, check
+.B capabilities
+and the relevant host permission. If the show is busy or the request is stale, read the current state before retrying.
+For stale shell completion, regenerate and reload the adapter using the hint printed by
+.BR \-\-help .
+.SH EXIT STATUS
+.TP
+.B 0
+Success, help, version or completion output.
+.TP
+.B 1
+Operation failed or was refused by the show rules.
+.TP
+.B 2
+Invalid usage or input.
+.TP
+.B 65
+Invalid or incompatible response.
+.TP
+.B 69
+Unavailable host, package or operation.
+.TP
+.B 75
+Temporary busy or stale state, or timeout.
+.TP
+.B 77
+Discovery or authorization failure.
+.SH SEE ALSO
+The KaraBooth Help menu and the Local API and CLI guide at
+.UR https://github.com/thepropervolume/proper-karaoke-booth/blob/main/docs/local-control-api.md
+.UE .

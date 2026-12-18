@@ -55,6 +55,13 @@ test('queue control is opt-in and retries return the original policy-checked res
     assert.equal(await cli('queue', 'add', 'song-1', '--singer', 'alex', '--with', 'jules,jules'), 2);
     assert.equal(await cli('queue'), 0);
     assert.deepEqual(JSON.parse(out.at(-1)!).result.requests[1].singerIds, ['alex', 'jules', 'robin']);
+    current.requests[0].playbackDeferredAt = current.revision;
+    assert.equal(await cli('queue', 'list'), 0);
+    const held = JSON.parse(out.at(-1)!).result.requests.find((item: { id: string }) => item.id === 'request-1');
+    assert.equal(held.playbackDeferred, true);
+    assert.equal(held.playbackDeferredAt, undefined);
+    assert.equal(await cli('queue', 'promote', 'request-1'), 0);
+    assert.equal(current.requests[0].playbackDeferredAt, undefined);
     enabled = false;
     assert.equal(await cli('queue', 'command', JSON.stringify(body)), 69);
     assert.equal(current.requests.length, 2);

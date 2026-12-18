@@ -26,6 +26,8 @@ test('the package-manager recipes refer to one immutable official version and pl
     assert.ok(homebrew.includes(manifest.assets[platform].archive.sha256));
   }
   assert.match(homebrew, /bash_completion[\s\S]*zsh_completion[\s\S]*fish_completion/);
+  assert.match(homebrew, /man1\.install libexec\/"karabooth-cli\.1"/);
+  assert.match(files.PKGBUILD, /usr\/share\/man\/man1\/karabooth-cli\.1/);
   const win = manifest.assets['windows-x64'].archive;
   assert.ok(files['TheProperVolume.KaraBoothCLI.yaml'].includes(win.sha256.toUpperCase()));
   assert.match(files['TheProperVolume.KaraBoothCLI.yaml'], /RelativeFilePath: karabooth-cli\.exe/);

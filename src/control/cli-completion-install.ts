@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { CONTROL_COMPLETION_FILENAMES, isControlCompletionShell, renderControlCompletion, type ControlCompletionShell } from './cli-completion';
+import { loadedShellCompletion, shellCompletionScriptState } from '@thepropervolume/karaoke-core/shell-completion';
+import { CONTROL_COMPLETION_COMMAND, CONTROL_COMPLETION_FILENAMES, CONTROL_COMPLETION_SHELLS, isControlCompletionShell, renderControlCompletion, type ControlCompletionShell } from './cli-completion';
 import { ControlError } from './protocol';
 
 type CompletionEnvironment = { env: NodeJS.ProcessEnv; platform: NodeJS.Platform };
@@ -76,6 +78,37 @@ function activationLine(shell: ControlCompletionShell, filename: string, platfor
   // Git Bash and Zsh recognize forward slash paths and do not interpret backslashes inside quotes.
   const path = shell === 'powershell' || platform !== 'win32' ? filename : filename.replace(/\\/g, '/');
   return (shell === 'powershell' ? '. ' : 'source ') + "'" + path.replace(/'/g, quote) + "'";
+}
+
+async function readCompletionCandidate(filename: string): Promise<string | undefined> {
+  const limit = 64 * 1024;
+  const initial = await lstat(filename);
+  if (!initial.isFile() || initial.size > limit) return undefined;
+  const file = await open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > limit || info.dev !== initial.dev || info.ino !== initial.ino) return undefined;
+    const buffer = Buffer.alloc(info.size + 1);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    return bytesRead === info.size ? buffer.toString('utf8', 0, bytesRead) : undefined;
+  } finally { await file.close(); }
+}
+
+/** Read only this app's standard completion locations. Never source a profile to check it. */
+export async function controlCompletionUpdateHint(options: InstallEnvironment): Promise<string | undefined> {
+  const loaded = loadedShellCompletion(CONTROL_COMPLETION_COMMAND, options.env);
+  if (loaded) return loaded.stale
+    ? `Reload the current ${loaded.shell} completion script from \`karabooth-cli completion generate ${loaded.shell}\`.` : undefined;
+  const stale = await Promise.all(CONTROL_COMPLETION_SHELLS.map(async shell => {
+    const path = installTarget(shell, options);
+    const text = await readCompletionCandidate(path).catch(() => undefined);
+    return text !== undefined && shellCompletionScriptState(shell, CONTROL_COMPLETION_COMMAND, text) === 'stale'
+      ? { shell, path } : undefined;
+  }));
+  const file = stale.find(Boolean);
+  if (!file) return undefined;
+  const path = file.path.replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
+  return `Move the old script at "${path}" aside and run \`karabooth-cli completion install ${file.shell}\`.`;
 }
 
 export async function installControlCompletion(shell: ControlCompletionShell, options: InstallEnvironment) {

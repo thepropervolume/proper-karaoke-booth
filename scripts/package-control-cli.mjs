@@ -54,10 +54,11 @@ async function executable(stage, temp, platform, provenance) {
   assert.equal(versionLine, 'karabooth-cli ' + provenance.version, 'Packaged CLI version does not match its build.');
   assert.equal(commitLine, 'Commit: ' + provenance.commit, 'Packaged CLI commit does not match its build.');
   assert.equal(builtLine, 'Build date: ' + provenance.builtAt, 'Packaged CLI build date does not match its source provenance.');
-  assert.match(run(program, ['--help']), /Usage: karabooth-cli/);
+  assert.match(run(program, ['--help', '--quiet']), /Usage: karabooth-cli/);
   await writeCliCompletions(join(stage, 'completions'), shell => run(program, ['completion', shell]));
   await copyFile(join(ROOT, 'LICENSE'), join(stage, 'LICENSE'));
   await copyFile(join(ROOT, 'LICENSING.md'), join(stage, 'LICENSING.md'));
+  await copyFile(join(ROOT, 'docs', 'karabooth-cli.1'), join(stage, 'karabooth-cli.1'));
   const nodeRoot = dirname(process.execPath);
   let nodeLicense;
   for (const file of [join(nodeRoot, 'LICENSE'), join(nodeRoot, '..', 'LICENSE')]) {
@@ -87,9 +88,11 @@ async function makeRpm(output, temporary, archive, platform, provenance) {
     'install -Dm644 completions/karabooth-cli.bash %{buildroot}%{_datadir}/bash-completion/completions/karabooth-cli',
     'install -Dm644 completions/_karabooth-cli %{buildroot}%{_datadir}/zsh/site-functions/_karabooth-cli',
     'install -Dm644 completions/karabooth-cli.fish %{buildroot}%{_datadir}/fish/vendor_completions.d/karabooth-cli.fish',
+    'install -Dm644 karabooth-cli.1 %{buildroot}%{_mandir}/man1/karabooth-cli.1',
     '', '%files', '%license LICENSE LICENSING.md Node-LICENSE.txt THIRD-PARTY-LICENSES.txt',
     '%{_bindir}/karabooth-cli', '%{_datadir}/bash-completion/completions/karabooth-cli',
-    '%{_datadir}/zsh/site-functions/_karabooth-cli', '%{_datadir}/fish/vendor_completions.d/karabooth-cli.fish', '',
+    '%{_datadir}/zsh/site-functions/_karabooth-cli', '%{_datadir}/fish/vendor_completions.d/karabooth-cli.fish',
+    '%{_mandir}/man1/karabooth-cli.1*', '',
   ].join('\n');
   const specFile = join(top, 'SPECS/karabooth-cli.spec');
   await writeFile(specFile, spec);
@@ -148,6 +151,7 @@ export function distributionFiles(manifest) {
     '  def install', '    libexec.install Dir["*"]', '    bin.write_exec_script libexec/"karabooth-cli"',
     '    bash_completion.install libexec/"completions/karabooth-cli.bash" => "karabooth-cli"',
     '    zsh_completion.install libexec/"completions/_karabooth-cli"', '    fish_completion.install libexec/"completions/karabooth-cli.fish"',
+    '    man1.install libexec/"karabooth-cli.1"',
     '  end', '  test do', '    assert_match "karabooth-cli", shell_output("#{bin}/karabooth-cli --version")', '  end', 'end', '',
   ].join('\n');
   const winget = [
@@ -171,6 +175,7 @@ export function distributionFiles(manifest) {
     '  install -Dm644 completions/karabooth-cli.bash "$pkgdir/usr/share/bash-completion/completions/karabooth-cli"',
     '  install -Dm644 completions/_karabooth-cli "$pkgdir/usr/share/zsh/site-functions/_karabooth-cli"',
     '  install -Dm644 completions/karabooth-cli.fish "$pkgdir/usr/share/fish/vendor_completions.d/karabooth-cli.fish"',
+    '  install -Dm644 karabooth-cli.1 "$pkgdir/usr/share/man/man1/karabooth-cli.1"',
     '  for file in LICENSE LICENSING.md Node-LICENSE.txt THIRD-PARTY-LICENSES.txt; do',
     '    install -Dm644 "$file" "$pkgdir/usr/share/licenses/$pkgname/$file"',
     '  done', '}', '',
