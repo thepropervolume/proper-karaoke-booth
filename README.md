@@ -36,21 +36,21 @@ KaraBooth 0.10.50 on Windows and mobile web uses sample data. The native mobile 
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-6b1e9f904a62.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-7a05a0d14dde.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-b3063478a13c.png)
+![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-68ef9c71875f.png)
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-bf96154f61a8.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-14a88096a7e7.png)
 
 ### Singer companion on mobile web
 
 | KaraFun Search | Host Library |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-search-0e8eec21765a.png" width="240" alt="KaraBooth mobile Search with the enabled KaraFun source selected and fictional results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-host-library-a40662c290d3.png" width="240" alt="KaraBooth mobile Search with the host library selected and fictional song results."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-search-58d607e0fc4b.png" width="240" alt="KaraBooth mobile Search with the enabled KaraFun source selected and fictional results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-host-library-a40662c290d3.png" width="240" alt="KaraBooth mobile Search with the host library selected and fictional song results."> |
 
 | Song details | Live Queue |
 | --- | --- |
