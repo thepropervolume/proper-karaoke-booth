@@ -9,7 +9,7 @@ import desktopIdentity from '../../assets/branding/desktop-identity.json';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync } from 'node:fs';
-import { unlink, readFile, lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
+import { unlink, readFile, lstat, mkdir, open, rm } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';

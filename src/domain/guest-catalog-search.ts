@@ -11,9 +11,16 @@ export function normalizeGuestCatalogQuery(query: string): string {
 }
 
 export function matchesCatalogQuery(song: { artist: string; title: string }, query: string): boolean {
+  return catalogQueryMatcher(query)(song);
+}
+
+export function catalogQueryMatcher(query: string): (song: { artist: string; title: string }) => boolean {
   const terms = normalizeGuestCatalogQuery(query).toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-  const haystack = `${song.artist} ${song.title}`.toLocaleLowerCase();
-  return terms.every(term => haystack.includes(term));
+  if (!terms.length) return () => true;
+  return song => {
+    const haystack = `${song.artist} ${song.title}`.toLocaleLowerCase();
+    return terms.every(term => haystack.includes(term));
+  };
 }
 
 export const GUEST_CATALOG_ORDER_HEADER = 'x-tpv-guest-catalog-order';

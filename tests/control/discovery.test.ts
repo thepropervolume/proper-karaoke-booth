@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, lstat, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { CONTROL_DISCOVERY_NAME, ControlError } from '../../src/control/protocol';

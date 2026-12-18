@@ -36,6 +36,7 @@ export class Store<T> {
   private restoreFrozen = false;
   private remoteQueueOpened = false;
   private remoteQueueDisabled = false;
+  private filenames: Readonly<Record<string, string>> | undefined;
   readonly collections: Collections;
 
   static async openForHost(filename: string): Promise<Store<ShowState>> {
@@ -101,6 +102,7 @@ export class Store<T> {
 
   /** Keep historical version IDs while withdrawing their paths from the active library. */
   removeLocalMedia(state: T, selected: readonly { id: string; path: string | undefined }[]): void {
+    this.filenames = undefined;
     this.writeTransaction(() => {
       const remove = this.db.prepare('DELETE FROM media WHERE id = ?');
       const removeOrigin = this.db.prepare('DELETE FROM library_media_origins WHERE version_id = ?');
@@ -127,6 +129,7 @@ export class Store<T> {
 
   private writeState(state: T, media: StoredMedia[] = [], history?: HistoryEntry): void {
     const before = this.load();
+    if (media.length) this.filenames = undefined;
     const putMedia = this.db.prepare('INSERT OR REPLACE INTO media (id, path, fingerprint) VALUES (?, ?, ?)');
     for (const item of media) {
       putMedia.run(item.id, item.path, item.fingerprint);
@@ -221,8 +224,9 @@ export class Store<T> {
   }
 
   /** Host library search receives filenames only, never private directories. */
-  mediaFilenames(): Record<string, string> {
-    return Object.fromEntries(this.libraryMediaLocations().map(row => [row.id, (row.sourcePath ?? row.path).split(/[\\/]/).pop() ?? '']));
+  mediaFilenames(): Readonly<Record<string, string>> {
+    return this.filenames ??= Object.freeze(Object.fromEntries(
+      this.libraryMediaLocations().map(row => [row.id, (row.sourcePath ?? row.path).split(/[\\/]/).pop() ?? ''])));
   }
 
   /** Saved locations for main-process storage checks. */
@@ -307,6 +311,7 @@ export class Store<T> {
     this.assertAuthority();
     const result = this.db.prepare('UPDATE media SET path = ? WHERE id = ? AND path = ? AND fingerprint = ?')
       .run(replacementPath, expected.id, expected.path, expected.fingerprint);
+    if (result.changes) this.filenames = undefined;
     return result.changes === 1;
   }
 
@@ -332,6 +337,7 @@ export class Store<T> {
       AND NOT EXISTS (SELECT 1 FROM library_media_origins WHERE version_id = media.id)
       AND NOT EXISTS (SELECT 1 FROM dropbox_media WHERE version_id = media.id)`)
       .run(expected.id, expected.path, expected.fingerprint);
+    if (result.changes) this.filenames = undefined;
     return result.changes === 1;
   }
 
@@ -342,6 +348,7 @@ export class Store<T> {
       const result = this.db.prepare('UPDATE media SET path = ?, fingerprint = ? WHERE id = ? AND path = ? AND fingerprint = ?')
         .run(replacement.path, replacement.fingerprint, expected.id, expected.path, expected.fingerprint);
       if (result.changes !== 1) return 'stale';
+      this.filenames = undefined;
       this.db.prepare('DELETE FROM library_media_origins WHERE version_id = ?').run(expected.id);
       this.writeState(state);
       return 'updated';

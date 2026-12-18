@@ -1,12 +1,12 @@
 import { performerIds, partnerIds } from '../domain/performers';
-import { matchesCatalogQuery, normalizeGuestCatalogQuery, orderGuestCatalog, validCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
+import { catalogQueryMatcher, normalizeGuestCatalogQuery, orderGuestCatalog, validCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import type { SubscribedCatalogSource } from '../domain/guest-sources';
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { applyCommand, isVersionAllowed, orderedFuture, searchableVersions, visibleVersions, type Command, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
+import { applyCommand, isVersionAllowed, orderedFuture, visibleVersions, type Command, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
 import { normalizeMissingRequest } from '../domain/missing-request';
-import { isVersionSuperseded, type RecordingSelection } from '../domain/preferred-recordings';
+import { isVersionSuperseded, supersededRecordingIds, type RecordingFilenames, type RecordingSelection } from '../domain/preferred-recordings';
 import type { Settings, SourceId } from '../domain/settings';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { applyPointsEvent, newPointsLedger } from '../domain/points';
@@ -65,6 +65,10 @@ const MAX_PROVIDER_PAGES_PER_REQUEST = 20;
 type CatalogRow = { versionId: string } | { candidate: GuestCatalogCandidate };
 type YouTubeFallback = { row: CatalogRow; keys: string[] };
 type RoomCatalogPage = { revision: number; items: Song[]; nextOffset: number | null };
+type SavedLibraryOrder = { key: string; version: string; order: GuestCatalogOrder; ids: string[];
+  versions: Version[]; dateRevision: number | undefined };
+type GuestLibrary = { state: ShowState; blacklist: string; filenames?: RecordingFilenames;
+  visible: Map<string, Version>; searchable: Version[] };
 type SearchContinuation = {
   scope: string; revision: number; expires: number; nextOffset: number | null;
   cursor: string | null | undefined; buffered: CatalogRow[]; fallback: YouTubeFallback[];
@@ -93,7 +97,10 @@ export class RemoteQueue {
   private readonly moderation: RemoteModerationStore;
   private readonly photoSubmissions = new Map<string, { fingerprint: string; work: Promise<Outcome> }>();
   private readonly catalogContinuations = new Map<string, SearchContinuation>();
-  private savedLibraryOrder?: { key: string; version: string; order: GuestCatalogOrder; ids: string[] };
+  private readonly selectState: StatementSync;
+  private readSnapshot?: { value: string; state: ShowState };
+  private guestLibrary?: GuestLibrary;
+  private savedLibraryOrder?: SavedLibraryOrder;
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
   constructor(private readonly db: DatabaseSync, private readonly settings: () => RemoteQueueSettings,
     private readonly onCommitted: (state: ShowState) => void, private readonly now: () => number = Date.now,
@@ -115,6 +122,7 @@ export class RemoteQueue {
       CREATE TABLE IF NOT EXISTS remote_missing_song_owners (request_id TEXT PRIMARY KEY, guest_id TEXT NOT NULL, singer_id TEXT NOT NULL, show_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS song_queue_history (identity TEXT PRIMARY KEY NOT NULL);`);
     this.moderation = new RemoteModerationStore(db);
+    this.selectState = db.prepare('SELECT value FROM show_state WHERE id = 1');
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='missing_song_request_reviews'").get()) {
       // Return only authenticated ownership matches, even when two singers use
       // the same display name. Notice payloads need no notes or guest IDs.
@@ -129,11 +137,16 @@ export class RemoteQueue {
     if (this.authorityFault) throw new Error('Show authority needs recovery. Restart the application before making further changes.');
     this.assertAuthority(cleanup);
   }
-  private state(cleanup = false): ShowState {
+  private state(cleanup = false, readOnly = false): ShowState {
     this.requireAuthority(cleanup);
-    const row = this.db.prepare('SELECT value FROM show_state WHERE id = 1').get() as { value: string } | undefined;
+    const row = this.selectState.get() as { value: string } | undefined;
     if (!row) throw new Error('Show is unavailable.');
-    return JSON.parse(row.value) as ShowState;
+    // Read the database every time. Only immutable projections reuse the parsed
+    // content, so a rolled-back write cannot mutate an authorized snapshot.
+    if (readOnly && this.readSnapshot?.value === row.value) return this.readSnapshot.state;
+    const state = JSON.parse(row.value) as ShowState;
+    if (readOnly) this.readSnapshot = { value: row.value, state };
+    return state;
   }
   private transaction<T>(operation: () => T): T {
     if (this.authorityFault) throw new Error('Show authority needs recovery. Restart the application before making further changes.');
@@ -360,11 +373,16 @@ export class RemoteQueue {
     });
   }
   private authenticate(token: unknown, scope = ''): Guest {
+    return this.authorizedState(token, scope).guest;
+  }
+  private authorizedState(token: unknown, scope: string): { guest: Guest; state: ShowState } {
     if (!validSecret(token)) throw denied();
     const row = this.db.prepare(`SELECT g.id, g.singer_id AS singerId, g.show_id AS showId FROM remote_sessions s
       JOIN remote_guests g ON g.id = s.guest_id WHERE s.token_hash = ? AND s.run_id = ? AND s.expires > ? AND s.revoked = 0 AND g.revoked = 0 AND g.resume_expires > ?`).get(digest(token), this.runId, this.now(), this.now()) as Guest | undefined;
-    if (!row || row.showId !== this.state().showId || !this.state().singers.some(s => s.id === row.singerId && !s.archived) || this.guestScope(row.id) !== scope) throw denied();
-    return row;
+    if (!row) throw denied();
+    const state = this.state(false, true);
+    if (row.showId !== state.showId || !state.singers.some(s => s.id === row.singerId && !s.archived) || this.guestScope(row.id) !== scope) throw denied();
+    return { guest: row, state };
   }
   private recordRoomRules(guestId: string): void {
     this.db.prepare(`DELETE FROM remote_guest_room_rules WHERE guest_id IN (
@@ -459,12 +477,12 @@ export class RemoteQueue {
     }
   }
   snapshot(token: unknown, scope = '') {
-    const guest = this.authenticate(token, scope), state = this.state();
+    const { guest, state } = this.authorizedState(token, scope);
     const preferences = this.settings();
     const sources = this.remoteCatalog?.sources();
     const subscribedSources = sources?.filter((source): source is SubscribedCatalogSource => source === 'karafun' || source === 'partytyme');
-    const visible = new Map(visibleVersions(state, preferences).map(version => [version.id, version]));
-    const catalog = this.browseCatalog(searchableVersions(state, preferences).filter(version => this.catalogSourceAvailable(version, preferences, sources)), 0, 50, true);
+    const { visible, searchable } = this.library(state, preferences);
+    const catalog = this.browseCatalog(searchable.filter(version => this.catalogSourceAvailable(version, preferences, sources)), 0, 50, true, visible);
     const singerName = state.singers.find(singer => singer.id === guest.singerId)?.name ?? '';
     // Preserve active requests even when they are older than recent completed or
     // removed requests. The bound also applies to malformed/legacy state with
@@ -561,14 +579,27 @@ export class RemoteQueue {
     const source = guestSourceForVersion(version);
     return this.sourceAvailable(version, settings) && (sources?.includes(source) ?? (source !== 'karafun' && source !== 'partytyme'));
   }
+  private library(state: ShowState, settings: RemoteQueueSettings): GuestLibrary {
+    const blacklist = JSON.stringify([settings.songBlacklist, settings.artistBlacklist]);
+    const filenames = settings.recordingFilenames?.();
+    const previous = this.guestLibrary;
+    // Store supplies an immutable, stable filename snapshot. Other authorities
+    // can supply mutable maps, whose entries must be read each time.
+    if (previous?.state === state && previous.blacklist === blacklist &&
+        previous.filenames === filenames && (filenames === undefined || Object.isFrozen(filenames))) return previous;
+    const songs = visibleVersions(state, settings);
+    const superseded = supersededRecordingIds(state.versions, filenames);
+    return this.guestLibrary = { state, blacklist, filenames, visible: new Map(songs.map(version => [version.id, version])),
+      searchable: songs.filter(version => !superseded.has(version.id)) };
+  }
   private catalogVersions(state: ShowState, query: string, settings: RemoteQueueSettings, sources = this.remoteCatalog?.sources()) {
-    return searchableVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources) &&
-      matchesCatalogQuery(version, query));
+    const matches = catalogQueryMatcher(query);
+    return this.library(state, settings).searchable.filter(version => this.catalogSourceAvailable(version, settings, sources) && matches(version));
   }
   private catalogSong(version: ShowState['versions'][number]): Song {
     return this.remoteCatalog ? this.remoteCatalog.savedSong(version) : { id: version.id, title: version.title, artist: version.artist };
   }
-  private browseCatalog(versions: Version[], offset: number, limit: number, savedLibrary: boolean) {
+  private browseCatalog(versions: Version[], offset: number, limit: number, savedLibrary: boolean, visible: ReadonlyMap<string, Version>) {
     const addedDate = (version: Version) => this.remoteCatalog?.savedDateAdded(version) ?? guestCatalogDateAdded(version);
     if (!savedLibrary) {
       const ordered = orderGuestCatalog(versions, addedDate);
@@ -576,16 +607,22 @@ export class RemoteQueue {
     }
     // Eligibility is evaluated before reuse. Only changes to the visible identities,
     // sort fields or cached legacy addition dates invalidate this ordering.
-    const key = JSON.stringify([this.remoteCatalog?.addedDateRevision(), versions.map(version =>
-      [version.id, version.title, version.artist, !!version.source, version.localAddedDate,
-        capturedMetadataValue(version.metadataFields, 'date added')])]);
-    if (this.savedLibraryOrder?.key !== key) {
-      const ordered = orderGuestCatalog(versions, addedDate);
-      this.savedLibraryOrder = { key, version: randomBytes(32).toString('hex'), order: ordered.order, ids: ordered.songs.map(version => version.id) };
+    const dateRevision = this.remoteCatalog?.addedDateRevision();
+    let saved = this.savedLibraryOrder;
+    if (!saved || saved.dateRevision !== dateRevision || saved.versions.length !== versions.length ||
+        !versions.every((version, index) => version === saved!.versions[index])) {
+      const key = JSON.stringify([dateRevision, versions.map(version =>
+        [version.id, version.title, version.artist, !!version.source, version.localAddedDate,
+          capturedMetadataValue(version.metadataFields, 'date added')])]);
+      if (saved?.key === key) saved.versions = versions;
+      else {
+        const ordered = orderGuestCatalog(versions, addedDate);
+        saved = this.savedLibraryOrder = { key, version: randomBytes(32).toString('hex'), order: ordered.order,
+          ids: ordered.songs.map(version => version.id), versions, dateRevision };
+      }
     }
-    const { order, ids, version } = this.savedLibraryOrder;
-    const all = new Map(versions.map(version => [version.id, version]));
-    const items = ids.slice(offset, offset + limit).map(id => this.catalogSong(all.get(id)!));
+    const { order, ids, version } = saved;
+    const items = ids.slice(offset, offset + limit).map(id => this.catalogSong(visible.get(id)!));
     return { items, nextOffset: offset + limit < ids.length ? offset + limit : null, order, version };
   }
   private catalogPage(versions: Version[], offset: number, limit: number) {
@@ -593,25 +630,24 @@ export class RemoteQueue {
     return { items, nextOffset: offset + limit < versions.length ? offset + limit : null };
   }
   catalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
-    this.authenticate(token, scope);
+    const { state } = this.authorizedState(token, scope);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !validCatalogQuery(query)) throw denied();
-    const state = this.state(), settings = this.settings();
+    const settings = this.settings();
     const versions = this.catalogVersions(state, query, settings);
-    const { items, nextOffset, version } = this.browseCatalog(versions, offset, limit, !normalizeGuestCatalogQuery(query));
+    const { items, nextOffset, version } = this.browseCatalog(versions, offset, limit, !normalizeGuestCatalogQuery(query), this.library(state, settings).visible);
     return { revision: state.revision, items, nextOffset, ...(version ? { catalogVersion: version } : {}) };
   }
   async searchCatalog(token: unknown, offset = 0, limit = 50, query = '', scope = '') {
     if (!validCatalogQuery(query)) throw denied();
     const text = normalizeGuestCatalogQuery(query);
     if (!this.remoteCatalog || text.length < 2) return this.catalog(token, offset, limit, text, scope);
-    const guest = this.authenticate(token, scope), current = this.state();
+    const { guest, state: current } = this.authorizedState(token, scope);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw denied();
     const key = JSON.stringify([guest.id, scope, text]);
     if (this.remoteCatalog.pagesKaraokeNerds(current) || offset > 0 && this.catalogContinuations.has(key))
       return this.paginatedCatalog(token, offset, limit, text, scope, key, current);
     const candidates = await this.remoteCatalog.search(text, current);
-    this.authenticate(token, scope);
-    const state = this.state();
+    const { state } = this.authorizedState(token, scope);
     const { primary, fallback } = this.catalogRows(state, this.settings(), text, candidates);
     const results = [...primary, ...fallback.map(entry => entry.row)];
     return this.projectCatalogPage(guest.id, state, offset, limit, results.slice(offset, offset + limit), offset + limit < results.length);
@@ -1068,14 +1104,13 @@ export class RemoteQueue {
   }
 
   songOffers(token: unknown, scope = ''): SongOfferBoard {
-    const guest = this.authenticate(token, scope), state = this.state(), settings = this.settings();
+    const { guest, state } = this.authorizedState(token, scope);
+    const settings = this.settings();
     const members = new Set(this.listGuests(scope).map(singer => singer.singerId));
     const names = new Map(state.singers.filter(singer => validSongOfferLabel(singer.name, 100)).map(singer => [singer.id, singer.name]));
     const blocked = this.blockedOfferContacts(state, guest.singerId, scope);
     const singers = [...members].filter(id => id !== guest.singerId && names.has(id) && !blocked(id)).map(id => ({ id, name: names.get(id)! }));
-    const sources = this.remoteCatalog?.sources();
-    const versions = new Map(searchableVersions(state, settings).filter(version => this.catalogSourceAvailable(version, settings, sources))
-      .map(version => [version.id, version]));
+    const versions = new Map(this.catalogVersions(state, '', settings).map(version => [version.id, version]));
     const offers: SongOfferBoard['offers'] = [];
     for (const offer of state.songOffers ?? []) {
       if (offer.scope !== (scope || 'lan')) continue;
