@@ -138,7 +138,7 @@ For the mobile app, **Preferences → Queue & Rooms → Live Queue → Suggest m
 
 Open **Live Queue → LAN Singer Screens** and select **Start Singer-Screen Sharing**. On Windows, start sharing again after each launch. **Preferences → Displays → Singer Display** retains your preference and port, which defaults to 4051. Copy the local computer link to each venue browser. If the name is unavailable or fails to open, expand **View All URLs** and copy a private address. This is a silent visual mirror, separate from singer requests. Windows verifies each adapter's Private classification before opening its address, and rechecks trust every 30 seconds. See [LAN setup and limits](singer-screen-sharing.md).
 
-## Native KaraFun in 0.7.0
+## KaraFun playback
 
 Open **Sources → KaraFun → Sign In to KaraFun** and complete the official sign-in window. Search the unified library, choose a connected KaraFun recording and leave the singer empty or choose a singer. Accepted requests prepare and stage automatically. Pending moderation waits. Check **Song Preparation** in Sources and retry failures there. By default, approved requests can start idle playback. Press Play to start manually when queued-request autoplay is off. Booth restores a valid sign-in from operating-system protected storage. If KaraFun confirms expiration, select **Re-authenticate** in the red **Source sign-in required** notice above playback or **Sign In to KaraFun** in Sources. The official window can submit securely saved credentials once and remains visible for any remaining steps.
 
@@ -184,7 +184,7 @@ When bumper music keeps playing after a track ends, it continues through the ava
 
 Choose **Preferences → Appearance → Font** to change the typeface used in the host workspace, singer-screen overlays, and native KaraFun lyrics. Options include Booth Default, System Sans, Serif, and Monospace. The singer preview and shared screens mirror the singer display. Imported videos and converted CD+G or LRC lyrics retain their rendered style.
 
-Preferences is wider, with larger collapsible section headings. The default shortcuts are:
+Use [Preferences Reference](preferences-reference.md) to find settings. The default shortcuts include:
 
 | Action | Default bindings |
 | --- | --- |
@@ -203,7 +203,7 @@ Preferences sends only changed fields to the serialized settings authority. A vo
 
 ## Play and Previous
 
-Approved eligible requests stage automatically. With **Automatically play queued requests** on, a fresh approval starts the idle queue when ready. Use **Play/Pause** to start manually or resume a paused turn. The singer window reveals on its saved connected monitor, then the nearest non-host monitor, then the current screen. Automatic advancement defaults on: completion/confirmed Skip waits for the 0–300-second gap and ready media, then starts the next turn. Zero gap avoids filler flash. Stop/Pause, output/display loss and errors cancel delayed starts; Stop also stops interlude music. Failed preparation retains its request for Retry/Relink. Launch/restart never resumes karaoke; bumper launch music is a separate preference.
+Approved eligible requests stage automatically. With **Automatically play queued requests** on, a fresh approval starts the idle queue when ready. Use **Play/Pause** to start manually or resume a paused turn. The singer window opens on its saved connected monitor, then the nearest non-host monitor, then the current screen. With automatic advance enabled, completion or confirmed Skip waits for the 0–300-second gap and ready media. A queued song that fails to start moves to the back so a healthy recording can play. Stop cancels delayed starts and stops interlude music. Launch and restart leave karaoke stopped or paused. Startup bumper music has its own preference. [Playback controls](playback-controls.md)
 
 **Previous — Restart Current Song** seeks the same performance to the beginning and resumes it if paused. It does not choose a previous queue item, consume a turn, or change singers. The normal timeline also supports scrubbing and ten-second seek actions.
 
@@ -273,7 +273,7 @@ karabooth-cli open keybindings
 
 These commands return JSON and documented exit codes. For a custom running profile, add `--profile-dir` before the command. The launcher flags `--settings` and `--keybindings` open the desktop directly.
 
-**Allow Local API to change the queue** also lets local scripts add, modify and moderate requests. Use the host interface to control playback. Quitting or disabling the Local API closes the connection. Keep the private connection file on this computer. See [API and CLI details](local-control-api.md).
+**Allow Local API to change the queue** lets authorized local scripts add, modify and moderate requests. **Allow Local API to control playback** enables supported playback and bumper commands. Quitting or disabling the Local API closes the connection. Keep the private connection file on this computer. See [API and CLI details](local-control-api.md).
 
 ## Party Tyme Consumer Premium
 
@@ -339,7 +339,7 @@ The page shows the current song, upcoming rotation, and pending requests. It can
 
 ## Event Logs and cache details
 
-Open **Help → View Logs** or **Window → Show Event Logs** to see recent queue, playback, download, room and application events. Filter by severity or search for a singer, title or event. Live Queue requests are labeled by how they arrived. Recent entries stay in the local profile and can include singer names and song details.
+Open **Help → View Logs** or **Window → Show Event Logs** to see recent queue, playback, download, room and application events. Filter by severity or search for a singer, title, source or event. Playback failures report what happened and use the **Source** column when the recording is known. Live Queue requests are labeled by how they arrived. Recent entries stay in the local profile and can include singer names and song details.
 
 Use **View In Settings** or **Show Files** when a Karaoke Nerds batch ends. **View Details** filters the Event Logs to that batch when it reports unmatched selections or other exceptions.
 

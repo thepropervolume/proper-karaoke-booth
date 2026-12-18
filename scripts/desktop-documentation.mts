@@ -4,11 +4,12 @@ import { Marked } from 'marked';
 import type { Plugin } from 'vite';
 
 const guides = [
-  ['help', 'Overview'], ['installation', 'Installation Guide'], ['host-workspace', 'Host Workspace'], ['queue-management', 'Queue Management'],
-  ['playback-controls', 'Playback Controls'], ['keyboard-shortcuts', 'Keyboard Shortcuts'],
-  ['import-jobs', 'Import Jobs'], ['cdg-import', 'CD+G and LRC Imports'],
-  ['metadata-templates', 'Filename Metadata Templates'], ['show-database-safety', 'Show Backups'],
-  ['singer-guide', 'Singer Guide'], ['mobile-app', 'Mobile Guide'], ['local-control-api', 'Local API and CLI'], ['internet-sessions', 'Internet Sessions'],
+  ['help', 'Overview'], ['installation', 'Installation Guide'], ['host-workspace', 'Host Workspace'], ['preferences-reference', 'Preferences'],
+  ['queue-management', 'Queue Management'], ['playback-controls', 'Playback Controls'], ['keyboard-shortcuts', 'Keyboard Shortcuts'],
+  ['source-status', 'Sources and Accounts'], ['import-jobs', 'Import Jobs'], ['cdg-import', 'CD+G and LRC Imports'],
+  ['metadata-templates', 'Filename Metadata Templates'], ['youtube-downloads', 'Video Downloads'], ['show-database-safety', 'Show Backups'],
+  ['singer-guide', 'Singer Guide'], ['mobile-app', 'Mobile Guide'], ['internet-sessions', 'Internet Sessions'],
+  ['singer-screen-sharing', 'LAN Singer Screens'], ['local-control-api', 'Local API and CLI'], ['troubleshooting', 'Troubleshooting'],
 ] as const;
 const guideIds: ReadonlySet<string> = new Set(guides.map(([id]) => id));
 const moduleId = 'virtual:booth-documentation';
