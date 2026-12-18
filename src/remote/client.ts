@@ -18,7 +18,7 @@ export type Song = { id: string; title: string; artist: string; source?: SourceI
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
   stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
-  catalogOrder?: GuestCatalogOrder; catalogVersion?: string; roomRules?: GuestRoomRules; photoReviewRequired?: true;
+  catalogOrder?: GuestCatalogOrder; catalogVersion?: string; roomRules?: GuestRoomRules; photoReviewRequired?: true; photoLive?: true;
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestAdmission = { showId: string; hostEpoch: string; revision: number; singerIdentity?: true };
 export type GuestJoinIdentity = { deviceProof?: string; accountToken?: string };
@@ -35,7 +35,7 @@ export type GuestTransport = {
   withdraw(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; requestId: string }): Promise<Outcome>;
   setAvailability?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; minutes: number }): Promise<Outcome>;
   applaud?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number }): Promise<Outcome>;
-  submitPhoto?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; dataUrl: string }): Promise<Outcome>;
+  submitPhoto?(session: string, request: { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; dataUrl: string; live?: true }): Promise<Outcome>;
   submitMissing(session: string, request: { commandId: string; title: string; artist: string }): Promise<Outcome>;
   songOffers?(session: string): Promise<SongOfferBoard | null>;
   changeSongOffer?(session: string, command: SongOfferInput): Promise<Outcome>;
@@ -50,7 +50,7 @@ export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null };
 
 export function canSubmitGuestPhoto(snapshot: GuestSnapshot | null | undefined): boolean {
-  return snapshot?.photoEnabled === true && snapshot.photoReviewRequired === true;
+  return snapshot?.photoEnabled === true && (snapshot.photoReviewRequired === true || snapshot.photoLive === true);
 }
 type CatalogPage = Awaited<ReturnType<GuestTransport['catalog']>>;
 const SONGS_PER_PAGE = 50;
@@ -425,12 +425,16 @@ export class SingerClient {
       hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision } };
     await this.sendPending(listener);
   }
-  async sendPhoto(dataUrl: string, listener: (view: GuestView) => void): Promise<void> {
+  async sendPhoto(dataUrl: string, listener: (view: GuestView) => void, live = false): Promise<void> {
     const snapshot = this.view.snapshot;
     if (!this.session || !snapshot || this.view.connection !== 'live' || this.view.busy || this.pendingRequest ||
         !this.transport.submitPhoto || !canSubmitGuestPhoto(snapshot)) return;
+    if (live && snapshot.photoLive !== true) {
+      this.emit(listener, { message: 'Live photos are no longer available. Review the photo options and try again.' });
+      return;
+    }
     this.pendingRequest = { kind: 'photo', command: { commandId: this.random(), showId: snapshot.showId,
-      hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, dataUrl } };
+      hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision, dataUrl, ...(live ? { live: true } : {}) } };
     await this.sendPending(listener);
   }
   /** Missing songs go to the host's request list, not the performance rotation. */
@@ -498,7 +502,8 @@ export class SingerClient {
     const success = pending.kind === 'song-offer'
       ? pending.command.action === 'offer' ? 'Offer sent.' : pending.command.action === 'decline'
         ? 'Request opened to other singers.' : 'Song request added to your requests.'
-      : kind === 'photo' ? 'Photo sent to the host for review.' : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
+      : pending.kind === 'photo' ? pending.command.live ? 'Photo shown on the singer screen.' : 'Photo sent to the host for review.'
+        : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
     const unavailable = kind === 'song' && !result.ok && result.code === 'NOT_AVAILABLE';
     const failure = !result.ok ? (unavailable ? 'This recording is no longer available in this room.' : result.message) : '';
     try { await this.loadSnapshot(listener, unavailable); }

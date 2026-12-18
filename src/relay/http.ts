@@ -17,7 +17,7 @@ import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER } from '../domain/guest-catalog-search';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
-import { MAX_PHOTO_BODY_BYTES, PHOTO_REVIEW_HEADER } from '../domain/photo';
+import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { MAX_PROFILE_DETAILS_BODY } from '../domain/singer-profile-details';
 import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
@@ -348,11 +348,14 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const roomRules = request.headers[ROOM_RULES_HOST_HEADER];
         if (roomRules !== undefined && (headerCount(request, ROOM_RULES_HOST_HEADER) !== 1 || roomRules !== '1'))
           throw new HttpError(400, 'INVALID_ROOM_RULES_CAPABILITY');
+        const livePhoto = request.headers[PHOTO_LIVE_HOST_HEADER];
+        if (livePhoto !== undefined && (headerCount(request, PHOTO_LIVE_HOST_HEADER) !== 1 || livePhoto !== '1'))
+          throw new HttpError(400, 'INVALID_LIVE_PHOTO_CAPABILITY');
         const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
           throw new HttpError(400, 'INVALID_COHOST_EMAIL_GRANTS');
-        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1', roomRules === '1', emailProofs);
+        const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1', roomRules === '1', emailProofs, livePhoto === '1');
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
@@ -431,15 +434,17 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
       const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
       const includePhotoReview = request.headers[PHOTO_REVIEW_HEADER] === '1' && headerCount(request, PHOTO_REVIEW_HEADER) === 1;
+      const includePhotoLive = request.headers[PHOTO_LIVE_HEADER] === '1' && headerCount(request, PHOTO_LIVE_HEADER) === 1;
       const legacyIdentity = !singerIdentity &&
         (parsed.operation === 'admission' && result.status === 200 || parsed.operation === 'join' && result.status === 409);
       const legacyRoomData = result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
         (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || !includeCatalogOrder ||
           parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources ||
-            !includeRoomRules && result.body?.roomRules !== undefined || !includePhotoReview && result.body?.photoReviewRequired === true));
+            !includeRoomRules && result.body?.roomRules !== undefined || !includePhotoReview && result.body?.photoReviewRequired === true ||
+            !includePhotoLive && result.body?.photoLive === true));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
-          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview);
+          includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

@@ -172,10 +172,12 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
             expectedRevision: command.expectedRevision } }; break;
         }
         if (op === 'photo') {
-          if (!exact(command, ['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'dataUrl']) || !domainId(command.commandId) ||
+          const live = Object.hasOwn(command, 'live');
+          if (!exact(command, ['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'dataUrl', ...(live ? ['live'] : [])]) ||
+              live && command.live !== true || !domainId(command.commandId) ||
               !domainId(command.showId) || !domainId(command.hostEpoch) || !integer(command.expectedRevision) || !validPhotoDataUrl(command.dataUrl)) return null;
           payload = { command: { commandId: command.commandId, showId: command.showId, hostEpoch: command.hostEpoch,
-            expectedRevision: command.expectedRevision, dataUrl: command.dataUrl } }; break;
+            expectedRevision: command.expectedRevision, dataUrl: command.dataUrl, ...(live ? { live: true } : {}) } }; break;
         }
         const field = op === 'request' ? 'versionId' : op === 'withdraw' ? 'requestId' : 'minutes';
         const adjustments = op === 'request' && Object.hasOwn(command, 'adjustments');
@@ -217,7 +219,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
-  includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true): GuestResponse | null {
+  includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -270,6 +272,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.applauseEnabled !== undefined && typeof input.applauseEnabled !== 'boolean') ||
             (input.photoEnabled !== undefined && typeof input.photoEnabled !== 'boolean') ||
             (input.photoReviewRequired !== undefined && (input.photoReviewRequired !== true || input.photoEnabled !== true)) ||
+            (input.photoLive !== undefined && (input.photoLive !== true || input.photoEnabled !== true || input.photoReviewRequired !== undefined)) ||
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
             (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
@@ -299,7 +302,9 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),
           ...(input.applauseEnabled === undefined ? {} : { applauseEnabled: input.applauseEnabled }),
           ...(input.photoEnabled === undefined ? {} : { photoEnabled: input.photoEnabled }),
-          ...(includePhotoReview && input.photoReviewRequired === true ? { photoReviewRequired: true } : {}),
+          ...(includePhotoReview && (input.photoReviewRequired === true || input.photoLive === true && !includePhotoLive)
+            ? { photoReviewRequired: true } : {}),
+          ...(includePhotoLive && input.photoLive === true ? { photoLive: true } : {}),
           ...(includeSources && input.sources !== undefined ? { sources: input.sources } : {}),
           ...(includeSources && includeSubscribedSources && input.subscribedSources !== undefined ? { subscribedSources: input.subscribedSources } : {}),
           ...(input.applauseCredits === undefined ? {} : { applauseCredits: input.applauseCredits }),

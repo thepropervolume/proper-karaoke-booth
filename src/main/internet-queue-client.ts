@@ -12,7 +12,7 @@ import { parseGuestRequest, RELAY_OPERATIONS } from '../relay/protocol';
 import { COHOST_EMAIL_GRANTS_HEADER } from '../relay/cohost-email-proof';
 import type { CoHostAuthority, PermanentCoHosts } from './cohost-access';
 import type { LocalPresenceIdentity } from './local-show-presence-http';
-import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
+import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HOST_HEADER } from '../domain/photo';
 import { isCoHostAccountKey } from '../domain/cohost';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
 import { isRoomRulesVersion, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
@@ -229,7 +229,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
       const response = await fetcher(INTERNET_QUEUE_ORIGIN + path, {
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
-          ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1' } : {}),
+          ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1' } : {}),
           ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}) },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',

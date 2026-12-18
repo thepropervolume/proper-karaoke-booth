@@ -321,6 +321,12 @@ A report starts when karaoke playback actually advances. Its duration runs from 
 
 Reports are stored on this computer in `show-reports.sqlite` in the app data folder. They persist across app updates and session loads. To back them up, close KaraBooth and copy that file separately from a show snapshot. Earlier playback history has no show-by-show metrics.
 
+## Photo approval
+
+Open **Live Queue → Photos** to manage casts. **Review before display** is the default on launch and for each new show. Choose **Allow live photos** for the current show to let compatible guests send a photo straight to the open Singer Display. Guests see the live-display option before they send. Enabled singer-screen mirrors can also show the photo.
+
+Photos already waiting for approval stay in the review queue. Choose **Review before display** to return to approval and clear a live photo. **Clear Display** removes the current photo at any time. Room Safety reports and blocking remain available.
+
 ## Remote Host Controller
 
 Open **Preferences → Queue & Rooms → Remote Host Controller**. Start Live Queue, then copy the room link and open it on the phone you want to use. Join as a singer. On the desktop, choose **Singers → Grant Co-Host** beside their name. You can grant access for this room or grant permanent access if they joined while signed in to their KaraBooth account. The phone's **Playback** tab appears when the grant is active. The room link only lets someone join as a singer.

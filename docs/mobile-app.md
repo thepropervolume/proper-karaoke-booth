@@ -62,7 +62,7 @@ When a public search finds no matches, choose **Request a Custom Song** to open 
 
 On your first successful join, KaraBooth shows where to find the room menu. Tap the microphone to open it, or choose **Got it** to dismiss the tip. You can read it again with the Search and Queue tips under **Account → Room Tips**.
 
-**Cast Photo** requires a host that supports photo review. Choose a JPEG or PNG, then tap **Send for Review**. The host checks the photo before it can appear on the singer screen. A sent confirmation means the host received it for review. Display and points depend on the host choosing to show it.
+**Cast Photo** requires a compatible host. Choose a JPEG or PNG, then tap **Send for Review** to send it to the host. When the host enables live photos, the app tells you that the picture can appear on the singer display immediately. You can still send it for review. KaraBooth confirms a live cast and awards any points after the display confirms it showed the photo.
 
 The installed app offers alerts when it first finds a nearby show or you join a room. Choose **Turn On Notifications** to ask the device for permission, or **Not Now** to continue. You can opt in later from **Account → Notifications** and choose how many songs away to get an alert, whether to hear about nearby Wi-Fi rooms, and whether to hear when a song becomes available. These alerts require Booth to receive live updates. Android can also show the host’s current song on the lock screen and hides old status when updates stop.
 

@@ -15,11 +15,12 @@ type Submission = {
   present: (dataUrl: string, authorized: () => boolean) => Promise<void>;
 };
 type Pending = Submission & { id: string; expiresAt: number };
-type Active = { authorized: () => boolean; expiresAt?: number };
+type Active = { authorized: () => boolean; live: boolean; expiresAt?: number };
 
-/** Temporary host-only previews. A submission receipt never presents an image. */
+/** Host-only previews and one active venue photo. Every show starts with review. */
 export class DesktopPhotoReview {
   private readonly pending = new Map<string, Pending>();
+  private reviewRequired = true;
   private active: Active | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -29,10 +30,20 @@ export class DesktopPhotoReview {
   snapshot(): HostPhotoReviewState {
     this.prune();
     return {
+      reviewRequired: this.reviewRequired,
       pending: Array.from(this.pending.values(), ({ id, singer, dataUrl, expiresAt }) => ({ id, singer, dataUrl, expiresAt })),
       showing: this.active?.expiresAt !== undefined,
       presenting: !!this.active && this.active.expiresAt === undefined,
     };
+  }
+
+  requiresReview(): boolean { return this.reviewRequired; }
+
+  setRequired(required: boolean): void {
+    if (this.reviewRequired === required) return;
+    this.reviewRequired = required;
+    if (required && this.active?.live) this.clearDisplay();
+    else this.publish();
   }
 
   submit(submission: Submission, normalize: (dataUrl: string) => string): void {
@@ -62,7 +73,19 @@ export class DesktopPhotoReview {
     const item = this.pending.get(id);
     if (!item) throw new Error('This photo is no longer available for review.');
     this.pending.delete(id);
-    const active: Active = { authorized: item.authorized };
+    await this.present(item, false);
+  }
+
+  async showLive(submission: Submission, normalize: (dataUrl: string) => string): Promise<void> {
+    this.prune();
+    if (this.reviewRequired) throw new Error('The host switched on photo review. Send your photo for review.');
+    if (this.active) throw new Error('A photo is already on the singer display. Try again in a moment.');
+    if (!submission.authorized()) throw new Error('Photo sharing is unavailable for this room.');
+    await this.present({ ...submission, dataUrl: normalize(submission.dataUrl) }, true);
+  }
+
+  private async present(item: Submission, live: boolean): Promise<void> {
+    const active: Active = { authorized: item.authorized, live };
     this.active = active;
     this.publish();
     const authorized = () => this.active === active && active.authorized();
@@ -86,9 +109,11 @@ export class DesktopPhotoReview {
 
   reset(): void {
     const hadPending = this.pending.size > 0;
+    const modeChanged = !this.reviewRequired;
+    this.reviewRequired = true;
     this.pending.clear();
     if (this.active) this.clearDisplay();
-    else if (hadPending) this.publish();
+    else if (hadPending || modeChanged) this.publish();
   }
 
   private prune(): void {

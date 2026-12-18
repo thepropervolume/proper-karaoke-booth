@@ -6,7 +6,7 @@ import { SingerRoomModeration, type SingerOfferReport } from './SingerRoomModera
 import { SingerRoomRulesAgreement } from './SingerRoomRules';
 import { httpsGuestTransport } from './transport';
 import './singer-page.css';
-import { prepareGuestPhoto } from './photo';
+import { guestPhotoInstruction, prepareGuestPhoto } from './photo';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import { SingerStarButton, useSingerProfile } from '../mobile/SingerProfilePanel';
 import { singerRecordingIdentity, starredPlaylist } from '../mobile/singer-profile';
@@ -46,6 +46,16 @@ export function SingerPage({ client }: { client: SingerClient }) {
   const catalogPending = view.searching || (view.catalogQuery ?? '') !== (browsing ? '' : searchQuery);
   const locked = view.busy || view.uncertain || view.connection !== 'live';
   const roomRules = view.snapshot?.roomRules;
+  const photoLive = view.snapshot?.photoLive === true;
+  const photoLocked = locked || photoBusy || roomRules?.acceptedAt === null;
+  const sendPhoto = (live: boolean) => {
+    if (!photo || photoLocked) return;
+    setPhotoError('');
+    setPhotoBusy(true);
+    void prepareGuestPhoto(photo).then(dataUrl => client.sendPhoto(dataUrl, setView, live))
+      .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
+      .finally(() => setPhotoBusy(false));
+  };
   const starred = singerProfile.ready ? starredPlaylist(singerProfile.profile) : undefined;
   const held = view.snapshot?.unavailableUntilMs === SINGER_ON_HOLD;
   const availableIn = Math.ceil(((view.snapshot?.unavailableUntilMs ?? 0) - (view.snapshot?.serverNowMs ?? Date.now())) / 60000);
@@ -95,16 +105,16 @@ export function SingerPage({ client }: { client: SingerClient }) {
           <h2>Share a photo</h2>
           <form onSubmit={event => {
             event.preventDefault();
-            if (!photo || photoBusy) return;
-            setPhotoError(''); setPhotoBusy(true);
-            void prepareGuestPhoto(photo).then(dataUrl => client.sendPhoto(dataUrl, setView))
-              .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
-              .finally(() => setPhotoBusy(false));
+            sendPhoto(false);
           }}>
-            <p>The host reviews your photo before it can appear on the singer screen.</p>
-            <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={locked || photoBusy || roomRules?.acceptedAt === null}
+            <p>{guestPhotoInstruction(photoLive)}</p>
+            <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={photoLocked}
               onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
-            <button disabled={!photo || photoBusy || locked || roomRules?.acceptedAt === null}>{photoBusy ? 'Preparing photo…' : 'Send for Review'}</button>
+            {photoLive && <button type="button" className="singer-photo-primary" disabled={!photo || photoLocked}
+              onClick={() => sendPhoto(true)}>Show on Screen</button>}
+            <button type="submit" className={photoLive ? 'singer-photo-secondary' : 'singer-photo-primary'}
+              disabled={!photo || photoLocked}>Send for Review</button>
+            {photoBusy && <p role="status">Preparing and sending photo…</p>}
             {photoError && <p role="alert">{photoError}</p>}
           </form>
         </section>}
