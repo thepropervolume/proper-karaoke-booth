@@ -8,6 +8,145 @@ const tracks = () => envelope('<song id="23" len="181"><title>Popular &amp; Loud
 const source = { catalog: 'catalog' as const, songId: '23' };
 const authorize = () => envelope('<song><stream>https://kf.assets.recis.io/song.kit?ticket=fixture-only-ticket</stream><md5>0123456789abcdef0123456789abcdef</md5><filesize>120</filesize></song>');
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
+const subscription = (paid: boolean) => envelope(`<session><key>fixture-only-key</key><user_id>123</user_id><plan caption="Fixture Plan">${paid ? 'S' : 'F'}</plan></session>`);
+const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('guest KaraFun search requires actual paid plan proof from session info, never login or media authorization alone', async () => {
+  for (const [info, expected] of [[subscription(false), false], [session(), false], [subscription(true), true]] as const) {
+    const calls: string[] = [];
+    const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input => {
+      const path = new URL(String(input)).pathname; calls.push(path);
+      if (path === '/session/info') return info;
+      if (path === '/search/top') return envelope('<list><song id="23"/></list>');
+      if (path === '/song/info') return tracks();
+      if (path === '/song/request') return authorize();
+      throw new Error('Unexpected provider call');
+    } });
+    assert.equal(account.guestPremiumAvailable(), false);
+    await account.connect();
+    assert.equal(account.status().state, 'connected');
+    const available = account.guestPremiumAvailable();
+    assert.equal(available, expected);
+    assert.equal((await account.guestSearch('Popular')).length, available ? 1 : 0);
+    assert.equal(calls.includes('/search/top'), available);
+    await account.requestMedia(source);
+    assert.equal(account.guestPremiumAvailable(), available, 'individual media permission does not prove a paid plan');
+    assert.doesNotMatch(JSON.stringify(account.status()), /Fixture Plan|user_id|123|fixture-key/);
+    await account.disconnect();
+    assert.equal(account.guestPremiumAvailable(), false);
+  }
+});
+
+test('guest proof refresh is single-flight, expires during stalled or transient renewal, and revokes old catalog receipts', async () => {
+  let now = 1000, paid = true, checks = 0;
+  let pending: ReturnType<typeof deferred<Response>> | undefined;
+  const account = new KaraFunAccount({ clock: () => now, authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input => {
+    assert.equal(new URL(String(input)).pathname, '/session/info');
+    checks++;
+    return pending?.promise ?? subscription(paid);
+  } });
+  await account.connect();
+  const originalRevision = account.revision(), originalGeneration = account.guestPremiumGeneration();
+  assert.equal(account.guestPremiumAvailable(), true); assert.equal(checks, 1);
+  now += 90_000; pending = deferred<Response>();
+  assert.equal(account.guestPremiumAvailable(), true, 'renew before expiry');
+  assert.equal(account.guestPremiumAvailable(), true);
+  assert.equal(checks, 2, 'simultaneous snapshots share a refresh');
+  now += 30_000;
+  assert.equal(account.guestPremiumAvailable(), false);
+  assert.ok(account.guestPremiumGeneration() > originalGeneration);
+  pending.resolve(new Response('', { status: 503 }));
+  pending = undefined; await settle();
+  assert.equal(account.guestPremiumAvailable(), false); assert.equal(checks, 2, 'no immediate retries after error');
+  now += 30_000;
+  assert.equal(account.guestPremiumAvailable(), false);
+  await settle();
+  assert.equal(account.guestPremiumAvailable(), true); assert.equal(checks, 3);
+  assert.equal(account.revision(), originalRevision, 'entitlement alone does not disrupt native playback revision');
+  const renewedGeneration = account.guestPremiumGeneration();
+  now += 90_000; paid = false;
+  assert.equal(account.guestPremiumAvailable(), true);
+  await settle();
+  assert.equal(account.guestPremiumAvailable(), false);
+  assert.ok(account.guestPremiumGeneration() > renewedGeneration);
+  const count = checks;
+  for (let i = 0; i < 10; i++) assert.equal(account.guestPremiumAvailable(), false);
+  assert.equal(checks, count, 'negative proof must not start a request storm');
+  await account.disconnect();
+});
+
+test('a superseded refresh cannot revoke or re-enable a replacement account and restored sessions require fresh proof', async () => {
+  let now = 1000;
+  let pending: ReturnType<typeof deferred<Response>> | undefined;
+  let paid = true;
+  const account = new KaraFunAccount({ clock: () => now, authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async () =>
+    pending?.promise ?? subscription(paid) });
+  await account.connect(); assert.equal(account.guestPremiumAvailable(), true);
+  now += 90_000;
+  const old = pending = deferred<Response>();
+  account.guestPremiumAvailable();
+  await account.disconnect();
+  pending = undefined; paid = false;
+  await account.connect();
+  assert.equal(account.guestPremiumAvailable(), false);
+  old.resolve(subscription(true)); await settle();
+  assert.equal(account.guestPremiumAvailable(), false);
+  await account.disconnect();
+  let restoredPaid = true;
+  const restored = new KaraFunAccount({ clock: () => now,
+    sessionStore: { load: async () => ({ sessionKey: 'fixture-key', accountScope: 'a'.repeat(64) }),
+      save: async () => true, clear: async () => {} },
+    fetch: async () => subscription(restoredPaid) });
+  assert.equal(restored.guestPremiumAvailable(), false);
+  await restored.restore(); assert.equal(restored.guestPremiumAvailable(), true);
+  await restored.close(); restoredPaid = false;
+  await restored.restore(); assert.equal(restored.guestPremiumAvailable(), false);
+  await restored.close();
+});
+
+test('guest search drops late results when subscription proof is revoked before completion', async () => {
+  let now = 1000, paid = true;
+  const response = deferred<Response>();
+  const account = new KaraFunAccount({ clock: () => now, authenticate: async () => ({ sessionKey: 'fixture-key' }),
+    fetch: async input => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/session/info') return subscription(paid);
+      if (path === '/song/info') return response.promise;
+      throw new Error('Unexpected provider call');
+    } });
+  await account.connect();
+  const search = account.guestSearch('KV-23');
+  now += 90_000; paid = false;
+  account.guestPremiumAvailable();
+  await settle(); assert.equal(account.guestPremiumAvailable(), false);
+  response.resolve(tracks()); assert.deepEqual(await search, []);
+  await account.disconnect();
+});
+
+test('an expired account on guest proof refresh revokes both subscription and session', async () => {
+  let now = 1000, expired = false;
+  const account = new KaraFunAccount({ clock: () => now, authenticate: async () => ({ sessionKey: 'fixture-key' }),
+    fetch: async () => expired ? new Response('', { status: 401 }) : subscription(true) });
+  await account.connect(); assert.equal(account.guestPremiumAvailable(), true);
+  expired = true; now += 90_000;
+  account.guestPremiumAvailable();
+  await settle();
+  assert.equal(account.status().state, 'expired');
+  assert.equal(account.accountScope(), null);
+  assert.equal(account.guestPremiumAvailable(), false);
+});
+
+test('a successful but malformed session response cannot extend current guest premium access', async () => {
+  let now = 1000, malformed = false;
+  const account = new KaraFunAccount({ clock: () => now, authenticate: async () => ({ sessionKey: 'fixture-key' }),
+    fetch: async () => malformed ? new Response('<response status="ok"><session>') : subscription(true) });
+  await account.connect();
+  malformed = true; now += 90_000;
+  account.guestPremiumAvailable(); await settle();
+  assert.equal(account.status().state, 'connected');
+  assert.equal(account.guestPremiumAvailable(), false);
+  await account.disconnect();
+});
 
 test('native account validates its session, enriches bounded search results and keeps all secret material private', async () => {
   const requests: string[] = [], account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-only-key', clientId: '6' }), fetch: async input => {
