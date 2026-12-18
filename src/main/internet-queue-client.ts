@@ -303,7 +303,7 @@ export class InternetQueueClient {
   private slug: string | null = null;
   private message = 'Start a session to invite singers.';
   private config: Connection | undefined;
-  private automatic: { connection: Connection; expiresAt: number } | undefined;
+  private automatic: { connection: Connection; expiresAt: number; deviceProof?: string } | undefined;
   private currentRoom: Room | undefined;
   private scope: RemoteRelayScope | undefined;
   private admissionEnabled = true;
@@ -427,20 +427,25 @@ export class InternetQueueClient {
     try { deviceProof = await this.options.deviceProof!(); }
     catch { throw new ConnectionFileError('Could not open private room storage on this device. Check that your KaraBooth profile is writable.'); }
     if (!SECRET.test(deviceProof)) throw new ConnectionFileError('Could not verify private room storage on this device.');
+    return this.issueAutomaticConnection(deviceProof, signal, true);
+  }
+  private async issueAutomaticConnection(deviceProof: string, signal: AbortSignal, acceptLegacy = false): Promise<Connection> {
     const fetcher = this.options.fetch ?? fetch;
+    let stableProof: string | undefined = deviceProof;
     let result: unknown;
     try { result = await post(fetcher, null, 'access', { deviceProof }, signal, 5000, 512); }
     catch (error) {
       // Older relays accept only the zero-field mobile registration. A legacy
       // token can reopen the same room while this app process is running.
-      if (!(error instanceof RelayFailure) || error.code !== 400 || signal.aborted) throw error;
+      if (!acceptLegacy || !(error instanceof RelayFailure) || error.code !== 400 || signal.aborted) throw error;
       result = await post(fetcher, null, 'access', {}, signal, 5000, 512);
+      stableProof = undefined;
     }
     if (!record(result) || !exact(result, ['token', 'expiresAt']) || typeof result.token !== 'string' || !SECRET.test(result.token) ||
         typeof result.expiresAt !== 'number' || !Number.isSafeInteger(result.expiresAt) || result.expiresAt <= Date.now())
       throw new RelayFailure(false);
     const connection = { baseUrl: INTERNET_QUEUE_ORIGIN, ownerToken: result.token } as const;
-    this.automatic = { connection, expiresAt: result.expiresAt };
+    this.automatic = { connection, expiresAt: result.expiresAt, ...(stableProof ? { deviceProof: stableProof } : {}) };
     return connection;
   }
   async importConnection(file: string): Promise<void> {
@@ -607,6 +612,27 @@ export class InternetQueueClient {
     if (this.state !== 'online' || !this.scope || typeof singerId !== 'string' || !UUID.test(singerId)) throw new Error('Singer access is unavailable.');
     this.scope.revokeGuest(singerId); this.changed();
   }
+  private async closeKnownRoom(room: Room, connection: Connection): Promise<void> {
+    const signal = AbortSignal.timeout(5000);
+    const payload = { roomId: room.roomId, generation: room.generation };
+    const close = async (config: Connection) => {
+      try { await post(this.options.fetch ?? fetch, config, 'close', payload, signal, 5000); }
+      catch (error) {
+        if (!(error instanceof RelayFailure) || ![404, 410].includes(error.code)) throw error;
+      }
+    };
+    try { await close(connection); }
+    catch (error) {
+      const automatic = this.automatic;
+      // A 401 can also mean revocation. Refresh an expired device-bound grant
+      // only, and use it solely to close the exact room we already identified.
+      if (!(error instanceof RelayFailure) || error.code !== 401 || automatic?.connection !== connection ||
+          !automatic.deviceProof || automatic.expiresAt > Date.now()) throw error;
+      const renewed = await this.issueAutomaticConnection(automatic.deviceProof, signal);
+      this.config = renewed;
+      await close(renewed);
+    }
+  }
   stop(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.state = 'stopping'; this.message = 'Ending your internet session…';
@@ -625,10 +651,7 @@ export class InternetQueueClient {
           } catch (error) { if (!(error instanceof RelayFailure) || ![404, 410].includes(error.code)) throw error; }
           this.pendingOpen = undefined;
         }
-        if (this.currentRoom && this.config) {
-          try { await post(this.options.fetch ?? fetch, this.config, 'close', { roomId: this.currentRoom.roomId, generation: this.currentRoom.generation }, new AbortController().signal, 5000); }
-          catch (error) { if (!(error instanceof RelayFailure) || ![404, 410].includes(error.code)) throw error; }
-        }
+        if (this.currentRoom && this.config) await this.closeKnownRoom(this.currentRoom, this.config);
         this.currentRoom = undefined; this.pendingOpen = undefined; this.config = undefined;
         this.state = 'stopped'; this.message = 'Session ended. Internet singers no longer have access.';
       } catch {
