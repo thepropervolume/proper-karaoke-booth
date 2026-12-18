@@ -14,7 +14,7 @@ Development builds have no Windows publisher signature. The macOS app is ad hoc 
 
 ## Find Booth after installation
 
-Search for **KaraBooth** in Windows Start. Older Windows installers used **The Proper Volume Karaoke Booth** as the Start menu name. Search for the full product name in macOS Spotlight or your Linux app launcher. Launcher keyword support and ranking vary by desktop. AppImage launcher entries depend on desktop integration.
+Search for **KaraBooth** in Windows Start. Older Windows installers used **The Proper Volume Karaoke Booth** as the Start menu name. The macOS bundle declares **KaraBooth** as its display name and retains the existing application path (`proper-karaoke-booth.app` in Applications). Older Mac releases use the full product name. In Linux app launchers, search for **The Proper Volume Karaoke Booth** or **KaraBooth**. Launcher keyword support and ranking vary by desktop. AppImage launcher entries depend on desktop integration.
 
 In Windows Installed apps, the version is shown separately from the app name. Setup preserves the Start shortcut's application identity when upgrading the same installation folder, including an upgrade that renames the shortcut to KaraBooth. A pin made from another install location or a portable copy may need to be recreated. Windows controls what appears under **Recently added**. For unattended installation, use `/S` from an elevated process for a system install, or `/currentuser /S` for a per-user install.
 

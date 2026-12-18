@@ -1,6 +1,6 @@
 {
   "name": "proper-karaoke-booth",
-  "version": "0.10.49",
+  "version": "0.10.50",
   "private": true,
   "description": "Local-first karaoke host and singer display",
   "main": "dist/main/index.cjs",
@@ -61,10 +61,5 @@
   "author": {
     "name": "The Proper Volume"
   },
-  "homepage": "https://thepropervolume.com",
-  "releaseBeta": {
-    "version": "0.10.49",
-    "tag": "v1.0.0-beta.2",
-    "hosting": "github"
-  }
+  "homepage": "https://thepropervolume.com"
 }
