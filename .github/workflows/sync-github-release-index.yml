@@ -2,6 +2,16 @@ name: Sync hosted downloads to GitHub Releases
 
 on:
   workflow_dispatch:
+    inputs:
+      expected_version:
+        description: Optional published numeric build version
+        type: string
+      expected_commit:
+        description: Full source commit for the specified build
+        type: string
+      beta_tag:
+        description: Explicit beta tag, if syncing a Booth beta
+        type: string
   workflow_call:
     inputs:
       product:
@@ -13,6 +23,8 @@ on:
       expected_version:
         type: string
       expected_commit:
+        type: string
+      beta_tag:
         type: string
 
 permissions:
@@ -44,10 +56,14 @@ jobs:
           RELEASE_PRODUCT: ${{ inputs.product || 'booth' }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          BETA_TAG: ${{ inputs.beta_tag }}
         run: |
           python -m unittest discover -s tests/releasing -p test_sync_github_releases.py
           args=(--apply)
           if [[ -n "$EXPECTED_VERSION" || -n "$EXPECTED_COMMIT" ]]; then
             args+=(--expected-version "$EXPECTED_VERSION" --expected-commit "$EXPECTED_COMMIT")
+          fi
+          if [[ -n "$BETA_TAG" ]]; then
+            args+=(--beta-tag "$BETA_TAG")
           fi
           python scripts/sync-github-releases.py "$RELEASE_PRODUCT" "${args[@]}"

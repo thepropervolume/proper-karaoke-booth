@@ -16,6 +16,7 @@ SITE = "https://release.thepropervolume.com"
 OWNER = "thepropervolume"
 NAMES = {"booth": "KaraBooth", "studio": "KaraStudio"}
 VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
+BETA_TAG = rf"v{VERSION}-beta\.[1-9][0-9]{{0,8}}"
 COMMIT = r"[a-f0-9]{40}"
 FILE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}"
 START = "<!-- tpv-hosted-downloads:start -->"
@@ -156,14 +157,17 @@ def studio_fallbacks(html, current, entries):
     return links
 
 
-def load_release(product, version, page, fallback):
+def load_release(product, version, page, fallback, beta_tag=None):
     raw, _ = request(page + "release-manifest.json")
     manifest = json.loads(raw)
     commit = manifest.get("sourceCommit", "")
     if manifest.get("version") != version or not re.fullmatch(COMMIT, commit):
         raise ValueError(f"Invalid hosted manifest for {version}")
-    if product == "booth" and manifest.get("tag") != f"v{version}":
+    if product == "booth" and manifest.get("tag") != (beta_tag or f"v{version}"):
         raise ValueError(f"Unexpected Booth tag for {version}")
+    if beta_tag and (product != "booth" or not re.fullmatch(BETA_TAG, beta_tag)
+                     or manifest.get("channel") != "beta" or page != f"{SITE}/booth/beta/v{version}/"):
+        raise ValueError("Invalid beta release identity.")
     archived = "/archive/" in page
     assets = {} if archived else manifest_assets(product, manifest)
     html, _ = request(page)
@@ -212,8 +216,8 @@ def release_body(previous, notes, block):
     return re.sub(re.escape(START) + r".*?" + re.escape(END), lambda _: block, previous, flags=re.S)
 
 
-def load_gallery(product, version, commit):
-    root = f"{SITE}/{product}/screenshots/{version}/"
+def load_gallery(product, version, commit, beta=False):
+    root = f"{SITE}/{product}{'/beta' if beta else ''}/screenshots/{version}/"
     raw, _ = request(root + "screenshots.json", missing=True, maximum=64 * 1024)
     if raw is None:
         return None
@@ -263,16 +267,18 @@ def with_gallery(body, screenshot_block):
     return re.sub(re.escape(GALLERY_START) + r".*?" + re.escape(GALLERY_END), lambda _: screenshot_block, body, flags=re.S)
 
 
-def sync_gallery(product, apply, version, commit, token):
-    manifest = json_request(f"{SITE}/{product}/v{version}/release-manifest.json")
+def sync_gallery(product, apply, version, commit, token, beta_tag=None):
+    manifest = json_request(f"{SITE}/{product}{'/beta' if beta_tag else ''}/v{version}/release-manifest.json")
     if manifest.get("sourceCommit") != commit or manifest.get("version") != version:
         raise ValueError("Hosted manifest differs from the requested screenshot release.")
     api = GitHub(product, token)
-    tag = f"v{version}"
+    tag = beta_tag or f"v{version}"
+    if beta_tag and (manifest.get("tag"), manifest.get("channel")) != (tag, "beta"):
+        raise ValueError("Hosted beta release identity differs from the requested beta tag.")
     existing = api.get(f"releases/tags/{tag}")
-    if existing.get("draft") or existing.get("immutable") or api.tag_commit(tag) != commit:
+    if existing.get("draft") or existing.get("immutable") or api.tag_commit(tag) != commit or (beta_tag and not existing.get("prerelease")):
         raise ValueError("An existing mutable release with the exact source tag is required.")
-    gallery = load_gallery(product, version, commit)
+    gallery = load_gallery(product, version, commit, bool(beta_tag))
     if gallery is None:
         raise ValueError("The verified hosted screenshot gallery is missing.")
     body = with_gallery(existing.get("body") or "", gallery)
@@ -325,6 +331,51 @@ def verify_link(link):
     _, headers = request(url, method="HEAD")
     if size is not None and int(headers.get("Content-Length", -1)) != size:
         raise ValueError(f"Hosted artifact size changed: {url}")
+
+
+def sync_beta(product, apply, version, expected_commit, token, tag):
+    """Publish only the explicitly requested, independently hosted beta."""
+    if product != "booth" or not re.fullmatch(BETA_TAG, tag):
+        raise ValueError("Invalid Booth beta release tag.")
+    page = f"{SITE}/booth/beta/v{version}/"
+    manifest = json_request(page + "release-manifest.json")
+    if manifest.get("hosting") == "github":
+        return sync_gallery(product, apply, version, expected_commit, token, tag)
+    commit, archived, notes, links = load_release(product, version, page, [], tag)
+    if archived or commit != expected_commit:
+        raise ValueError("Hosted beta does not match the requested source commit.")
+    gallery = load_gallery(product, version, commit, True)
+    if gallery is None:
+        raise ValueError("The verified hosted beta screenshot gallery is missing.")
+    api = GitHub(product, token)
+    existing = api.get(f"releases/tags/{tag}", missing=True)
+    target = api.tag_commit(tag)
+    if (target and target != commit) or (existing and target != commit):
+        raise ValueError(f"Existing {tag} does not point to the verified source commit.")
+    if existing and (existing.get("draft") or existing.get("immutable")):
+        raise ValueError(f"Review the existing draft or immutable release before updating {tag}.")
+    if target is None and api.get(f"git/commits/{commit}", missing=True) is None:
+        raise ValueError("Beta source commit is missing from GitHub.")
+    intro = f"Beta test release. The application and installer build number is {version}.\n\n{notes}".strip()
+    body = release_body(existing.get("body") if existing else None, intro, download_block(product, page, False, links))
+    body = with_gallery(body, gallery)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(verify_link, links))
+    if existing and existing.get("prerelease") and existing.get("body") == body:
+        print(f"{tag}: verified; unchanged.")
+        return
+    print(f"{'Update' if existing else 'Create'} {product} {tag} at {commit}", flush=True)
+    if not apply:
+        return
+    changes = {"body": body, "prerelease": True, "make_latest": "false"}
+    if existing:
+        api.write("PATCH", f"releases/{existing['id']}", changes)
+    else:
+        api.write("POST", "releases", {**changes, "tag_name": tag, "target_commitish": commit,
+                                      "name": f"{NAMES[product]} {tag}", "draft": False})
+    published = api.get(f"releases/tags/{tag}")
+    if published["draft"] or not published["prerelease"] or published["body"] != body or api.tag_commit(tag) != commit:
+        raise ValueError(f"GitHub did not return the verified beta release and tag for {tag}.")
 
 
 def sync(product, apply, expected_version, expected_commit, token):
@@ -402,18 +453,25 @@ def main():
     parser.add_argument("--expected-version")
     parser.add_argument("--expected-commit")
     parser.add_argument("--screenshots-only", action="store_true")
+    parser.add_argument("--beta-tag")
     args = parser.parse_args()
-    if args.expected_version or args.expected_commit or args.screenshots_only:
+    if args.expected_version or args.expected_commit or args.screenshots_only or args.beta_tag:
         if not re.fullmatch(VERSION, args.expected_version or "") or not re.fullmatch(COMMIT, args.expected_commit or ""):
             parser.error("Provide both the expected release version and its full commit SHA.")
+    if args.beta_tag and (args.product != "booth" or not re.fullmatch(BETA_TAG, args.beta_tag)):
+        parser.error("A Booth beta tag must use vMAJOR.MINOR.PATCH-beta.N.")
     token = os.environ.get("GITHUB_TOKEN")
     if args.apply and not token:
         parser.error("GITHUB_TOKEN with permission to publish releases is required for --apply.")
     matched_repository = f"{OWNER}/proper-karaoke-{args.product}"
     if os.environ.get("GITHUB_REPOSITORY", matched_repository) != matched_repository:
         parser.error("The GitHub workflow repository does not match the requested product.")
-    action = sync_gallery if args.screenshots_only else sync
-    action(args.product, args.apply, args.expected_version, args.expected_commit, token)
+    action = sync_gallery if args.screenshots_only else sync_beta if args.beta_tag else sync
+    common = (args.product, args.apply, args.expected_version, args.expected_commit, token)
+    if args.beta_tag:
+        action(*common, args.beta_tag)
+    else:
+        action(*common)
 
 
 if __name__ == "__main__":

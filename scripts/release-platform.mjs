@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { sha256, stagePlatform, verifyPlatform } from './release-artifacts.mjs';
+import { releaseIdentity, sha256, stagePlatform, verifyPlatform } from './release-artifacts.mjs';
 import config from '../electron-builder.config.mjs';
 import { boothAppStream, readScreenshotGallery } from './release-screenshots.mjs';
 import { CLI_COMPLETION_FILES, controlCliBuildMetadata, controlCliDefines } from './control-cli-build.mjs';
@@ -51,6 +51,7 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
   assert.equal(process.platform, { win: 'win32', linux: 'linux', mac: 'darwin' }[platform], 'Use a native platform runner.');
   const release = join(repo, 'release'), prefix = `Proper-Karaoke-Booth-${version}-${platform}`;
   const require = createRequire(join(repo, 'package.json'));
+  const { betaTag } = releaseIdentity(JSON.parse(await readFile(join(repo, 'package.json'), 'utf8')));
   if (platform === 'mac') run(process.execPath, ['scripts/verify-mac-package.mjs'], { cwd: repo });
   else {
     const { build } = require('esbuild'), asar = require('@electron/asar');
@@ -110,7 +111,7 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
       const debRoot = join(check, 'deb');
       const gallery = await readScreenshotGallery(join(repo, 'docs', 'screenshots'), 'booth', version);
       const metainfo = join(debRoot, 'usr/share/metainfo', config.appId + '.metainfo.xml');
-      assert.equal(await readFile(metainfo, 'utf8'), boothAppStream(gallery, config));
+      assert.equal(await readFile(metainfo, 'utf8'), boothAppStream(gallery, config, betaTag !== null));
       assert.ok((await lstat(join(debRoot, 'usr/share/applications', config.executableName + '.desktop'))).isFile());
       run('appstreamcli', ['validate', '--no-net', metainfo]);
       for (const image of gallery.screenshots.filter(item => item.platform === 'desktop')) {
