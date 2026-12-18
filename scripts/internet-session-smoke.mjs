@@ -60,7 +60,8 @@ const relay = await startQueueRelayService({ publicOrigin, owners: [{ id: random
   port: 0, closeDependencies: () => relayDb.close() });
 const loopback = `http://127.0.0.1:${relay.port}`;
 const bootstrap = join(temporary, 'bootstrap.cjs');
-await writeFile(bootstrap, `const { app, clipboard, session } = require('electron');
+await writeFile(bootstrap, `const { app, clipboard, dialog, session } = require('electron');
+dialog.showErrorBox = (title, detail) => { console.error(title, detail); app.exit(2); };
 const fs = require('node:fs');
 const http = require('node:http');
 let copied = '';
@@ -118,7 +119,7 @@ async function rehearseCoHosts(context, link, controllerLink) {
   const playback = nav.getByRole('tab', { name: 'Playback', exact: true });
   assert.equal(await playback.count(), 0);
   await host.getByRole('button', { name: 'Singers', exact: true }).click();
-  const activeSingers = host.getByRole('region', { name: 'Active singers', exact: true });
+  const activeSingers = host.getByRole('region', { name: /^Active Singers\b/ });
   await activeSingers.getByText('Using Live Queue', { exact: true }).waitFor();
   await activeSingers.getByRole('button', { name: 'Grant Co-Host…', exact: true }).click();
   const grant = host.getByRole('dialog', { name: 'Co-host access for Co-Host QA Singer' });
@@ -297,7 +298,7 @@ try {
     item.click();
   }, path);
   await qr.click();
-  assert.equal(await openedUrl(), link);
+  assert.equal(await openedUrl(), `${publicOrigin}/join/${slug}`);
   const custom = 'https://example.test/open-mic';
   await host.evaluate(roomQrUrl => window.tpv.saveSettings({ roomQrUrl }), custom);
   await qr.click();

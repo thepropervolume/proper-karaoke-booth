@@ -2,6 +2,7 @@
 // interface to loopback so it cannot expose a listener to the venue network.
 // Run: node scripts/remote-lan-smoke.mjs <repository> <synthetic-mp4>
 import assert from 'node:assert/strict';
+import { waitForHostWindow } from './wait-for-host-window.mjs';
 import { createRequire } from 'node:module';
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:https';
@@ -23,13 +24,16 @@ const { _electron: electron, chromium } = requireFromRepo('playwright-core');
 const executablePath = requireFromRepo('electron');
 const temp = await mkdtemp(join(tmpdir(), 'tpv-remote-qa-'));
 const profile = join(temp, 'profile'); await mkdir(profile);
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ hostHandle: 'lan-qa', desktopUpdateMode: 'off',
+  sharedCatalogEnabled: false, autoStartQueued: false, bumperOnLaunch: false }));
 const canonicalProfile = await realpath(profile);
 const video = join(temp, 'Artist - Sample.mp4'); await copyFile(fixture, video);
 const bootstrap = join(temp, 'bootstrap.cjs');
 // Only this disposable test process is altered. The listener and TLS probe are
 // both redirected to 127.0.0.1; the application still exercises its real IPC,
 // provider, lifecycle, HTTPS server, static assets and SQLite authority.
-await writeFile(bootstrap, `const { app } = require('electron');
+await writeFile(bootstrap, `const { app, dialog } = require('electron');
+dialog.showErrorBox = (title, detail) => { console.error(title, detail); app.exit(2); };
 const fs = require('node:fs');
 const os = require('node:os');
 const dns = require('node:dns/promises');
@@ -79,7 +83,7 @@ try {
   await app.evaluate(({ dialog }, paths) => {
     dialog.showOpenDialog = async (_window, options) => ({ canceled: false, filePaths: [options?.title === 'Choose TLS certificate' ? paths.cert : options?.title === 'Choose TLS private key' ? paths.key : paths.video] });
   }, { cert: certPath, key: keyPath, video });
-  const host = await app.firstWindow(); await host.waitForFunction(() => !!window.tpv?.remote);
+  const host = await waitForHostWindow(app); await host.waitForFunction(() => !!window.tpv?.remote);
   const status = await host.evaluate(() => window.tpv.remote.status());
   assert.equal(status.available, true); assert.equal(status.room, 'closed'); assert.equal(await listening(), false, 'No listener may exist before explicit open.');
   await host.evaluate(() => window.tpv.importFiles('files'));
@@ -119,8 +123,9 @@ try {
   await singer.getByRole('button', { name: 'Join the show' }).click();
   await singer.getByText('Hello, Browser Singer!').waitFor();
   assert.equal(new URL(singer.url()).hash, '', 'The admission fragment must be removed from browser history.');
+  await singer.getByRole('button', { name: 'Browse Host Library', exact: true }).click();
   await singer.getByRole('button', { name: 'Request', exact: true }).click();
-  await singer.getByText('accepted', { exact: true }).waitFor();
+  await singer.getByText('Queued', { exact: true }).waitFor();
   await singer.getByRole('button', { name: 'Withdraw', exact: true }).click();
   await singer.getByText('withdrawn', { exact: true }).waitFor();
   assert.ok((await host.evaluate(() => window.tpv.getState())).requests.some(item => item.status === 'withdrawn'));
