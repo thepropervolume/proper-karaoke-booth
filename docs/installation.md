@@ -9,8 +9,9 @@ Get packages from the [KaraBooth downloads page](https://release.thepropervolume
 | Windows x64 | Setup EXE or portable ZIP | Run Setup to install and create a Start menu shortcut. Choose **All users** for a system install or **Only for me** for a per-user install. The last page offers **Launch KaraBooth**. For portable use, extract the whole ZIP to a folder and open the app from there. |
 | Linux x64 | Debian DEB or AppImage | On Debian or Ubuntu, install the downloaded file with your package manager, for example `sudo apt install ./downloaded-karabooth.deb` using its actual filename. For the AppImage, make it executable and launch it. Integrate the AppImage with your desktop if you want it in the app launcher. |
 | macOS 13 Ventura or later | Apple silicon or Intel PKG, DMG or ZIP | Choose the build for your Mac. The PKG installs the app in Applications. From the DMG or extracted ZIP, move the app to Applications before launching it. |
+| macOS 12 Monterey on Intel | Monterey Intel DMG, when available | Look for the file ending in `-mac-monterey-x64.dmg` on the matching tagged [KaraBooth GitHub Release](https://github.com/thepropervolume/proper-karaoke-booth/releases). |
 
-Development builds have no Windows publisher signature. The macOS app is ad hoc signed and the packages are not notarized. The Android debug APK and unsigned App Bundle are development artifacts. The unsigned iOS Simulator ZIP runs in the simulator. See the [mobile singer guide](mobile-app.md) and [store release process](releasing.md#coordinate-ios-and-android-store-releases) for the corresponding workflows.
+Windows development builds have no publisher signature. Public macOS builds through 0.10.39 used ad hoc signatures and can be rejected by Gatekeeper. The updated macOS release process requires a Developer ID signature and Apple notarization. The Android debug APK and unsigned App Bundle are development artifacts. The unsigned iOS Simulator ZIP runs in the simulator. See the [mobile singer guide](mobile-app.md) and [store release process](releasing.md#coordinate-ios-and-android-store-releases) for the corresponding workflows.
 
 ## Find Booth after installation
 
@@ -56,9 +57,9 @@ The installer downloads the versioned archive and verifies the pinned SHA-256 be
 
 ### macOS compatibility
 
-Use the Apple silicon package on an M-series Mac and the Intel package on an Intel Mac. **About This Mac** shows the processor and macOS version. The release workflow records the versions it boots and verifies the ad hoc signatures and supported package layouts. Those checks exercise hosted macOS environments. Physical display, audio and Finder installation checks are tracked separately. [Release verification](release-acceptance.md)
+Use the Apple silicon package on an M-series Mac and the Intel package on an Intel Mac. **About This Mac** shows the processor and macOS version. The release workflow records the versions it boots and verifies the signatures, notarization tickets and package layouts. Physical display, audio and Finder installation checks are tracked separately. [Release verification](release-acceptance.md)
 
-macOS 12 Monterey requires the Electron 43 series. Its upstream support is scheduled to end January 5, 2027. A Monterey preview would require a separate Electron 43 build, isolated profiles, and verification on physical Monterey hardware before it could be offered. The regular release uses Electron 45 and requires Ventura or later. [Electron platform requirements](https://www.electronjs.org/blog/electron-44-0#removed-macos-12-support) · [Electron support schedule](https://releases.electronjs.org/schedule)
+The Intel Monterey preview uses Electron 43.9.2 and manual downloads. New builds of this edition stop January 5, 2027, when upstream security support for Electron 43 is scheduled to end. The regular Intel and Apple silicon editions require Ventura or later. [Electron platform requirements](https://www.electronjs.org/blog/electron-44-0#removed-macos-12-support) · [Electron support schedule](https://releases.electronjs.org/schedule)
 
 ## Check for updates
 
