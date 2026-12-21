@@ -1,6 +1,7 @@
 """Mirror verified TPV download pages into the matching GitHub Releases tab."""
 import argparse
 import concurrent.futures
+from datetime import datetime
 import hashlib
 from html import escape
 import json
@@ -114,6 +115,40 @@ def index_versions(product, html):
     return entries
 
 
+def release_is_archived(product, version, page):
+    if "/archive/" in page:
+        return True
+    if product != "studio":
+        return False
+    if page != f"{SITE}/studio/v{version}/":
+        raise ValueError(f"Invalid Studio release page for {version}.")
+    raw, _ = request(page + "retired-downloads.json", missing=True, maximum=64 * 1024)
+    if raw is None:
+        return False
+    marker = json.loads(raw)
+    if not isinstance(marker, dict) or marker.get("version") != version or marker.get("originalManifestUnchanged") is not True:
+        raise ValueError(f"Invalid Studio retirement marker for {version}.")
+    retained = marker.get("retainedDownloadVersions")
+    if (not isinstance(retained, list) or not retained
+            or any(not isinstance(item, str) or not re.fullmatch(VERSION, item) for item in retained)
+            or len(retained) != len(set(retained)) or version in retained):
+        raise ValueError(f"Invalid retained Studio versions for {version}.")
+    retired_at = marker.get("retiredAt")
+    try:
+        if not isinstance(retired_at, str) or datetime.fromisoformat(retired_at).utcoffset() is None:
+            raise ValueError()
+    except ValueError:
+        raise ValueError(f"Invalid Studio retirement date for {version}.") from None
+    return True
+
+
+def archived_versions(product, entries):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        checks = {version: pool.submit(release_is_archived, product, version, page)
+                  for version, page in entries.items()}
+        return {version for version, result in checks.items() if result.result()}
+
+
 def manifest_assets(product, manifest):
     field, key = ("artifacts", "file") if product == "booth" else ("assets", "name")
     assets = {}
@@ -138,7 +173,7 @@ def release_links(page_url, html, assets):
     return found
 
 
-def studio_fallbacks(html, current, entries):
+def studio_fallbacks(html, current, entries, archived=()):
     links = []
     root = f"{SITE}/studio/"
     for heading, href, label in DownloadPage(html).links:
@@ -148,6 +183,8 @@ def studio_fallbacks(html, current, entries):
         match = re.fullmatch(rf"{re.escape(root)}v({VERSION})/({FILE})", url)
         if match and match[1] != current and match[1] in entries:
             version, name = match.groups()
+            if version in archived:
+                raise ValueError(f"Studio fallback points to retired downloads: {version}")
             page = entries[version]
             manifest = json_request(page + "release-manifest.json")
             size = manifest_assets("studio", manifest).get(name)
@@ -168,12 +205,17 @@ def load_release(product, version, page, fallback, beta_tag=None):
     if beta_tag and (product != "booth" or not re.fullmatch(BETA_TAG, beta_tag)
                      or manifest.get("channel") != "beta" or page != f"{SITE}/booth/beta/v{version}/"):
         raise ValueError("Invalid beta release identity.")
-    archived = "/archive/" in page
-    assets = {} if archived else manifest_assets(product, manifest)
+    archived = release_is_archived(product, version, page)
+    inventory = manifest_assets(product, manifest) if not archived or product == "studio" else {}
+    assets = {} if archived else inventory
     html, _ = request(page)
     public = {"release-manifest.json": len(raw), **assets}
     if not archived:
         public.setdefault("SHA256SUMS.txt", None)
+    elif product == "studio" and "/archive/" not in page:
+        if release_links(page, html.decode(), inventory):
+            raise ValueError(f"Archived Studio release still offers installers: {version}")
+        public.update({"SHA256SUMS.txt": None, "original-download-page.html.txt": None})
     links = release_links(page, html.decode(), public)
     if set(links) != set(public):
         raise ValueError(f"Unexpected hosted links for {version}: {sorted(set(public) - set(links))}")
@@ -385,29 +427,32 @@ def sync(product, apply, expected_version, expected_commit, token):
     if not entries:
         raise ValueError("No published versions found on the download site.")
     newest = max(entries, key=numeric)
-    if "/archive/" in entries[newest]:
+    retired = archived_versions(product, entries)
+    if newest in retired:
         raise ValueError("The newest hosted release is already archived.")
     api = GitHub(product, token)
     releases = api.releases()
-    versions = set(sorted(entries, key=numeric)[-5:])
-    # Also pick up missed Studio publications and refresh managed Booth entries
-    # when their installers have moved into the archive.
+    versions = set(sorted(entries.keys() - retired, key=numeric)[-5:])
+    # Also pick up missed publications and refresh managed entries when their
+    # installers have been retired.
     managed = [tag[1:] for tag, row in releases.items() if re.fullmatch("v" + VERSION, tag) and START in (row.get("body") or "")]
     if managed:
         versions.update(version for version in entries if numeric(version) >= min(map(numeric, managed)) and f"v{version}" not in releases)
-        versions.update(version for version in managed if version in entries and "/archive/" in entries[version]
+        versions.update(version for version in managed if version in retired
                         and ARCHIVED not in (releases[f"v{version}"].get("body") or ""))
     if expected_version:
         if expected_version not in entries:
             raise ValueError("The newly published version is missing from the download index.")
         versions.add(expected_version)
-    fallback = studio_fallbacks(html, newest, entries) if product == "studio" else []
+    fallback = studio_fallbacks(html, newest, entries, retired) if product == "studio" else []
     pending = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         futures = {version: pool.submit(load_release, product, version, entries[version], fallback if version == newest else [])
                    for version in versions}
         for version in sorted(versions, key=numeric):
             commit, archived, notes, links = futures[version].result()
+            if archived != (version in retired):
+                raise ValueError(f"Release retirement changed during verification: {version}")
             if version == expected_version and commit != expected_commit:
                 raise ValueError(f"The hosted source commit for {version} does not match the release job.")
             tag = f"v{version}"
