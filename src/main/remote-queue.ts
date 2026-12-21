@@ -18,7 +18,7 @@ import { recordingKeyFor } from '../domain/song-rating';
 import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
 import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, parseSongOfferInput, validSongOfferLabel, type SongOfferBoard, type SongInvitationMode } from '../domain/song-offers';
-import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
+import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogSong, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { GuestSnapshot, Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_PLAYBACK_DEFERRALS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
