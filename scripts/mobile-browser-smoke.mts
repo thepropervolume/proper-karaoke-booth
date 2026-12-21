@@ -410,10 +410,30 @@ try {
   await appearanceGroup.getByRole('radio', { name: 'Light appearance' }).tap();
   await phone.waitForFunction(() => document.documentElement.dataset.mobileAppearance === 'light');
   assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(248, 248, 245)');
-  await appearanceGroup.scrollIntoViewIfNeeded();
-  await phone.locator('.singer-settings-disclosure').filter({ hasText: 'Light appearance' }).evaluate(element => element.scrollIntoView({ block: 'center' }));
-  await phone.waitForTimeout(300);
-  await phone.screenshot({ path: resolve(evidence, 'theme-light-390.png') });
+  // Capture the Settings section itself without clipping the sign-in action.
+  // Explicit scrolling also lets the light-theme repaint settle before capture.
+  for (const size of [{ width: 390, height: 844, top: 62, bottom: 34 }, { width: 320, height: 700, top: 20, bottom: 0 }]) {
+    await phone.setViewportSize({ width: size.width, height: size.height });
+    await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: size.top, bottom: size.bottom } });
+    const main = phone.locator('.singer-workspace-main');
+    await main.evaluate(element => {
+      const heading = element.querySelector('#singer-settings-heading')!;
+      element.scrollTop += heading.getBoundingClientRect().top - element.getBoundingClientRect().top - 8;
+    });
+    const bounds = await main.evaluate(element => {
+      const heading = element.querySelector('#singer-settings-heading')!.getBoundingClientRect();
+      const list = element.querySelector('.singer-settings-list')!.getBoundingClientRect();
+      const signIn = element.querySelector('.singer-account-view > ion-button')!.getBoundingClientRect();
+      return { top: element.getBoundingClientRect().top, headingTop: heading.top, headingBottom: heading.bottom,
+        listTop: list.top, signInBottom: signIn.bottom };
+    });
+    assert.ok(bounds.headingTop >= bounds.top && bounds.headingTop - bounds.top <= 10);
+    assert.ok(bounds.signInBottom <= bounds.top && bounds.listTop > bounds.headingBottom);
+    await phone.waitForTimeout(350);
+    await phone.screenshot({ path: resolve(evidence, 'theme-light-' + size.width + '.png') });
+  }
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } });
   await phoneNav.getByRole('tab', { name: 'Search', exact: true }).tap();
   await phone.getByRole('searchbox').fill('Oasis');
   const touchRow = phone.locator('.singer-search-swipe-row').filter({ hasText: 'Wonderwall' });
