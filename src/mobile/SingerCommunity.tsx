@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { IonIcon } from '@ionic/react';
-import { chevronForwardOutline, musicalNotesOutline, starOutline } from 'ionicons/icons';
+import { chevronDownOutline, chevronForwardOutline, musicalNotesOutline, starOutline } from 'ionicons/icons';
 import { isSongbookPublicId, parsePublicSingerProfile, type PublicSingerProfile, type SingerSongbook } from '../domain/singer-songbook';
 import type { Song } from '../remote/client';
 import type { OpenSingerSong } from './SingerRoomActions';
@@ -133,6 +133,7 @@ export function PublicProfileSettings({ book, openProfile }: { book: AccountSong
           onChange={event => mutate({ type: 'share-playlist', playlistId: playlist.id, selected: event.target.checked })} /> {playlist.name}</label>)}</>}
       {confirmed ? <ShareLink url={shareProfileUrl(confirmed)} label="Share My Profile" /> : <p role="status">Your share link will be available after the profile syncs.</p>}
     </>}
+    <h3 className="singer-community-open-heading">Open a Shared Link</h3>
     <form className="singer-community-inline" onSubmit={event => {
       event.preventDefault(); const link = parsePublicProfileLink(input);
       if (link) { setInput(''); setMessage(''); openProfile(link); }
@@ -193,7 +194,7 @@ export function PublicSingerPage({ link, onOpenSong }: { link: PublicProfileLink
       {profile.favoriteArtists.length > 0 && <><h3>Favorite Artists</h3><ul className="singer-community-artists">{profile.favoriteArtists.map(artist => <li key={artist}>{artist}</li>)}</ul></>}
       {profile.playlists.length > 0 && <><h3>Playlists</h3>{profile.playlists.map(playlist => <section className="singer-community-panel" key={playlist.id}>
         <button className="singer-list-link" type="button" aria-expanded={expanded === playlist.id} onClick={() => setExpanded(current => current === playlist.id ? undefined : playlist.id)}>
-          <IonIcon icon={musicalNotesOutline} aria-hidden="true" /><span className="singer-copy"><strong>{playlist.name}</strong><small>{playlist.tracks.length} {playlist.tracks.length === 1 ? 'song' : 'songs'}</small></span><IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button>
+          <IonIcon icon={musicalNotesOutline} aria-hidden="true" /><span className="singer-copy"><strong>{playlist.name}</strong><small>{playlist.tracks.length} {playlist.tracks.length === 1 ? 'song' : 'songs'}</small></span><IonIcon icon={expanded === playlist.id ? chevronDownOutline : chevronForwardOutline} aria-hidden="true" /></button>
         {expanded === playlist.id && <ul className="singer-result-list">{playlist.tracks.map(trackRow)}</ul>}
       </section>)}</>}
       {link.playlist && !profile.playlists.some(playlist => playlist.id === link.playlist) && <p role="status">That playlist is no longer shared.</p>}

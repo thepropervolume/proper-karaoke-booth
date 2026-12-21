@@ -28,3 +28,8 @@
 .singer-community-public-identity > div { min-inline-size: 0; display: grid; gap: .35rem; }
 
 .singer-community-qr { display: block; place-self: center; inline-size: min(100%, 12rem); block-size: auto; border-radius: .65rem; }
+
+.singer-community-panel .singer-community-open-heading { margin-block-start: .55rem; padding-block-start: .8rem; border-block-start: 1px solid var(--line); }
+.singer-wrapped .singer-section-heading { flex-wrap: wrap; }
+.singer-wrapped .singer-section-heading h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+.singer-wrapped .singer-section-heading select { flex: none; }

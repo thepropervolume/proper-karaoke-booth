@@ -1370,6 +1370,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-full-action { inline-size: 100%; margin-block: .34rem; }
 .singer-account-main {
   --account-gutter: clamp(.75rem, 4vw, 1rem);
+  padding-block-end: 1.25rem;
   padding-inline: max(var(--account-gutter), var(--singer-safe-left)) max(var(--account-gutter), var(--singer-safe-right));
 }
 .singer-account-view > .singer-ion-action { margin-block-start: .65rem; }
