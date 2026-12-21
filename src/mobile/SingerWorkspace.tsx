@@ -1159,7 +1159,7 @@ export function SingerWorkspace({
             {!manualLan && <IonButton className="singer-ion-action" fill="solid" shape="round" type="submit" disabled={connecting}>Go</IonButton>}
           </form>
           {manualLan && <p><a href={manualLan} target="_blank" rel="noopener noreferrer">Open Local Invitation</a> on the host’s Wi-Fi.</p>}
-          {book.data.favoriteRooms.length > 0 && <section><h2 className="singer-subheading">Favorite Rooms</h2>
+          {book.data.favoriteRooms.length > 0 && <section aria-label="Favorite Rooms"><h2 className="singer-subheading">Favorite Rooms</h2>
             <ul className="singer-result-list">{book.data.favoriteRooms.map(favorite => <li key={favorite.slug} className="singer-result-row">
               <button type="button" className="singer-song-link" onClick={() => chooseRoom(favorite.slug, favorite.name)}>
                 <span className="singer-list-icon"><IonIcon icon={starOutline} aria-hidden="true" /></span>
@@ -1167,7 +1167,7 @@ export function SingerWorkspace({
               <button type="button" className="singer-text-action" aria-label={'Remove ' + favorite.name + ' from favorites'} onClick={() => toggleFavoriteRoom(favorite.slug, favorite.name)}>Remove</button>
             </li>)}</ul>
           </section>}
-          {lastRoom && <section><h2 className="singer-subheading">Recently Joined</h2>
+          {lastRoom && <section aria-label="Recently Joined"><h2 className="singer-subheading">Recently Joined</h2>
             <ListLink icon={wifiOutline} title={lastRoom} onClick={() => chooseRoom(lastRoom)} />
           </section>}
         </>}
