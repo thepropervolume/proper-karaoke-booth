@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { test } from 'node:test';
 import { createPool, type RowDataPacket } from 'mysql2/promise';
 import { SITE_ONLY_PASSWORD } from '../../src/relay/mobile-accounts';
 import { MySqlMobileAccountStore } from '../../src/relay/mysql-mobile-accounts';
+import { EMPTY_SONGBOOK, type SingerSongbook } from '../../src/domain/singer-songbook';
 
 const socketPath = process.env.TPV_SITE_MYSQL_TEST_SOCKET;
 const database = process.env.TPV_SITE_MYSQL_TEST_DATABASE;
@@ -27,6 +28,7 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     }
     const store = new MySqlMobileAccountStore(pool);
     await store.check();
+    assert.equal(store.songbookEnabled, true);
     await store.checkSite();
     const now = Date.now();
     const email = 'new@example.test', legacy = 'legacy@example.test';
@@ -59,6 +61,35 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     const details = { pronouns: '', bio: 'Test description', avatar: null };
     await store.saveProfileDetails(owner.id, details);
     await store.saveProfileDetails(linked.id, details);
+    const openData: SingerSongbook = { ...EMPTY_SONGBOOK, favoriteArtists: ['Example artist'],
+      visibility: { publicProfile: true, artists: true, history: false, playlists: [] } };
+    const firstOperation = randomUUID(), competingOperation = randomUUID();
+    const concurrent = await Promise.all([
+      store.saveSongbook(ownerSession.tokenHash, 0, openData, firstOperation, () => now),
+      store.saveSongbook(secondSession.tokenHash, 0, openData, competingOperation, () => now),
+    ]);
+    assert.equal(concurrent.filter(value => value.kind === 'saved').length, 1);
+    assert.equal(concurrent.filter(value => value.kind === 'conflict').length, 1);
+    const currentSongbook = await store.getSongbook(owner.id);
+    assert.equal(currentSongbook.revision, 1);
+    assert.ok(currentSongbook.publicSlug);
+    const publicSlug = currentSongbook.publicSlug;
+    assert.deepEqual(await store.publicSongbook(publicSlug), { slug: publicSlug, name: owner.name,
+      bio: details.bio, favoriteArtists: ['Example artist'], history: [], playlists: [] });
+    assert.equal((await store.getSongbook(linked.id)).revision, 0);
+    const laterData: SingerSongbook = { ...openData, favoriteArtists: ['Changed artist'] };
+    const later = await store.saveSongbook(secondSession.tokenHash, 1, laterData, randomUUID(), () => now);
+    assert.equal(later.kind, 'saved');
+    const winner = concurrent[0].kind === 'saved' ? firstOperation : competingOperation;
+    assert.deepEqual(await store.saveSongbook(ownerSession.tokenHash, 0, openData, winner, () => now),
+      { kind: 'saved', songbook: await store.getSongbook(owner.id) });
+    assert.deepEqual((await store.publicSongbook(publicSlug))?.favoriteArtists, ['Changed artist']);
+    assert.equal((await store.saveSongbook(ownerSession.tokenHash, 2, EMPTY_SONGBOOK, randomUUID(), () => now)).kind, 'saved');
+    assert.equal(await store.publicSongbook(publicSlug), null);
+    assert.equal((await store.saveSongbook(ownerSession.tokenHash, 3, laterData, randomUUID(), () => now)).kind, 'saved');
+    const republishedSlug = (await store.getSongbook(owner.id)).publicSlug;
+    assert.ok(republishedSlug);
+    assert.notEqual(republishedSlug, publicSlug);
     const pendingRegister = hash(), pendingReset = hash(), otherLink = hash();
     const link = { email, name: null, passwordHash: null, expires: now + 60_000 };
     await store.addLink(pendingRegister, { ...link, type: 'register', accountId: null }, now);
@@ -76,6 +107,9 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     assert.equal(await store.deleteAccount(ownerSession.tokenHash, () => now), false);
     assert.equal(await store.account(email), null);
     assert.equal(await store.profileDetails(owner.id), null);
+    assert.equal(await store.publicSongbook(republishedSlug), null);
+    const [songbookRows] = await pool.execute<RowDataPacket[]>('SELECT account_id FROM booth_account_songbooks WHERE account_id=?', [owner.id]);
+    assert.equal(songbookRows.length, 0);
     assert.equal(await store.session(ownerSession.tokenHash, now), null);
     assert.equal(await store.session(secondSession.tokenHash, now), null);
     assert.equal(await store.link(pendingRegister, now), null);

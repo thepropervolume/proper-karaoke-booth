@@ -290,6 +290,52 @@ One-time setup on Linode III:
    user data. When retiring this beta feature, disabling the config and sidecar
    preserves the account data for a verified restore.
 
+### Account songbook and public profiles
+
+The additive `booth_account_songbooks` table in `booth-accounts.sql`
+stores each signed-in account's songbook, playlists, performance history,
+recording preferences, manually chosen favorite artists and rooms, and
+privately imported Spotify artist references. It also stores the publication
+settings, an opaque public profile identifier when published, a monotonic
+revision, and 128 recent operation identifiers. Its foreign key deletes all of
+this data on account deletion. The existing runtime grant needs SELECT,
+INSERT, UPDATE and DELETE for the new table; the relay itself does no DDL.
+Apply the idempotent reviewed account schema as the database administrator,
+using the coordinated private account backup and restore procedure. Do not
+change the queue lease or catalog schema. Confirm the new table and backup
+coverage before enabling this feature on a live server.
+
+The account service continues to work against the older schema. Once the
+additive table passes preflight, `GET /v1/mobile/account/status` includes
+`capabilities.songbook: true`.
+
+- `GET /v1/mobile/account/songbook` requires a current account bearer and
+  returns the caller's full private songbook receipt (including revision).
+- `POST /v1/mobile/account/songbook` requires the same bearer and a bounded
+  JSON mutation `{expectedRevision,operationId,data}` (1 MiB request ceiling).
+  Concurrent changes return HTTP 409 with the current receipt; clients reapply
+  only their pending operation against that revision. Reusing a retained
+  operation UUID acknowledges it without writing the supplied data again.
+  The receipt includes `receiptHistoryStartRevision`; an uncertain operation
+  attempted earlier than that floor must be reconciled rather than replayed.
+  A lost write authorization is rechecked after the account row is locked.
+- `GET /v1/mobile/account/public/<opaque slug>` returns a deliberately limited,
+  credential-free public projection only while publishing is enabled. A
+  singer can independently choose the manually favorited artists, titles and
+  artists from history, and individual playlists to share. The public view
+  excludes account email and numeric IDs, avatars, timestamps, private room
+  and recording IDs, song preferences, and all Spotify-imported artist data.
+  It also excludes playlists that are not explicitly selected. Turning off
+  publication revokes the link; turning it on again issues a new link. These
+  reads are non-cacheable and there is no public profile directory.
+
+Verify sign-in, private account isolation, a stale write and a retry after an
+intervening update, public publication and revocation, and the foreign-key
+cascade using disposable accounts. Do not use an actual singer's songbook for
+deployment checks. A production account privacy statement needs to describe
+this new storage and opt-in publication, including account backup retention
+and moderation handling for public content, before inviting live users.
+
 The HTTPS relay accepts credentials only on `/v1/mobile/account/` routes.
 Native clients can use the app's fixed webview origins; room APIs keep their
 previous origin policy. Email links carry the one-time proof in the fragment of

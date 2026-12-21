@@ -19,6 +19,7 @@ import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
 import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { MAX_PROFILE_DETAILS_BODY } from '../domain/singer-profile-details';
+import { MAX_SONGBOOK_BODY_BYTES } from '../domain/singer-songbook';
 import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
 import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
@@ -37,7 +38,7 @@ const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
-const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|delete|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
+const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|delete|songbook|public\/[A-Za-z0-9_-]{43}|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
 const NATIVE_ACCOUNT_ORIGINS = new Set(['capacitor://localhost', 'https://localhost']);
 const SCREEN_ROUTE = /^\/([a-z0-9-]+)\/screen(?:\/(frame))?$/;
 const SCREEN_PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Singer display</title><style>html,body{margin:0;height:100%;background:#000;color:white;font:18px system-ui}img{width:100%;height:100%;object-fit:contain}p{position:fixed;inset:40% 1rem auto;text-align:center}</style><img alt="Live singer display" hidden><p>Waiting for the singer display. Audio plays at the venue.</p><script src="/v1/screen-viewer.js" defer></script></html>';
@@ -124,6 +125,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
   const mobile = new MobileHostAccess(), nearby = new NearbyRooms();
   const bodyTimeout = options.bodyTimeoutMs ?? 5_000;
   let photoReaders = 0;
+  let songbookWriters = 0;
   if (!Number.isSafeInteger(bodyTimeout) || bodyTimeout < 1 || bodyTimeout > 10_000) throw new Error('Invalid relay configuration.');
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const controller = new AbortController();
@@ -190,18 +192,30 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         }
         if (action === 'status' && request.method === 'GET') {
           const enabled = !!options.mobileAccounts;
-          respond(response, 200, { enabled, capabilities: { deleteAccount: enabled } });
+          respond(response, 200, { enabled, capabilities: { deleteAccount: enabled,
+            ...(options.mobileAccounts?.songbookAvailable && { songbook: true }) } });
           return;
         }
         if (!options.mobileAccounts) throw new HttpError(503, 'ACCOUNT_UNAVAILABLE');
         if (request.method === 'POST' && action !== 'site/lookup' && !nativeAccount && sourceOrigin !== origin.origin) throw new HttpError(403, 'ORIGIN_REQUIRED');
         const method = request.method ?? '';
         const token = bearer(request);
-        if ((action === 'profile' || action === 'delete' && method === 'POST') && !token) throw new HttpError(401, 'UNAUTHORIZED');
-        const input = method === 'POST' ? await readJson(request, action === 'profile' ? MAX_PROFILE_DETAILS_BODY : 4096, bodyTimeout) : undefined;
-        if (controller.signal.aborted) return;
-        const result = await options.mobileAccounts.handle(action, method, input, token, client, (key, limit, period) => limits.take(key, limit, period));
-        respond(response, result.status, result.body);
+        if ((action === 'profile' || action === 'songbook' || action === 'delete' && method === 'POST') && !token)
+          throw new HttpError(401, 'UNAUTHORIZED');
+        const songbookWrite = action === 'songbook' && method === 'POST';
+        if (action.startsWith('public/') && method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        if (songbookWrite) {
+          if (!options.mobileAccounts.songbookAvailable) throw new HttpError(503, 'SONGBOOK_UNAVAILABLE');
+          if (songbookWriters >= 4 || !limits.take('songbook-body:' + client, 120)) throw new HttpError(429, 'RATE_LIMITED');
+          songbookWriters++;
+        }
+        try {
+          const bodyLimit = action === 'profile' ? MAX_PROFILE_DETAILS_BODY : songbookWrite ? MAX_SONGBOOK_BODY_BYTES : 4096;
+          const input = method === 'POST' ? await readJson(request, bodyLimit, bodyTimeout) : undefined;
+          if (controller.signal.aborted) return;
+          const result = await options.mobileAccounts.handle(action, method, input, token, client, (key, limit, period) => limits.take(key, limit, period));
+          respond(response, result.status, result.body);
+        } finally { if (songbookWrite) songbookWriters--; }
         return;
       }
       if (request.method === 'GET') {

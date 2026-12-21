@@ -4,6 +4,8 @@ import { canonicalAccountEmail as canonicalEmail } from '../domain/account-email
 import { EMPTY_SINGER_PROFILE, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-proof';
 import { MobileDeviceSessions } from './mobile-device-sessions';
+import { isSongbookPublicId, parseSongbookMutation, type PublicSingerProfile, type SingerSongbook,
+  type SongbookReceipt, type SongbookSaveResult } from '../domain/singer-songbook';
 
 const MINUTE = 60_000;
 const LINK_LIFETIME = 30 * MINUTE;
@@ -24,6 +26,11 @@ export interface AccountStore {
   profileDetails?(accountId: number): Promise<SingerProfileDetails | null>;
   saveProfileDetails?(accountId: number, details: SingerProfileDetails): Promise<void>;
   saveProfileChanges?(accountId: number, changes: SingerProfileChanges): Promise<void>;
+  /** Optional until the account database has been upgraded and checked. */
+  songbookEnabled?: boolean;
+  getSongbook?(accountId: number): Promise<SongbookReceipt>;
+  saveSongbook?(tokenHash: string, expectedRevision: number, data: SingerSongbook, operationId: string, now: () => number): Promise<SongbookSaveResult>;
+  publicSongbook?(slug: string): Promise<PublicSingerProfile | null>;
   account(email: string): Promise<BoothAccount | null>;
   session(tokenHash: string, now: number): Promise<BoothAccount | null>;
   saveName(tokenHash: string, name: string, now: number): Promise<BoothAccount | null>;
@@ -103,6 +110,10 @@ export class MobileAccounts {
   constructor(private readonly store: AccountStore, private readonly mail: AccountMailer, private readonly now = Date.now,
     private readonly site?: SiteAccountAuthority) { this.devices = new MobileDeviceSessions(store); }
 
+  get songbookAvailable(): boolean {
+    return this.store.songbookEnabled === true && !!this.store.getSongbook && !!this.store.saveSongbook && !!this.store.publicSongbook;
+  }
+
   async coHostAccountKey(token: string): Promise<string | undefined> {
     return (await this.roomAccount(token))?.accountKey;
   }
@@ -119,6 +130,31 @@ export class MobileAccounts {
   }
 
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {
+    if (action.startsWith('public/')) {
+      const slug = action.slice('public/'.length);
+      if (method !== 'GET') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (!isSongbookPublicId(slug)) return fault(404, 'PROFILE_NOT_FOUND');
+      if (!take('booth-public-profile:' + ip, 120) || !take('booth-public-profile-global', 1200)) return fault(429, 'RATE_LIMITED');
+      if (!this.songbookAvailable || !this.store.publicSongbook) return fault(503, 'SONGBOOK_UNAVAILABLE');
+      const found = await this.store.publicSongbook(slug);
+      return found ? reply(200, { profile: found }) : fault(404, 'PROFILE_NOT_FOUND');
+    }
+    if (action === 'songbook') {
+      if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (!take('booth-songbook:' + method + ':' + ip, method === 'POST' ? 60 : 120)) return fault(429, 'RATE_LIMITED');
+      const tokenHash = bearer && PROOF.test(bearer) ? hash(bearer) : null;
+      const owner = tokenHash && await this.store.session(tokenHash, this.now());
+      if (!owner || !tokenHash) return fault(401, 'UNAUTHORIZED');
+      if (!this.songbookAvailable || !this.store.getSongbook || !this.store.saveSongbook) return fault(503, 'SONGBOOK_UNAVAILABLE');
+      if (!take('booth-songbook-owner:' + method + ':' + owner.id, 120)) return fault(429, 'RATE_LIMITED');
+      if (method === 'GET') return reply(200, await this.store.getSongbook(owner.id));
+      const mutation = parseSongbookMutation(body);
+      if (!mutation) return fault(400, 'INVALID_SONGBOOK');
+      const result = await this.store.saveSongbook(tokenHash, mutation.expectedRevision, mutation.data, mutation.operationId, this.now);
+      if (result.kind === 'unauthorized') return fault(401, 'UNAUTHORIZED');
+      return result.kind === 'saved' ? reply(200, result.songbook) :
+        reply(409, { error: 'SONGBOOK_CONFLICT', songbook: result.songbook });
+    }
     if (action === 'profile') {
       if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
       if (!take('booth-profile:' + method + ':' + ip, method === 'POST' ? 12 : 80)) return fault(429, 'RATE_LIMITED');

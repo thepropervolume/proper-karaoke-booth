@@ -34,3 +34,14 @@ CREATE TABLE IF NOT EXISTS booth_account_profiles (
     avatar MEDIUMTEXT CHARACTER SET ascii COLLATE ascii_bin,
     FOREIGN KEY (account_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+
+-- Songbook and publication state are private account data. An account deletion
+-- also removes its public slug and recent idempotency receipts.
+CREATE TABLE IF NOT EXISTS booth_account_songbooks (
+    account_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    revision INT UNSIGNED NOT NULL,
+    data_json MEDIUMTEXT NOT NULL,
+    public_slug CHAR(43) CHARACTER SET ascii COLLATE ascii_bin UNIQUE,
+    operations_json TEXT CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
