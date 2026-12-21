@@ -11,6 +11,8 @@ import { MySqlMobileAccountStore } from '../src/relay/mysql-mobile-accounts';
 import { createSiteAccountAuthority } from '../src/relay/site-account-proof';
 import { relayAdminActivityConfig } from '../src/relay/admin-activity';
 import { LocalShowPresence } from '../src/relay/local-presence';
+import { SpotifyArtistImports } from '../src/relay/spotify-artists';
+import { spotifyGatewayProvider } from '../src/relay/spotify-artists-gateway';
 
 const validPath = (value: string | undefined): value is string => !!value && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 function privateValue(file: string | undefined): string {
@@ -128,9 +130,18 @@ async function main(): Promise<void> {
     const broker = new RelayBroker(store);
     const localPresence = adminActivity && localPresenceRequested ? new LocalShowPresence({ now: store.now }) : undefined;
     mobile = await configureAccounts(socketPath);
+    let spotifyArtists: SpotifyArtistImports | undefined;
+    if (mobile && process.env.TPV_SPOTIFY_ARTISTS === 'yes') {
+      try {
+        spotifyArtists = new SpotifyArtistImports(process.env.TPV_SPOTIFY_CLIENT_ID ?? '', publicOrigin,
+          spotifyGatewayProvider(privateValue(process.env.TPV_SPOTIFY_ARTISTS_TOKEN_FILE)));
+      } catch {
+        console.error('Spotify artist import disabled: verify private configuration.');
+      }
+    }
     const service = await startQueueRelayService({ publicOrigin, screenOrigin, owners: parsed.owners as RelayOwner[], broker, staticHandler, trustProxy: true,
       port: Number(rawPort), adminActivity, localPresence, closeDependencies,
-      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts,
+      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists,
       onAdminActivityFailure: () => console.error('Queue administration activity listener unavailable.'),
       onFailure: () => { process.exitCode = 1; console.error('Queue relay stopped unexpectedly.'); } });
     started = true;

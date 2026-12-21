@@ -1,0 +1,38 @@
+.spotify-artists-card {
+  display: grid;
+  gap: .8rem;
+  margin-block: 1.15rem;
+  padding: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+.spotify-artists-card :is(h3,p,ul) { margin: 0; }
+.spotify-artists-card h3 { font-size: 1.15rem; font-weight: 900; }
+.spotify-artists-card .spotify-attribution {
+  display: grid;
+  justify-content: start;
+  padding: .5rem;
+  background: white;
+  border-radius: .5rem;
+  inline-size: max-content;
+}
+.spotify-attribution img { display: block; inline-size: 90px; block-size: auto; }
+.spotify-artists-card .spotify-artist-list { display: grid; gap: .3rem; padding: 0; list-style: none; }
+.spotify-artist-list li a {
+  display: flex;
+  min-block-size: 44px;
+  align-items: center;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  border-block-end: 1px solid var(--line);
+}
+.spotify-artists-card a:not(.spotify-auth-link) { color: var(--accent); overflow-wrap: anywhere; }
+.spotify-artists-card .spotify-auth-link {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-block-size: 48px;
+  text-decoration: none;
+}
+.spotify-artists-card [role="alert"] { color: var(--danger); }
