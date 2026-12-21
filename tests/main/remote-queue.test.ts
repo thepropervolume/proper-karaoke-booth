@@ -804,6 +804,8 @@ test('duet and challenge invitations require explicit consent, keep legacy offer
       service.changeSongInvitation(sender.session, { ...fields(), action: 'offer', targetId: recipient.singerId, versionId, mode }, scope);
     const respond = (guest: typeof a, action: 'accept' | 'decline', offerId: string) =>
       service.changeSongInvitation(guest.session, { ...fields(), action, offerId }, scope);
+    service.songInvitations(a.session, scope);
+    service.songInvitations(b.session, scope);
     assert.equal(inviteSong(a, b, 'duet', 'version-hidden').ok, false);
     assert.equal(inviteSong(a, b, 'duet').ok, true);
     const duet = service.songInvitations(b.session, scope).offers[0];
@@ -836,6 +838,7 @@ test('duet and challenge invitations require explicit consent, keep legacy offer
       'An invited duet partner can withdraw their consent without requiring host privileges.');
     assert.equal(s.read().songInvitations?.find(offer => offer.id === duet.id)?.status, 'closed');
 
+    service.songInvitations(b.session, scope);
     assert.equal(inviteSong(a, b, 'challenge').ok, true);
     const challenge = service.songInvitations(b.session, scope).offers.find(row => row.mode === 'challenge')!;
     assert.equal(respond(b, 'decline', challenge.id).ok, true);
@@ -851,6 +854,45 @@ test('duet and challenge invitations require explicit consent, keep legacy offer
   } finally { s.db.close(); }
 });
 
+test('duet and challenge recipients must have a fresh invitation-capable board poll', () => {
+  const s = setup();
+  try {
+    const service = s.service(), scope = service.beginRelayScope(), invite = service.createInvitation(5000, scope);
+    const resume = secret();
+    const inviter = service.join(invite, randomUUID(), secret(), 'Inviter', s.read().revision, scope);
+    const recipient = service.join(invite, randomUUID(), resume, 'Recipient', s.read().revision, scope);
+    const oldGuest = service.join(invite, randomUUID(), secret(), 'Legacy', s.read().revision, scope);
+    const fields = () => ({ commandId: randomUUID(), showId: s.read().showId, hostEpoch: s.read().hostEpoch, expectedRevision: s.read().revision });
+    const send = (mode: 'duet' | 'challenge', targetId = recipient.singerId) => service.changeSongInvitation(inviter.session,
+      { ...fields(), action: 'offer', versionId: 'version-clean', targetId, mode }, scope);
+    const eligible = () => service.songInvitations(inviter.session, scope).singers.filter(row => row.invitationEligible).map(row => row.id);
+    service.songOffers(oldGuest.session, scope);
+    assert.deepEqual(eligible(), []);
+    assert.equal(send('duet').ok, false);
+    assert.equal(send('challenge', oldGuest.singerId).ok, false);
+    assert.equal(service.changeSongOffer(inviter.session, { ...fields(), action: 'offer', versionId: 'version-clean',
+      targetId: oldGuest.singerId }, scope).ok, true);
+    service.songInvitations(recipient.session, scope);
+    assert.deepEqual(eligible(), [recipient.singerId]);
+    assert.deepEqual(service.songOffers(inviter.session, scope).singers.map(row => Object.keys(row)), [['id', 'name'], ['id', 'name']]);
+    service.songOffers(recipient.session, scope);
+    assert.deepEqual(eligible(), [], 'A legacy board read supersedes earlier capability evidence.');
+    assert.equal(send('challenge').ok, false);
+    service.songInvitations(recipient.session, scope);
+    const resumed = service.resume(resume, scope);
+    assert.deepEqual(eligible(), [], 'A resumed session needs a new board confirmation.');
+    service.songInvitations(resumed.session, scope);
+    assert.deepEqual(eligible(), [recipient.singerId]);
+    s.tick(90_000);
+    assert.deepEqual(eligible(), [], 'Expired capability evidence must not enable a delivery.');
+    assert.equal(send('duet').ok, false);
+    service.songInvitations(resumed.session, scope);
+    assert.deepEqual(eligible(), [recipient.singerId]);
+    assert.equal(send('duet').ok, true);
+    assert.equal(s.read().songInvitations?.length, 1);
+  } finally { s.db.close(); }
+});
+
 test('room safety blocks invitations and host revocation closes unanswered invitations', () => {
   const s = setup();
   try {
@@ -860,6 +902,9 @@ test('room safety blocks invitations and host revocation closes unanswered invit
     const fields = () => ({ commandId: randomUUID(), showId: s.read().showId, hostEpoch: s.read().hostEpoch, expectedRevision: s.read().revision });
     const offer = (sender: typeof a, recipient: typeof b) => service.changeSongInvitation(sender.session,
       { ...fields(), action: 'offer', versionId: 'version-clean', targetId: recipient.singerId, mode: 'duet' }, scope);
+    service.songInvitations(a.session, scope);
+    service.songInvitations(b.session, scope);
+    service.songInvitations(c.session, scope);
     assert.equal(offer(a, b).ok, true);
     const pending = service.songInvitations(b.session, scope).offers[0];
     const moderate = { commandId: randomUUID(), showId: s.read().showId, hostEpoch: s.read().hostEpoch, action: 'block', singerId: a.singerId };

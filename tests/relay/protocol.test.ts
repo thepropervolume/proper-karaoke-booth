@@ -77,6 +77,11 @@ test('duet and challenge invite commands are available only through the separate
   }] };
   assert.equal(projectGuestResponse('song-offers', 200, board), null, 'A legacy offer board cannot accept mode-specific fields.');
   assert.deepEqual(projectGuestResponse('song-invitations', 200, board)?.body, board);
+  const eligibleBoard = { ...board, singers: [{ id: 'singer-0002', name: 'Other Singer', invitationEligible: true }] };
+  assert.deepEqual(projectGuestResponse('song-invitations', 200, eligibleBoard)?.body, eligibleBoard);
+  assert.equal(projectGuestResponse('song-offers', 200, { ...eligibleBoard, offers: [] }), null);
+  assert.equal(projectGuestResponse('song-invitations', 200, { ...eligibleBoard, singers: [
+    { ...eligibleBoard.singers[0], invitationEligible: false }] }), null);
   assert.equal(projectGuestResponse('song-invitations', 200, { ...board, offers: [{ ...board.offers[0], status: 'open', direction: 'open' }] }), null);
   const hostSnapshot = { ...snapshot, songOffersEnabled: true, songInvitationsEnabled: true };
   assert.equal(projectGuestResponse('snapshot', 200, hostSnapshot)?.body?.songInvitationsEnabled, true);

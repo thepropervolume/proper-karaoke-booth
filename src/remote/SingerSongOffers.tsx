@@ -22,7 +22,8 @@ export function SingerSongOfferComposer({ client, view, listen, song }: Props & 
   if (!board) return null;
   const invitationsEnabled = view.snapshot?.songInvitationsEnabled === true;
   const open = mode === 'request' || invitationsEnabled ? mode : null;
-  const target = board.singers.find(singer => singer.id === targetId);
+  const eligibleSingers = open === 'request' ? board.singers : board.singers.filter(singer => singer.invitationEligible);
+  const target = eligibleSingers.find(singer => singer.id === targetId);
   const sender = view.snapshot?.singerName?.trim();
   if (sent) return <p className="song-offers-note" role="status">
     {sent.mode === 'request' ? 'Offer' : sent.mode === 'duet' ? 'Duet invitation' : 'Song challenge'} sent to {sent.name}.
@@ -57,18 +58,21 @@ export function SingerSongOfferComposer({ client, view, listen, song }: Props & 
       else setError(client.state().message || 'This request could not be sent.');
     }}>
       {sender ? <p className="song-offers-note">Requesting as {sender}</p> : <p className="song-offers-note">Join with a display name to send a request.</p>}
-      {board.singers.length ? <>
+      {eligibleSingers.length ? <>
         <label>Choose a singer<select value={target?.id ?? ''} disabled={locked(view)} onChange={event => setTargetId(event.target.value)}>
           <option value="">Select a singer</option>
-          {board.singers.map(singer => <option key={singer.id} value={singer.id}>{singer.name}</option>)}
+          {eligibleSingers.map(singer => <option key={singer.id} value={singer.id}>{singer.name}</option>)}
         </select></label>
+        {open !== 'request' && board.singers.length !== eligibleSingers.length &&
+          <p className="song-offers-note">Only singers using an available, compatible KaraBooth app are listed.</p>}
         <p className="song-offers-note">{open === 'request' ? 'They get the first chance to sing it. If they decline, other singers can claim it.'
           : open === 'duet' ? 'If they accept, you will both be included in one queue request. They can decline privately.'
             : 'They can accept the challenge and queue a solo request, or decline privately.'}</p>
         <button type="submit" className="song-offers-button song-offers-primary"
           disabled={locked(view) || !sender || !target}>{open === 'request' ? 'Send offer' : open === 'duet' ? 'Send invitation' : 'Send challenge'}</button>
         {error && <p role="alert">{error}</p>}
-      </> : <p className="song-offers-note">Other singers can be selected after they join the room.</p>}
+      </> : <p className="song-offers-note">{open === 'request' ? 'Other singers can be selected after they join the room.'
+        : 'Wait for another singer to open an invitation-compatible KaraBooth app in this room.'}</p>}
       <button type="button" className="song-offers-button song-offers-cancel" disabled={view.busy} onClick={closeComposer}>Cancel</button>
     </form>}
   </div>;

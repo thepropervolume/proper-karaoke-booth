@@ -122,12 +122,18 @@ async function refreshQueue(page: Page) {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 }
 try {
+  const legacy = scope.authority.join(invitation, randomUUID(), 'l'.repeat(43), 'Legacy Singer', read().revision);
+  scope.authority.songOffers(legacy.session);
   const sender = await join('Alex'), recipient = await join('Jamie');
   await openSong(sender, 'Wonderwall');
   await sender.screenshot({ path: resolve(evidence, 'song-invitation-actions.png') });
   await button(sender, 'Invite to duet').click();
-  await sender.getByRole('combobox', { name: 'Choose a singer' }).selectOption({ label: 'Jamie' });
+  const composer = sender.getByRole('combobox', { name: 'Choose a singer' });
+  await composer.selectOption({ label: 'Jamie' });
+  assert.deepEqual(await composer.locator('option').allTextContents(), ['Select a singer', 'Jamie']);
+  assert.ok(await sender.getByText('Only singers using an available, compatible KaraBooth app are listed.').isVisible());
   await button(sender, 'Send invitation').scrollIntoViewIfNeeded();
+  await sender.screenshot({ path: resolve(evidence, 'duet-compatible-singers.png') });
   await sender.screenshot({ path: resolve(evidence, 'duet-invitation-composer.png') });
   await button(sender, 'Send invitation').click();
   await sender.getByRole('status').filter({ hasText: 'Duet invitation sent to Jamie.' }).waitFor();

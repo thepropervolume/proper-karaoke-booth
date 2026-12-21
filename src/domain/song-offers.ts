@@ -33,7 +33,7 @@ export type SongOfferInput = CommandIdentity & (
 export type SongOfferBoard = {
   revision: number;
   pointsEnabled: boolean;
-  singers: { id: string; name: string }[];
+  singers: { id: string; name: string; invitationEligible?: true }[];
   offers: { id: string; title: string; artist: string; requester: string; target?: string;
     status: SongOfferStatus; direction: 'incoming' | 'open' | 'sent'; mode?: SongInvitationMode }[];
 };
@@ -68,8 +68,10 @@ export function parseSongOfferBoard(value: unknown, invitations = false): SongOf
       !Array.isArray(value.offers) || value.offers.length > MAX_SONG_OFFERS * (invitations ? 2 : 1)) return null;
   const singers: SongOfferBoard['singers'] = [], offers: SongOfferBoard['offers'] = [];
   for (const singer of value.singers) {
-    if (!record(singer) || !exact(singer, ['id', 'name']) || !id(singer.id) || !validSongOfferLabel(singer.name, 100)) return null;
-    singers.push({ id: singer.id, name: singer.name });
+    if (!record(singer) || !exact(singer, ['id', 'name', ...(invitations && Object.hasOwn(singer, 'invitationEligible') ? ['invitationEligible'] : [])]) ||
+      !id(singer.id) || !validSongOfferLabel(singer.name, 100) ||
+      (Object.hasOwn(singer, 'invitationEligible') && (!invitations || singer.invitationEligible !== true))) return null;
+    singers.push({ id: singer.id, name: singer.name, ...(singer.invitationEligible === true ? { invitationEligible: true } : {}) });
   }
   for (const offer of value.offers) {
     if (!record(offer) || !exact(offer, ['id', 'title', 'artist', 'requester', 'status', 'direction',
