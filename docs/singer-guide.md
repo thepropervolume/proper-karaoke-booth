@@ -62,7 +62,7 @@ Use availability to step away for 1–60 minutes or return immediately. While aw
 
 Tap a song’s star to save it to your **Starred Songs** playlist. For example, Greg The Egg sees **Greg The Egg's Starred Songs**. Tap the filled star to remove the song. In the mobile app, open **Playlists** to find the list. On a room’s singer page, expand the starred list beneath search. The playlist stays in the app or browser that saved it. See [the mobile guide](mobile-app.md).
 
-Singer/request information stays in the host show; internet requests also pass through the relay. Installers exclude private profiles, song media, yt-dlp and FFmpeg. Development versions remain `0.x.y`; `1.0.0` is the approved official-release target.
+Singer/request information stays in the host show; internet requests also pass through the relay. Installers exclude private profiles, song media, yt-dlp and FFmpeg. The official stable series begins with KaraBooth 1.0.0.
 
 ## Vocal Assistance
 

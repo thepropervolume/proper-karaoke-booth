@@ -22,7 +22,7 @@ type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'pa
 type NativePlayback = PlaybackCommon & { kind: 'karafun'; karaFun: { timing: KaraFunTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun';
-type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
+type DisplayState = { playback: PlaybackState | null; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
@@ -31,7 +31,6 @@ let pitch: VideoPitch | null = null;
 let lastVideoKey: { player: HTMLVideoElement; revision: number; task: Promise<void> } | null = null;
 let lastVideoTempo: { player: HTMLVideoElement; generation: string; revision: number } | null = null;
 const waiting = document.querySelector<HTMLElement>('#waiting')!;
-const waitingMessage = document.querySelector<HTMLElement>('#waiting-message');
 const intermissionRoot = document.querySelector<HTMLElement>('#singer-queue');
 const intermissionBoard = intermissionRoot ? new SingerQueueBoard(intermissionRoot, true) : undefined;
 const stopQueuePage = window.tpvDisplay.onQueuePage?.(direction => intermissionBoard?.changePage(direction));
@@ -422,9 +421,7 @@ window.tpvDisplay.subscribe(async (view) => {
     outputRecoveryGeneration = null; rerouteRequested = false;
     nativeRecovery = null; nativeLoading = null; nativePlayer.stop(); stopNativeVisuals();
     output.invalidate(videoOutput(video)); video.removeAttribute('src'); video.load();
-    waiting.hidden = Boolean(intermission);
-    if (waitingMessage) waitingMessage.textContent = view.externalPlayback ? 'Singa — lyrics in the browser player' : 'Ready for the next singer';
-    caption.textContent = view.externalPlayback ? [view.externalPlayback.singer, view.externalPlayback.title].filter(Boolean).join(' · ') : '';
+    waiting.hidden = Boolean(intermission); caption.textContent = '';
     // invalidate() mutes and pauses synchronously before this acknowledgement.
     if (previousGeneration) window.tpvDisplay.event({ type: 'silenced', generation: previousGeneration });
     return;
