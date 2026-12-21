@@ -897,7 +897,11 @@ export function SingerWorkspace({
     !playing && cohostState.kind === 'ready' && cohostState.snapshot.playback?.status === 'playing');
   const turn = upcomingTurn(stage);
   const turnMinutes = estimatedTurnMinutes(stage, turn, roomLive);
-  const pendingTurn = !turn && snapshot?.requests.find(request => request.status === 'pending');
+  const pendingTurn = !turn && snapshot?.requests.find(request => ['accepted', 'staged'].includes(request.status)) ||
+    !turn && snapshot?.requests.find(request => request.status === 'pending');
+  const pendingDescription = pendingTurn ? <p>{pendingTurn.title || requestNames.current.get(pendingTurn.versionId)?.title || 'Song request'}
+    {' · '}{pendingTurn.status === 'pending' ? 'Awaiting host approval' : 'Queued · Position unavailable'}
+    {!roomLive && ' · Last seen'}</p> : undefined;
   const next = rotation[0];
   const playingRecording: SingerPlaylistRecording | undefined = playing && room ? {
     title: playing.title, artist: playing.artist, source: playing.source, recordingKey: playing.recordingId, id: playing.versionId, roomId: room.id,
@@ -1250,7 +1254,7 @@ export function SingerWorkspace({
               : <p className="mobile-quiet">The stage is between songs.</p>}
             <SingerMyTurn turn={turn} minutes={turnMinutes} live={roomLive} playing={playing}
               onOpen={opener => { if (turn) openReferencedSong(rotationReference(turn), opener); }}
-              pending={pendingTurn ? <p>{pendingTurn.title || requestNames.current.get(pendingTurn.versionId)?.title || 'Song request'} · Awaiting host approval</p> : undefined} />
+              pending={pendingDescription} />
             <div className="singer-section-heading">
               <h2 className="singer-subheading">Coming Up</h2>
               {!!rotation.length && <span>{stage.queueTruncated ? 'Next ' : ''}{rotation.length} {rotation.length === 1 ? 'song' : 'songs'}</span>}
@@ -1270,6 +1274,7 @@ export function SingerWorkspace({
           {!stage && <p className="mobile-quiet">This host shares your requests. Live room rotation requires a compatible host and relay.</p>}
           {!kiosk && <SingerSongOffers client={room.client} view={confirmedView(guest)} listen={listener}
             onReport={offer => openSheet({ kind: 'room-safety', offer })} onOpenSong={openReferencedSong} />}
+          {!stage && <SingerMyTurn live={roomLive} onOpen={() => {}} pending={pendingDescription} />}
           <SingerRequests client={room.client} view={confirmedView(guest)} listen={listener} names={requestNames.current} onOpenSong={openReferencedSong} />
         </> : <><p className="mobile-quiet">Join a room to see the queue and request songs.</p>
           <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room', true)}>Find a Room</IonButton></>}

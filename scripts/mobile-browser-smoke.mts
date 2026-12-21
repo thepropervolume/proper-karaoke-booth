@@ -559,6 +559,30 @@ try {
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
   await idleRoomSearch();
+  await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
+  // Use a synthetic image fixture for the canonical artwork URL; never contact a real provider.
+  await singer.route('https://i.ytimg.com/vi/RoomTest001/hqdefault.jpg', route =>
+    route.fulfill({ status: 200, contentType: 'image/webp', path: resolve('assets/branding/mobile/playing-photo.webp') }));
+  announceArtwork = true;
+  await refreshSearchRoom();
+  await exactButton('View full-screen song artwork').waitFor();
+  await exactButton('View full-screen song artwork').click();
+  const fullArtwork = singer.getByRole('dialog', { name: 'Artwork for Rehearsal Song' });
+  await fullArtwork.waitFor();
+  const modalImage = singer.locator('ion-modal.singer-artwork-modal img[alt="Video thumbnail for Rehearsal Song"]');
+  await modalImage.waitFor({ state: 'visible' });
+  assert.ok(await modalImage.evaluate(async image => {
+    await (image as HTMLImageElement).decode();
+    return (image as HTMLImageElement).naturalWidth > 0;
+  }));
+  await singer.screenshot({ path: resolve(evidence, 'now-playing-full-artwork-390.png') });
+  await exactButton('Close artwork').click();
+  await fullArtwork.waitFor({ state: 'hidden' });
+  checks.push('Now Playing uses the bundled fallback until a canonical public song thumbnail is available, then opens full-screen artwork.');
+  announceArtwork = false;
+  await refreshSearchRoom();
+  await exactButton('Close Now Playing').click();
+  await tab('Search');
   const connectedMark = exactButton('Room and account actions').locator('.singer-connected-mark');
   await connectedMark.waitFor();
   const playingWave = connectedMark.locator('.singer-playing-wave');
@@ -842,9 +866,7 @@ try {
   ambiguousStage = false;
   await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   checks.push('Queue, own turn and requests, the now-playing card, and title-only rotation entries open shared details with verified or explicitly selected versions.');
-  const stagePhoto = singer.waitForResponse(response => /playing-photo-.*\.webp$/.test(response.url()) && response.ok());
   await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
-  await stagePhoto;
   const background = await singer.locator('.singer-stage-art').evaluate(async element => {
     const match = /url\("([^"]+)"\)/.exec(getComputedStyle(element).backgroundImage);
     if (!match) return false;
@@ -854,20 +876,6 @@ try {
     return artwork.naturalWidth > 0;
   });
   assert.ok(background, 'Now Playing photo should be rendered from the bundled asset.');
-  // Use a synthetic image fixture for the canonical artwork URL; never contact a real provider.
-  await singer.route('https://i.ytimg.com/vi/RoomTest001/hqdefault.jpg', route =>
-    route.fulfill({ status: 200, contentType: 'image/webp', path: resolve('assets/branding/mobile/playing-photo.webp') }));
-  announceArtwork = true;
-  await refreshSearchRoom();
-  await exactButton('View full-screen song artwork').waitFor();
-  await exactButton('View full-screen song artwork').click();
-  const fullArtwork = singer.getByRole('dialog', { name: 'Artwork for Rehearsal Song' });
-  await fullArtwork.waitFor();
-  await fullArtwork.getByRole('img', { name: 'Video thumbnail for Rehearsal Song' }).waitFor({ state: 'visible' });
-  await singer.screenshot({ path: resolve(evidence, 'now-playing-full-artwork-390.png') });
-  await exactButton('Close artwork').click();
-  await fullArtwork.waitFor({ state: 'hidden' });
-  checks.push('Now Playing uses the bundled fallback until a canonical public song thumbnail is available, then opens full-screen artwork.');
   await singer.getByRole('heading', { name: 'Rehearsal Song' }).waitFor();
   await singer.locator('.singer-playing-title').getByRole('button').click();
   await exactButton('Add to Queue').waitFor();
