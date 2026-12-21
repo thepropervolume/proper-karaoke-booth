@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMPTY_SONGBOOK, parseSingerSongbook, type SongbookReceipt } from '../../src/domain/singer-songbook';
-import { applySongbookOperation, emptySongbookCache, findSongPreference, materializeSongbook, mergeSongbookReceipt, requiresPendingReview } from '../../src/mobile/songbook-operations';
+import { applySongbookOperation, emptySongbookCache, differentSongbookOwner, findSongPreference, materializeSongbook, mergeSongbookReceipt, requiresPendingReview } from '../../src/mobile/songbook-operations';
 import { recommendRoomSongs, songbookStats } from '../../src/mobile/songbook-insights';
 
 const recording = { title: 'Good Luck, Babe!', artist: 'Chappell Roan', source: 'karaokenerds' as const, recordingKey: 'youtube:Abc12345678' as const };
@@ -50,4 +50,11 @@ test('statistics and suggestions use manually chosen artists and confirmed karao
   const songs = [{ ...recording, id: 'known' }, { id: 'recommend', title: 'Pink Pony Club', artist: 'Chappell Roan' },
     { id: 'private-import', title: 'Track', artist: 'Spotify Only Artist' }];
   assert.deepEqual(recommendRoomSongs(data, songs).map(song => song.id), ['recommend']);
+});
+
+test('a recreated account cannot replay a previous account generation’s device cache', () => {
+  const saved = { ...emptySongbookCache(), receipt: { ...receipt(5), ownerKey: 'a'.repeat(64) } };
+  assert.equal(differentSongbookOwner(saved, { ...receipt(5), ownerKey: 'b'.repeat(64) }), true);
+  assert.equal(differentSongbookOwner(saved, { ...receipt(0), ownerKey: 'a'.repeat(64) }), true);
+  assert.equal(differentSongbookOwner(saved, { ...receipt(6), ownerKey: 'a'.repeat(64) }), false);
 });

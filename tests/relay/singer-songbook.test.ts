@@ -58,6 +58,11 @@ test('publication exposes only opted-in descriptive fields and rotates a revoked
   const shared = publicSongbookProfile(first, 'Singer', 'Public bio');
   assert.ok(shared);
   assert.deepEqual(parsePublicSingerProfile(shared), shared);
+  const avatar = 'data:image/jpeg;base64,/9j/2Q==';
+  assert.equal(publicSongbookProfile(first, 'Singer', 'Public bio', avatar)?.avatar, undefined);
+  const imageShared = advanceSongbook(first, { ...first.data, visibility: { ...first.data.visibility, avatar: true } }, randomUUID());
+  assert.equal(parsePublicSingerProfile(publicSongbookProfile(imageShared, 'Singer', 'Public bio', avatar))?.avatar, avatar);
+  assert.equal(publicSongbookProfile(imageShared, 'Singer', 'Public bio', 'invalid')?.avatar, undefined);
   assert.deepEqual(shared.favoriteArtists, ['Manual Artist']);
   assert.deepEqual(shared.history, [{ title: 'Completed Song', artist: 'Completed Artist' }]);
   assert.deepEqual(shared.playlists, [{

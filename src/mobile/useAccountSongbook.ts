@@ -155,7 +155,8 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
     const onVisible = () => { if (!document.hidden) retry(); };
     window.addEventListener('online', retry);
     document.addEventListener('visibilitychange', onVisible);
-    const stopNative = listenForNativeAppState(value => { if (value) retry(); });
+    let nativeActive: boolean | undefined;
+    const stopNative = listenForNativeAppState(value => { const resumed = nativeActive === false && value; nativeActive = value; if (resumed) retry(); });
     const timer = window.setTimeout(() => { if (!document.hidden && navigator.onLine) retry(); }, 60_000);
     return () => { controller.abort(); window.clearTimeout(timer); stopNative(); window.removeEventListener('online', retry); document.removeEventListener('visibilitychange', onVisible); };
   }, [scope, token, name, wake, retry]);
