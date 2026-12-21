@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SignedInAccount } from './account';
 import { MobileHttpError, mobileJson } from './api';
+import { listenForNativeAppState } from './native-room-invite';
 import { EMPTY_SONGBOOK, parseSingerSongbook, parseSongbookReceipt, type SongbookReceipt } from '../domain/singer-songbook';
 import { applySongbookOperation, emptySongbookCache, materializeSongbook, mergeSongbookReceipt, requiresPendingReview, differentSongbookOwner,
   type SongbookCache, type SongbookOperation } from './songbook-operations';
@@ -98,7 +99,7 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
         let remote = receiptFrom(await mobileJson(path, undefined, { token, signal: controller.signal }));
         if (!current()) return;
         saved = await cacheTransaction(scope, (cache, archive) => {
-          if (differentSongbookOwner(cache, remote)) { archive(); return { ...emptySongbookCache(), receipt: remote, tokenProof }; }
+          if (differentSongbookOwner(cache, remote) || !cache.receipt && cache.pending.length > 0 && cache.tokenProof !== tokenProof) { archive(); return { ...emptySongbookCache(), receipt: remote, tokenProof }; }
           return { ...mergeSongbookReceipt(cache, remote), tokenProof };
         });
         canShowCached = true;
@@ -154,7 +155,9 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
     const onVisible = () => { if (!document.hidden) retry(); };
     window.addEventListener('online', retry);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { controller.abort(); window.removeEventListener('online', retry); document.removeEventListener('visibilitychange', onVisible); };
+    const stopNative = listenForNativeAppState(value => { if (value) retry(); });
+    const timer = window.setTimeout(() => { if (!document.hidden && navigator.onLine) retry(); }, 60_000);
+    return () => { controller.abort(); window.clearTimeout(timer); stopNative(); window.removeEventListener('online', retry); document.removeEventListener('visibilitychange', onVisible); };
   }, [scope, token, name, wake, retry]);
 
   async function apply(operation: SongbookOperation): Promise<void> {

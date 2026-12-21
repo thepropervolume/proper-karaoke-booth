@@ -18,7 +18,7 @@ import { ROOM_RULES_VERSION } from '../domain/room-rules';
 import { InternetSessionEnded, SHOW_UNAVAILABLE_MESSAGE, internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch, MOBILE_ORIGIN } from './api';
 import { clearDeletedSongbook, useAccountSongbook } from './useAccountSongbook';
-import { putPerformances } from './singer-performance-history';
+import { getPerformances, putPerformances } from './singer-performance-history';
 import { useGuestSongbook } from './useGuestSongbook';
 import { SpotifyArtistsControl } from './SpotifyArtistsControl';
 import { FavoriteArtists, PlaylistSharing, PublicProfileSettings, PublicSingerPage, SongbookDiscovery, SongbookSyncBanner,
@@ -339,7 +339,9 @@ export function SingerWorkspace({
       roomRules?.acceptedAt === null ||
       (tab !== 'room' && tab !== 'library' && !(roomLive && tab === 'queue')),
   });
-  const deviceHistory = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : account?.email, room?.id);
+  const historyScope = accountBook.receipt?.ownerKey ? 'account-' + accountBook.receipt.ownerKey : '';
+  const deviceHistory = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : historyScope, room?.id);
+  const legacyHistory = useMemo(() => account ? getPerformances(account.email) : [], [account?.email]);
   const history = account ? accountBook.data.history : deviceHistory;
   const historySyncing = useRef('');
   const historyKeys = account ? history.map(item => item.key).join('|') : '';
@@ -349,11 +351,11 @@ export function SingerWorkspace({
     const oldest = accountBook.data.history.length >= 200 ? Math.min(...accountBook.data.history.map(item => item.observedAt)) : 0;
     const missing = deviceHistory.filter(item => !known.has(item.key) && item.observedAt >= oldest);
     if (!missing.length) { historySyncing.current = ''; return; }
-    const identity = account.email + ':' + missing.map(item => item.key).join('|');
+    const identity = account.email + ':' + historyScope + ':' + missing.map(item => item.key).join('|');
     if (historySyncing.current === identity) return;
     historySyncing.current = identity;
     void accountBook.apply({ type: 'history', entries: missing }).catch(error => setBookFeedback(error.message));
-  }, [account?.email, accountBook.ready, deviceHistory, historyKeys]);
+  }, [account?.email, accountBook.ready, deviceHistory, historyKeys, historyScope]);
   const visibleBook: SingerSongbook = { ...book.data, playlists: store.profile.playlists, history: [...history] };
   const connectName = account ? account.name : name ?? store.profile.displayName;
   const rememberedJoinRules = sheet?.kind === 'join' && remembersRoomRules(sheetValue);
@@ -1327,7 +1329,9 @@ export function SingerWorkspace({
         </section>
         : <section>
           {account && <SongbookSyncBanner book={accountBook} devicePlaylistCount={store.deviceReady ? store.deviceProfile.playlists.length : 0}
-            importDevice={() => accountBook.apply({ type: 'import', playlists: store.deviceProfile.playlists })} />}
+            importDevice={() => accountBook.apply({ type: 'import', playlists: store.deviceProfile.playlists })}
+            deviceHistoryCount={legacyHistory.filter(item => !accountBook.data.history.some(entry => entry.key === item.key)).length}
+            importHistory={() => accountBook.apply({ type: 'history', entries: legacyHistory })} />}
           <button className="singer-playlist-hero" type="button" disabled={!stars} onClick={() => stars && openPlaylist(stars.id)}>
             <IonIcon icon={starOutline} aria-hidden="true" /><span><strong>{stars?.customName ? stars.name : 'Starred Songs'}</strong><small>{stars?.recordings.length ?? 0} {stars?.recordings.length === 1 ? 'song' : 'songs'}</small></span>
           </button>
@@ -1407,7 +1411,7 @@ export function SingerWorkspace({
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
-            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => {}); putPerformances(accountSession.account.email, []); }
+            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => {}); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); }
             onAccountSessionEnded(token);
             setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
               'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');

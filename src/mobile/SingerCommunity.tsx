@@ -52,8 +52,8 @@ function ShareLink({ url, label }: { url: string; label: string }) {
   </div>;
 }
 
-export function SongbookSyncBanner({ book, devicePlaylistCount, importDevice }: {
-  book: AccountSongbook; devicePlaylistCount: number; importDevice: () => Promise<void>;
+export function SongbookSyncBanner({ book, devicePlaylistCount, importDevice, deviceHistoryCount, importHistory }: {
+  book: AccountSongbook; devicePlaylistCount: number; importDevice: () => Promise<void>; deviceHistoryCount: number; importHistory: () => Promise<void>;
 }) {
   const [message, setMessage] = useState('');
   return <section className="singer-community-panel" aria-label="Songbook synchronization">
@@ -70,6 +70,10 @@ export function SongbookSyncBanner({ book, devicePlaylistCount, importDevice }: 
       <button type="button" className="singer-secondary-action" disabled={!book.ready} onClick={() => {
         setMessage(''); void importDevice().then(() => setMessage('Device playlists added to your Songbook.')).catch(error => setMessage(error.message));
       }}>Import Device Playlists</button></>}
+    {deviceHistoryCount > 0 && <><p className="mobile-quiet">Import {deviceHistoryCount} previously recorded {deviceHistoryCount === 1 ? 'performance' : 'performances'} from this device.</p>
+      <button type="button" className="singer-secondary-action" disabled={!book.ready} onClick={() => {
+        setMessage(''); void importHistory().then(() => setMessage('Device performance history added to your Songbook.')).catch(error => setMessage(error.message));
+      }}>Import Device History</button></>}
     {message && <p role="status">{message}</p>}
   </section>;
 }
