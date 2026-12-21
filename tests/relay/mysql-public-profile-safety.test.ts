@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { test } from 'node:test';
-import { createPool } from 'mysql2/promise';
+import { createPool, type Pool } from 'mysql2/promise';
 import { EMPTY_SONGBOOK, type SingerSongbook } from '../../src/domain/singer-songbook';
 import { PUBLIC_PROFILE_RULES_VERSION, parsePublicProfileSafetyAction } from '../../src/domain/public-profile-safety';
 import { MySqlMobileAccountStore } from '../../src/relay/mysql-mobile-accounts';
@@ -32,13 +32,37 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
   const administrator = createPool(opts);
   try { await administrator.query('CREATE DATABASE ' + database); } finally { await administrator.end(); }
   const pool = createPool({ ...opts, database });
+  let reviewerPool: Pool | undefined;
   try {
     for (const schema of ['booth-accounts.sql', 'booth-site-identity.sql']) {
       const sql = await readFile(new URL('../../deploy/queue-relay/' + schema, import.meta.url), 'utf8');
       for (const statement of sql.split(';').map(row => row.trim()).filter(Boolean)) await pool.query(statement);
     }
+    // Match the production reviewer boundary: approved source columns are
+    // readable, and only dedicated safety records are writable.
+    const reviewerName = 'tpv_review_qa_' + randomUUID().replace(/-/g, '').slice(0, 12);
+    const reviewerPassword = randomBytes(32).toString('hex');
+    const principal = [reviewerName, '127.0.0.1'];
+    await pool.query('CREATE USER ?@? IDENTIFIED BY ?', [...principal, reviewerPassword]);
+    for (const grant of [
+      'SELECT (id,name) ON ' + database + '.booth_accounts',
+      'SELECT (account_id,bio,avatar) ON ' + database + '.booth_account_profiles',
+      'SELECT (account_id,revision,data_json,public_slug,operations_json) ON ' + database + '.booth_account_songbooks',
+      'SELECT, INSERT, UPDATE ON ' + database + '.booth_public_profile_reviews',
+      'SELECT ON ' + database + '.booth_public_profile_blocks',
+      'SELECT, UPDATE, DELETE ON ' + database + '.booth_public_profile_reports',
+    ]) await pool.query('GRANT ' + grant + ' TO ?@?', principal);
+    reviewerPool = createPool({ ...opts, database, user: reviewerName, password: reviewerPassword });
     const accounts = new MySqlMobileAccountStore(pool), safety = new MySqlPublicProfileSafety(pool);
-    await accounts.check(); assert.ok(accounts.songbookEnabled); assert.ok(await safety.check());
+    const reviewer = new MySqlPublicProfileSafety(reviewerPool);
+    await accounts.check(); assert.ok(accounts.songbookEnabled); assert.ok(await safety.check()); assert.ok(await reviewer.check());
+    for (const attempt of [
+      'SELECT email,password_hash FROM booth_accounts',
+      'SELECT token_hash FROM booth_account_sessions',
+      'UPDATE booth_accounts SET name=name WHERE 1=0',
+      'UPDATE booth_account_profiles SET bio=bio WHERE 1=0',
+      'UPDATE booth_account_songbooks SET data_json=data_json WHERE 1=0',
+    ]) await assert.rejects(reviewerPool.query(attempt), /denied/i);
     const now = Date.now();
     const [author, viewer] = await Promise.all(['author', 'viewer'].map(async name => {
       const session = { tokenHash: token(), expires: now + 60_000 };
@@ -59,9 +83,9 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     await authorMutate({ action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION });
     assert.equal((await safety.status(owner)).publication, 'pending');
     const approve = async () => {
-      const draft = await safety.reviewCandidate(owner);
+      const draft = await reviewer.reviewCandidate(owner);
       assert.ok(draft?.digest);
-      await safety.reviewDecision(owner, 'approve', draft.digest);
+      await reviewer.reviewDecision(owner, 'approve', draft.digest);
       return draft.digest;
     }
     const firstDigest = await approve();
@@ -73,16 +97,16 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     const accepted = await visitorMutate(report);
     assert.ok(accepted.receipt);
     assert.deepEqual(await visitorMutate(report), accepted);
-    assert.equal((await safety.reportEvidence(accepted.receipt))?.profile.name, 'author');
-    assert.deepEqual((await safety.reports('')).map(row => row.receipt), [accepted.receipt]);
+    assert.equal((await reviewer.reportEvidence(accepted.receipt))?.profile.name, 'author');
+    assert.deepEqual((await reviewer.reports('')).map(row => row.receipt), [accepted.receipt]);
     await accounts.saveProfileDetails(owner, { bio: 'New draft', pronouns: '', avatar: 'data:image/jpeg;base64,/9j/2Q==' });
     assert.equal(await safety.readPublic(firstSlug), null, 'A public photo or bio change immediately hides unreviewed content.');
-    await assert.rejects(safety.reviewDecision(owner, 'approve', firstDigest), /PROFILE_CHANGED_OR_UNAVAILABLE/);
+    await assert.rejects(reviewer.reviewDecision(owner, 'approve', firstDigest), /PROFILE_CHANGED_OR_UNAVAILABLE/);
     const secondDigest = await approve();
     assert.notEqual(firstDigest, secondDigest);
     await assert.rejects(visitorMutate({ ...report, requestId: randomUUID() }), /PROFILE_CHANGED/);
     assert.deepEqual(await visitorMutate(report), accepted, 'Uncertain earlier receipt is replayed after public content changes.');
-    assert.equal((await safety.reportEvidence(accepted.receipt))?.profile.bio, '');
+    assert.equal((await reviewer.reportEvidence(accepted.receipt))?.profile.bio, '');
     await visitorMutate({ action: 'block', slug: firstSlug });
     const block = (await safety.status(visitor)).blocked[0];
     assert.ok(block);
@@ -91,9 +115,9 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     await accounts.saveSongbook(viewer.session.tokenHash, 0, { ...EMPTY_SONGBOOK,
       visibility: { ...EMPTY_SONGBOOK.visibility, publicProfile: true } }, randomUUID(), () => now);
     await visitorMutate({ action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION });
-    const visitorDraft = await safety.reviewCandidate(visitor);
+    const visitorDraft = await reviewer.reviewCandidate(visitor);
     assert.ok(visitorDraft?.digest);
-    await safety.reviewDecision(visitor, 'approve', visitorDraft.digest);
+    await reviewer.reviewDecision(visitor, 'approve', visitorDraft.digest);
     assert.equal(await safety.readPublic(visitorDraft.profile.slug, owner), null, 'Contact block hides both signed-in public profiles.');
     assert.ok(await safety.readPublic(visitorDraft.profile.slug));
     await accounts.saveSongbook(author.session.tokenHash, 2, { ...data, visibility: { ...data.visibility, publicProfile: false } }, randomUUID(), () => now);
@@ -106,19 +130,19 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     assert.equal(await safety.readPublic(secondSlug, visitor), null);
     await visitorMutate({ action: 'unblock', id: block.id });
     assert.ok(await safety.readPublic(secondSlug, visitor));
-    await safety.reviewDecision(owner, 'suspend');
+    await reviewer.reviewDecision(owner, 'suspend');
     assert.equal(await safety.readPublic(secondSlug), null);
     assert.equal((await safety.status(owner)).publication, 'suspended');
-    await safety.reviewDecision(owner, 'resume');
+    await reviewer.reviewDecision(owner, 'resume');
     assert.equal((await safety.status(owner)).publication, 'pending');
     await approve();
     await visitorMutate({ action: 'block', slug: secondSlug });
-    await safety.resolveReport(accepted.receipt, now);
-    assert.equal((await safety.reports('')).length, 0);
-    assert.equal(await safety.pruneResolvedReports(now + 89 * 24 * 60 * 60_000), 0);
-    assert.ok(await safety.reportEvidence(accepted.receipt));
-    assert.equal(await safety.pruneResolvedReports(now + 91 * 24 * 60 * 60_000), 1);
-    assert.equal(await safety.reportEvidence(accepted.receipt), null);
+    await reviewer.resolveReport(accepted.receipt, now);
+    assert.equal((await reviewer.reports('')).length, 0);
+    assert.equal(await reviewer.pruneResolvedReports(now + 89 * 24 * 60 * 60_000), 0);
+    assert.ok(await reviewer.reportEvidence(accepted.receipt));
+    assert.equal(await reviewer.pruneResolvedReports(now + 91 * 24 * 60 * 60_000), 1);
+    assert.equal(await reviewer.reportEvidence(accepted.receipt), null);
     await visitorMutate({ action: 'unblock', id: (await safety.status(visitor)).blocked[0].id });
     const finalPublic = await safety.readPublic(secondSlug);
     assert.ok(finalPublic);
@@ -126,9 +150,9 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     assert.ok(unresolved.receipt);
     await visitorMutate({ action: 'block', slug: secondSlug });
     assert.equal(await accounts.deleteAccount(author.session.tokenHash, () => now), true);
-    assert.equal(await safety.reportEvidence(unresolved.receipt), null);
+    assert.equal(await reviewer.reportEvidence(unresolved.receipt), null);
     assert.equal(await safety.readPublic(secondSlug), null);
-    assert.equal(await safety.reportEvidence(accepted.receipt), null);
+    assert.equal(await reviewer.reportEvidence(accepted.receipt), null);
     assert.deepEqual((await safety.status(visitor)).blocked, []);
-  } finally { await pool.end(); }
+  } finally { if (reviewerPool) await reviewerPool.end(); await pool.end(); }
 });
