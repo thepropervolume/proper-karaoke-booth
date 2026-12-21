@@ -284,6 +284,7 @@ export function SingerWorkspace({
   const [accountRoom, setAccountRoom] = useState<{ email: string; slug: string } | null>(null);
   const [room, setRoom] = useState<CurrentRoom | null>(null);
   const [guest, setGuest] = useState<GuestView | null>(null);
+  const [retainedActivityRoom, setRetainedActivityRoom] = useState<number>();
   const switchingTo = useRef<CurrentRoom | null>(null);
   const [switchView, setSwitchView] = useState<GuestView | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -480,27 +481,50 @@ export function SingerWorkspace({
     let lastRefresh = 0;
     let inactiveSince: number | undefined;
     let nativeActive: boolean | undefined;
+    let holdingActivity = false;
+    let activityEpoch = 0;
+    let disposed = false;
     const inForeground = () => nativeActive ?? !document.hidden;
+    const holdActivity = () => {
+      if (!pollLive.current && !holdingActivity) return;
+      holdingActivity = true;
+      activityEpoch++;
+      setRetainedActivityRoom(room.number);
+    };
+    const releaseActivity = () => {
+      if (!holdingActivity || disposed) return;
+      holdingActivity = false;
+      activityEpoch++;
+      setRetainedActivityRoom(previous => previous === room.number ? undefined : previous);
+    };
     const requireFresh = () => room.client.requireFreshSnapshot(view => updateRoom(room.number, view));
-    const refresh = (wake = false) => {
-      if (!inForeground() || inactiveSince !== undefined || (!navigator.onLine && nativeActive !== true)) return;
+    const refresh = (wake = false, settleActivity = false) => {
+      if (!inForeground() || inactiveSince !== undefined) return;
+      if (!navigator.onLine && nativeActive !== true) { if (settleActivity) releaseActivity(); return; }
       const startedAt = Date.now();
+      const epoch = activityEpoch;
       lastRefresh = startedAt;
       if (navigator.onLine) setNetwork(previous => previous.online ? previous : { online: true, reconnectedAt: startedAt });
       void room.client.refresh(view => {
         updateRoom(room.number, view);
+        if (inForeground() && epoch === activityEpoch && view.connection === 'live' &&
+            (view.lastReadStartedAt ?? 0) >= startedAt) releaseActivity();
         // Native HTTP may be reachable before the WebView delivers its online event.
         if (connection.current === room.number && nativeActive === true && view.connection === 'live' &&
             (view.lastReadStartedAt ?? 0) >= startedAt) {
           setNetwork(previous => previous.online ? previous : { online: true, reconnectedAt: startedAt });
         }
-      }, { wake });
+      }, { wake }).finally(() => {
+        // An actual foreground revalidation failure clears the activity. An
+        // overlapping timer read or another suspension cannot settle this hold.
+        if (settleActivity && inForeground() && epoch === activityEpoch) releaseActivity();
+      });
     };
     const active = () => {
       if (!inForeground()) return;
       const now = Date.now();
       const needsRefresh = inactiveSince !== undefined || now - lastRefresh >= 20_000;
-      if (needsRefresh) requireFresh();
+      if (needsRefresh) { holdActivity(); requireFresh(); }
       const connected = navigator.onLine;
       setNetwork(previous => {
         if (connected && (needsRefresh || !previous.online)) return { online: true, reconnectedAt: now };
@@ -509,11 +533,14 @@ export function SingerWorkspace({
       });
       inactiveSince = undefined;
       // Native foreground, pageshow and visibility events can arrive together.
-      if (needsRefresh || now - lastRefresh >= 1_000) refresh(true);
+      if (needsRefresh || now - lastRefresh >= 1_000) refresh(true, needsRefresh);
     };
     const inactive = () => {
       if (inactiveSince !== undefined) return;
       inactiveSince = Date.now();
+      // Fencing the guest session during suspension must not dismiss its last
+      // confirmed lock-screen status. The OS expires/marks that snapshot stale.
+      holdActivity();
       requireFresh();
     };
     const visibilityChanged = () => {
@@ -523,7 +550,8 @@ export function SingerWorkspace({
       }
     };
     const pageHidden = () => { if (nativeActive === undefined) inactive(); };
-    const networkReturned = () => { requireFresh(); refresh(true); };
+    const networkReturned = () => { if (holdingActivity) holdActivity(); requireFresh(); refresh(true, holdingActivity); };
+    const networkLost = () => { releaseActivity(); requireFresh(); };
     const unsubscribeNative = listenForNativeAppState(isActive => {
       nativeActive = isActive;
       if (isActive) active();
@@ -539,15 +567,16 @@ export function SingerWorkspace({
     window.addEventListener('pagehide', pageHidden);
     window.addEventListener('pageshow', active);
     window.addEventListener('online', networkReturned);
-    window.addEventListener('offline', requireFresh);
+    window.addEventListener('offline', networkLost);
     return () => {
+      disposed = true;
       unsubscribeNative();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', visibilityChanged);
       window.removeEventListener('pagehide', pageHidden);
       window.removeEventListener('pageshow', active);
       window.removeEventListener('online', networkReturned);
-      window.removeEventListener('offline', requireFresh);
+      window.removeEventListener('offline', networkLost);
     };
   }, [room, joined]);
 
@@ -917,7 +946,8 @@ export function SingerWorkspace({
   const accountName = connectName || 'Guest';
   const heading = titles[tab];
   const label = roomName || room?.slug || 'Your Room';
-  const lockScreen = useSingerLiveActivity(roomLive && !kiosk, label, playing, turn, turnMinutes);
+  const lockScreen = useSingerLiveActivity(roomLive && !kiosk,
+    !!room && joined && !kiosk && retainedActivityRoom === room.number, label, playing, turn, turnMinutes);
   const haptics = useSingerHaptics(!kiosk, guest, turn, roomLive);
   const applause = useSingerApplause(roomLive ? stage?.applause : undefined, snapshot?.serverNowMs);
   const visibleBrowseSources = sources.filter(source => activeFilter === 'all' || source === activeFilter);

@@ -1,11 +1,10 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
 import { useEffect, useRef, useState } from 'react';
 import type { GuestView } from '../remote/client';
 import type { GuestRotationEntry } from '../domain/guest-stage';
+import { nativeLiveActivityAvailable, pulseNativeHaptic } from './native-live-activity';
 
 const key = 'tpv-singer-haptics';
-const plugin = registerPlugin<{ haptic(options: { kind: 'success' | 'turn' }): Promise<void> }>('TPVLiveActivity');
-export const nativeHapticsAvailable = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('TPVLiveActivity');
+export const nativeHapticsAvailable = nativeLiveActivityAvailable;
 
 function readPreference(): boolean {
   try { return localStorage.getItem(key) !== 'no'; }
@@ -13,7 +12,7 @@ function readPreference(): boolean {
 }
 
 function pulse(kind: 'success' | 'turn') {
-  if (nativeHapticsAvailable() && document.visibilityState === 'visible') void plugin.haptic({ kind }).catch(() => {});
+  if (nativeHapticsAvailable() && document.visibilityState === 'visible') void pulseNativeHaptic(kind);
 }
 
 

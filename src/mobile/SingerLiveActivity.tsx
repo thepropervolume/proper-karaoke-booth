@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { IonToggle } from '@ionic/react';
 import type { GuestNowPlaying, GuestRotationEntry } from '../domain/guest-stage';
-import { clearNativeLiveActivity, getNativeLiveActivityStatus, updateNativeLiveActivity, type NativeLiveActivityStatus } from './native-live-activity';
+import { clearNativeLiveActivity, getNativeLiveActivityStatus, holdNativeLiveActivity, updateNativeLiveActivity, type NativeLiveActivityStatus } from './native-live-activity';
 import './singer-extras.css';
 
 const setting = 'tpv-singer-lock-screen';
@@ -12,7 +12,8 @@ function storedLockScreen() {
   catch { return false; }
 }
 
-export function useSingerLiveActivity(allowed: boolean, room: string, playing: GuestNowPlaying | null | undefined, turn?: GuestRotationEntry, minutes?: number) {
+export function useSingerLiveActivity(allowed: boolean, retainLastConfirmed: boolean, room: string,
+  playing: GuestNowPlaying | null | undefined, turn?: GuestRotationEntry, minutes?: number) {
   const [enabled, setEnabled] = useState(storedLockScreen);
   const [status, setStatus] = useState<NativeLiveActivityStatus>('unsupported');
 
@@ -29,8 +30,10 @@ export function useSingerLiveActivity(allowed: boolean, room: string, playing: G
   useEffect(() => {
     if (allowed && enabled && status === 'available' && (playing || turn))
       void updateNativeLiveActivity(room, playing ?? null, turn, minutes);
+    else if (!allowed && retainLastConfirmed && enabled && status === 'available')
+      void holdNativeLiveActivity();
     else void clearNativeLiveActivity();
-  }, [allowed, enabled, status, room, playing, turn, minutes]);
+  }, [allowed, retainLastConfirmed, enabled, status, room, playing, turn, minutes]);
   useEffect(() => () => { void clearNativeLiveActivity(); }, []);
 
   return { enabled, status, setEnabled(value: boolean) {
