@@ -285,6 +285,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   const blacklist = blacklistMatcher(settings);
   const versionAllowed = (versionId: string) => allowedVersion(state, state.versions.find(version => version.id === versionId), blacklist);
   const superseded = (id: string) => isVersionSuperseded(original.versions, id, settings);
+  const browserAssisted = (id: string) => state.versions.find(version => version.id === id)?.source?.provider === 'singa';
   const useLocalRecording = (versionId: string, hasPartners: boolean): string => {
     if (!localRecordingFor) return versionId;
     const remote = original.versions.find(version => version.id === versionId);
@@ -392,6 +393,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!nonempty(cmd.requestId) || cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Invalid request or singer');
       else if (state.requests.some(r => r.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
+      else if (envelope.actor.role !== 'host' && browserAssisted(cmd.versionId)) reject('NOT_AVAILABLE', 'Ask the host to add this song.');
       else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (!partners) reject('INVALID', 'Choose different singers currently in this show');
       else if (limitMessage) reject('LIMIT', limitMessage);
@@ -419,7 +421,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (envelope.actor.role !== 'singer' || !nonempty(cmd.offerId) || !nonempty(cmd.scope) || cmd.targetId === requesterId ||
           !state.singers.some(singer => singer.id === requesterId && !singer.archived) ||
           !state.singers.some(singer => singer.id === cmd.targetId && !singer.archived)) reject('INVALID', 'Choose another singer in this room.');
-      else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (!versionAllowed(cmd.versionId) || browserAssisted(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
       else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (state.songOffers?.some(offer => offer.id === cmd.offerId) ||
           active.some(offer => offer.scope === cmd.scope && offer.requesterId === requesterId && offer.targetId === cmd.targetId && offer.versionId === cmd.versionId))
@@ -452,7 +454,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (cmd.response === 'decline') { offer.status = 'open'; break; }
       const limit = singerRequestLimit(state, actorId, settings.maxFutureRequestsPerSinger, nowMs);
       if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists.');
-      else if (!versionAllowed(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (!versionAllowed(offer.versionId) || browserAssisted(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
       else if (superseded(offer.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (limit) reject('LIMIT', limit);
       else {

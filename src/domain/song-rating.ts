@@ -25,7 +25,7 @@ export function ratingStorageFor(key: RecordingKey): RatingStorage {
 // particular, two files titled alike must not inherit each other's votes.
 export function recordingKeyFor(source: unknown, fingerprint?: unknown): RecordingKey | null {
   if (source !== undefined && source !== null) {
-    if (!validStreamingSource(source) || source.provider === 'dropbox' || isManagedLibrarySource(source)) return null;
+    if (!validStreamingSource(source) || source.provider === 'dropbox' || source.provider === 'singa' || isManagedLibrarySource(source)) return null;
     return source.provider === 'youtube' ? `youtube:${source.videoId}` : source.provider === 'partytyme' ? `partytyme:consumer:${source.videoId}` : `karafun:${source.catalog}:${source.songId}`;
   }
   return typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint) ? `sha256:${fingerprint}` : null;

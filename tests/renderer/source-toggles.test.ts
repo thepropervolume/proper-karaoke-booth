@@ -6,16 +6,16 @@ import { SearchSourceCheckboxes, SourceToggles } from '../../src/renderer/Source
 import type { SourceVisibility } from '../../src/domain/settings';
 
 const value: SourceVisibility = { local: false, dropbox: true, 'google-drive': true, ftp: true, karaokenerds: true, youtube: false,
-  karafun: true, partytyme: false, sunfly: true, stingray: false };
+  karafun: true, partytyme: false, singa: true, sunfly: true, stingray: false };
 
-test('Sources shows the five regular search controls without claiming an account connection', () => {
+test('Sources shows regular and browser playback source controls without claiming an account connection', () => {
   const html = renderToStaticMarkup(React.createElement(SourceToggles, { value, onSave: async () => {} }));
-  for (const label of ['Filesystem', 'Karaoke Nerds', 'YouTube', 'KaraFun', 'Party Tyme'])
+  for (const label of ['Filesystem', 'Karaoke Nerds', 'YouTube', 'KaraFun', 'Party Tyme', 'Singa'])
     assert.ok(html.includes(`aria-label="Show ${label} in search"`), label);
-  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 5);
-  assert.equal((html.match(/checked=""/g) ?? []).length, 2);
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 6);
+  assert.equal((html.match(/checked=""/g) ?? []).length, 3);
   assert.match(html, /Show in Search/);
-  for (const group of ['My Sources', 'Community', 'Commercial', 'Unmanaged'])
+  for (const group of ['My Sources', 'Community', 'Commercial', 'Browser Playback', 'Unmanaged'])
     assert.ok(html.includes(`<legend>${group}</legend>`));
   assert.doesNotMatch(html, /account connected|Sunfly|Stingray/i);
 });
