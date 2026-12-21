@@ -1,4 +1,4 @@
-import { SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { SONG_OFFERS_HEADER, SONG_INVITATIONS_HEADER } from '../domain/song-offers';
 import { parseRoomModerationCommand } from '../domain/room-moderation';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, parseGuestCatalogRequest } from '../domain/guest-catalog-search';
@@ -10,9 +10,11 @@ import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { isRelaySecret } from '../relay/protocol';
 import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
+import type { GuestSnapshot } from '../remote/client';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
-  Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' | 'roomModeration' | 'guestRoomRules'>> &
+  Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' |
+    'songInvitations' | 'changeSongInvitation' | 'roomModeration' | 'guestRoomRules'>> &
   {
     coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply>;
     accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
@@ -92,7 +94,9 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (roomRulesVersion !== undefined && !isRoomRulesVersion(roomRulesVersion)) throw new Error();
           const roomRules = request.headers[ROOM_RULES_CLIENT_HEADER] === '1'
             ? authority.guestRoomRules?.(bearer, undefined, roomRulesVersion) : undefined;
-          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, catalogSourceFilter, photoReviewRequired, photoLive, ...snapshot } = authority.snapshot(bearer);
+          const hostSnapshot: GuestSnapshot = authority.snapshot(bearer);
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, catalogSourceFilter, photoReviewRequired, photoLive,
+            songInvitationsEnabled: _invitationCapability, ...snapshot } = hostSnapshot;
           const livePhotos = photoLive && request.headers[PHOTO_LIVE_HEADER] === '1';
           result = { ...snapshot,
             ...(roomRules ? { roomRules } : {}),
@@ -100,6 +104,8 @@ export function createGuestApiHandler(authority: GuestAuthority) {
             ...(catalogSourceFilter && request.headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] === '1' ? { catalogSourceFilter: true as const } : {}),
             ...(subscribedSources && request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1' ? { subscribedSources } : {}),
             ...(authority.songOffers && request.headers[SONG_OFFERS_HEADER] === '1' ? { songOffersEnabled: true } : {}),
+            ...(authority.songInvitations && authority.changeSongInvitation && request.headers[SONG_OFFERS_HEADER] === '1' &&
+              request.headers[SONG_INVITATIONS_HEADER] === '1' ? { songInvitationsEnabled: true } : {}),
             ...(livePhotos ? { photoLive: true as const } :
               (photoReviewRequired || photoLive) && request.headers[PHOTO_REVIEW_HEADER] === '1' ? { photoReviewRequired: true as const } : {}),
             ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
@@ -126,6 +132,12 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (!bearer) throw new Error();
           if (exact(payload, []) && authority.songOffers) result = authority.songOffers(bearer);
           else if (exact(payload, ['command']) && authority.changeSongOffer) result = authority.changeSongOffer(bearer, payload.command);
+          else throw new Error();
+          break;
+        case '/api/v1/song-invitations':
+          if (!bearer || request.headers[SONG_INVITATIONS_HEADER] !== '1') throw new Error();
+          if (exact(payload, []) && authority.songInvitations) result = authority.songInvitations(bearer);
+          else if (exact(payload, ['command']) && authority.changeSongInvitation) result = authority.changeSongInvitation(bearer, payload.command);
           else throw new Error();
           break;
         case '/api/v1/outcome':

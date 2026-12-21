@@ -45,6 +45,9 @@
   font-weight: 700;
 }
 .cohost-transport-track-text .cohost-transport-singer { color: var(--accent); }
+.cohost-transport-track.singer-song-link { inline-size: 100%; }
+.cohost-transport-track .cohost-transport-track-text { flex: 1; }
+.cohost-transport-track.singer-song-link > ion-icon { flex: none; color: var(--muted); }
 .cohost-transport-idle {
   margin: .3rem 0;
   color: var(--muted);

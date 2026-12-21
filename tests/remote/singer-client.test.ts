@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, SingerClient, takeInvitation, type GuestJoinIdentity, type GuestSnapshot, type GuestTransport, type GuestView } from '../../src/remote/client';
+import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, SingerClient, takeInvitation, type GuestJoinIdentity, type GuestSnapshot, type GuestTransport, type GuestView, type Song } from '../../src/remote/client';
 import { httpsGuestTransport } from '../../src/remote/transport';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
 
@@ -119,6 +119,9 @@ test('an uncertain applause checks its original receipt before another applause'
   await client.checkOutcome(listen);
   assert.equal(outcomeId, 'secret-3');
   assert.equal(client.state().uncertain, false);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'applause' });
+  await client.refresh(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'applause' });
 });
 
 test('join retries a lost response with exactly the same identity and never exposes secrets in view', async () => {
@@ -151,6 +154,9 @@ test('uncertain request is never replayed; outcome lookup and reconnect retain t
   assert.equal(resume, 'secret-2');
   assert.equal(outcomeId, 'secret-3');
   assert.equal(client.state().uncertain, false);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
+  await client.refresh(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
 });
 
 test('a proven rolled-back join conflict can acquire a fresh revision and retry', async () => {
@@ -736,4 +742,175 @@ test('foreground freshness gates new email sharing while preserving read and rev
   await client.refresh(listen, { wake: true });
   assert.equal(await client.roomEmail('account-token', 'share'), true);
   assert.deepEqual(actions, ['read', 'clear', 'share']);
+});
+
+test('independent song reference lookup preserves the visible search and enables only catalog-issued request and offer IDs', async () => {
+  const transport = fake();
+  const visible: Song = { id: 'song-visible', title: 'Current Search', artist: 'Other Artist', source: 'local' };
+  const first: Song = { id: 'grant-first', title: 'Saved Song', artist: 'Saved Artist', source: 'karafun', recordingId: 'karafun:catalog:123' };
+  const second: Song = { id: 'grant-second', title: 'Saved Song', artist: 'Saved Artist', source: 'local' };
+  transport.snapshot = async () => ({ ...show(), sources: ['local', 'karafun'], subscribedSources: ['karafun'],
+    catalogSourceFilter: true, songOffersEnabled: true });
+  transport.songOffers = async () => ({ revision: 4, pointsEnabled: false, singers: [{ id: 'target-singer', name: 'Other Singer' }], offers: [] });
+  const calls: Array<{ offset: number; query?: string; source?: string }> = [];
+  transport.catalog = async (session, offset, limit, query, source) => {
+    assert.equal(session, 'private-session');
+    assert.equal(limit, 50);
+    calls.push({ offset, query, source });
+    if (query === 'Current Search') return { revision: 4, items: [visible], nextOffset: 50 };
+    assert.equal(query, 'Saved Song');
+    return { revision: 4, items: [offset ? second : first], nextOffset: offset ? null : 50 };
+  };
+  const requests: Array<Parameters<GuestTransport['submit']>[1]> = [];
+  const offers: Array<Parameters<NonNullable<GuestTransport['changeSongOffer']>>[1]> = [];
+  transport.submit = async (_session, command) => { requests.push(command); return { ok: true, revision: 4 }; };
+  transport.changeSongOffer = async (_session, command) => { offers.push(command); return { ok: true, revision: 4 }; };
+
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.search('Current Search', listen, 'local');
+  assert.equal(await client.request('old-saved-handle', listen), false);
+  assert.equal(await client.offerSong('old-saved-handle', 'target-singer', listen), false);
+  const before = client.state();
+  assert.deepEqual(await client.lookupReferenceSongs('  Saved Song  '), { songs: [first], nextOffset: 50 });
+  await assert.rejects(client.lookupReferenceSongs('A Different Song', 50));
+  await assert.rejects(client.lookupReferenceSongs('Saved Song', 100));
+  assert.deepEqual(await client.lookupReferenceSongs('Saved Song', 50), { songs: [first, second], nextOffset: null });
+  assert.deepEqual(client.state(), before);
+  assert.deepEqual(calls, [
+    { offset: 0, query: 'Current Search', source: 'local' },
+    { offset: 0, query: 'Saved Song', source: undefined },
+    { offset: 50, query: 'Saved Song', source: undefined }
+  ]);
+  assert.equal(await client.request(first.id, listen), true);
+  assert.equal(await client.offerSong(second.id, 'target-singer', listen), true);
+  assert.deepEqual(requests.map(command => command.versionId), [first.id]);
+  assert.deepEqual(offers.map(command => command.action === 'offer' ? [command.versionId, command.targetId] : null),
+    [[second.id, 'target-singer']]);
+  assert.equal(client.state().catalogQuery, 'Current Search');
+  assert.equal(client.state().catalogSource, 'local');
+  assert.deepEqual(client.state().songs, [visible]);
+
+  client.clearReferenceCatalog();
+  assert.equal(await client.request(first.id, listen), false);
+  assert.equal(await client.offerSong(second.id, 'target-singer', listen), false);
+  assert.equal(requests.length, 1);
+  assert.equal(offers.length, 1);
+  assert.equal(await client.request(visible.id, listen), true, 'The ordinary visible search is still actionable.');
+});
+
+test('a reference lookup filters unsubscribed providers and revocation fences previously granted and late results', async () => {
+  const transport = fake();
+  let subscribedSources: GuestSnapshot['subscribedSources'] = ['karafun'];
+  const paid: Song = { id: 'grant-paid', title: 'Known Song', artist: 'Artist', source: 'karafun', recordingId: 'karafun:catalog:123' };
+  const unsubscribed: Song = { id: 'grant-unsubscribed', title: 'Known Song', artist: 'Artist', source: 'partytyme', recordingId: 'partytyme:consumer:456' };
+  const local: Song = { id: 'grant-local', title: 'Known Song', artist: 'Artist', source: 'local' };
+  transport.snapshot = async () => ({ ...show(), sources: ['local', 'karafun', 'partytyme'], subscribedSources, songOffersEnabled: true });
+  transport.songOffers = async () => ({ revision: 4, pointsEnabled: false, singers: [{ id: 'target-singer', name: 'Target' }], offers: [] });
+  let release!: (page: Awaited<ReturnType<GuestTransport['catalog']>>) => void;
+  transport.catalog = async (_session, offset) => offset > 0 ? new Promise(resolve => { release = resolve; })
+    : { revision: 4, items: [paid, unsubscribed, local], nextOffset: 50 };
+  const sent: string[] = [];
+  transport.submit = async (_session, command) => { sent.push(command.versionId); return { ok: true, revision: 4 }; };
+  transport.changeSongOffer = async (_session, command) => {
+    if (command.action === 'offer') sent.push(command.versionId);
+    return { ok: true, revision: 4 };
+  };
+
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  assert.deepEqual(await client.lookupReferenceSongs('Known Song'), { songs: [paid, local], nextOffset: 50 });
+  assert.equal(await client.request(unsubscribed.id, listen), false);
+  const pending = client.lookupReferenceSongs('Known Song', 50);
+  const rejected = assert.rejects(pending, /room changed/i);
+  subscribedSources = [];
+  await client.refresh(listen);
+  release({ revision: 4, items: [paid], nextOffset: null });
+  await rejected;
+  assert.equal(await client.request(paid.id, listen), false);
+  assert.equal(await client.offerSong(paid.id, 'target-singer', listen), false);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await client.lookupReferenceSongs('Known Song'), { songs: [local], nextOffset: 50 });
+  assert.equal(await client.request(local.id, listen), true);
+  assert.deepEqual(sent, [local.id]);
+});
+
+test('closing song details and a background wake invalidate a suspended reference lookup and its grants', async () => {
+  const transport = fake();
+  const song: Song = { id: 'lookup-song', title: 'Known Song', artist: 'Artist', source: 'local' };
+  let release!: (page: Awaited<ReturnType<GuestTransport['catalog']>>) => void;
+  let delayed = true;
+  transport.catalog = async () => delayed ? new Promise(resolve => { release = resolve; })
+    : { revision: 4, items: [song], nextOffset: null };
+  const page = { revision: 4, items: [song], nextOffset: null };
+  let submits = 0;
+  transport.submit = async () => { submits++; return { ok: true, revision: 4 }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+
+  const closing = client.lookupReferenceSongs('Known Song');
+  const closed = assert.rejects(closing, /room changed/i);
+  client.clearReferenceCatalog();
+  release(page);
+  await closed;
+  assert.equal(await client.request(song.id, listen), false);
+
+  const background = client.lookupReferenceSongs('Known Song');
+  const fenced = assert.rejects(background, /room changed/i);
+  client.requireFreshSnapshot(listen);
+  await assert.rejects(client.lookupReferenceSongs('Known Song'), /reconnect/i);
+  await client.refresh(listen, { wake: true });
+  release(page);
+  await fenced;
+  assert.equal(client.state().connection, 'live');
+  assert.equal(await client.request(song.id, listen), false);
+  assert.equal(submits, 0);
+  delayed = false;
+  assert.deepEqual(await client.lookupReferenceSongs('Known Song'), { songs: [song], nextOffset: null });
+  assert.equal(await client.request(song.id, listen), true);
+  assert.equal(submits, 1);
+});
+
+test('reading a continuation never extends old reference grants beyond their lookup lifetime', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000 });
+  const transport = fake();
+  const first: Song = { id: 'old-grant', title: 'Known Song', artist: 'Artist', source: 'local' };
+  const second: Song = { id: 'new-grant', title: 'Known Song', artist: 'Artist', source: 'local' };
+  const renewed = { ...first, id: 'renewed-grant' };
+  let renew = false;
+  transport.catalog = async (_session, offset) => ({
+    revision: 4, items: [offset ? second : renew ? renewed : first], nextOffset: offset ? null : 50
+  });
+  const sent: string[] = [];
+  transport.submit = async (_session, command) => { sent.push(command.versionId); return { ok: true, revision: 4 }; };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  await client.lookupReferenceSongs('Known Song');
+  t.mock.timers.tick(8 * 60_000 - 1);
+  await client.lookupReferenceSongs('Known Song', 50);
+  t.mock.timers.tick(1);
+  assert.equal(await client.request(first.id, listen), false);
+  assert.deepEqual(sent, []);
+  renew = true;
+  await client.lookupReferenceSongs('Known Song');
+  assert.equal(await client.request(first.id, listen), false);
+  assert.equal(await client.request(renewed.id, listen), true);
+  assert.deepEqual(sent, [renewed.id]);
+});
+
+test('only confirmed successful interactions advance the native feedback sequence', async () => {
+  const transport = fake();
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  assert.equal(client.state().confirmedInteraction, undefined);
+  assert.equal(await client.request('song-123', listen), true);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
+  transport.submit = async () => ({ ok: false, code: 'NOT_AVAILABLE', message: 'Unavailable', revision: 5 });
+  assert.equal(await client.request('song-123', listen), false);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
+  transport.applaud = async () => ({ ok: true, revision: 6 });
+  await client.applaud(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 2, kind: 'applause' });
+  await client.refresh(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 2, kind: 'applause' });
 });

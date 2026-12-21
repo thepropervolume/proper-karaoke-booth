@@ -3,13 +3,18 @@ import type { SingerProfileDetails } from '../domain/singer-profile-details';
 import { isUnverifiedBoothPassword, SITE_ONLY_PASSWORD } from './mobile-accounts';
 import type { AccountLink, AccountSession, AccountStore, BoothAccount, SingerProfileChanges } from './mobile-accounts';
 import type { VerifiedSiteAccount } from './site-account-proof';
+import type { SingerSongbook, SongbookSaveResult } from '../domain/singer-songbook';
+import { advanceSongbook, publicSongbookProfile, readStoredSongbook, songbookReceipt, type StoredSongbookRow } from './songbook';
 
 type AccountRow = RowDataPacket & BoothAccount;
 type LinkRow = RowDataPacket & AccountLink;
 const ACCOUNT_COLUMNS = 'a.id,a.email,a.name,a.password_hash AS passwordHash';
 const LINK_COLUMNS = 'email,kind AS type,name,password_hash AS passwordHash,account_id AS accountId,expires_at AS expires';
+const SONGBOOK_COLUMNS = 's.revision,s.data_json AS dataJson,s.public_slug AS publicSlug,s.operations_json AS operationsJson';
+type SongbookRow = RowDataPacket & StoredSongbookRow;
 
 export class MySqlMobileAccountStore implements AccountStore {
+  songbookEnabled = false;
   constructor(private readonly pool: Pool) {}
 
   async check(): Promise<void> {
@@ -17,6 +22,25 @@ export class MySqlMobileAccountStore implements AccountStore {
     await this.pool.execute(`SELECT ${LINK_COLUMNS},token_hash FROM booth_account_links LIMIT 0`);
     await this.pool.execute('SELECT token_hash,account_id,expires_at FROM booth_account_sessions LIMIT 0');
     await this.pool.execute('SELECT account_id,pronouns,bio,avatar FROM booth_account_profiles LIMIT 0');
+    // An older or not-yet-migrated account database must continue to serve existing account features.
+    this.songbookEnabled = await this.checkSongbook().catch(() => false);
+  }
+
+  private async checkSongbook(): Promise<boolean> {
+    await this.pool.execute(`SELECT s.account_id,${SONGBOOK_COLUMNS} FROM booth_account_songbooks s LIMIT 0`);
+    const [indices] = await this.pool.execute<(RowDataPacket & { indexName: string; columnName: string })[]>(`
+      SELECT INDEX_NAME AS indexName,MAX(COLUMN_NAME) AS columnName FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='booth_account_songbooks' AND NON_UNIQUE=0
+      GROUP BY INDEX_NAME HAVING COUNT(*)=1 AND MAX(SUB_PART) IS NULL`);
+    const [cascade] = await this.pool.execute<RowDataPacket[]>(`
+      SELECT k.CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+      INNER JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA
+      AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND r.TABLE_NAME=k.TABLE_NAME
+      WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME='booth_account_songbooks' AND k.COLUMN_NAME='account_id'
+      AND k.REFERENCED_TABLE_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME='booth_accounts'
+      AND k.REFERENCED_COLUMN_NAME='id' AND r.DELETE_RULE='CASCADE'`);
+    return indices.some(row => row.indexName === 'PRIMARY' && row.columnName === 'account_id') &&
+      indices.some(row => row.columnName === 'public_slug') && cascade.length === 1;
   }
 
   async checkSite(): Promise<void> {
@@ -44,6 +68,66 @@ export class MySqlMobileAccountStore implements AccountStore {
     await this.pool.execute(`INSERT INTO booth_account_profiles (account_id,pronouns,bio,avatar) VALUES (?,'',?,?)
       ON DUPLICATE KEY UPDATE bio=IF(?,?,bio),avatar=IF(?,?,avatar)`,
       [accountId, bio, avatar, changes.bio !== undefined, bio, changes.avatar !== undefined, avatar]);
+  }
+
+  async getSongbook(accountId: number) {
+    const [rows] = await this.pool.execute<SongbookRow[]>(
+      `SELECT ${SONGBOOK_COLUMNS} FROM booth_account_songbooks s WHERE s.account_id=?`, [accountId]);
+    return songbookReceipt(readStoredSongbook(rows[0]));
+  }
+
+  async saveSongbook(tokenHash: string, expectedRevision: number, data: SingerSongbook, operationId: string, now: () => number): Promise<SongbookSaveResult> {
+    const owner = await this.session(tokenHash, now());
+    if (!owner) return { kind: 'unauthorized' };
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      // Serialize first writes, updates, and account deletion on the same existing account row.
+      // Recheck authorization under that lock so a concurrent logout/reset/delete cannot authorize a late save.
+      const [accounts] = await connection.execute<RowDataPacket[]>('SELECT id FROM booth_accounts WHERE id=? FOR UPDATE', [owner.id]);
+      const [sessions] = await connection.execute<(RowDataPacket & { expiresAt: number })[]>(
+        'SELECT expires_at AS expiresAt FROM booth_account_sessions WHERE token_hash=? AND account_id=? FOR UPDATE',
+        [tokenHash, owner.id]);
+      if (!accounts.length || !sessions[0] || sessions[0].expiresAt <= now()) {
+        await connection.rollback();
+        return { kind: 'unauthorized' };
+      }
+      const [rows] = await connection.execute<SongbookRow[]>(
+        `SELECT ${SONGBOOK_COLUMNS} FROM booth_account_songbooks s WHERE s.account_id=? FOR UPDATE`, [owner.id]);
+      const current = readStoredSongbook(rows[0]);
+      if (current.operations.includes(operationId) || current.revision !== expectedRevision) {
+        await connection.commit();
+        return { kind: current.operations.includes(operationId) ? 'saved' : 'conflict', songbook: songbookReceipt(current) };
+      }
+      const next = advanceSongbook(current, data, operationId);
+      const dataJson = JSON.stringify(next.data), operationsJson = JSON.stringify(next.operations);
+      // The account lock covers first creation. Explicitly scope any update by account ID,
+      // so a conflicting public slug aborts the write instead of updating the wrong row.
+      if (rows.length) {
+        await connection.execute(`UPDATE booth_account_songbooks SET revision=?,data_json=?,public_slug=?,operations_json=? WHERE account_id=?`,
+          [next.revision, dataJson, next.publicSlug, operationsJson, owner.id]);
+      } else {
+        await connection.execute(`INSERT INTO booth_account_songbooks (account_id,revision,data_json,public_slug,operations_json) VALUES (?,?,?,?,?)`,
+          [owner.id, next.revision, dataJson, next.publicSlug, operationsJson]);
+      }
+      await connection.commit();
+      return { kind: 'saved', songbook: songbookReceipt(next) };
+    } catch (error) {
+      try { await connection.rollback(); }
+      catch { connection.destroy(); }
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async publicSongbook(slug: string) {
+    // One read of the current publication state makes old links stop working on unpublish or account deletion.
+    const [rows] = await this.pool.execute<(SongbookRow & { name: string; bio: string | null; avatar: string | null })[]>(
+      `SELECT ${SONGBOOK_COLUMNS},a.name,p.bio,p.avatar FROM booth_account_songbooks s INNER JOIN booth_accounts a ON s.account_id=a.id
+      LEFT JOIN booth_account_profiles p ON a.id=p.account_id WHERE s.public_slug=?`, [slug]);
+    const row = rows[0];
+    return row?.publicSlug === slug ? publicSongbookProfile(readStoredSongbook(row), row.name, row.bio ?? '', row.avatar) : null;
   }
 
   async account(email: string): Promise<BoothAccount | null> {

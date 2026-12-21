@@ -1,0 +1,50 @@
+[Unit]
+Description=TPV optional Spotify artist-import egress gateway
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/tpv-queue-relay/spotify-artists.env
+ConditionPathExists=/etc/tpv-queue-relay/spotify-artists.token
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=tpv-spotify-artists
+Group=tpv-spotify-artists
+UMask=0077
+WorkingDirectory=/opt/tpv-queue-relay
+RuntimeDirectory=tpv-spotify-artists
+RuntimeDirectoryMode=0700
+Environment=NODE_ENV=production
+Environment=TPV_QUEUE_PUBLIC_ORIGIN=https://queue.thepropervolume.com
+Environment=TPV_SPOTIFY_ARTISTS_TOKEN_FILE=/run/tpv-spotify-artists/spotify-artists.token
+EnvironmentFile=/etc/tpv-queue-relay/spotify-artists.env
+LoadCredential=spotify-artists.token:/etc/tpv-queue-relay/spotify-artists.token
+ExecStartPre=/usr/bin/install -m0400 %d/spotify-artists.token /run/tpv-spotify-artists/spotify-artists.token
+ExecStart=/opt/tpv-queue-relay/node /opt/tpv-queue-relay/spotify-artists-gateway.cjs
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=25s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=128
+TasksMax=24
+MemoryMax=160M
+
+[Install]
+WantedBy=multi-user.target

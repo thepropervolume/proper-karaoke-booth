@@ -217,3 +217,38 @@ test('snapshot preserves an already-awarded room bonus without awarding it again
     assert.equal(state.points?.accounts.find(account => account.singerId === 'lead')?.points, 96);
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('show snapshot preserves a consented duet and rejects an invalid invitation mode', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tpv-backup-room-invitations-'));
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrateShowSchema(db);
+    let state = createInitialState('show-invitation-1', 'epoch-invitation-1'), sequence = 0;
+    const send = (command: Command, actor: { role: 'host' | 'singer'; id: string } = { role: 'host', id: 'host' }) => {
+      const result = applyCommand(state, { commandId: `invitation-${++sequence}`, showId: state.showId, hostEpoch: state.hostEpoch,
+        expectedRevision: state.revision, actor, command }, DEFAULT_SETTINGS, 1000, { songSeenBefore: () => false });
+      assert.equal(result.outcome.ok, true, JSON.stringify(result.outcome)); state = result.state;
+    };
+    send({ type: 'addSinger', singer: { id: 'inviter', name: 'Inviter' } });
+    send({ type: 'addSinger', singer: { id: 'recipient', name: 'Recipient' } });
+    send({ type: 'addVersion', version: { id: 'version-1', title: 'Song', artist: 'Artist', rating: 'clean' } });
+    send({ type: 'offerSong', mode: 'duet', offerId: 'invitation-id-1', targetId: 'recipient', versionId: 'version-1', scope: 'lan' },
+      { role: 'singer', id: 'inviter' });
+    send({ type: 'respondToSongOffer', invitation: true, offerId: 'invitation-id-1', requestId: 'duet-request-1', response: 'accept', scope: 'lan' },
+      { role: 'singer', id: 'recipient' });
+    db.prepare('INSERT INTO show_state VALUES (1, ?)').run(JSON.stringify(state));
+    const snapshot = join(dir, 'backup.sqlite'), restored = join(dir, 'restored.sqlite');
+    await createShowSnapshot(db, snapshot); await restoreShowSnapshotToNewFile(snapshot, restored);
+    const copy = new Store<ShowState>(restored);
+    try {
+      const recovered = copy.load()!;
+      assert.deepEqual(recovered.songInvitations, state.songInvitations);
+      assert.equal(recovered.requests[0].singerId, 'recipient');
+      assert.equal(recovered.requests[0].coSingerId, 'inviter');
+    } finally { copy.close(); }
+    const invalid = structuredClone(state);
+    Object.assign(invalid.songInvitations![0], { mode: 'unknown' });
+    db.prepare('UPDATE show_state SET value=? WHERE id=1').run(JSON.stringify(invalid));
+    await assert.rejects(createShowSnapshot(db, join(dir, 'invalid.sqlite')));
+  } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
+});

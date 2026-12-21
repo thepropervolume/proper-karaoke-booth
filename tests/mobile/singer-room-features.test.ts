@@ -38,6 +38,13 @@ test('performance history keeps host-confirmed completions once per show and ski
   assert.deepEqual(history, [{ key: 'show1:one', title: 'A Song', artist: 'The Artist', observedAt: 1_000 }]);
   assert.equal(mergePerformances(history, snapshot, songs, 2_000), history);
   assert.equal(mergePerformances(history, { ...snapshot, showId: 'show2' }, songs, 3_000).length, 2);
+  assert.deepEqual(mergePerformances([], snapshot, songs, 1_000, 'room-one')[0], {
+    ...history[0], roomId: 'room-one', id: 'song',
+  });
+  const provider = new Map<string, Song>([[song.id, { ...song, source: 'karaokenerds', recordingId: 'youtube:Video123456' }]]);
+  assert.deepEqual(mergePerformances([], snapshot, provider, 1_000, 'room-one')[0], {
+    ...history[0], source: 'karaokenerds', recordingId: 'youtube:Video123456',
+  });
 });
 
 test('guest-stage projection drops private clap metadata and tolerates older hosts', () => {

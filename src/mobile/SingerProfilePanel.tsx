@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { SignedInAccount } from './account';
+import type { AccountSongbook } from './useAccountSongbook';
 import {
   loadSingerProfile, parseSingerProfile, saveSingerProfile, singerRecordingIdentity, starredPlaylist, starredPlaylistName,
   type SingerPlaylistRecording, type SingerProfileAction,
@@ -6,13 +8,15 @@ import {
 
 const messageFrom = (error: unknown) => error instanceof Error ? error.message : 'That change could not be saved.';
 
-export function useSingerProfile(guestName?: string) {
+export function useSingerProfile(guestName?: string, account?: SignedInAccount | null, songbook?: AccountSongbook) {
   const [profile, setProfile] = useState(() => parseSingerProfile(undefined));
   const [loaded, setLoaded] = useState<{ guestName?: string } | null>(null);
   const [storageError, setStorageError] = useState('');
   const currentGuest = useRef(guestName);
   currentGuest.current = guestName;
-  const ready = loaded !== null && loaded.guestName === guestName;
+  const localReady = loaded !== null && loaded.guestName === guestName;
+  const cloud = account && songbook ? songbook : undefined;
+  const ready = cloud ? cloud.ready : localReady;
   useEffect(() => {
     let active = true;
     setLoaded(null);
@@ -24,11 +28,13 @@ export function useSingerProfile(guestName?: string) {
   }, [guestName]);
   async function apply(action: SingerProfileAction): Promise<void> {
     if (!ready) throw new Error(storageError || 'Wait for your singer profile to load.');
+    if (cloud && action.type !== 'identity') { await cloud.apply({ type: 'playlist', action }); return; }
     const next = await saveSingerProfile(action, guestName);
     if (currentGuest.current === guestName) setProfile(next);
   }
   return {
-    profile, ready, storageError,
+    profile: cloud && account ? { format: 1 as const, displayName: account.account.name, email: account.account.email, playlists: cloud.data.playlists } : profile,
+    ready, storageError: cloud?.storageError ?? storageError, deviceProfile: profile, deviceReady: localReady,
     saveIdentity: (displayName: string, email: string) => apply({ type: 'identity', displayName, email }),
     createPlaylist: (name: string, recording?: SingerPlaylistRecording) => apply({ type: 'create-playlist', playlistId: crypto.randomUUID(), name, recording }),
     renamePlaylist: (playlistId: string, name: string) => apply({ type: 'rename-playlist', playlistId, name }),

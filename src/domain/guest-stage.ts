@@ -14,6 +14,7 @@ export type GuestRotationEntry = {
   position: number;
   status: 'queued' | 'preparing';
   ownRequestId?: string;
+  durationSeconds?: number;
   participating?: true;
 };
 export type GuestNowPlaying = {
@@ -79,6 +80,8 @@ export function projectGuestStage(value: unknown): GuestStage | null {
         (row.ownRequestId !== undefined && !guestStageText(row.ownRequestId, 500)) ||
         (row.participating !== undefined && row.participating !== true)) return null;
     queue.push({ ...details, position: row.position, status: row.status,
+      ...(typeof row.durationSeconds === 'number' && Number.isFinite(row.durationSeconds) && row.durationSeconds > 0 && row.durationSeconds <= 86400
+        ? { durationSeconds: row.durationSeconds } : {}),
       ...(row.ownRequestId === undefined ? {} : { ownRequestId: row.ownRequestId }),
       ...(row.participating === true ? { participating: true } : {}) });
   }

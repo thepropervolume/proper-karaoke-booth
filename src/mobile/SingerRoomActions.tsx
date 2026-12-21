@@ -7,8 +7,13 @@ import { guestPhotoInstruction, prepareGuestPhoto } from '../remote/photo';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 
 type Props = { client: SingerClient; view: GuestView; listen: (view: GuestView) => void };
+export type SingerSongReference = Pick<Song, 'title' | 'artist' | 'source' | 'recordingId'> & { id?: string; roomId?: string };
+export type OpenSingerSong = (reference: SingerSongReference, opener: HTMLButtonElement) => void;
 
-export function SingerRequests({ client, view, listen, names }: Props & { names: ReadonlyMap<string, Song> }) {
+export function SingerRequests({ client, view, listen, names, onOpenSong }: Props & {
+  names: ReadonlyMap<string, Song>;
+  onOpenSong?: OpenSingerSong;
+}) {
   const locked = view.busy || view.uncertain || view.connection !== 'live';
   const requests = view.snapshot?.requests ?? [];
   return <section className="singer-catalog-group">
@@ -21,11 +26,25 @@ export function SingerRequests({ client, view, listen, names }: Props & { names:
     {requests.length > 0 ? <ul className="mobile-songs">
       {requests.map(request => {
         const song = names.get(request.versionId);
-        const status = request.status === 'accepted' || request.status === 'staged' ? 'Queued' : request.status;
+        const title = request.title ?? song?.title ?? 'Song Request';
+        const artist = request.artist || song?.artist || '';
+        const status = ({ pending: 'Awaiting approval', accepted: 'Queued', staged: 'Ready for stage', playing: 'On stage',
+          completed: 'Completed', skipped: 'Skipped', removed: 'Removed by host', rejected: 'Declined by host', withdrawn: 'Withdrawn' })[request.status];
+        const description = <>
+          <strong>{title}</strong>
+          {artist && <span>{artist}</span>}
+          <span className="singer-request-status" data-status={request.status}>{status}{view.connection !== 'live' && ' · Last seen'}</span>
+        </>;
         return <li key={request.id} className="mobile-song">
-          <div><strong>{request.title ?? song?.title ?? 'Song Request'}</strong>
-            {(request.artist || song?.artist) && <span>{request.artist || song?.artist}</span>}
-            <span className="singer-request-status">{status}</span></div>
+          <div>
+            {onOpenSong ? <button type="button" className="singer-song-link singer-request-song"
+              aria-label={'Song details for ' + title + (artist ? ' by ' + artist : '') + ' · ' + status}
+              onClick={event => onOpenSong({ id: request.versionId, title, artist, source: song?.source,
+                recordingId: song?.recordingId }, event.currentTarget)}>
+              <span className="singer-request-song-copy">{description}</span>
+              <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
+            </button> : description}
+          </div>
           {['pending', 'accepted', 'staged'].includes(request.status) &&
             <button type="button" className="singer-destructive-action" disabled={locked} onClick={() => void client.withdraw(request.id, listen)}>Withdraw</button>}
         </li>;

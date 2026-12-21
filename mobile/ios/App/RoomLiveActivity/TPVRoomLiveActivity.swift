@@ -38,9 +38,14 @@ struct TPVRoomLiveActivity: Widget {
                     .foregroundStyle(accent)
                     .accessibilityLabel("Karaoke Booth")
             } compactTrailing: {
-                Image(systemName: context.isStale ? "clock" : context.state.paused ? "pause" : "music.note")
-                    .foregroundStyle(accent)
-                    .accessibilityLabel(status(context))
+                if !context.isStale, let position = context.state.nextPosition {
+                    Text("#\(position)").font(.caption.weight(.semibold)).foregroundStyle(accent)
+                        .accessibilityLabel("Your queue position \(position)")
+                } else {
+                    Image(systemName: context.isStale ? "clock" : context.state.paused ? "pause" : "music.note")
+                        .foregroundStyle(accent)
+                        .accessibilityLabel(status(context))
+                }
             } minimal: {
                 Image(systemName: "waveform")
                     .foregroundStyle(accent)
@@ -52,6 +57,7 @@ struct TPVRoomLiveActivity: Widget {
 
     private func status(_ context: ActivityViewContext<TPVRoomActivityAttributes>) -> String {
         if context.isStale { return "Last updated in Booth" }
+        if context.state.hasPlaying == false { return "Between songs" }
         return context.state.paused ? "Paused" : "Now Playing"
     }
 
@@ -70,6 +76,18 @@ struct TPVRoomLiveActivity: Widget {
             }
             if showStatus {
                 Text(status(context)).font(.caption2).foregroundStyle(accent)
+            }
+            if let position = context.state.nextPosition, let nextTitle = context.state.nextTitle, !nextTitle.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(context.isStale ? "Last queue position #\(position)" :
+                        context.state.nextPreparing == true ? "Preparing · #\(position)" : "Your turn · #\(position)")
+                        .font(.caption.weight(.semibold)).foregroundStyle(accent)
+                    Text(nextTitle).font(.caption).foregroundStyle(.white).lineLimit(1)
+                    if !context.isStale, let minutes = context.state.nextWaitMinutes {
+                        Text(minutes == 0 ? "Soon · estimate" : "~\(minutes) min · estimate")
+                            .font(.caption2).foregroundStyle(.white.opacity(0.82))
+                    }
+                }.privacySensitive()
             }
             if !context.isStale, let progress = context.state.progress {
                 ProgressView(value: Double(progress), total: 100)

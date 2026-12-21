@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GuestRotationEntry, GuestSongFulfillment } from '../../src/domain/guest-stage';
 import type { DiscoveredRoom } from '../../src/mobile/discovery';
-import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker,
+import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker, FavoriteRoomNoticeTracker,
   type SingerNoticePreferences } from '../../src/mobile/singer-notifications';
 import type { GuestSnapshot } from '../../src/remote/client';
 
@@ -81,9 +81,9 @@ test('nearby alerts require fresh visible Bonjour results, permission opt-in, an
 test('invalid notification preferences cannot enable device alerts', () => {
   assert.equal(parseSingerNoticePreferences('{broken').enabled, false);
   assert.deepEqual(parseSingerNoticePreferences('{"enabled":"yes","turn":9,"nearby":true,"ready":false}'),
-    { enabled: false, turn: 2, nearby: true, ready: false });
+    { enabled: false, turn: 2, nearby: true, ready: false, favoriteRooms: false });
   assert.deepEqual(parseSingerNoticePreferences('{"enabled":true,"turn":0,"nearby":true,"ready":false}'),
-    { enabled: true, turn: 0, nearby: true, ready: false });
+    { enabled: true, turn: 0, nearby: true, ready: false, favoriteRooms: false });
 });
 
 test('the native invitation waits for the first valid nearby room or live singer join', () => {
@@ -109,4 +109,17 @@ test('the invitation defers unseen offers and never reopens after it was seen or
   assert.equal(advanceSingerNoticeInvitation('seen', joined, true), 'seen');
   assert.equal(advanceSingerNoticeInvitation('seen', joined, false), 'dismissed');
   assert.equal(advanceSingerNoticeInvitation('dismissed', joined, true), 'dismissed');
+});
+
+test('favorite room transitions alert only on a verified new opening', () => {
+  const tracker = new FavoriteRoomNoticeTracker();
+  const room = { slug: 'favorite-room', name: 'Favorite Room' };
+  assert.equal(tracker.observe({ ...room, instance: 'one' }), undefined);
+  assert.equal(tracker.observe({ ...room, instance: 'one' }), undefined);
+  assert.equal(tracker.observe({ ...room, instance: null }), undefined);
+  assert.deepEqual(tracker.observe({ ...room, instance: 'two' }),
+    { title: 'Favorite Karaoke Room Open', body: 'Favorite Room is open.' });
+  assert.equal(tracker.observe({ ...room, instance: 'two' }), undefined);
+  tracker.reset();
+  assert.equal(tracker.observe({ ...room, instance: 'three' }), undefined);
 });

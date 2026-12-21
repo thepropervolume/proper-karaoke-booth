@@ -34,3 +34,52 @@ CREATE TABLE IF NOT EXISTS booth_account_profiles (
     avatar MEDIUMTEXT CHARACTER SET ascii COLLATE ascii_bin,
     FOREIGN KEY (account_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+
+-- Songbook and publication state are private account data. An account deletion
+-- also removes its public slug and recent idempotency receipts.
+CREATE TABLE IF NOT EXISTS booth_account_songbooks (
+    account_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    revision INT UNSIGNED NOT NULL,
+    data_json MEDIUMTEXT NOT NULL,
+    public_slug CHAR(43) CHARACTER SET ascii COLLATE ascii_bin UNIQUE,
+    operations_json TEXT CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+
+-- Optional, separate public-profile moderation. Private Songbook access does not require these tables.
+CREATE TABLE IF NOT EXISTS booth_public_profile_reviews (
+    account_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    consent_version VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin,
+    approved_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
+    suspended BOOLEAN NOT NULL DEFAULT FALSE,
+    FOREIGN KEY (account_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS booth_public_profile_blocks (
+    actor_id INT UNSIGNED NOT NULL,
+    subject_id INT UNSIGNED NOT NULL,
+    block_id CHAR(43) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    display_name VARCHAR(60) NOT NULL,
+    PRIMARY KEY (actor_id,subject_id),
+    INDEX booth_public_block_subject (subject_id,actor_id),
+    FOREIGN KEY (actor_id) REFERENCES booth_accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+CREATE TABLE IF NOT EXISTS booth_public_profile_reports (
+    reporter_id INT UNSIGNED NOT NULL,
+    request_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    report_id CHAR(43) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    subject_id INT UNSIGNED NOT NULL,
+    slug CHAR(43) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    content_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    reason ENUM('harassment','threats','inappropriate','spam','other') NOT NULL,
+    details VARCHAR(1000) NOT NULL,
+    snapshot_json MEDIUMTEXT NOT NULL,
+    created_at BIGINT UNSIGNED NOT NULL,
+    resolved_at BIGINT UNSIGNED,
+    PRIMARY KEY (reporter_id,request_id),
+    INDEX booth_public_report_subject (subject_id),
+    INDEX booth_public_report_open (resolved_at,report_id),
+    FOREIGN KEY (reporter_id) REFERENCES booth_accounts(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;

@@ -17,8 +17,8 @@ import { guestSourceForVersion, sourceIsVisible } from '../domain/source-visibil
 import { recordingKeyFor } from '../domain/song-rating';
 import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
-import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
-import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
+import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, parseSongOfferInput, validSongOfferLabel, type SongOfferBoard, type SongInvitationMode } from '../domain/song-offers';
+import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogSong, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { GuestSnapshot, Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_PLAYBACK_DEFERRALS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
@@ -56,6 +56,9 @@ const MAX_ROOM_GUESTS = 200;
 // Existing singer apps refresh at most every 15 seconds while visible.
 export const SINGER_CONNECTION_TIMEOUT_MS = 45_000;
 const MAX_TRACKED_CONNECTIONS = MAX_ROOM_GUESTS * 4;
+// Invitation boards refresh every 25 seconds on live clients. Allow a delayed
+// refresh without treating indefinite offline or legacy recipients as eligible.
+const INVITATION_CLIENT_TIMEOUT_MS = 90_000;
 const MAX_SNAPSHOT_REQUESTS = 50;
 const MAX_SEARCH_CONTINUATIONS = 40;
 const SEARCH_CONTINUATION_MS = 10 * 60_000;
@@ -102,6 +105,7 @@ export class RemoteQueue {
   private guestLibrary?: GuestLibrary;
   private readonly savedLibraryOrders = new Map<SourceId | undefined, SavedLibraryOrder>();
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
+  private readonly invitationClients = new Map<string, { showId: string; hostEpoch: string; scope: string; seenAt: number }>();
   constructor(private readonly db: DatabaseSync, private readonly settings: () => RemoteQueueSettings,
     private readonly onCommitted: (state: ShowState) => void, private readonly now: () => number = Date.now,
     private readonly assertAuthority: (cleanup?: boolean) => void = () => {},
@@ -180,7 +184,7 @@ export class RemoteQueue {
   private closeUnansweredOffers(match: (scope: string) => boolean): ShowState | undefined {
     const state = this.state(true);
     let changed = false;
-    for (const offer of state.songOffers ?? []) {
+    for (const offer of allSongOffers(state)) {
       if (match(offer.scope) && (offer.status === 'offered' || offer.status === 'open')) {
         offer.status = 'closed';
         changed = true;
@@ -298,7 +302,7 @@ export class RemoteQueue {
       state = this.applyRegistration(state, `${registrationId}-retire-${state.revision}`, { type: 'removeSinger', singerId });
       state.singers.find(singer => singer.id === singerId)!.remoteReplaced = true;
     }
-    for (const offer of state.songOffers ?? []) {
+    for (const offer of allSongOffers(state)) {
       if ((offer.status === 'offered' || offer.status === 'open') && (ids.has(offer.requesterId) || ids.has(offer.targetId)))
         offer.status = 'closed';
     }
@@ -360,17 +364,23 @@ export class RemoteQueue {
       committed = state;
       return { session, singerId };
     });
-    for (const singerId of superseded) this.recentGuests.delete(singerId);
+    for (const singerId of superseded) {
+      this.recentGuests.delete(singerId);
+      this.invitationClients.delete(singerId);
+    }
+    this.invitationClients.delete(result.singerId);
     if (committed) this.onCommitted(committed);
     return result;
   }
   resume(resumeSecret: unknown, scope = ''): { session: string; singerId: string } {
     if (!validSecret(resumeSecret)) throw denied();
-    return this.transaction(() => {
+    const result = this.transaction(() => {
       const guest = this.db.prepare('SELECT id, singer_id AS singerId, show_id AS showId, resume_expires AS resumeExpires, revoked FROM remote_guests WHERE resume_hash = ?').get(digest(resumeSecret)) as (Guest & { revoked: number; resumeExpires: number }) | undefined;
       if (!guest || guest.revoked || guest.resumeExpires <= this.now() || guest.showId !== this.state().showId || !this.state().singers.some(s => s.id === guest.singerId && !s.archived) || this.guestScope(guest.id) !== scope) throw denied();
       return { session: this.issueSession(guest.id), singerId: guest.singerId };
     });
+    this.invitationClients.delete(result.singerId);
+    return result;
   }
   private authenticate(token: unknown, scope = ''): Guest {
     return this.authorizedState(token, scope).guest;
@@ -453,8 +463,24 @@ export class RemoteQueue {
   revokeGuest(singerId: string, scope = ''): void {
     this.requireAuthority();
     if (!validId(singerId)) throw new Error('Invalid singer ID.');
-    this.db.prepare("UPDATE remote_guests SET revoked = 1 WHERE singer_id = ? AND show_id = ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ?").run(singerId, this.state().showId, scope);
+    const closed = this.transaction(() => {
+      const state = this.state();
+      this.db.prepare("UPDATE remote_guests SET revoked = 1 WHERE singer_id = ? AND show_id = ? AND COALESCE((SELECT scope_id FROM remote_guest_scopes WHERE guest_id = remote_guests.id), '') = ?").run(singerId, state.showId, scope);
+      let changed = false;
+      for (const invitation of state.songInvitations ?? []) {
+        if (invitation.scope !== (scope || 'lan') || invitation.status !== 'offered' ||
+            invitation.requesterId !== singerId && invitation.targetId !== singerId) continue;
+        invitation.status = 'closed';
+        changed = true;
+      }
+      if (!changed) return undefined;
+      state.revision++;
+      this.save(state);
+      return state;
+    });
     if (this.recentGuests.get(singerId)?.scope === scope) this.recentGuests.delete(singerId);
+    if (this.invitationClients.get(singerId)?.scope === scope) this.invitationClients.delete(singerId);
+    if (closed) this.onCommitted(closed);
   }
   revokeInvitations(scope = ''): void { this.db.prepare("UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_invitation_scopes WHERE token_hash = remote_invitations.token_hash), '') = ?").run(this.state().showId, scope); }
   /** Host-only: permanently close this room and all guest/resume credentials. */
@@ -462,6 +488,9 @@ export class RemoteQueue {
     const showId = this.state(true).showId;
     for (const [singerId, guest] of this.recentGuests) {
       if (guest.showId === showId && guest.scope === scope) this.recentGuests.delete(singerId);
+    }
+    for (const [singerId, guest] of this.invitationClients) {
+      if (guest.showId === showId && guest.scope === scope) this.invitationClients.delete(singerId);
     }
     const closed = this.transaction(() => {
       this.db.prepare("UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_invitation_scopes WHERE token_hash = remote_invitations.token_hash), '') = ?").run(showId, scope);
@@ -492,7 +521,10 @@ export class RemoteQueue {
     let visibleCount = 0;
     for (let index = state.requests.length - 1; index >= 0; index--) {
       const request = state.requests[index];
-      if (request.singerId !== guest.singerId || !visible.has(request.versionId) || !validId(request.versionId)) continue;
+      const duetPartner = state.songInvitations?.some(offer =>
+        offer.mode === 'duet' && offer.requesterId === guest.singerId && offer.claim?.requestId === request.id &&
+        invitationMatchesRequest(offer, request));
+      if (request.singerId !== guest.singerId && !duetPartner || !visible.has(request.versionId) || !validId(request.versionId)) continue;
       visibleCount++;
       const target = ['pending', 'accepted', 'staged', 'playing'].includes(request.status) ? active : recent;
       if (target.length < MAX_SNAPSHOT_REQUESTS) target.push({ index, request });
@@ -536,7 +568,8 @@ export class RemoteQueue {
     };
     const all = orderedFuture(state, settings.rotationMode, this.now()).flatMap(request => {
       const song = describe(request);
-      return song ? [{ title: song.title, artist: song.artist, singer: song.singer,
+      return song ? [{ title: song.title, artist: song.artist, singer: song.singer, version: song.version,
+        tempo: request.adjustments?.tempo,
         status: telemetry?.preparingVersionIds.has(request.versionId) ? 'preparing' : 'queued',
         ...(request.singerId === guest.singerId && guestStageText(request.id, 500) ? { ownRequestId: request.id } : {}),
         ...(partnerIds(request).includes(guest.singerId) ? { participating: true } : {}) }] : [];
@@ -568,7 +601,11 @@ export class RemoteQueue {
     const applause = playing && pulse?.generation === state.playback?.generationId && age >= 0 && age < GUEST_APPLAUSE_WINDOW_MS ? pulse : undefined;
     return projectGuestStage({ nowPlaying: playing, ...(applause ? { applause } : {}), ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}),
       ...(playbackDeferrals.length ? { playbackDeferrals } : {}),
-      queue: all.slice(0, MAX_GUEST_ROTATION).map((row, index) => ({ ...row, position: index + 1 })),
+      queue: all.slice(0, MAX_GUEST_ROTATION).map(({ version, tempo, ...row }, index) => {
+        const duration = (this.remoteCatalog?.savedSong(version) ?? guestCatalogSong(version)).metadata?.durationSeconds;
+        const durationSeconds = duration ? duration * 100 / (tempo || 100) : undefined;
+        return { ...row, position: index + 1, ...(durationSeconds ? { durationSeconds } : {}) };
+      }),
       queueTruncated: all.length > MAX_GUEST_ROTATION });
   }
   private sourceAvailable(version: Version, settings: RemoteQueueSettings): boolean {
@@ -1015,18 +1052,18 @@ export class RemoteQueue {
     return otherId => peers.size > 0 && this.moderationKeys(state.showId, otherId).some(key => peers.has(key));
   }
 
-  private reportSubject(token: unknown, guest: Guest, state: ShowState, scope: string, target: RoomReportTarget,
+  private reportSubject(guest: Guest, state: ShowState, scope: string, target: RoomReportTarget,
     members: RoomModerationMember[], now: number): RoomModerationMember | undefined {
     if (target.kind === 'singer') return members.find(member => member.id === target.id);
     if (target.kind === 'photo') {
       const photo = this.moderation.photos(this.moderationRoom(state, scope), now).find(item => item.id === target.id);
       return photo && { id: photo.singerId, name: photo.name };
     }
-    const offer = state.songOffers?.find(item => item.id === target.id && item.scope === (scope || 'lan'));
+    const offer = allSongOffers(state).find(item => item.id === target.id && item.scope === (scope || 'lan'));
     if (!offer || offer.requesterId === guest.singerId) return undefined;
     // A direct recipient may report an offer they already declined. Other
     // guests must be able to see the open offer in their own board.
-    if (offer.targetId !== guest.singerId && !this.songOffers(token, scope).offers.some(item => item.id === offer.id)) return undefined;
+    if (offer.targetId !== guest.singerId && !this.projectSongOfferBoard(guest, state, scope, false).offers.some(item => item.id === offer.id)) return undefined;
     const name = state.singers.find(singer => singer.id === offer.requesterId)?.name;
     return name && validSongOfferLabel(name, 100) ? { id: offer.requesterId, name } : undefined;
   }
@@ -1073,7 +1110,7 @@ export class RemoteQueue {
       const id = randomUUID();
       this.moderation.saveReceipt(room, state.showId, guest.singerId, actors, command.commandId, fingerprint, id, command.action, now);
       if (command.action === 'report') {
-        const subject = this.reportSubject(token, guest, state, scope, command.target, members, now);
+        const subject = this.reportSubject(guest, state, scope, command.target, members, now);
         const reporter = state.singers.find(singer => singer.id === guest.singerId);
         if (!subject || own(subject.id) || !reporter || !validSongOfferLabel(reporter.name, 100)) throw denied();
         this.moderation.report(state.showId, id, now, command.target, command.reason, reporter.name, subject.name);
@@ -1094,7 +1131,7 @@ export class RemoteQueue {
             const isSubject = (value: string) => memberKeys(value).some(key => keys.includes(key));
             // An unanswered direct offer never comes back after unblocking.
             // Public offers and requests already in the rotation are retained.
-            for (const offer of state.songOffers ?? []) {
+            for (const offer of allSongOffers(state)) {
               if (offer.scope === (scope || 'lan') && offer.status === 'offered' &&
                   (own(offer.requesterId) && isSubject(offer.targetId) || own(offer.targetId) && isSubject(offer.requesterId)))
                 offer.status = 'closed';
@@ -1121,16 +1158,40 @@ export class RemoteQueue {
     });
   }
 
-  songOffers(token: unknown, scope = ''): SongOfferBoard {
+  private invitationEligible(state: ShowState, singerId: string, scope: string): boolean {
+    const proof = this.invitationClients.get(singerId);
+    if (!proof) return false;
+    const age = this.now() - proof.seenAt;
+    return proof.showId === state.showId && proof.hostEpoch === state.hostEpoch && proof.scope === scope &&
+      age >= 0 && age < INVITATION_CLIENT_TIMEOUT_MS;
+  }
+
+  songOffers(token: unknown, scope = '', includeInvitations = false): SongOfferBoard {
     const { guest, state } = this.authorizedState(token, scope);
+    const board = this.projectSongOfferBoard(guest, state, scope, includeInvitations);
+    // Only an actual authenticated board request proves that a recipient's
+    // app is able to render and answer mode-specific invitations. A legacy
+    // board read withdraws an earlier proof without affecting existing turns.
+    this.invitationClients.delete(guest.singerId);
+    if (includeInvitations) {
+      this.invitationClients.set(guest.singerId, { showId: state.showId, hostEpoch: state.hostEpoch, scope, seenAt: this.now() });
+      if (this.invitationClients.size > MAX_TRACKED_CONNECTIONS)
+        this.invitationClients.delete(this.invitationClients.keys().next().value!);
+    }
+    return board;
+  }
+
+  private projectSongOfferBoard(guest: Guest, state: ShowState, scope: string, includeInvitations: boolean): SongOfferBoard {
     const settings = this.settings();
     const members = new Set(this.listGuests(scope).map(singer => singer.singerId));
     const names = new Map(state.singers.filter(singer => validSongOfferLabel(singer.name, 100)).map(singer => [singer.id, singer.name]));
     const blocked = this.blockedOfferContacts(state, guest.singerId, scope);
-    const singers = [...members].filter(id => id !== guest.singerId && names.has(id) && !blocked(id)).map(id => ({ id, name: names.get(id)! }));
+    const singers: SongOfferBoard['singers'] = [...members].filter(id => id !== guest.singerId && names.has(id) && !blocked(id))
+      .map(id => ({ id, name: names.get(id)!, ...(includeInvitations && this.invitationEligible(state, id, scope)
+        ? { invitationEligible: true } : {}) }));
     const versions = new Map(this.catalogVersions(state, '', settings).map(version => [version.id, version]));
     const offers: SongOfferBoard['offers'] = [];
-    for (const offer of state.songOffers ?? []) {
+    for (const offer of includeInvitations ? allSongOffers(state) : state.songOffers ?? []) {
       if (offer.scope !== (scope || 'lan')) continue;
       const mine = offer.requesterId === guest.singerId;
       if (blocked(mine ? offer.targetId : offer.requesterId)) continue;
@@ -1142,39 +1203,45 @@ export class RemoteQueue {
       const target = mine ? names.get(offer.targetId) : undefined;
       offers.push({ id: offer.id, title: version?.title ?? 'Unavailable song', artist: version?.artist ?? '', requester,
         status: !version && ['offered', 'open'].includes(offer.status) ? 'closed' : offer.status,
-        direction: mine ? 'sent' : offer.status === 'offered' ? 'incoming' : 'open', ...(target ? { target } : {}) });
+        direction: mine ? 'sent' : offer.status === 'offered' ? 'incoming' : 'open', ...(target ? { target } : {}),
+        ...('mode' in offer && isSongInvitationMode(offer.mode) && { mode: offer.mode }) });
     }
     return { revision: state.revision, pointsEnabled: settings.pointsEnabled !== false, singers, offers };
   }
 
-  changeSongOffer(token: unknown, input: unknown, scope = ''): Outcome {
-    const change = parseSongOfferInput(input);
+  songInvitations(token: unknown, scope = ''): SongOfferBoard { return this.songOffers(token, scope, true); }
+  changeSongInvitation(token: unknown, input: unknown, scope = ''): Outcome { return this.changeSongOffer(token, input, scope, true); }
+
+  changeSongOffer(token: unknown, input: unknown, scope = '', invitations = false): Outcome {
+    const change = parseSongOfferInput(input, invitations);
     if (!change) throw denied();
     if (change.action === 'offer') {
       const { versionId, targetId, commandId, showId, hostEpoch, expectedRevision } = change;
-      return this.submit(token, { versionId, commandId, showId, hostEpoch, expectedRevision }, scope, targetId);
+      return this.submit(token, { versionId, commandId, showId, hostEpoch, expectedRevision }, scope, targetId, change.mode);
     }
     const guest = this.authenticate(token, scope);
-    const fingerprint = digest(JSON.stringify(change));
+    const fingerprint = digest(JSON.stringify(invitations ? ['invitation', change] : change));
     let committed: ShowState | undefined;
     const outcome = this.transaction(() => {
       const state = this.state(), settings = this.settings();
       const prior = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?').get(guest.id, change.commandId) as Receipt | undefined;
       if (prior) return prior.fingerprint === fingerprint ? JSON.parse(prior.outcome) as Outcome :
         { ok: false as const, code: 'COMMAND_ID_REUSED', message: 'Command ID was reused with different content', revision: state.revision };
-      const offer = state.songOffers?.find(item => item.id === change.offerId && item.scope === (scope || 'lan') &&
+      const offer = (invitations ? state.songInvitations : state.songOffers)?.find(item => item.id === change.offerId && item.scope === (scope || 'lan') &&
         item.requesterId !== guest.singerId && (item.status === 'open' && change.action === 'claim' ||
           item.status === 'offered' && item.targetId === guest.singerId && change.action !== 'claim'));
       const version = state.versions.find(item => item.id === offer?.versionId);
       const commandId = 'remote-' + guest.id + '-' + change.commandId;
       const blocked = offer && this.blockedOfferContacts(state, guest.singerId, scope)(offer.requesterId);
-      const applied = blocked
+      const unavailableInviter = invitations && change.action !== 'decline' && offer &&
+        !this.listGuests(scope).some(singer => singer.singerId === offer.requesterId);
+      const applied = blocked || unavailableInviter
         ? { state, outcome: { ok: false as const, code: 'NOT_AVAILABLE', message: 'This song offer is unavailable.', revision: state.revision } }
         : change.action !== 'decline' && version && !this.catalogSourceAvailable(version, settings, this.remoteCatalog?.sources())
         ? { state, outcome: { ok: false as const, code: 'NOT_AVAILABLE', message: 'This source is unavailable in the host’s room.', revision: state.revision } }
         : applyCommand(state, { commandId, showId: change.showId, hostEpoch: change.hostEpoch, expectedRevision: change.expectedRevision,
           actor: { role: 'singer', id: guest.singerId }, command: { type: 'respondToSongOffer', offerId: change.offerId,
-            scope: scope || 'lan', response: change.action, requestId: commandId } }, settings, this.now(),
+            scope: scope || 'lan', response: change.action, requestId: commandId, ...(invitations && { invitation: true }) } }, settings, this.now(),
           { songSeenBefore: version => songSeenBefore(this.db, version) });
       recordQueuedSongs(this.db, state, applied.state);
       this.save(applied.state);
@@ -1186,7 +1253,7 @@ export class RemoteQueue {
     return outcome;
   }
 
-  submit(token: unknown, input: unknown, scope = '', offerTo?: string): Outcome {
+  submit(token: unknown, input: unknown, scope = '', offerTo?: string, offerMode?: SongInvitationMode): Outcome {
     const guest = this.authenticate(token, scope);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw denied();
     const value = input as Record<string, unknown>;
@@ -1196,6 +1263,7 @@ export class RemoteQueue {
         Object.hasOwn(value, 'adjustments') && (offerTo || !isSingerRequestAdjustments(value.adjustments))) throw denied();
     const request = value as RequestInput;
     const fingerprint = digest(JSON.stringify([request.showId, request.hostEpoch, request.expectedRevision, request.versionId, ...(offerTo ? [offerTo] : []),
+      ...(offerMode ? [offerMode] : []),
       ...(request.adjustments ? [request.adjustments.key ?? null, request.adjustments.tempo ?? null] : [])]));
     let committed: ShowState | undefined;
     const outcome = this.transaction(() => {
@@ -1213,6 +1281,8 @@ export class RemoteQueue {
       if (offerTo && sameState && (!this.listGuests(scope).some(singer => singer.singerId === offerTo) ||
           this.blockedOfferContacts(state, guest.singerId, scope)(offerTo)))
         return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'Choose a singer who has joined this room.', revision: state.revision });
+      if (offerTo && offerMode && sameState && !this.invitationEligible(state, offerTo, scope))
+        return reject({ ok: false, code: 'NOT_AVAILABLE', message: 'Choose a singer using an available, compatible KaraBooth app.', revision: state.revision });
       const online = !version && sameState ? this.remoteCatalog?.resolve(request.versionId, guest.id, state, preferences) : null;
       const commandId = `remote-${guest.id}-${request.commandId}`;
       let staged = state;
@@ -1236,7 +1306,7 @@ export class RemoteQueue {
       const applied = applyCommand(staged, { commandId, showId: request.showId, hostEpoch: request.hostEpoch,
         expectedRevision: online ? staged.revision : request.expectedRevision, actor: { role: 'singer', id: guest.singerId },
         command: offerTo ? { type: 'offerSong', offerId: 'offer-' + digest(JSON.stringify([scope, guest.id, request.commandId])),
-          targetId: offerTo, scope: scope || 'lan', versionId }
+          targetId: offerTo, scope: scope || 'lan', versionId, ...(offerMode && { mode: offerMode }) }
           : { type: 'request', requestId: commandId, singerId: guest.singerId, versionId,
             ...(request.adjustments ? { adjustments: request.adjustments } : {}) } }, preferences, this.now(),
         { songSeenBefore: version => songSeenBefore(this.db, version) });

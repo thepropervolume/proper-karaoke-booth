@@ -42,6 +42,7 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
     ['resume', { resumeSecret: secret }, undefined],
     ['snapshot', {}, secret],
     ['song-offers', {}, secret],
+    ['song-invitations', {}, secret],
     ['cohost', {}, secret],
     ['account-contact', { action: 'read', accountKey: 'a'.repeat(64) }, secret],
     ['moderation', {}, secret],
@@ -62,6 +63,31 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
   }
   for (const operation of ['host', 'play', 'stop', 'readFile', '/api/v1/request', '__proto__']) assert.equal(parseGuestRequest(operation, {}, secret), null);
   assert.equal(parseGuestRequest('join', { joinId: 'join-00001', resumeSecret: secret, name: 'Guest', expectedRevision: 0, invitation: secret }), null);
+});
+
+test('duet and challenge invite commands are available only through the separate negotiated operation', () => {
+  const offer = { ...command, action: 'offer', targetId: 'singer-0002', versionId: song.id, mode: 'duet' };
+  assert.equal(parseGuestRequest('song-offers', { command: offer }, secret), null);
+  assert.deepEqual(parseGuestRequest('song-invitations', { command: offer }, secret)?.payload, { command: offer });
+  assert.equal(parseGuestRequest('song-invitations', { command: { ...offer, mode: 'unknown' } }, secret), null);
+  assert.equal(parseGuestRequest('song-invitations', { command: { ...offer, requesterId: 'singer-0001' } }, secret), null);
+  assert.equal(parseGuestRequest('song-invitations', { command: { ...command, action: 'claim', offerId: requestId } }, secret), null);
+  const board = { revision: 3, pointsEnabled: true, singers: [], offers: [{
+    id: 'invite-0001', title: 'Amateur', artist: 'Nada Surf', requester: 'Other Singer', status: 'offered', direction: 'incoming', mode: 'duet',
+  }] };
+  assert.equal(projectGuestResponse('song-offers', 200, board), null, 'A legacy offer board cannot accept mode-specific fields.');
+  assert.deepEqual(projectGuestResponse('song-invitations', 200, board)?.body, board);
+  const eligibleBoard = { ...board, singers: [{ id: 'singer-0002', name: 'Other Singer', invitationEligible: true }] };
+  assert.deepEqual(projectGuestResponse('song-invitations', 200, eligibleBoard)?.body, eligibleBoard);
+  assert.equal(projectGuestResponse('song-offers', 200, { ...eligibleBoard, offers: [] }), null);
+  assert.equal(projectGuestResponse('song-invitations', 200, { ...eligibleBoard, singers: [
+    { ...eligibleBoard.singers[0], invitationEligible: false }] }), null);
+  assert.equal(projectGuestResponse('song-invitations', 200, { ...board, offers: [{ ...board.offers[0], status: 'open', direction: 'open' }] }), null);
+  const hostSnapshot = { ...snapshot, songOffersEnabled: true, songInvitationsEnabled: true };
+  assert.equal(projectGuestResponse('snapshot', 200, hostSnapshot)?.body?.songInvitationsEnabled, true);
+  const legacy = projectGuestResponse('snapshot', 200, hostSnapshot, true, true, true, true, true, true, true, true, true, true, true, true, false);
+  assert.equal(legacy?.body?.songInvitationsEnabled, undefined);
+  assert.equal(legacy?.body?.songOffersEnabled, true);
 });
 
 test('room moderation requests cannot supply actor identities or host actions', () => {

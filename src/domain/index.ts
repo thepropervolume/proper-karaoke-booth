@@ -9,7 +9,8 @@ import { isVersionSuperseded, supersededRecordingIds, SUPERSEDED_RECORDING, type
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
-import { MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS, type SongOffer } from './song-offers';
+import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS,
+  type SongOffer, type SongInvitation, type SongInvitationMode } from './song-offers';
 import { validTrackDate } from './latest-tracks';
 import { sourceForVersion } from './source-visibility';
 import { availableSingerName } from './singer-names';
@@ -43,8 +44,8 @@ export type Command =
   | { type: 'setSingerAvailability'; singerId: string; minutes: number; releaseStaged?: boolean }
   | { type: 'holdSinger'; singerId: string }
   | ({ type: 'request'; requestId: string; singerId: string | null; versionId: string; adjustments?: SingerRequestAdjustments } & SingerPartners)
-  | { type: 'offerSong'; offerId: string; versionId: string; targetId: string; scope: string }
-  | { type: 'respondToSongOffer'; offerId: string; response: 'accept' | 'decline' | 'claim'; requestId: string; scope: string }
+  | { type: 'offerSong'; offerId: string; versionId: string; targetId: string; scope: string; mode?: SongInvitationMode }
+  | { type: 'respondToSongOffer'; offerId: string; response: 'accept' | 'decline' | 'claim'; requestId: string; scope: string; invitation?: true }
   | { type: 'accept'; requestId: string }
   | { type: 'removeRequest'; requestId: string }
   | { type: 'promoteRequest'; requestId: string }
@@ -79,6 +80,8 @@ export type ShowState = {
   /** Missing in older shows; each show starts its own scores and credits. */
   points?: PointsLedger;
   songOffers?: SongOffer[];
+  /** Separate from legacy public requests; older clients never see or accept these as standalone requests. */
+  songInvitations?: SongInvitation[];
   receipts: Receipt[];
 };
 export type CommandResult = { state: ShowState; outcome: Outcome };
@@ -96,6 +99,8 @@ function deleteSingerFromRoster(state: ShowState, singerId: string): void {
     return true;
   });
   if (state.songOffers) state.songOffers = state.songOffers.filter(offer =>
+    offer.requesterId !== singerId && offer.targetId !== singerId && offer.claim?.singerId !== singerId);
+  if (state.songInvitations) state.songInvitations = state.songInvitations.filter(offer =>
     offer.requesterId !== singerId && offer.targetId !== singerId && offer.claim?.singerId !== singerId);
   const points = state.points;
   if (!points) return;
@@ -415,48 +420,56 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     }
     case 'offerSong': {
       const requesterId = envelope.actor.id;
-      const active = (state.songOffers ?? []).filter(offer => ['offered', 'open', 'claimed'].includes(offer.status));
+      const active = allSongOffers(state).filter(offer => ['offered', 'open', 'claimed'].includes(offer.status));
       if (envelope.actor.role !== 'singer' || !nonempty(cmd.offerId) || !nonempty(cmd.scope) || cmd.targetId === requesterId ||
+          cmd.mode !== undefined && !isSongInvitationMode(cmd.mode) ||
           !state.singers.some(singer => singer.id === requesterId && !singer.archived) ||
           !state.singers.some(singer => singer.id === cmd.targetId && !singer.archived)) reject('INVALID', 'Choose another singer in this room.');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
       else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
-      else if (state.songOffers?.some(offer => offer.id === cmd.offerId) ||
+      else if (allSongOffers(state).some(offer => offer.id === cmd.offerId) ||
           active.some(offer => offer.scope === cmd.scope && offer.requesterId === requesterId && offer.targetId === cmd.targetId && offer.versionId === cmd.versionId))
         reject('DUPLICATE', 'This song request is already active.');
       else if (active.filter(offer => offer.scope === cmd.scope).length >= MAX_OPEN_SONG_OFFERS ||
           active.filter(offer => offer.scope === cmd.scope && offer.requesterId === requesterId).length >= MAX_OFFERS_PER_REQUESTER)
         reject('LIMIT', 'The room or your active song requests are full.');
       else {
-        if (state.songOffers && state.songOffers.length >= MAX_SONG_OFFERS) {
-          const terminal = state.songOffers.findIndex(offer => offer.status === 'closed' || offer.status === 'fulfilled');
-          if (terminal >= 0) state.songOffers.splice(terminal, 1);
+        const offers = cmd.mode ? state.songInvitations : state.songOffers;
+        if (offers && offers.length >= MAX_SONG_OFFERS) {
+          const terminal = offers.findIndex(offer => offer.status === 'closed' || offer.status === 'fulfilled');
+          if (terminal >= 0) offers.splice(terminal, 1);
         }
         // A full retained history with no terminal entries may span old rooms.
         // Keep active or claimed entries intact.
-        if ((state.songOffers?.length ?? 0) >= MAX_SONG_OFFERS) reject('LIMIT', 'This show has reached its song request limit.');
-        else (state.songOffers ??= []).push({ id: cmd.offerId, scope: cmd.scope, versionId: cmd.versionId, requesterId, targetId: cmd.targetId, status: 'offered' });
+        const offer: SongOffer = { id: cmd.offerId, scope: cmd.scope, versionId: cmd.versionId, requesterId, targetId: cmd.targetId, status: 'offered' };
+        if ((offers?.length ?? 0) >= MAX_SONG_OFFERS) reject('LIMIT', 'This show has reached its song request limit.');
+        else if (cmd.mode) (state.songInvitations ??= []).push({ ...offer, mode: cmd.mode });
+        else (state.songOffers ??= []).push(offer);
       }
       break;
     }
     case 'respondToSongOffer': {
       const actorId = envelope.actor.id;
-      const offer = state.songOffers?.find(item => item.id === cmd.offerId && item.scope === cmd.scope);
+      const offer = (cmd.invitation ? state.songInvitations : state.songOffers)?.find(item => item.id === cmd.offerId && item.scope === cmd.scope);
+      const mode = offer && 'mode' in offer ? offer.mode : undefined;
       if (envelope.actor.role !== 'singer' || !offer || offer.requesterId === actorId ||
           !state.singers.some(singer => singer.id === actorId && !singer.archived) ||
+          mode !== undefined && !state.singers.some(singer => singer.id === offer.requesterId && !singer.archived) ||
           !(offer.status === 'open' ? cmd.response === 'claim' : offer.status === 'offered' && offer.targetId === actorId &&
-            (cmd.response === 'accept' || cmd.response === 'decline'))) {
+            (cmd.response === 'accept' || cmd.response === 'decline')) || mode !== undefined && cmd.response === 'claim') {
         reject('NOT_AVAILABLE', 'This request is no longer available to you.');
         break;
       }
-      if (cmd.response === 'decline') { offer.status = 'open'; break; }
-      const limit = singerRequestLimit(state, actorId, settings.maxFutureRequestsPerSinger, nowMs);
+      if (cmd.response === 'decline') { offer.status = mode ? 'closed' : 'open'; break; }
+      const partners = mode === 'duet' ? [offer.requesterId] : [];
+      const limit = assignmentLimit(state, actorId, partners, settings, nowMs);
       if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists.');
       else if (!versionAllowed(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
       else if (superseded(offer.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (limit) reject('LIMIT', limit);
       else {
         audienceQueue = { id: cmd.requestId, singerId: actorId, versionId: offer.versionId, status: 'pending', round: null, order: null };
+        assignPartners(audienceQueue, partners);
         state.requests.push(audienceQueue);
         if (settings.autoApprove) acceptRequest(state, audienceQueue);
         offer.status = 'claimed';
@@ -480,7 +493,9 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       break;
     }
     case 'withdrawRequest': {
-      const request = state.requests.find(r => r.id === cmd.requestId && r.singerId === envelope.actor.id);
+      const request = state.requests.find(r => r.id === cmd.requestId && (r.singerId === envelope.actor.id ||
+        state.songInvitations?.some(offer => offer.mode === 'duet' && offer.status === 'claimed' && offer.claim?.requestId === r.id &&
+          offer.requesterId === envelope.actor.id && invitationMatchesRequest(offer, r))));
       if (!request) reject('FORBIDDEN', 'Request is not available');
       else if (!['pending', 'accepted', 'staged'].includes(request.status)) reject('INVALID_STATE', 'Only a pending or queued request can be withdrawn');
       else { request.status = 'withdrawn'; if (state.stagedRequestId === request.id) state.stagedRequestId = null; if (state.promotedRequestId === request.id) state.promotedRequestId = null; }
@@ -712,17 +727,19 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     default: reject('INVALID', 'Unknown command');
   }
   if (!error.value) {
-    for (const offer of state.songOffers ?? []) {
-      if (offer.status === 'offered' && state.singers.some(singer => singer.id === offer.targetId && singer.archived)) {
+    for (const offer of allSongOffers(state)) {
+      if (offer.status === 'offered' && state.singers.some(singer =>
+        (singer.id === offer.targetId || 'mode' in offer && singer.id === offer.requesterId) && singer.archived)) {
         offer.status = 'closed';
       }
       if (offer.status !== 'claimed' || !offer.claim) continue;
       const request = state.requests.find(item => item.id === offer.claim?.requestId);
       if (!request || request.singerId !== offer.claim.singerId || request.versionId !== offer.versionId ||
+          'mode' in offer && !invitationMatchesRequest(offer, request) ||
           ['skipped', 'removed', 'rejected', 'withdrawn'].includes(request.status)) offer.status = 'closed';
       else if (cmd.type === 'complete' && request.id === original.playback?.requestId && request.status === 'completed') {
         offer.status = 'fulfilled';
-        fulfilledOffer = offer;
+        if (!('mode' in offer)) fulfilledOffer = offer;
       }
     }
     const options = { pointsEnabled: settings.pointsEnabled !== false, applauseEnabled: settings.applauseEnabled !== false };

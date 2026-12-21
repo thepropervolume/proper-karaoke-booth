@@ -2,13 +2,12 @@
 
 On iOS 16.2 and later, a singer can opt in to a read-only Room Now Playing card
 on the Lock Screen and Dynamic Island. It displays the latest song, artist,
-singer display name, status, and the reported position when the host supplies
-timing. The host still owns playback. The singer’s account email, room credentials,
+singer display name, playback progress when the host supplies timing, and the signed-in or guest singer’s confirmed upcoming queue position, song and approximate wait. The remaining time is clearly an estimate. The host still owns playback. The singer’s account email, room credentials,
 and queue tokens never enter ActivityKit.
 
 Booth updates the card locally while the app is running and receiving room
 snapshots. After 75 seconds without a snapshot the activity marks its information
-stale and removes the progress indicator. Leaving a room or turning the feature
+stale and removes playback progress and the wait estimate. The last-known queue position is labelled as such. Leaving a room or turning the feature
 off clears the activity. iOS 15, iOS 16.0 and 16.1, and devices with Live Activities
 turned off retain the in-app Now Playing screen. Booth does not register ActivityKit
 push tokens in this implementation. Updating a card after app suspension needs an

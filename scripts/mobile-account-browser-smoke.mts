@@ -1,6 +1,6 @@
 /** Exercise actual account UI over a same-origin fixture. No real account or message is created. */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { chromium, devices, webkit } from 'playwright-core';
 
@@ -133,10 +133,33 @@ try {
   await button('Continue as Guest').click();
   await accountTab();
   await nameRow.click();
-  const nameField = page.locator('ion-modal.singer-sheet').getByPlaceholder('Singer name', { exact: true });
+  const nameEditor = page.getByRole('dialog', { name: 'Singer Name', exact: true });
+  const nameField = nameEditor.getByRole('textbox', { name: 'Singer name', exact: true });
+  const expectSelectedName = async (name: string) => {
+    await nameField.waitFor();
+    assert.equal(await nameField.inputValue(), name);
+    assert.deepEqual(await nameField.evaluate((field: HTMLInputElement) => [
+      document.activeElement === field, field.selectionStart, field.selectionEnd,
+    ]), [true, 0, name.length], 'Opening Singer Name focuses and selects the entire saved name.');
+  };
   await nameField.fill('Guest Alias');
   await button('Save').click();
   await page.getByRole('heading', { name: 'Guest Alias', exact: true }).waitFor();
+  await nameRow.click();
+  await expectSelectedName('Guest Alias');
+  const evidence = resolve('release/mobile-account-browser-' + (useWebKit ? 'webkit' : 'chromium'));
+  await mkdir(evidence, { recursive: true });
+  await page.screenshot({ path: resolve(evidence, 'singer-name-selected.png') });
+  await page.keyboard.press('Escape');
+  await nameEditor.waitFor({ state: 'hidden' });
+  await nameRow.press('Enter');
+  await expectSelectedName('Guest Alias');
+  await page.goBack();
+  await nameEditor.waitFor({ state: 'hidden' });
+  await page.goForward();
+  await expectSelectedName('Guest Alias');
+  await button('Close').click();
+  await nameEditor.waitFor({ state: 'hidden' });
   await button('Sign In / Create Account').click();
   await page.getByLabel('Email address').fill(existing.email);
   const passwordField = page.getByLabel('Password', { exact: true });
@@ -175,8 +198,9 @@ try {
   await page.getByText(existing.email, { exact: true }).waitFor();
   await page.getByRole('heading', { name: 'Test Member', exact: true }).waitFor();
   await nameRow.click();
-  assert.equal(await nameField.inputValue(), 'Test Member');
-  await nameField.fill('Updated Singer');
+  await expectSelectedName('Test Member');
+  await page.keyboard.type('Updated Singer');
+  assert.equal(await nameField.inputValue(), 'Updated Singer', 'Typing immediately replaces the selected name.');
   await button('Save').click();
   await page.getByRole('heading', { name: 'Updated Singer', exact: true }).waitFor();
 

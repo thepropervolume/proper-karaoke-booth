@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { GuestNowPlaying } from '../domain/guest-stage';
+import type { GuestNowPlaying, GuestRotationEntry } from '../domain/guest-stage';
 
 export type NativeLiveActivityStatus = 'available' | 'blocked' | 'unsupported';
 
@@ -10,24 +10,30 @@ type ActivityUpdate = {
   singer: string;
   paused: boolean;
   progress?: number;
+  hasPlaying: boolean;
+  nextTitle?: string;
+  nextPosition?: number;
+  nextWaitMinutes?: number;
+  nextPreparing?: boolean;
 };
 
 interface LiveActivityPlugin {
   status(): Promise<{ status: NativeLiveActivityStatus }>;
   update(update: ActivityUpdate): Promise<{ status: NativeLiveActivityStatus }>;
   clear(): Promise<void>;
+  haptic(options: { kind: 'success' | 'turn' }): Promise<void>;
 }
 
 const pluginName = 'TPVLiveActivity';
 const plugin = registerPlugin<LiveActivityPlugin>(pluginName);
-const supported = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable(pluginName);
+export const nativeLiveActivityAvailable = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable(pluginName);
 const refreshMs = 20_000;
 let latest = 0;
 let operations = Promise.resolve();
 let published: { signature: string; updatedAt: number } | undefined;
 
 export async function getNativeLiveActivityStatus(): Promise<NativeLiveActivityStatus> {
-  if (!supported()) return 'unsupported';
+  if (!nativeLiveActivityAvailable()) return 'unsupported';
   try {
     const result = await plugin.status();
     return result.status;
@@ -49,23 +55,37 @@ function schedule(task: () => Promise<void>): Promise<void> {
 }
 
 export function clearNativeLiveActivity(): Promise<void> {
-  if (!supported()) return Promise.resolve();
+  if (!nativeLiveActivityAvailable()) return Promise.resolve();
   return schedule(async () => {
     published = undefined;
     await plugin.clear();
   });
 }
 
-export function updateNativeLiveActivity(room: string, playing: GuestNowPlaying | null): Promise<void> {
-  if (!supported()) return Promise.resolve();
-  if (!playing) return clearNativeLiveActivity();
+/** Keep the last native snapshot until its OS-managed expiration. A subsequent
+ * confirmed foreground read must refresh even if its payload is identical. */
+export function holdNativeLiveActivity(): Promise<void> {
+  if (!nativeLiveActivityAvailable()) return Promise.resolve();
+  return schedule(async () => { published = undefined; });
+}
 
-  const progress = playing.timing && Number.isFinite(playing.timing.position) &&
+export function pulseNativeHaptic(kind: 'success' | 'turn'): Promise<void> {
+  return nativeLiveActivityAvailable() ? plugin.haptic({ kind }).catch(() => {}) : Promise.resolve();
+}
+
+export function updateNativeLiveActivity(room: string, playing: GuestNowPlaying | null, turn?: GuestRotationEntry, minutes?: number): Promise<void> {
+  if (!nativeLiveActivityAvailable()) return Promise.resolve();
+  if (!playing && !turn) return clearNativeLiveActivity();
+
+  const progress = playing?.timing && Number.isFinite(playing.timing.position) &&
     Number.isFinite(playing.timing.duration) && playing.timing.duration > 0
     ? Math.floor(Math.min(100, Math.max(0, 100 * playing.timing.position / playing.timing.duration))) : undefined;
   const update: ActivityUpdate = {
-    room: shortText(room, 80), title: shortText(playing.title, 110), artist: shortText(playing.artist, 85),
-    singer: shortText(playing.singer, 85), paused: playing.status === 'paused',
+    room: shortText(room, 80), title: playing ? shortText(playing.title, 110) : 'Between songs',
+    artist: shortText(playing?.artist ?? '', 85), singer: shortText(playing?.singer ?? '', 85),
+    paused: playing?.status === 'paused', hasPlaying: !!playing,
+    ...(turn && { nextTitle: shortText(turn.title, 110), nextPosition: turn.position, nextPreparing: turn.status === 'preparing',
+      ...(minutes !== undefined && { nextWaitMinutes: Math.min(1440, Math.max(0, Math.ceil(minutes))) }) }),
     ...(progress === undefined ? {} : { progress }),
   };
   if (!update.title) return clearNativeLiveActivity();

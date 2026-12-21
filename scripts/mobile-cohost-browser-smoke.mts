@@ -1,6 +1,6 @@
 /** Co-host rehearsal with the real mobile renderer and a synthetic desktop connection. */
 import assert from 'node:assert/strict';
-import { accessSync } from 'node:fs';
+import { accessSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { chromium, type Page, type Locator } from 'playwright-core';
 import { build } from 'vite';
@@ -14,6 +14,15 @@ const origin = 'https://queue.thepropervolume.com';
 const roomId = '93307890-df8f-489c-a664-eb111293acde';
 const generation = 'fe933109-0be9-4e52-9fe7-371f1da55508';
 const slug = 'cohost-rehearsal';
+const screenshotDir = process.env.TPV_QA_COHOST_REFERENCE_DIR;
+if (screenshotDir) mkdirSync(screenshotDir, { recursive: true });
+const referenceLibrary = [
+  { id: 'first-song', title: 'First Song', brand: 'Practice Studio' },
+  { id: 'first-song-alternative', title: 'First Song', brand: 'Alternate Arrangement' },
+  { id: 'second-song', title: 'Second Song', brand: 'Practice Studio' },
+  { id: 'stage-version-one', title: 'On the Stage', brand: 'Studio One' },
+  { id: 'stage-version-two', title: 'On the Stage', brand: 'Studio Two' },
+];
 const paths = process.platform === 'win32'
   ? [join(process.env.PROGRAMFILES ?? 'C:/Program Files', 'Google/Chrome/Application/chrome.exe'),
     join(process.env['PROGRAMFILES(X86)'] ?? 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe')]
@@ -52,6 +61,8 @@ const errors: string[] = [];
 async function openWorkspace(platform: 'web' | 'ios') {
   const show = new MobileShow();
   show.add([{ id: 'youtube_Practice123', provider: 'karaokenerds', videoId: 'Practice123', title: 'Guest Song', artist: 'Practice Band' }]);
+  show.add(referenceLibrary.map(({ id, title }) => ({ id, title, artist: 'The Practice Band', provider: 'local', fileName: `${id}.mp4` })));
+  show.loadLocalCopies(referenceLibrary.map(song => song.id));
   const authority = new MobileRoomAuthority(show);
   const context = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
   await context.addInitScript(platform => {
@@ -89,6 +100,13 @@ async function openWorkspace(platform: 'web' | 'ios') {
         requestId: crypto.randomUUID(), operation: path.slice(guestEndpoint.length), payload: request.postDataJSON(),
         session: request.headers().authorization?.replace(/^Bearer /, ''),
       });
+      if (path === guestEndpoint + 'catalog' && reply.status === 200) {
+        const body = reply.body as { items: { id: string; title: string; artist: string }[] };
+        return route.fulfill({ status: reply.status, json: { ...body, items: body.items.map(song => {
+          const recording = referenceLibrary.find(item => item.id === song.id);
+          return recording ? { ...song, source: 'local', metadata: { brand: recording.brand } } : song;
+        }) } });
+      }
       return route.fulfill({ status: reply.status, json: reply.body });
     }
     return route.fulfill({ status: 404, json: { error: 'Not available in the rehearsal.' } });
@@ -100,7 +118,7 @@ async function openWorkspace(platform: 'web' | 'ios') {
   await page.waitForFunction(() => !!window.cohostFixture);
   assert.equal(await page.evaluate(() => window.cohostFixture.platform), platform);
   assert.deepEqual(await page.evaluate(() => window.cohostFixture.rooms), []);
-  return { page, context };
+  return { page, context, show };
 }
 
 const button = (page: Page | Locator, name: string) => page.getByRole('button', { name, exact: true });
@@ -141,6 +159,65 @@ async function expectCommand(page: Page, action: CohostAction, perform: () => Pr
   await page.waitForFunction(previous => window.cohostFixture.commands.length > previous, before.count);
   const after = await commands(page);
   assert.deepEqual(after.slice(before.count), [{ action, revision: before.revision }]);
+}
+
+async function verifyRecordingActions(page: Page, show: MobileShow, platform: 'web' | 'ios') {
+  const stage = button(page, 'Song details for On the Stage by The Practice Band');
+  const first = button(page, 'Song details for First Song by The Practice Band');
+  const back = button(page, 'Back to Playback');
+  const queue = button(page, 'Add to Queue');
+  const versions = page.getByRole('list', { name: 'Available versions' });
+  const before = await commands(page);
+  const revision = await page.evaluate(() => window.cohostFixture.revision);
+  const capture = async (name: string) => {
+    if (platform === 'web' && screenshotDir) await page.screenshot({ path: join(screenshotDir, name + '.png') });
+  };
+  async function assertControllerRestored(opener: Locator) {
+    await tab(page, 'Playback').and(page.locator('[aria-selected="true"]')).waitFor();
+    await button(page, 'Pause').waitFor();
+    assert.ok(await button(page, 'Pause').isEnabled());
+    assert.equal(await page.evaluate(() => window.cohostFixture.revision), revision);
+    assert.deepEqual(await commands(page), before);
+    await opener.waitFor();
+    assert.ok(await opener.evaluate(element => element === document.activeElement));
+  }
+
+  await stage.waitFor();
+  await capture('cohost-playing-320');
+  await stage.click();
+  await page.getByRole('heading', { name: 'On the Stage', exact: true }).waitFor();
+  await versions.waitFor();
+  assert.equal(await versions.getByRole('button').count(), 2);
+  assert.equal(await queue.count(), 0, 'The on-stage title alone must not implicitly select either recording.');
+  await capture('cohost-stage-versions-320');
+  await versions.getByRole('button', { name: /Studio Two/ }).click();
+  await queue.waitFor();
+  assert.ok(await queue.isEnabled());
+  await page.goBack();
+  await assertControllerRestored(stage);
+
+  await first.click();
+  await page.getByRole('heading', { name: 'First Song', exact: true }).waitFor();
+  await queue.waitFor();
+  assert.equal(await versions.count(), 0, 'A confirmed room-scoped queue version should be directly requestable.');
+  await capture('cohost-queue-song-320');
+  await back.click();
+  await assertControllerRestored(first);
+
+  await first.click();
+  await queue.waitFor();
+  await queue.click();
+  await tab(page, 'Queue').and(page.locator('[aria-selected="true"]')).waitFor();
+  assert.deepEqual(show.state().queue.map(row => row.songId), ['first-song']);
+  await tab(page, 'Playback').click();
+  await stage.click();
+  await versions.getByRole('button', { name: /Studio Two/ }).click();
+  await queue.click();
+  await tab(page, 'Queue').and(page.locator('[aria-selected="true"]')).waitFor();
+  assert.deepEqual(show.state().queue.map(row => row.songId), ['first-song', 'stage-version-two']);
+  assert.deepEqual(await commands(page), before, 'Guest requests must not send a co-host command.');
+  await tab(page, 'Playback').click();
+  await button(page, 'Pause').waitFor();
 }
 
 async function openSkipConfirmation(page: Page) {
@@ -236,7 +313,7 @@ async function switchLiveQueue(page: Page) {
 
 try {
   for (const platform of ['web', 'ios'] as const) {
-    const { page, context } = await openWorkspace(platform);
+    const { page, context, show } = await openWorkspace(platform);
     try {
       await tab(page, 'Rooms').waitFor();
       // A bookmarked controller route never grants access to an ordinary singer.
@@ -256,6 +333,9 @@ try {
       await tab(page, 'Playback').click();
       await page.getByText('On the Stage', { exact: true }).waitFor();
       checks.push(`${platform}: joining and desktop grant add Playback as the first tab; guests still get the original four tabs.`);
+
+      await verifyRecordingActions(page, show, platform);
+      checks.push(`${platform}: opening the current song requires an explicit recording choice; a trusted queue ID opens the exact recording. App Back and browser Back preserve Playback controls/focus, and both songs can be requested safely.`);
 
       await expectCommand(page, { type: 'pause', requestId: 'playing-request' }, () => button(page, 'Pause').click());
       await expectCommand(page, { type: 'resume', requestId: 'playing-request' }, () => button(page, 'Resume').click());

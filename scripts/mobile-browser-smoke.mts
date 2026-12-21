@@ -70,9 +70,11 @@ const hostPost = async (operation: string, payload: unknown, signal?: AbortSigna
 const show = new MobileShow();
 show.add([
   { id: 'youtube_Video123456', provider: 'karaokenerds', videoId: 'Video123456', title: 'Wonderwall', artist: 'Oasis' },
+  { id: 'youtube_DuplicateA1', provider: 'karaokenerds', videoId: 'DuplicateA1', title: 'Ambiguous Song', artist: 'Example Singer' },
+  { id: 'youtube_DuplicateB2', provider: 'karaokenerds', videoId: 'DuplicateB2', title: 'Ambiguous Song', artist: 'Example Singer' },
   ...Array.from({ length: 55 }, (_, index) => {
     const videoId = 'RoomTest' + String(index).padStart(3, '0');
-    return { id: 'youtube_' + videoId, provider: 'karaokenerds' as const, videoId, title: 'Room Match ' + index, artist: 'Oasis' };
+    return { id: 'youtube_' + videoId, provider: 'karaokenerds' as const, videoId, title: index === 1 ? 'Rehearsal Song' : 'Room Match ' + index, artist: 'Oasis' };
   }),
 ]);
 let recordedApplause = 0;
@@ -86,6 +88,9 @@ const opened = await hostPost('open', { slug, openId: crypto.randomUUID() });
 const room = { roomId: opened.roomId, generation: opened.generation };
 const stopPolling = new AbortController();
 let announceStage = true;
+let announceArtwork = false;
+let ambiguousStage = false;
+let stageStatus: 'playing' | 'paused' = 'playing';
 let subscribedSources: SubscribedCatalogSource[] | undefined;
 const browser = await chromium.launch({ executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 const errors: string[] = [], checks: string[] = [];
@@ -125,7 +130,8 @@ const polling = (async () => {
               const current = show.state();
               reply.body.stage = {
                 nowPlaying: { title: 'Rehearsal Song', artist: 'Oasis', singer: 'House Singer', versionId: 'youtube_RoomTest001',
-                  status: 'playing', source: 'karaokenerds', timing: { position: 75, duration: 240 } },
+                  status: stageStatus, source: 'karaokenerds', timing: { position: 75, duration: 240 },
+                  ...(announceArtwork && { recordingId: 'youtube:RoomTest001' }) },
                 queue: current.queue.filter(entry => entry.status === 'accepted').slice(0, 30).map((entry, index) => {
                   const song = current.songs.find(item => item.id === entry.songId)!;
                   return { title: song.title, artist: song.artist, singer: entry.singer, position: index + 1, status: 'queued',
@@ -133,6 +139,8 @@ const polling = (async () => {
                 }),
                 queueTruncated: false,
               };
+              if (ambiguousStage) reply.body.stage.queue.push({ title: 'Ambiguous Song', artist: 'Example Singer',
+                singer: 'Guest Performer', position: reply.body.stage.queue.length + 1, status: 'queued' });
             }
           }
           const field = call.operation === 'snapshot' ? 'catalog' : 'items';
@@ -163,6 +171,75 @@ const useLocalRelay = async (route: Route) => {
 };
 
 try {
+  // Exercise the real mobile workspace through its native app-state and
+  // ActivityKit bridge contracts without contacting any external provider.
+  const activityContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await activityContext.addInitScript({ content: `(() => {
+    const calls = [];
+    const listeners = new Map();
+    let active = true, id = 0;
+    const methods = names => names.map(name => ({ name, rtype: name === 'addListener' ? 'callback' : 'promise' }));
+    localStorage.setItem('tpv-singer-lock-screen', 'yes');
+    Object.assign(window, { webkit: { messageHandlers: { bridge: { postMessage() {} }, tpvLaunchReady: { postMessage() {} } } },
+      activityQA: { calls, active(value) { active = value; for (const entry of listeners.values())
+        if (entry.eventName === 'appStateChange') entry.callback({ isActive: value }); } },
+      Capacitor: { PluginHeaders: [
+        { name: 'App', methods: methods(['addListener', 'removeListener', 'getState', 'getLaunchUrl']) },
+        { name: 'CapacitorHttp', methods: methods(['request']) },
+        { name: 'TPVRoomDiscovery', methods: methods(['discover']) },
+        { name: 'TPVLiveActivity', methods: methods(['status', 'update', 'clear', 'haptic']) },
+      ],
+      nativeCallback(_plugin, _method, options, callback) {
+        const key = String(++id); listeners.set(key, { eventName: options.eventName, callback }); return key;
+      },
+      async nativePromise(plugin, method, request) {
+        if (plugin === 'App') {
+          if (method === 'removeListener' && request.callbackId) listeners.delete(request.callbackId);
+          return method === 'getState' ? { isActive: active } : {};
+        }
+        if (plugin === 'TPVRoomDiscovery') return { rooms: [] };
+        if (plugin === 'TPVLiveActivity') { if (method !== 'status') calls.push(method); return { status: 'available' }; }
+        const reply = await fetch(request.url, { method: request.method, headers: request.headers,
+          ...(request.data === undefined ? {} : { body: JSON.stringify(request.data) }) });
+        return { status: reply.status, data: await reply.json() };
+      } },
+    });
+  })();` });
+  await activityContext.route(origin + '/**', useLocalRelay);
+  const activityPage = await activityContext.newPage();
+  activityPage.on('pageerror', error => errors.push(error.message));
+  await activityPage.goto(origin + '/app/');
+  await activityPage.getByRole('button', { name: 'Continue as Guest' }).click();
+  await activityPage.getByRole('textbox', { name: 'Room code or invitation link' }).fill(slug);
+  await activityPage.getByRole('button', { name: 'Go', exact: true }).click();
+  await activityPage.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Live Activity Rehearsal');
+  await activityPage.getByRole('checkbox', { name: 'I agree to the Room Rules' }).check();
+  await activityPage.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
+  await activityPage.waitForFunction(() => (window as any).activityQA.calls.includes('update'));
+  await activityPage.evaluate(() => { (window as any).activityQA.calls.length = 0; (window as any).activityQA.active(false); });
+  await activityPage.waitForTimeout(150);
+  assert.deepEqual(await activityPage.evaluate(() => (window as any).activityQA.calls), [], 'Suspension must keep the last confirmed native activity without refreshing it.');
+  let releaseSnapshot!: () => void;
+  let snapshotStarted!: () => void;
+  const startedSnapshot = new Promise<void>(resolve => { snapshotStarted = resolve; });
+  const heldSnapshot = new Promise<void>(resolve => { releaseSnapshot = resolve; });
+  const snapshotPattern = '**/guest/snapshot';
+  const holdSnapshot = async (route: Route) => { snapshotStarted(); await heldSnapshot; await useLocalRelay(route); };
+  await activityPage.route(snapshotPattern, holdSnapshot);
+  await activityPage.evaluate(() => (window as any).activityQA.active(true));
+  await startedSnapshot;
+  assert.deepEqual(await activityPage.evaluate(() => (window as any).activityQA.calls), [], 'Foreground waiting for an authoritative read must retain the last native snapshot.');
+  releaseSnapshot();
+  await activityPage.waitForFunction(() => (window as any).activityQA.calls.includes('update'));
+  assert.ok(!(await activityPage.evaluate(() => (window as any).activityQA.calls)).includes('clear'), 'Fresh foreground recovery updates an existing activity.');
+  await activityPage.unroute(snapshotPattern, holdSnapshot);
+  await activityPage.evaluate(() => { (window as any).activityQA.calls.length = 0; (window as any).activityQA.active(false); });
+  await activityPage.route(snapshotPattern, route => route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } }));
+  await activityPage.evaluate(() => (window as any).activityQA.active(true));
+  await activityPage.waitForFunction(() => (window as any).activityQA.calls.includes('clear'));
+  await activityContext.close();
+  checks.push('Native activity status survives deliberate suspension and pending foreground recovery, refreshes from an authoritative snapshot, and clears on confirmed failure.');
+
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   await context.route(origin + '/**', useLocalRelay);
   const login = await context.newPage();
@@ -395,7 +472,71 @@ try {
   await phone.reload();
   await searchTab.waitFor();
   assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(255, 128, 186)');
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.getByRole('button', { name: 'View profile', exact: true }).tap();
+  await themeRow.tap();
+  const appearanceGroup = phone.getByRole('radiogroup', { name: 'Appearance' });
+  await appearanceGroup.getByRole('radio', { name: 'Light appearance' }).tap();
+  await phone.waitForFunction(() => document.documentElement.dataset.mobileAppearance === 'light');
+  assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(248, 248, 245)');
+  // Capture the Settings section itself without clipping the sign-in action.
+  // Explicit scrolling also lets the light-theme repaint settle before capture.
+  for (const size of [{ width: 390, height: 844, top: 62, bottom: 34 }, { width: 320, height: 700, top: 20, bottom: 0 }]) {
+    await phone.setViewportSize({ width: size.width, height: size.height });
+    await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: size.top, bottom: size.bottom } });
+    const main = phone.locator('.singer-workspace-main');
+    await main.evaluate(element => {
+      const heading = element.querySelector('#singer-settings-heading')!;
+      element.scrollTop += heading.getBoundingClientRect().top - element.getBoundingClientRect().top - 8;
+    });
+    const bounds = await main.evaluate(element => {
+      const heading = element.querySelector('#singer-settings-heading')!.getBoundingClientRect();
+      const list = element.querySelector('.singer-settings-list')!.getBoundingClientRect();
+      const signIn = element.querySelector('.singer-account-view > ion-button')!.getBoundingClientRect();
+      return { top: element.getBoundingClientRect().top, headingTop: heading.top, headingBottom: heading.bottom,
+        listTop: list.top, signInBottom: signIn.bottom };
+    });
+    assert.ok(bounds.headingTop >= bounds.top && bounds.headingTop - bounds.top <= 10);
+    assert.ok(bounds.signInBottom <= bounds.top && bounds.listTop > bounds.headingBottom);
+    await phone.waitForTimeout(350);
+    await phone.screenshot({ path: resolve(evidence, 'theme-light-' + size.width + '.png') });
+  }
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } });
+  await phoneNav.getByRole('tab', { name: 'Search', exact: true }).tap();
+  await phone.getByRole('searchbox').fill('Oasis');
+  const touchRow = phone.locator('.singer-search-swipe-row').filter({ hasText: 'Wonderwall' });
+  await touchRow.waitFor();
+  const touchBounds = await touchRow.boundingBox();
+  assert.ok(touchBounds);
+  const touch = await iphone.newCDPSession(phone);
+  const touchY = touchBounds.y + touchBounds.height / 2;
+  const touchX = touchBounds.x + touchBounds.width * .75;
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touchX, y: touchY }] });
+  for (const dx of [15, 35, 60, 100]) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: touchX - dx, y: touchY }] });
+  }
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await touch.detach();
+  await touchRow.getByRole('button', { name: 'Star Wonderwall', exact: true }).waitFor();
+  await phone.screenshot({ path: resolve(evidence, 'song-swipe-light-390.png') });
+  await phone.waitForTimeout(400);
+  await touchRow.getByRole('button', { name: 'Star Wonderwall', exact: true }).tap();
+  try {
+    await touchRow.getByRole('button', { name: 'Remove Wonderwall from starred songs', exact: true }).waitFor({ timeout: 5000 });
+  } catch (error) {
+    console.error('Swipe action result:', await touchRow.innerText());
+    await phone.screenshot({ path: resolve(evidence, 'song-swipe-debug.png') });
+    throw error;
+  }
+  await phone.setViewportSize({ width: 320, height: 700 });
+  await phone.screenshot({ path: resolve(evidence, 'song-swipe-light-320.png') });
+  await touchRow.getByRole('button', { name: 'Done', exact: true }).tap();
+  await phone.reload();
+  await phone.waitForFunction(() => document.documentElement.dataset.mobileAppearance === 'light');
+  assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(248, 248, 245)');
   await iphone.close();
+  checks.push('Light appearance retains the selected color and stays saved on reload; a real mobile-touch horizontal swipe reveals Star and room actions without queueing.');
   checks.push('The iPhone singer app stays dark on a light system despite a saved Day theme. All four complete tab labels fit and respond to touch on small and home-indicator displays.');
   checks.push('Theme applies the selected accent throughout the app, preserves the saved choice on reload, and falls back to Pink for an unknown saved value.');
 
@@ -507,8 +648,57 @@ try {
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
   await idleRoomSearch();
+  await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
+  // Use a synthetic image fixture for the canonical artwork URL; never contact a real provider.
+  await singer.route('https://i.ytimg.com/vi/RoomTest001/hqdefault.jpg', route =>
+    route.fulfill({ status: 200, contentType: 'image/webp', path: resolve('assets/branding/mobile/playing-photo.webp') }));
+  announceArtwork = true;
+  await refreshSearchRoom();
+  await exactButton('View full-screen song artwork').waitFor();
+  await exactButton('View full-screen song artwork').click();
+  const fullArtwork = singer.getByRole('dialog', { name: 'Artwork for Rehearsal Song' });
+  await fullArtwork.waitFor();
+  const modalImage = singer.locator('ion-modal.singer-artwork-modal img[alt="Video thumbnail for Rehearsal Song"]');
+  await modalImage.waitFor({ state: 'visible' });
+  assert.ok(await modalImage.evaluate(async image => {
+    await (image as HTMLImageElement).decode();
+    return (image as HTMLImageElement).naturalWidth > 0;
+  }));
+  await singer.screenshot({ path: resolve(evidence, 'now-playing-full-artwork-390.png') });
+  await exactButton('Close artwork').click();
+  await fullArtwork.waitFor({ state: 'hidden' });
+  checks.push('Now Playing uses the bundled fallback until a canonical public song thumbnail is available, then opens full-screen artwork.');
+  announceArtwork = false;
+  await refreshSearchRoom();
+  await exactButton('Close Now Playing').click();
+  await tab('Search');
   const connectedMark = exactButton('Room and account actions').locator('.singer-connected-mark');
   await connectedMark.waitFor();
+  const playingWave = connectedMark.locator('.singer-playing-wave');
+  for (const section of ['Queue', 'Playlists', 'Account', 'Search']) {
+    await tab(section);
+    await playingWave.waitFor();
+    assert.ok(await exactButton('Room and account actions').getAttribute('aria-describedby'));
+    assert.equal(await playingWave.locator('span').count(), 5);
+    assert.equal(await connectedMark.evaluate(mark => getComputedStyle(mark).animationName), 'singer-playing-glow');
+  }
+  await singer.screenshot({ path: resolve(evidence, 'playing-mark-search.png') });
+  await singer.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await connectedMark.evaluate(mark => getComputedStyle(mark).animationName), 'none');
+  assert.equal(await playingWave.locator('span').first().evaluate(bar => getComputedStyle(bar).animationName), 'none');
+  await singer.screenshot({ path: resolve(evidence, 'playing-mark-reduced-motion.png') });
+  await singer.emulateMedia({ reducedMotion: 'no-preference' });
+  stageStatus = 'paused';
+  await refreshSearchRoom();
+  await playingWave.waitFor({ state: 'detached' });
+  assert.equal(await connectedMark.evaluate(mark => getComputedStyle(mark).animationName), 'none');
+  assert.equal(await exactButton('Room and account actions').getAttribute('aria-describedby'), null);
+  await singer.screenshot({ path: resolve(evidence, 'playing-mark-paused.png') });
+  stageStatus = 'playing';
+  await refreshSearchRoom();
+  await playingWave.waitFor();
+  assert.ok(await singer.locator('.singer-now-mini .singer-playing-wave').isVisible());
+  checks.push('The header mark animates in every singer tab during confirmed playback, stays visible without motion when requested, and stops when the host pauses.');
   for (const [name, accent] of [['Purple', 'rgb(172, 131, 255)'], ['Blue', 'rgb(14, 183, 255)'], ['Pink', 'rgb(255, 128, 186)']]) {
     await tab('Account');
     const theme = singer.getByRole('radiogroup', { name: 'Theme color' });
@@ -552,7 +742,9 @@ try {
   await exactButton('More Karaoke Nerds Results').click();
   await songOptions('Older Public Arrangement').waitFor();
   await songOptions('Wonderwall').click();
-  await exactButton('Find in This Room').click();
+  await exactButton('Add to Queue').waitFor();
+  await exactButton('Back to Search').click();
+  await singer.getByRole('searchbox').fill('Wonderwall');
   await songOptions('Wonderwall').waitFor();
   assert.equal(await singer.getByRole('searchbox').inputValue(), 'Wonderwall');
   await exactButton('Clear search').click();
@@ -593,6 +785,8 @@ try {
   assert.equal(recordedApplause, 1);
   await openRoomDetails();
   const roomOptions = singer.getByRole('region', { name: 'Room Options' });
+  await roomOptions.getByRole('button', { name: 'Favorite This Room', exact: true }).click();
+  await roomOptions.getByRole('button', { name: 'Remove Favorite Room', exact: true }).waitFor();
   await roomOptions.getByRole('button', { name: 'Copy Invitation', exact: true }).waitFor();
   await roomOptions.getByRole('button', { name: 'Availability', exact: true }).press('Enter');
   await roomOptions.getByRole('spinbutton', { name: 'Minutes away' }).waitFor();
@@ -720,16 +914,56 @@ try {
   await exactButton('Decrease speed').click();
   await singer.getByText('+2 st', { exact: true }).waitFor();
   await singer.getByText('95%', { exact: true }).waitFor();
+  await exactButton('Remember Key & Speed').click();
+  await singer.getByText('Song preferences saved for next time.', { exact: true }).waitFor();
+  await exactButton('Back to Search').click();
+  await roomLaterResult.click();
+  await singer.getByText('+2 st', { exact: true }).waitFor();
+  await singer.getByText('95%', { exact: true }).waitFor();
   await exactButton('Add to Queue').click();
   await singer.getByText('Request received.', { exact: true }).waitFor();
   assert.equal(show.state().queue.length, 1);
   assert.equal(show.state().queue[0].songId, 'youtube_RoomTest054');
   assert.deepEqual(recordedAdjustments, { key: 2, tempo: 95 });
   await singer.getByText('Your turn · #1', { exact: true }).waitFor();
+  const myTurnCard = singer.getByRole('region', { name: 'My Turn' });
+  await myTurnCard.getByText('~3 min', { exact: true }).waitFor();
+  assert.equal(await myTurnCard.getByRole('progressbar', { name: 'Progress of the current performance' }).getAttribute('value'), '75');
+  await singer.screenshot({ path: resolve(evidence, 'my-turn-390.png') });
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await singer.screenshot({ path: resolve(evidence, 'my-turn-320.png') });
+  await singer.setViewportSize(originalViewport);
   await singer.screenshot({ path: resolve(evidence, 'queue.png') });
-  const stagePhoto = singer.waitForResponse(response => /playing-photo-.*\.webp$/.test(response.url()) && response.ok());
+  const queueSong = singer.locator('.singer-queue-row').getByRole('button', { name: 'Song details for Room Match 54', exact: true });
+  const requestSong = singer.locator('.singer-request-song').filter({ hasText: 'Room Match 54' });
+  for (const opener of [singer.locator('.singer-turn-song'), queueSong, requestSong]) {
+    await opener.click();
+    await exactButton('Add to Queue').waitFor();
+    await exactButton('Back to Queue').click();
+    await opener.and(singer.locator(':focus')).waitFor();
+  }
+  const stageSong = singer.locator('.singer-now-song');
+  await stageSong.click();
+  await exactButton('Add to Queue').waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'queue-now-playing-song-details.png') });
+  await exactButton('Back to Queue').click();
+  await stageSong.and(singer.locator(':focus')).waitFor();
+  ambiguousStage = true;
+  await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const unknownSong = singer.getByRole('button', { name: 'Song details for Ambiguous Song', exact: true });
+  await unknownSong.click();
+  const versions = singer.getByRole('list', { name: 'Available versions' });
+  await versions.waitFor();
+  assert.equal(await versions.getByRole('button').count(), 2);
+  assert.equal(await exactButton('Add to Queue').count(), 0, 'A title-only reference needs explicit version selection.');
+  await singer.screenshot({ path: resolve(evidence, 'ambiguous-queue-versions.png') });
+  await versions.getByRole('button').nth(1).click();
+  await exactButton('Add to Queue').waitFor();
+  await exactButton('Back to Queue').click();
+  ambiguousStage = false;
+  await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  checks.push('Queue, own turn and requests, the now-playing card, and title-only rotation entries open shared details with verified or explicitly selected versions.');
   await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
-  await stagePhoto;
   const background = await singer.locator('.singer-stage-art').evaluate(async element => {
     const match = /url\("([^"]+)"\)/.exec(getComputedStyle(element).backgroundImage);
     if (!match) return false;
@@ -740,6 +974,12 @@ try {
   });
   assert.ok(background, 'Now Playing photo should be rendered from the bundled asset.');
   await singer.getByRole('heading', { name: 'Rehearsal Song' }).waitFor();
+  await singer.locator('.singer-playing-title').getByRole('button').click();
+  await exactButton('Add to Queue').waitFor();
+  await exactButton('Back to Now Playing').click();
+  await singer.locator('.singer-playing-next').getByRole('button').click();
+  await exactButton('Add to Queue').waitFor();
+  await exactButton('Back to Now Playing').click();
   assert.equal(await singer.getByRole('progressbar', { name: 'Song progress' }).getAttribute('value'), '75');
   assert.equal(await singer.getByText('Oasis · Sung by House Singer').count(), 1);
   assert.equal(await singer.getByRole('slider').count(), 0);
@@ -753,6 +993,38 @@ try {
   await exactButton('Withdraw').click();
   await singer.getByText('Request withdrawn.', { exact: true }).waitFor();
   assert.equal(await singer.getByText('Your turn · #1', { exact: true }).count(), 0);
+  await tab('Playlists');
+  await singer.getByRole('button', { name: 'At the Show 2 songs' }).click();
+  const playlistSong = singer.getByRole('button', { name: /^Song details for Wonderwall/ });
+  await singer.screenshot({ path: resolve(evidence, 'joined-playlist-song-rows.png') });
+  await playlistSong.click();
+  await exactButton('Add to Queue').waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'joined-playlist-song-details.png') });
+  await exactButton('Back to At the Show').click();
+  await playlistSong.and(singer.locator(':focus')).waitFor();
+  await playlistSong.click();
+  await exactButton('Add to Queue').click();
+  await singer.getByText('Request received.', { exact: true }).waitFor();
+  assert.equal(show.state().queue.filter(entry => entry.status === 'accepted').at(-1)?.songId, 'youtube_Video123456');
+  assert.equal(show.start()?.songId, 'youtube_Video123456');
+  show.finish();
+  await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await tab('Playlists');
+  await exactButton('Back to Playlists').click();
+  const completedSong = singer.getByRole('region', { name: 'Performance history' }).getByRole('button', { name: /^Song details for Wonderwall/ });
+  await completedSong.waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'performance-history-song.png') });
+  await completedSong.click();
+  await exactButton('Add to Queue').waitFor();
+  await exactButton('Back to Playlists').click();
+  await completedSong.and(singer.locator(':focus')).waitFor();
+  await tab('Search');
+  await singer.locator('#singer-mini-song').click();
+  await exactButton('Add to Queue').waitFor();
+  await exactButton('Back to Search').click();
+  await singer.locator('#singer-mini-song').and(singer.locator(':focus')).waitFor();
+  assert.equal(await singer.getByRole('searchbox').inputValue(), 'Oasis', 'Playlist lookup preserves the independent search.');
+  checks.push('Saved playlist tracks, completed performance history, and the mini-player open shared details, restore focus on Back, and request the exact host recording without changing Search.');
   // A failed snapshot must mark the cached view stale without dropping the singer or replaying a command.
   await openRoomDetails();
   const snapshotRoute = '**/guest/snapshot';
@@ -763,6 +1035,7 @@ try {
   assert.equal(await singer.getByText('Connected', { exact: true }).count(), 0);
   assert.equal(await singer.locator('.singer-badge-live').count(), 0);
   await connectedMark.waitFor({ state: 'detached' });
+  assert.equal(await singer.locator('.singer-playing-wave').count(), 0, 'Playback indicators must not animate when the room snapshot is stale.');
   await exactButton('Room and account actions').locator('img').waitFor();
   await singer.locator('.singer-workspace-main').evaluate(main => main.scrollTo(0, 0));
   await singer.screenshot({ path: resolve(evidence, 'reconnecting-mark.png') });
@@ -799,6 +1072,8 @@ try {
 
   await openRoomDetails();
   await exactButton('Leave Room').click();
+  await singer.getByRole('heading', { name: 'Favorite Rooms', exact: true }).waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'favorite-rooms-390.png') });
   await tab('Search');
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await singer.getByRole('searchbox').fill('Oasis');
@@ -831,6 +1106,12 @@ try {
     await actions.waitFor({ state: 'hidden', timeout: 5000 });
   };
   await orderIs('Wonderwall', 'Rehearsal Song');
+  const offlineTrack = singer.getByRole('button', { name: /^Song details for Wonderwall/ });
+  await offlineTrack.click();
+  await exactButton('Join a Room to Queue').waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'offline-playlist-song-details.png') });
+  await exactButton('Back to At the Show').click();
+  await offlineTrack.and(singer.locator(':focus')).waitFor();
   assert.equal(await exactButton('Delete Playlist').count(), 0, 'Opening a playlist must not expose a destructive playlist action.');
   assert.equal(await exactButton('Delete Wonderwall').count(), 0, 'Closed rows must not expose a destructive song action.');
   assert.equal(await deleteWonderwall.count(), 1);
@@ -908,7 +1189,7 @@ try {
   assert.equal(await exactButton('After the Show 1 song').count(), 0);
   checks.push('Playlist actions start hidden and reveal Delete on the trailing side. Keyboard reorder and deletion survive reload. Title editing selects the heading text, retains heading styling, and supports Escape and persistent custom and Starred renames.');
   await tab('Rooms');
-  await exactButton(slug).click();
+  await singer.getByRole('region', { name: 'Recently Joined', exact: true }).getByRole('button', { name: slug, exact: true }).click();
   const returningSheet = singer.locator('ion-modal.singer-sheet');
   await returningSheet.getByRole('link', { name: 'Room Rules', exact: true }).waitFor();
   const returningName = returningSheet.getByRole('textbox', { name: 'Singer name', exact: true });

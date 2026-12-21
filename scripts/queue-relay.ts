@@ -8,9 +8,12 @@ import { RelayBroker } from '../src/relay/broker';
 import { startQueueRelayService, type RelayOwner } from '../src/relay/http';
 import { MobileAccounts } from '../src/relay/mobile-accounts';
 import { MySqlMobileAccountStore } from '../src/relay/mysql-mobile-accounts';
+import { MySqlPublicProfileSafety } from '../src/relay/public-profile-safety';
 import { createSiteAccountAuthority } from '../src/relay/site-account-proof';
 import { relayAdminActivityConfig } from '../src/relay/admin-activity';
 import { LocalShowPresence } from '../src/relay/local-presence';
+import { SpotifyArtistImports } from '../src/relay/spotify-artists';
+import { spotifyGatewayProvider } from '../src/relay/spotify-artists-gateway';
 
 const validPath = (value: string | undefined): value is string => !!value && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 function privateValue(file: string | undefined): string {
@@ -71,6 +74,9 @@ async function configureAccounts(socketPath: string): Promise<{ pool: Pool; acco
       charset: 'utf8mb4', connectionLimit: 4, waitForConnections: true, queueLimit: 32, multipleStatements: false, connectTimeout: 5000 });
     const store = new MySqlMobileAccountStore(pool);
     await store.check();
+    const safety = process.env.TPV_PUBLIC_PROFILES === 'yes' && store.songbookEnabled ? new MySqlPublicProfileSafety(pool) : undefined;
+    const publicProfiles = safety && await safety.check().catch(() => false) ? safety : undefined;
+    if (safety && !publicProfiles) console.error('Public profile sharing disabled: safety schema not verified.');
     const site = configureSiteAccountAuthority();
     if (site) await store.checkSite();
     const accounts = new MobileAccounts(store, async (email, purpose, proof) => {
@@ -78,7 +84,7 @@ async function configureAccounts(socketPath: string): Promise<{ pool: Pool; acco
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, purpose, token: proof }), signal: AbortSignal.timeout(15000) });
       if (response.status !== 204) throw new Error('Account mail is unavailable.');
-    }, Date.now, site);
+    }, Date.now, site, publicProfiles);
     return { pool, accounts };
   } catch {
     if (pool) await pool.end();
@@ -128,9 +134,18 @@ async function main(): Promise<void> {
     const broker = new RelayBroker(store);
     const localPresence = adminActivity && localPresenceRequested ? new LocalShowPresence({ now: store.now }) : undefined;
     mobile = await configureAccounts(socketPath);
+    let spotifyArtists: SpotifyArtistImports | undefined;
+    if (mobile && process.env.TPV_SPOTIFY_ARTISTS === 'yes') {
+      try {
+        spotifyArtists = new SpotifyArtistImports(process.env.TPV_SPOTIFY_CLIENT_ID ?? '', publicOrigin,
+          spotifyGatewayProvider(privateValue(process.env.TPV_SPOTIFY_ARTISTS_TOKEN_FILE)));
+      } catch {
+        console.error('Spotify artist import disabled: verify private configuration.');
+      }
+    }
     const service = await startQueueRelayService({ publicOrigin, screenOrigin, owners: parsed.owners as RelayOwner[], broker, staticHandler, trustProxy: true,
       port: Number(rawPort), adminActivity, localPresence, closeDependencies,
-      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts,
+      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists,
       onAdminActivityFailure: () => console.error('Queue administration activity listener unavailable.'),
       onFailure: () => { process.exitCode = 1; console.error('Queue relay stopped unexpectedly.'); } });
     started = true;
