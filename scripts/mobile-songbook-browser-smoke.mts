@@ -83,6 +83,17 @@ try {
   await waitForState(() => state.data.favoriteArtists.includes('Chappell Roan'));
   await artists.scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'favorite-artists-390.png') });
+  const longArtist = 'The Fictional Artists with an Especially Long Name';
+  await page.setViewportSize({ width: 320, height: 700 });
+  await artists.getByRole('textbox', { name: 'Artist name' }).fill(longArtist);
+  await artists.getByRole('button', { name: 'Add', exact: true }).click();
+  await waitForState(() => state.data.favoriteArtists.includes(longArtist));
+  await artists.getByText(longArtist, { exact: true }).scrollIntoViewIfNeeded();
+  assert.ok(await artists.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await page.screenshot({ path: resolve(evidence, 'favorite-artists-320.png') });
+  await artists.getByRole('button', { name: 'Remove ' + longArtist + ' from favorite artists' }).click();
+  await waitForState(() => !state.data.favoriteArtists.includes(longArtist));
+  await page.setViewportSize({ width: 390, height: 844 });
   // A second clean browser installation must receive the saved account, not the device cache.
   const b = await context(true);
   await b.page.goto(origin + '/app/?rooms=1#view=profile');
@@ -145,7 +156,10 @@ try {
   await page.setViewportSize({ width: 320, height: 700 });
   const wrapped = page.getByRole('region', { name: 'Karaoke Wrapped' });
   await wrapped.scrollIntoViewIfNeeded();
+  await page.locator('.singer-workspace-main').evaluate(element => element.scrollTop = element.scrollHeight);
   assert.ok(await wrapped.evaluate(element => element.scrollWidth <= element.clientWidth));
+  const wrappedBounds = await wrapped.boundingBox(), wrappedDock = await page.locator('.singer-workspace-dock').boundingBox();
+  assert.ok(wrappedBounds && wrappedDock && wrappedDock.y - wrappedBounds.y - wrappedBounds.height >= 16);
   await page.screenshot({ path: resolve(evidence, 'karaoke-wrapped-320.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: /Friday Favorites 1 song/ }).click();

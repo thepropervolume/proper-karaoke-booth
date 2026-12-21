@@ -49,7 +49,7 @@ function ShareLink({ url, label }: { url: string; label: string }) {
     }
   }
   return <div className="singer-community-share">
-    <button type="button" className="singer-secondary-action" onClick={() => void share()}>{label}</button>
+    <button type="button" className="singer-primary-action" onClick={() => void share()}>{label}</button>
     <button type="button" className="singer-text-action" aria-expanded={showQr} onClick={() => setShowQr(value => !value)}>{showQr ? 'Hide QR Code' : 'Show QR Code'}</button>
     {qr && <img className="singer-community-qr" src={qr} alt="QR code for this public KaraBooth link" />}
     <a href={url} target="_blank" rel="noopener noreferrer">Preview public page</a>

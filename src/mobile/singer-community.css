@@ -33,3 +33,9 @@
 .singer-wrapped .singer-section-heading { flex-wrap: wrap; }
 .singer-wrapped .singer-section-heading h2 { min-inline-size: 0; overflow-wrap: anywhere; }
 .singer-wrapped .singer-section-heading select { flex: none; }
+
+/* Shared controls also render inside Ionic's modal portal, outside the workspace selector. */
+.singer-community-panel :is(.singer-primary-action, .singer-secondary-action) { display: grid; place-items: center; min-block-size: 48px; border: 0; border-radius: 999px; padding: .65rem 1rem; font: inherit; font-weight: 700; text-align: center; white-space: normal; }
+.singer-community-panel .singer-primary-action { color: var(--action-ink); background: var(--action-fill); }
+.singer-community-panel .singer-secondary-action { color: var(--text); background: var(--panel-raised); }
+.singer-community-share .singer-text-action { min-block-size: 44px; border: 0; background: transparent; color: var(--accent); }
