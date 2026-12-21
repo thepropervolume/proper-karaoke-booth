@@ -9,7 +9,7 @@ const DEVICE_COLUMNS = 'd.installation_hash AS installationHash,d.token_hash AS 
 function eligibility(event: PushEvent) {
   return event.kind === 'favorite-room'
     ? { clause: `d.favorite_rooms=1 AND JSON_CONTAINS(IF(JSON_VALID(b.data_json), b.data_json, '{}'), JSON_OBJECT('slug', ?), '$.favoriteRooms')=1`, values: [event.room.slug] }
-    : { clause: `d.my_turn=1 AND SHA2(CONCAT('tpv-push-participant-v1:', ?, ':', d.account_hash), 256) IN (${event.participants.map(() => '?').join(',')})`,
+    : { clause: `d.my_turn=1 AND SHA2(CONCAT(CAST('tpv-push-participant-v1:' AS BINARY), CAST(? AS BINARY), CAST(':' AS BINARY), CAST(d.account_hash AS BINARY)), 256) IN (${event.participants.map(() => '?').join(',')})`,
       values: [event.room.generation, ...event.participants] };
 }
 const joined = 'FROM booth_push_devices d INNER JOIN booth_account_sessions s ON s.token_hash=d.session_hash AND s.account_id=d.account_id LEFT JOIN booth_account_songbooks b ON b.account_id=d.account_id';
