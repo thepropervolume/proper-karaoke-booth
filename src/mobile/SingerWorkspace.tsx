@@ -17,8 +17,10 @@ import { canSubmitGuestPhoto, SingerClient, type GuestView, type Song } from '..
 import { ROOM_RULES_VERSION } from '../domain/room-rules';
 import { InternetSessionEnded, SHOW_UNAVAILABLE_MESSAGE, internetGuestTransport, lookupInternetSingerRoom } from '../remote/internet-transport';
 import { mobileFetch, MOBILE_ORIGIN } from './api';
-import { useAccountSongbook } from './useAccountSongbook';
+import { clearDeletedSongbook, useAccountSongbook } from './useAccountSongbook';
+import { putPerformances } from './singer-performance-history';
 import { useGuestSongbook } from './useGuestSongbook';
+import { SpotifyArtistsControl } from './SpotifyArtistsControl';
 import { FavoriteArtists, PlaylistSharing, PublicProfileSettings, PublicSingerPage, SongbookDiscovery, SongbookSyncBanner,
   parsePublicProfileLink, type PublicProfileLink } from './SingerCommunity';
 import { findSongPreference, type SongbookOperation } from './songbook-operations';
@@ -218,6 +220,7 @@ export function SingerWorkspace({
   const [bookFeedback, setBookFeedback] = useState('');
   const [songbookFeedback, setSongbookFeedback] = useState('');
   const [publicLink, setPublicLink] = useState(() => parsePublicProfileLink(MOBILE_ORIGIN + '/app/' + location.search));
+  const directPublicView = useRef(!!publicLink);
   const [rulesAgreed, setRulesAgreed] = useState(false);
   const [sheetError, setSheetError] = useState('');
   const joinErrorId = useId();
@@ -986,12 +989,15 @@ export function SingerWorkspace({
     if (!publicLink || kiosk) return;
     navigate({ tab: 'profile', playlist: null, sheet: { kind: 'public-profile', link: publicLink } });
     setPublicLink(undefined);
-    if (location.pathname === '/app/') {
-      const url = new URL(location.href);
-      url.searchParams.delete('profile'); url.searchParams.delete('playlist');
-      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-    }
   }, [publicLink, kiosk, navigate]);
+  useEffect(() => {
+    if (!directPublicView.current || publicLink || sheet?.kind === 'public-profile' || sheet?.kind === 'song') return;
+    directPublicView.current = false;
+    if (location.pathname !== '/app/') return;
+    const url = new URL(location.href);
+    url.searchParams.delete('profile'); url.searchParams.delete('playlist');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, [publicLink, sheet]);
   function changeBook(operation: SongbookOperation) {
     setBookFeedback('');
     return book.apply(operation).catch(error => { setBookFeedback(error.message); throw error; });
@@ -1326,7 +1332,10 @@ export function SingerWorkspace({
           {onRetryAccount && <button type="button" onClick={onRetryAccount}>Try Again</button>}</p>}
         {!account && !accountStatus && onSignIn && <IonButton type="button" className="singer-ion-action" expand="block" shape="round" onClick={onSignIn}>Sign In / Create Account</IonButton>}
         {!kiosk && <FavoriteArtists data={visibleBook} apply={changeBook} onSearchArtist={searchArtist} disabled={!!account && !accountBook.ready} />}
+        {accountSession && !kiosk && <SpotifyArtistsControl token={accountSession.token} artists={accountBook.data.spotifyArtists}
+          onImport={artists => accountBook.apply({ type: 'spotify-artists', artists })} onRemove={() => accountBook.apply({ type: 'spotify-artists', artists: [] })} />}
         {account && !kiosk && <PublicProfileSettings book={accountBook} openProfile={openPublic} />}
+        {account && accountBook.pending > 0 && <p role="status" className="mobile-quiet">{accountBook.pending} Songbook {accountBook.pending === 1 ? 'change' : 'changes'} awaiting sync.</p>}
         <h2 className="singer-subheading" id="singer-settings-heading">Settings</h2>
         <IonList className="singer-settings-list" aria-labelledby="singer-settings-heading">
           <IonItem className="singer-settings-row" button detail detailIcon={chevronForwardOutline} lines="none" aria-haspopup="dialog"
@@ -1373,6 +1382,7 @@ export function SingerWorkspace({
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
+            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => {}); putPerformances(accountSession.account.email, []); }
             onAccountSessionEnded(token);
             setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
               'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');

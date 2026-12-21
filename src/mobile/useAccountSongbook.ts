@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SignedInAccount } from './account';
 import { MobileHttpError, mobileJson } from './api';
 import { EMPTY_SONGBOOK, parseSingerSongbook, parseSongbookReceipt, type SongbookReceipt } from '../domain/singer-songbook';
-import { applySongbookOperation, emptySongbookCache, materializeSongbook, mergeSongbookReceipt, requiresPendingReview,
+import { applySongbookOperation, emptySongbookCache, materializeSongbook, mergeSongbookReceipt, requiresPendingReview, differentSongbookOwner,
   type SongbookCache, type SongbookOperation } from './songbook-operations';
 
 const path = '/v1/mobile/account/songbook';
@@ -25,11 +25,12 @@ function readCache(value: unknown): SongbookCache {
   const cache = value as Partial<SongbookCache> | null;
   const receipt = cache?.receipt === null ? null : parseSongbookReceipt(cache?.receipt);
   if (!cache || cache.format !== 1 || cache.receipt !== null && !receipt || !Array.isArray(cache.pending) || cache.pending.length > maxPending ||
-      cache.pending.some(item => !item || typeof item.id !== 'string' || !item.operation)) throw new Error('Saved Songbook data could not be read. It has been preserved.');
-  return { format: 1, receipt, pending: cache.pending };
+      cache.pending.some(item => !item || typeof item.id !== 'string' || !item.operation) ||
+      (cache.tokenProof !== undefined && !/^[a-f0-9]{64}$/.test(cache.tokenProof))) throw new Error('Saved Songbook data could not be read. It has been preserved.');
+  return { format: 1, receipt, pending: cache.pending, tokenProof: cache.tokenProof };
 }
 
-async function cacheTransaction(scope: string, update?: (cache: SongbookCache) => SongbookCache): Promise<SongbookCache> {
+async function cacheTransaction(scope: string, update?: (cache: SongbookCache, archive: () => void) => SongbookCache): Promise<SongbookCache> {
   const db = await openDatabase();
   try {
     return await new Promise((resolve, reject) => {
@@ -42,7 +43,7 @@ async function cacheTransaction(scope: string, update?: (cache: SongbookCache) =
       request.onsuccess = () => {
         try {
           const saved = readCache(request.result);
-          result = update ? update(saved) : saved;
+          result = update ? update(saved, () => { store.put(saved, scope + ':prior:' + crypto.randomUUID()); }) : saved;
           if (update) store.put(result, scope);
         } catch (error) { failure = error; transaction.abort(); }
       };
@@ -61,11 +62,11 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
   const token = session?.token, name = session?.account.name ?? '';
   const active = useRef({ scope, token });
   active.current = { scope, token };
-  const [cacheState, setCacheState] = useState<{ scope: string; cache: SongbookCache }>();
+  const [cacheState, setCacheState] = useState<{ scope: string; token?: string; cache: SongbookCache }>();
   const [state, setState] = useState<{ scope: string; status: SongbookSyncStatus; message?: string }>({ scope: '', status: 'loading' });
   const [wake, setWake] = useState(0);
   const retry = useCallback(() => setWake(value => value + 1), []);
-  const scopeCurrent = cacheState?.scope === scope && !!scope;
+  const scopeCurrent = cacheState?.scope === scope && cacheState.token === token && !!scope;
   const cache = scopeCurrent ? cacheState.cache : emptySongbookCache();
   const status = state.scope === scope ? state.status : 'loading';
   let data = structuredClone(EMPTY_SONGBOOK);
@@ -80,18 +81,28 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
     const current = () => !controller.signal.aborted && active.current.scope === scope && active.current.token === token;
     const publish = (cache: SongbookCache, status: SongbookSyncStatus, message?: string) => {
       if (!current()) return;
-      setCacheState({ scope, cache });
+      setCacheState({ scope, token, cache });
       setState({ scope, status, message });
     };
     let saved: SongbookCache | undefined;
+    let canShowCached = false;
     async function sync() {
       try {
-        saved = await cacheTransaction(scope);
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const tokenProof = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        saved = await cacheTransaction(scope, cache => !cache.receipt && !cache.pending.length ? { ...cache, tokenProof } : cache);
         if (!current()) return;
-        publish(saved, 'syncing');
+        canShowCached = saved.tokenProof === tokenProof;
+        if (canShowCached) publish(saved, 'syncing');
+        else setState({ scope, status: 'loading', message: 'Verifying this account before opening its previously saved Songbook.' });
         let remote = receiptFrom(await mobileJson(path, undefined, { token, signal: controller.signal }));
         if (!current()) return;
-        saved = await cacheTransaction(scope, cache => mergeSongbookReceipt(cache, remote));
+        saved = await cacheTransaction(scope, (cache, archive) => {
+          if (differentSongbookOwner(cache, remote)) { archive(); return { ...emptySongbookCache(), receipt: remote, tokenProof }; }
+          return { ...mergeSongbookReceipt(cache, remote), tokenProof };
+        });
+        canShowCached = true;
+        publish(saved, 'syncing');
         let conflicts = 0;
         while (current() && saved.pending.length) {
           const pending = saved.pending[0];
@@ -132,7 +143,8 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
         if (!current()) return;
         const unavailable = error instanceof MobileHttpError && [404, 501, 503].includes(error.status);
         const invalid = error instanceof MobileHttpError && [400, 413].includes(error.status);
-        if (saved && invalid) publish(saved, 'review', 'The cloud could not accept this Songbook change. Check the Songbook limits or choose to discard the pending change.');
+        if (saved && !canShowCached) setState({ scope, status: 'offline', message: 'Reconnect to confirm the account before opening the Songbook saved on this device.' });
+        else if (saved && invalid) publish(saved, 'review', 'The cloud could not accept this Songbook change. Check the Songbook limits or choose to discard the pending change.');
         else if (saved) publish(saved, unavailable ? 'unavailable' : 'offline',
           unavailable ? 'Cloud Songbook is unavailable. Changes stay on this device until it is available.' : 'Changes are saved on this device. Sync will retry when the connection returns.');
         else setState({ scope, status: 'review', message: error instanceof Error ? error.message : 'Songbook storage is unavailable.' });
@@ -148,13 +160,14 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
   async function apply(operation: SongbookOperation): Promise<void> {
     if (!scope || !ready || !token) throw new Error('Wait for your Songbook to load.');
     const next = await cacheTransaction(scope, cache => {
+      if (cache.receipt?.ownerKey && cacheState?.cache.receipt?.ownerKey && cache.receipt.ownerKey !== cacheState.cache.receipt.ownerKey) throw new Error('The account changed. Reconnect before editing your Songbook.');
       if (cache.pending.length >= maxPending) throw new Error('Sync your saved changes before adding more.');
       // Validate against all queued operations as well as the last confirmed cloud version.
       applySongbookOperation(materializeSongbook(cache, name), operation, name);
       return { ...cache, pending: [...cache.pending, { id: crypto.randomUUID(), operation }] };
     });
     if (active.current.scope === scope && active.current.token === token) {
-      setCacheState({ scope, cache: next });
+      setCacheState({ scope, token, cache: next });
       retry();
     }
   }
@@ -166,10 +179,24 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
       const [first, ...rest] = cache.pending;
       return { ...cache, pending: keep ? [{ id: crypto.randomUUID(), operation: first.operation }, ...rest] : rest };
     });
-    if (active.current.scope === scope && active.current.token === token) { setCacheState({ scope, cache: next }); retry(); }
+    if (active.current.scope === scope && active.current.token === token) { setCacheState({ scope, token, cache: next }); retry(); }
   }
   return { data: parseSingerSongbook(data) ?? structuredClone(EMPTY_SONGBOOK), receipt: cache.receipt, pending: cache.pending.length,
     ready, status, storageError, apply, retry, resolveReview };
 }
 
 export type AccountSongbook = ReturnType<typeof useAccountSongbook>;
+
+/** Clear this account's current cache only after confirmed account deletion. */
+export async function clearDeletedSongbook(email: string): Promise<void> {
+  const scope = email.trim().toLowerCase();
+  const db = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(storeName, 'readwrite');
+      transaction.objectStore(storeName).delete(scope);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = transaction.onabort = () => reject(new Error('The local Songbook cache could not be cleared.'));
+    });
+  } finally { db.close(); }
+}

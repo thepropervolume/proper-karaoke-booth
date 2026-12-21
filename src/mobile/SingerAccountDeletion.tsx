@@ -57,7 +57,7 @@ export function SingerAccountDeletion({ session, onFinished }: {
     </SingerSettingsDisclosure>
     {open && <SingerSheet title="Delete Booth Account" busy={working} dismiss={() => setOpen(false)}>
       <form onSubmit={event => { event.preventDefault(); void remove(); }}>
-        <p>Permanently delete the Booth account for <strong>{session.account.email}</strong>, including its profile and sign-in sessions. Manage your website account separately. Playlists and show records are stored locally on the devices that created them.</p>
+        <p>Permanently delete the Booth account for <strong>{session.account.email}</strong>, including its profile, synced Songbook, shared profile links and sign-in sessions. Manage your website account separately. Guest playlists saved independently on devices remain on those devices.</p>
         <label>Type DELETE to confirm
           <input type="text" value={confirmation} onChange={event => setConfirmation(event.currentTarget.value)}
             autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={6} disabled={working} />

@@ -173,20 +173,20 @@ export function PublicSingerPage({ link, onOpenSong }: { link: PublicProfileLink
       <SongArtwork /><span className="singer-copy"><strong>{track.title}</strong><small>{track.artist || 'Unknown artist'}</small></span>
       <IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button></li>;
   }
-  return <div className="singer-community-public">
+  return <section className="singer-community-public" aria-label="Shared singer profile">
     {!profile ? <><p role="status">{status}</p>{status !== 'Loading public profile…' && <button type="button" className="singer-secondary-action" onClick={() => setRetry(value => value + 1)}>Try Again</button>}</> : <>
       <h2>{profile.name}</h2>{profile.bio && <p>{profile.bio}</p>}
       {profile.favoriteArtists.length > 0 && <><h3>Favorite Artists</h3><ul className="singer-community-artists">{profile.favoriteArtists.map(artist => <li key={artist}>{artist}</li>)}</ul></>}
       {profile.playlists.length > 0 && <><h3>Playlists</h3>{profile.playlists.map(playlist => <section className="singer-community-panel" key={playlist.id}>
         <button className="singer-list-link" type="button" aria-expanded={expanded === playlist.id} onClick={() => setExpanded(current => current === playlist.id ? undefined : playlist.id)}>
-          <IonIcon icon={musicalNotesOutline} aria-hidden="true" /><span className="singer-copy"><strong>{playlist.name}</strong><small>{playlist.tracks.length} songs</small></span><IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button>
+          <IonIcon icon={musicalNotesOutline} aria-hidden="true" /><span className="singer-copy"><strong>{playlist.name}</strong><small>{playlist.tracks.length} {playlist.tracks.length === 1 ? 'song' : 'songs'}</small></span><IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button>
         {expanded === playlist.id && <ul className="singer-result-list">{playlist.tracks.map(trackRow)}</ul>}
       </section>)}</>}
       {link.playlist && !profile.playlists.some(playlist => playlist.id === link.playlist) && <p role="status">That playlist is no longer shared.</p>}
       {profile.history.length > 0 && <><h3>Performance History</h3><ul className="singer-result-list">{profile.history.map(trackRow)}</ul></>}
       {!profile.favoriteArtists.length && !profile.playlists.length && !profile.history.length && <p className="mobile-quiet">This singer hasn’t shared any songs or artists yet.</p>}
     </>}
-  </div>;
+  </section>;
 }
 
 export function SongbookDiscovery({ data, songs, onOpenSong, onSearchArtist }: {

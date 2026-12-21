@@ -47,6 +47,7 @@ export type SongbookReceipt = {
   publicSlug: string | null;
   publicPlaylists: { playlistId: string; publicId: string }[];
   receiptHistoryStartRevision: number;
+  ownerKey?: string; // Authenticated, opaque account-generation fence for device caches.
 };
 export type SongbookSaveResult = { kind: 'saved' | 'conflict'; songbook: SongbookReceipt } | { kind: 'unauthorized' };
 export type SongbookMutation = { operationId: string; expectedRevision: number; data: SingerSongbook };
@@ -170,9 +171,10 @@ export function parseSongbookMutation(value: unknown): SongbookMutation | null {
 }
 
 export function parseSongbookReceipt(value: unknown): SongbookReceipt | null {
-  if (!record(value) || !keysOnly(value, ['revision', 'data', 'publicSlug', 'publicPlaylists', 'receiptHistoryStartRevision']) ||
+  if (!record(value) || !keysOnly(value, ['revision', 'data', 'publicSlug', 'publicPlaylists', 'receiptHistoryStartRevision', 'ownerKey']) ||
       !isSongbookRevision(value.revision) || !isSongbookRevision(value.receiptHistoryStartRevision) ||
-      value.receiptHistoryStartRevision > value.revision || !(value.publicSlug === null || isSongbookPublicId(value.publicSlug))) return null;
+      value.receiptHistoryStartRevision > value.revision || !(value.publicSlug === null || isSongbookPublicId(value.publicSlug)) ||
+      (value.ownerKey !== undefined && (typeof value.ownerKey !== 'string' || !/^[a-f0-9]{64}$/.test(value.ownerKey)))) return null;
   const data = parseSingerSongbook(value.data);
   const publicPlaylists = uniqueArray(value.publicPlaylists, MAX_PLAYLISTS, item =>
     record(item) && keysOnly(item, ['playlistId', 'publicId']) && id(item.playlistId) && isSongbookPublicId(item.publicId)
@@ -181,7 +183,8 @@ export function parseSongbookReceipt(value: unknown): SongbookReceipt | null {
       publicPlaylists.length !== (value.publicSlug ? data.visibility.playlists.length : 0) ||
       publicPlaylists.some(item => !data.visibility.playlists.includes(item.playlistId)) ||
       new Set(publicPlaylists.map(item => item.publicId)).size !== publicPlaylists.length) return null;
-  return { revision: value.revision, data, publicSlug: value.publicSlug, publicPlaylists, receiptHistoryStartRevision: value.receiptHistoryStartRevision };
+  return { revision: value.revision, data, publicSlug: value.publicSlug, publicPlaylists, receiptHistoryStartRevision: value.receiptHistoryStartRevision,
+    ...(typeof value.ownerKey === 'string' && { ownerKey: value.ownerKey }) };
 }
 
 const publicTrack = (value: unknown): PublicSongbookTrack | null => record(value) && keysOnly(value, ['title', 'artist']) &&

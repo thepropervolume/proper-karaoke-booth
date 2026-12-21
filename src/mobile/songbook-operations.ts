@@ -16,7 +16,7 @@ export type SongbookOperation =
   | { type: 'share-playlist'; playlistId: string; selected: boolean };
 
 export type PendingSongbookOperation = { id: string; operation: SongbookOperation; firstAttempt?: number };
-export type SongbookCache = { format: 1; receipt: SongbookReceipt | null; pending: PendingSongbookOperation[] };
+export type SongbookCache = { format: 1; receipt: SongbookReceipt | null; pending: PendingSongbookOperation[]; tokenProof?: string };
 export const emptySongbookCache = (): SongbookCache => ({ format: 1, receipt: null, pending: [] });
 
 function normalized(value: string): string { return value.normalize('NFKC').trim().toLocaleLowerCase(); }
@@ -105,10 +105,16 @@ export function findSongPreference(data: SingerSongbook, recording: SongbookReco
 }
 
 export function mergeSongbookReceipt(cache: SongbookCache, receipt: SongbookReceipt, acknowledged?: string): SongbookCache {
-  return { format: 1, receipt: !cache.receipt || receipt.revision >= cache.receipt.revision ? receipt : cache.receipt,
+  return { ...cache, format: 1, receipt: !cache.receipt || receipt.revision >= cache.receipt.revision ? receipt : cache.receipt,
     pending: acknowledged ? cache.pending.filter(operation => operation.id !== acknowledged) : cache.pending };
 }
 
 export function requiresPendingReview(pending: PendingSongbookOperation, receipt: SongbookReceipt): boolean {
   return pending.firstAttempt !== undefined && receipt.receiptHistoryStartRevision > pending.firstAttempt;
+}
+
+export function differentSongbookOwner(cache: SongbookCache, receipt: SongbookReceipt): boolean {
+  const previous = cache.receipt;
+  return !!previous && (previous.revision > receipt.revision ||
+    !!previous.ownerKey && !!receipt.ownerKey && previous.ownerKey !== receipt.ownerKey);
 }

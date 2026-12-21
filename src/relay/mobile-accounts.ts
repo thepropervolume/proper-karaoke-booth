@@ -147,13 +147,15 @@ export class MobileAccounts {
       if (!owner || !tokenHash) return fault(401, 'UNAUTHORIZED');
       if (!this.songbookAvailable || !this.store.getSongbook || !this.store.saveSongbook) return fault(503, 'SONGBOOK_UNAVAILABLE');
       if (!take('booth-songbook-owner:' + method + ':' + owner.id, 120)) return fault(429, 'RATE_LIMITED');
-      if (method === 'GET') return reply(200, await this.store.getSongbook(owner.id));
+      const ownerKey = hash('tpv-private-songbook-owner-v1:' + owner.id);
+      if (method === 'GET') return reply(200, { ...await this.store.getSongbook(owner.id), ownerKey });
       const mutation = parseSongbookMutation(body);
       if (!mutation) return fault(400, 'INVALID_SONGBOOK');
       const result = await this.store.saveSongbook(tokenHash, mutation.expectedRevision, mutation.data, mutation.operationId, this.now);
       if (result.kind === 'unauthorized') return fault(401, 'UNAUTHORIZED');
-      return result.kind === 'saved' ? reply(200, result.songbook) :
-        reply(409, { error: 'SONGBOOK_CONFLICT', songbook: result.songbook });
+      const songbook = { ...result.songbook, ownerKey };
+      return result.kind === 'saved' ? reply(200, songbook) :
+        reply(409, { error: 'SONGBOOK_CONFLICT', songbook });
     }
     if (action === 'profile') {
       if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
