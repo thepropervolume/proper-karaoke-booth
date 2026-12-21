@@ -18,12 +18,14 @@ export function isSubscribedCatalogSourceList(value: unknown, sources: unknown):
     Array.isArray(sources) && [...value].every(source => isSubscribedCatalogSource(source) && sources.includes(source));
 }
 
+const GUEST_SOURCE_IDS: readonly SourceId[] = SOURCE_IDS.filter(source => source !== 'singa');
+
 export function isGuestSource(value: unknown): value is SourceId {
-  return typeof value === 'string' && (SOURCE_IDS as readonly string[]).includes(value);
+  return typeof value === 'string' && (GUEST_SOURCE_IDS as readonly string[]).includes(value);
 }
 
 export function isGuestSourceList(value: unknown): value is SourceId[] {
-  return Array.isArray(value) && value.length <= SOURCE_IDS.length && new Set(value).size === value.length && [...value].every(isGuestSource);
+  return Array.isArray(value) && value.length <= GUEST_SOURCE_IDS.length && new Set(value).size === value.length && [...value].every(isGuestSource);
 }
 
 export function isGuestRecordingId(value: unknown, source: unknown): value is Exclude<RecordingKey, LocalRecordingKey> {

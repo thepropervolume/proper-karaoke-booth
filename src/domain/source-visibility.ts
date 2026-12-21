@@ -12,6 +12,7 @@ export function sourceForVersion(version: Pick<Version, 'source' | 'discoveryOri
   if (version.source?.provider === 'dropbox') return 'dropbox';
   if (version.source?.provider === 'karafun') return 'karafun';
   if (version.source?.provider === 'partytyme') return 'partytyme';
+  if (version.source?.provider === 'singa') return 'singa';
   if (version.catalogTrack || version.source?.provider === 'youtube' && (version.source.brandSlug || version.discoveryOrigin === 'karaokenerds')) return 'karaokenerds';
   return version.source?.provider === 'youtube' ? 'youtube' : 'local';
 }

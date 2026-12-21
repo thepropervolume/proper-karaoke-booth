@@ -8,6 +8,7 @@ const SOURCE_GROUPS: ReadonlyArray<{
   { title: 'My Sources', items: [['local', 'Filesystem'], ['dropbox', 'Dropbox'], ['google-drive', 'Google Drive'], ['ftp', 'FTP / SFTP']] },
   { title: 'Community', items: [['karaokenerds', 'Karaoke Nerds']] },
   { title: 'Commercial', items: [['karafun', 'KaraFun'], ['partytyme', 'Party Tyme']] },
+  { title: 'Browser Playback', items: [['singa', 'Singa']] },
   { title: 'Unmanaged', items: [['youtube', 'YouTube']] },
 ];
 
