@@ -36,15 +36,15 @@ KaraBooth 1.1.0 on Windows and mobile web uses sample data. The native mobile sc
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-836b7dd09aea.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-58d1d54ef891.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-bd69787b9880.png)
+![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-aa26472f1e0d.png)
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-c219305df404.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-76ccca70ab1a.png)
 
 ### Singa browser-assisted turns
 
@@ -52,7 +52,7 @@ KaraBooth 1.1.0 on Windows and mobile web uses sample data. The native mobile sc
 
 ![KaraBooth host workspace showing a staged fictional Singa song ready for a manual browser-assisted start.](docs/screenshots/screenshot-booth-desktop-singa-staged-faa70326cb8a.png)
 
-![KaraBooth host workspace with a fictional active Singa turn and explicit completion, skip and return controls.](docs/screenshots/screenshot-booth-desktop-singa-active-fa15c52f0889.png)
+![KaraBooth host workspace with a fictional active Singa turn and explicit completion, skip and return controls.](docs/screenshots/screenshot-booth-desktop-singa-active-aa893e1736f0.png)
 
 ### Singer companion on mobile web
 
