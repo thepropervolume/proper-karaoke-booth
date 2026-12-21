@@ -23,8 +23,24 @@ export class MySqlMobileAccountStore implements AccountStore {
     await this.pool.execute('SELECT token_hash,account_id,expires_at FROM booth_account_sessions LIMIT 0');
     await this.pool.execute('SELECT account_id,pronouns,bio,avatar FROM booth_account_profiles LIMIT 0');
     // An older or not-yet-migrated account database must continue to serve existing account features.
-    this.songbookEnabled = await this.pool.execute(
-      `SELECT s.account_id,${SONGBOOK_COLUMNS} FROM booth_account_songbooks s LIMIT 0`).then(() => true, () => false);
+    this.songbookEnabled = await this.checkSongbook().catch(() => false);
+  }
+
+  private async checkSongbook(): Promise<boolean> {
+    await this.pool.execute(`SELECT s.account_id,${SONGBOOK_COLUMNS} FROM booth_account_songbooks s LIMIT 0`);
+    const [indices] = await this.pool.execute<(RowDataPacket & { indexName: string; columnName: string })[]>(`
+      SELECT INDEX_NAME AS indexName,MAX(COLUMN_NAME) AS columnName FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='booth_account_songbooks' AND NON_UNIQUE=0
+      GROUP BY INDEX_NAME HAVING COUNT(*)=1 AND MAX(SUB_PART) IS NULL`);
+    const [cascade] = await this.pool.execute<RowDataPacket[]>(`
+      SELECT k.CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+      INNER JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA
+      AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND r.TABLE_NAME=k.TABLE_NAME
+      WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME='booth_account_songbooks' AND k.COLUMN_NAME='account_id'
+      AND k.REFERENCED_TABLE_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME='booth_accounts'
+      AND k.REFERENCED_COLUMN_NAME='id' AND r.DELETE_RULE='CASCADE'`);
+    return indices.some(row => row.indexName === 'PRIMARY' && row.columnName === 'account_id') &&
+      indices.some(row => row.columnName === 'public_slug') && cascade.length === 1;
   }
 
   async checkSite(): Promise<void> {
@@ -84,10 +100,16 @@ export class MySqlMobileAccountStore implements AccountStore {
         return { kind: current.operations.includes(operationId) ? 'saved' : 'conflict', songbook: songbookReceipt(current) };
       }
       const next = advanceSongbook(current, data, operationId);
-      await connection.execute(`INSERT INTO booth_account_songbooks (account_id,revision,data_json,public_slug,operations_json)
-        VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE revision=?,data_json=?,public_slug=?,operations_json=?`,
-        [owner.id, next.revision, JSON.stringify(next.data), next.publicSlug, JSON.stringify(next.operations),
-          next.revision, JSON.stringify(next.data), next.publicSlug, JSON.stringify(next.operations)]);
+      const dataJson = JSON.stringify(next.data), operationsJson = JSON.stringify(next.operations);
+      // The account lock covers first creation. Explicitly scope any update by account ID,
+      // so a conflicting public slug aborts the write instead of updating the wrong row.
+      if (rows.length) {
+        await connection.execute(`UPDATE booth_account_songbooks SET revision=?,data_json=?,public_slug=?,operations_json=? WHERE account_id=?`,
+          [next.revision, dataJson, next.publicSlug, operationsJson, owner.id]);
+      } else {
+        await connection.execute(`INSERT INTO booth_account_songbooks (account_id,revision,data_json,public_slug,operations_json) VALUES (?,?,?,?,?)`,
+          [owner.id, next.revision, dataJson, next.publicSlug, operationsJson]);
+      }
       await connection.commit();
       return { kind: 'saved', songbook: songbookReceipt(next) };
     } catch (error) {
@@ -105,7 +127,7 @@ export class MySqlMobileAccountStore implements AccountStore {
       `SELECT ${SONGBOOK_COLUMNS},a.name,p.bio FROM booth_account_songbooks s INNER JOIN booth_accounts a ON s.account_id=a.id
       LEFT JOIN booth_account_profiles p ON a.id=p.account_id WHERE s.public_slug=?`, [slug]);
     const row = rows[0];
-    return row ? publicSongbookProfile(readStoredSongbook(row), row.name, row.bio ?? '') : null;
+    return row?.publicSlug === slug ? publicSongbookProfile(readStoredSongbook(row), row.name, row.bio ?? '') : null;
   }
 
   async account(email: string): Promise<BoothAccount | null> {
