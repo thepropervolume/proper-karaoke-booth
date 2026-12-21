@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { visibleVersions, type BlacklistSettings, type ShowState, type Version } from '../domain';
 import type { SourceId } from '../domain/settings';
+import { isGuestSource } from '../domain/guest-sources';
 import { recordingKeyFor, type RecordingKey } from '../domain/song-rating';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { guestSourceForVersion, sourceForVersion } from '../domain/source-visibility';
@@ -98,7 +99,7 @@ export function guestCatalogSong(version: Version, local?: LibraryResultMetadata
     releaseYear: Number(capture('release year')), isDuet: version.isDuet,
     explicit: rating === 'explicit' ? true : rating === 'clean' ? false : undefined,
   });
-  return { ...guestCatalogIdentity(version), source: guestSourceForVersion(version), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
+  return { ...guestCatalogIdentity(version), ...(source?.provider !== 'singa' ? { source: guestSourceForVersion(version) } : {}), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
 }
 
 const safeText = (value: string) => typeof value === 'string' && value.length <= 500 && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
@@ -121,7 +122,7 @@ export class RemoteCatalog {
 
   constructor(private readonly providers: RemoteCatalogProviders, private readonly now: () => number) {}
 
-  sources(): SourceId[] { return this.providers.sources(); }
+  sources(): SourceId[] { return this.providers.sources().filter(isGuestSource); }
 
   savedSong(version: Version): Song {
     return guestCatalogSong(version, !version.source ? this.providers.localMetadata?.(version.id) : undefined);

@@ -10,6 +10,19 @@ const reply: KaraFunSearchReply = { status: 'ok', searchId: 'receipt', songs: [
   { catalog: 'community', songId: '123', title: 'Another Recording', artist: 'Same Artist', durationSeconds: 210, explicit: null },
 ] };
 
+test('Singa browser references retain their source and exact link without hiding playable search results', () => {
+  const recording = { id: 'singa-1', title: 'Wonderwall', artist: 'Oasis', rating: 'unrated' as const,
+    source: { provider: 'singa' as const, songUrl: 'https://singa.com/en/artists/oasis/wonderwall/abc12/' } };
+  const search = youtube([{ videoId: 'Discovery01', title: 'Wonderwall', artist: 'Oasis' }]);
+  const options = { karaFunConnected: false, sort: 'import-oldest' as const, youtube: search };
+  const rows = unifiedSongResults([recording, { ...recording, id: 'singa-2' }], new Set(['singa-1', 'singa-2']), options);
+  assert.deepEqual(rows.map(row => [row.id, row.resultProvider, row.persisted]), [
+    ['singa-1', 'singa', true], ['youtube-search:Discovery01', 'youtube', false],
+  ]);
+  const hidden = unifiedSongResults([recording], new Set(['singa-1']), { ...options, sourceVisibility: { singa: false } });
+  assert.deepEqual(hidden.map(row => row.id), ['youtube-search:Discovery01']);
+});
+
 test('authenticated Party Tyme results use queueable rows and hide when signed out',()=>{
   const partyTyme={status:'ok' as const,searchId:'party-receipt',songs:[{videoId:'34962',title:'Wonderwall',artist:'Oasis',durationSeconds:258,explicit:null}]};
   const connected=unifiedSongResults([],new Set(),{karaFunConnected:false,partyTymeConnected:true,partyTyme,sort:'import-oldest'});
