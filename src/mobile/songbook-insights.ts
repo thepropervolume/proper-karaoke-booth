@@ -25,9 +25,16 @@ export function recommendRoomSongs(data: SingerSongbook, candidates: readonly So
   const sung = new Set(data.history.map(item => folded(item.title) + '\u0001' + folded(item.artist)));
   const artists = new Map(countNames(data.history.map(item => item.artist)).map(item => [folded(item.name), item.count]));
   // User-entered favorites and confirmed karaoke performances only. Spotify imports stay private and are not analysed.
-  return candidates.map(song => ({ song, score: (preferred.has(folded(song.artist)) ? 100 : 0) + (artists.get(folded(song.artist)) ?? 0),
-      alreadySung: sung.has(folded(song.title) + '\u0001' + folded(song.artist)) }))
-    .filter(item => item.score > 0 && !item.alreadySung).sort((a, b) => b.score - a.score || a.song.title.localeCompare(b.song.title))
-    .map(item => item.song).filter((song, index, all) => all.findIndex(item => folded(item.title) === folded(song.title) && folded(item.artist) === folded(song.artist)) === index).slice(0, 6);
+  const ranked = candidates.map(song => ({ song, score: (preferred.has(folded(song.artist)) ? 100 : 0) + (artists.get(folded(song.artist)) ?? 0),
+      identity: folded(song.title) + '\u0001' + folded(song.artist) }))
+    .filter(item => item.score > 0 && !sung.has(item.identity)).sort((a, b) => b.score - a.score || a.song.title.localeCompare(b.song.title));
+  const unique = new Set<string>(), result: Song[] = [];
+  for (const item of ranked) {
+    if (unique.has(item.identity)) continue;
+    unique.add(item.identity);
+    result.push(item.song);
+    if (result.length === 6) break;
+  }
+  return result;
 }
 

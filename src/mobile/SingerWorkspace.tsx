@@ -1163,7 +1163,7 @@ export function SingerWorkspace({
             <ul className="singer-result-list">{book.data.favoriteRooms.map(favorite => <li key={favorite.slug} className="singer-result-row">
               <button type="button" className="singer-song-link" onClick={() => chooseRoom(favorite.slug, favorite.name)}>
                 <span className="singer-list-icon"><IonIcon icon={starOutline} aria-hidden="true" /></span>
-                <span className="singer-copy"><strong>{favorite.name}</strong><small>{favorite.slug}</small></span></button>
+                <span className="singer-copy"><strong>{favorite.name}</strong>{favorite.name !== favorite.slug && <small>{favorite.slug}</small>}</span></button>
               <button type="button" className="singer-text-action" aria-label={'Remove ' + favorite.name + ' from favorites'} onClick={() => toggleFavoriteRoom(favorite.slug, favorite.name)}>Remove</button>
             </li>)}</ul>
           </section>}
@@ -1411,7 +1411,7 @@ export function SingerWorkspace({
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
-            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => {}); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); }
+            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); }
             onAccountSessionEnded(token);
             setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
               'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
