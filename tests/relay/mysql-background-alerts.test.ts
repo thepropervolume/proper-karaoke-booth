@@ -49,7 +49,7 @@ test('MySQL background alerts preserve account isolation and exact turn digests'
     async function singer(name: string) {
       const session = sha256(name);
       const account = await accounts.registerPassword({ email: name + '@example.test', name, passwordHash: 'synthetic-verifier' },
-        { tokenHash: session, expires: now + 86_400_000 }, now);
+        { tokenHash: session, expires: now + 86_400_000 });
       assert.ok(account);
       const registration: PushRegistration = { installationId: mint(),
         ownerKey: pushConsentOwner(sha256('tpv-cohost-account-v1:' + account.id)), platform: 'android',

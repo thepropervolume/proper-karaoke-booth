@@ -169,4 +169,3 @@ test('native enrollment authenticates the account and advertises host capability
     assert.equal((await call('/v1/relay/host/poll', identity, { token: host, headers: { 'x-tpv-background-turn': 'invalid' } })).status, 200);
   } finally { await relay.stop(); }
 });
-

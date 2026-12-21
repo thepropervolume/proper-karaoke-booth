@@ -110,6 +110,7 @@ try {
   await page.evaluate(() => { window.fixturePushConfigured = true; window.dispatchEvent(new Event('online')); });
   await enable.waitFor();
   await control.scrollIntoViewIfNeeded();
+  await enable.scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'background-room-alerts-integrated-390.png') });
   assert.ok(!(await calls()).some(call => call.action === 'push/register'));
   // A server write followed by failed device persistence must be withdrawn.
