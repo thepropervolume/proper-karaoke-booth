@@ -579,7 +579,7 @@ export class RemoteQueue {
     const timeline = telemetry?.timeline;
     const playing = current && state.playback && /^[A-Za-z0-9_-]{8,128}$/.test(current.version.id) ? {
       title: current.title, artist: current.artist, singer: current.singer, versionId: current.version.id, status: state.playback.status,
-      source: guestSourceForVersion(current.version),
+      ...(current.version.source?.provider !== 'singa' ? { source: guestSourceForVersion(current.version) } : {}),
       recordingId: recordingKeyFor(current.version.source) ?? undefined,
       ...(timeline && timeline.generation === state.playback.generationId && !timeline.seeking && timeline.duration > 0 && timeline.duration <= 86400 ? {
         timing: { position: timeline.position, duration: timeline.duration }
@@ -614,6 +614,7 @@ export class RemoteQueue {
   }
   private catalogSourceAvailable(version: Version, settings: RemoteQueueSettings, sources: SourceId[] | undefined): boolean {
     const source = guestSourceForVersion(version);
+    if (!isGuestSource(source)) return false;
     return this.sourceAvailable(version, settings) && (sources?.includes(source) ?? (source !== 'karafun' && source !== 'partytyme'));
   }
   private library(state: ShowState, settings: RemoteQueueSettings): GuestLibrary {

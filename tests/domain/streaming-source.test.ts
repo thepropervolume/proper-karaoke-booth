@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validStreamingSource, youtubeIdentity } from '../../src/domain/streaming-source';
-import { applyCommand, createInitialState } from '../../src/domain';
+import { normalizeSingaSongUrl, isSingaSource, streamingSourceLabel, validStreamingSource, youtubeIdentity } from '../../src/domain/streaming-source';
+import { applyCommand, createInitialState, type Actor, type Command } from '../../src/domain';
+import { recordingKeyFor } from '../../src/domain/song-rating';
+import { isGuestSource, isGuestSourceList } from '../../src/domain/guest-sources';
+import { sourceForVersion } from '../../src/domain/source-visibility';
 import { youtubeShowPage } from '../../src/main/youtube-show-page';
 
 test('YouTube links retain exact video identity and reject foreign hosts, credentials and malformed IDs', () => {
@@ -27,4 +30,64 @@ test('show player uses the official API with visible native controls, no remote 
   assert.doesNotMatch(page,/ipcRenderer|require\(|nodeIntegration|display:none|controls:0/);
   assert.throws(()=>youtubeShowPage('<bad>','http://127.0.0.1:1234'));
   assert.throws(()=>youtubeShowPage('M7lc1UVf-VE','http://evil.test'));
+});
+
+
+test('Singa accepts public song-share paths and retains only canonical provider-owned URLs', () => {
+  const plain = 'https://singa.com/artists/sample-artist/sample-song/Ab12/';
+  const localized = 'https://singa.com/en/artists/sample-artist/sample-song/Ab12/';
+  assert.equal(normalizeSingaSongUrl(plain), plain);
+  assert.equal(normalizeSingaSongUrl('  ' + localized.slice(0, -1) + '?utm_source=share#player  '), localized);
+  for (const bad of [
+    'https://singa.com',
+    'https://singa.com/songs/',
+    'http://singa.com/artists/a/b/Ab12/',
+    'https://singa.com.evil.test/artists/a/b/Ab12/',
+    'https://singa.com@evil.test/artists/a/b/Ab12/',
+    'https://anyone@singa.com/artists/a/b/Ab12/',
+    'https://singa.com:443/artists/a/b/Ab12/',
+    'https://singa.com/artists/a/../Ab12/',
+    'https://singa.com/artists/a/%2e%2e/Ab12/',
+    'https://singa.com/artists/a/%2fb/Ab12/',
+    'https://singa.com/artists/a/%5cb/Ab12/',
+    'https://singa.com/artists/a/%252fb/Ab12/',
+    'https://singa.com/artists/a/%0Ab/Ab12/',
+    'https://singa.com/artists/a/b/Ab12/extra',
+    'https://singa.com\\\\artists/a/b/Ab12/',
+    'https://singa.com/artists/a/b/',
+    'https://singa.com/artists/a/b/Ab12%20/',
+  ]) assert.equal(normalizeSingaSongUrl(bad), null, bad);
+  const source = { provider: 'singa' as const, songUrl: plain };
+  assert.ok(isSingaSource(source));
+  assert.ok(validStreamingSource(source));
+  assert.equal(isSingaSource({ ...source, songUrl: plain + '?token=private' }), false);
+  assert.equal(validStreamingSource({ ...source, password: 'fixture' }), false);
+  assert.equal(streamingSourceLabel(source), 'Singa');
+  assert.equal(sourceForVersion({ source }), 'singa');
+  assert.equal(recordingKeyFor(source), null);
+  assert.equal(isGuestSource('singa'), false);
+  assert.equal(isGuestSourceList(['local', 'singa']), false);
+});
+
+test('a Singa browser-assisted recording is available only to host-created turns, never remote offers or requests', () => {
+  let state = createInitialState('show', 'epoch');
+  const host: Actor = { role: 'host', id: 'host' };
+  const a: Actor = { role: 'singer', id: 'a' };
+  const b: Actor = { role: 'singer', id: 'b' };
+  let sequence = 0;
+  const send = (command: Command, actor = host) => {
+    const applied = applyCommand(state, { commandId: 'test-' + sequence++, showId: state.showId, hostEpoch: state.hostEpoch,
+      actor, expectedRevision: state.revision, command });
+    state = applied.state;
+    return applied.outcome;
+  };
+  assert.equal(send({ type: 'addVersion', version: { id: 'manual-0001', artist: 'Artist', title: 'Song', rating: 'unrated',
+    source: { provider: 'singa', songUrl: 'https://singa.com/artists/artist/song/Ab12/' } } }).ok, true);
+  assert.equal(send({ type: 'addSinger', singer: { id: 'a', name: 'Alice' } }).ok, true);
+  assert.equal(send({ type: 'addSinger', singer: { id: 'b', name: 'Bob' } }).ok, true);
+  assert.equal(send({ type: 'request', versionId: 'manual-0001', singerId: a.id, requestId: 'remote-request' }, a).ok, false);
+  assert.equal(send({ type: 'offerSong', versionId: 'manual-0001', targetId: b.id, scope: 'scope', offerId: 'remote-offer' }, a).ok, false);
+  assert.equal(send({ type: 'request', versionId: 'manual-0001', singerId: a.id, requestId: 'host-request' }).ok, true);
+  assert.equal(state.requests.length, 1);
+  assert.equal(state.requests[0].versionId, 'manual-0001');
 });

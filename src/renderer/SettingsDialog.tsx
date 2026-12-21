@@ -285,7 +285,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             {metadataSaved && metadataSaveConfirmed && <p role="status">Metadata patterns saved.</p>}
             <MetadataPreview draft={metadataDraft} enabled={metadataSaved && !savePending} />
           </> },
-        { title: 'Search Sources', keywords: 'My Sources Filesystem Dropbox cloud folder Google Drive FTP SFTP FTPS KaraFun Party Tyme YouTube Karaoke Nerds services source filters', controls: <>
+        { title: 'Search Sources', keywords: 'My Sources Filesystem Dropbox cloud folder Google Drive FTP SFTP FTPS KaraFun Party Tyme Singa YouTube Karaoke Nerds services source filters', controls: <>
           <SearchSourceCheckboxes value={searchSourceChoices(draft)} managedSources={managedSources} dropboxConfigured={!!dropboxStatus && dropboxStatus.state !== 'unconfigured'}
             dropboxControls={window.tpv.dropboxCloud && dropboxStatus && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onChange={(id, checked) => setDraft(current => ({
               ...current, ...sourceSearchPatch(current, { ...searchSourceChoices(current), [id]: checked }),
