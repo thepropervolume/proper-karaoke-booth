@@ -26,6 +26,9 @@ import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
 import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID } from '../domain/spotify-artists';
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
+import { BACKGROUND_ALERTS_HEADER, BACKGROUND_TURN_HEADER, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
+import type { BackgroundAlerts } from './background-alerts';
+import { pushConsentOwner, sha256 } from './push-identifiers';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
 import type { LocalShowPresence } from './local-presence';
@@ -34,13 +37,15 @@ import { mobileRoomInvitePath } from '../remote/internet-session-control';
 export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
   trustProxy?: boolean; rateNow?: () => number; bodyTimeoutMs?: number; onFailure?: () => void; isReady?: () => boolean;
-  mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence; spotifyArtists?: SpotifyArtistImports };
+  mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence; spotifyArtists?: SpotifyArtistImports;
+  backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
 const POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
 const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|delete|songbook|public-safety|public\/[A-Za-z0-9_-]{43}|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
+const PUSH_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/push\/(status|register|unregister)$/;
 const SPOTIFY_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/spotify\/(status|start|result|cancel)$/;
 const NATIVE_ACCOUNT_ORIGINS = new Set(['capacitor://localhost', 'https://localhost']);
 const SCREEN_ROUTE = /^\/([a-z0-9-]+)\/screen(?:\/(frame))?$/;
@@ -144,8 +149,9 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           (spotifyCallback ? /[#\\\x00-\x20\x7f]/ : /[?#%\\\x00-\x20\x7f]/).test(request.url)) throw new HttpError(400, 'INVALID_REQUEST');
       const spotifyRoute = !viewerHost && SPOTIFY_ACCOUNT_ROUTE.exec(request.url);
       const accountRoute = !viewerHost && MOBILE_ACCOUNT_ROUTE.exec(request.url);
+      const pushRoute = !viewerHost && PUSH_ACCOUNT_ROUTE.exec(request.url);
       const sourceOrigin = request.headers.origin;
-      const nativeAccount = !!((accountRoute || spotifyRoute) && sourceOrigin && NATIVE_ACCOUNT_ORIGINS.has(sourceOrigin));
+      const nativeAccount = !!((accountRoute || spotifyRoute || pushRoute) && sourceOrigin && NATIVE_ACCOUNT_ORIGINS.has(sourceOrigin));
       if (headerCount(request, 'origin') > 1 || sourceOrigin !== undefined && !nativeAccount && sourceOrigin !== (viewerHost ? screenOrigin!.origin : origin.origin))
         throw new HttpError(403, 'ORIGIN_DENIED');
       if (viewerHost && (request.method !== 'GET' || request.url !== '/v1/screen-viewer.js' && !SCREEN_ROUTE.test(request.url))) throw new HttpError(404, 'NOT_FOUND');
@@ -197,6 +203,48 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         }
         respond(response, 200, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to KaraBooth</title><main><h1>Return to KaraBooth</h1><p>Close this tab or use Done in your browser. KaraBooth will show the import result.</p></main></html>', true);
         return;
+      }
+      if (pushRoute) {
+        const action = pushRoute[1];
+        if (nativeAccount) {
+          response.setHeader('Access-Control-Allow-Origin', sourceOrigin!);
+          response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+          response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+          response.setHeader('Vary', 'Origin');
+        }
+        if (request.method === 'OPTIONS' && nativeAccount) {
+          response.writeHead(204, { 'Cache-Control': 'no-store' }).end(); return;
+        }
+        const platforms = options.backgroundAlerts && options.mobileAccounts ? options.backgroundAlertPlatforms ?? [] : [];
+        if (action === 'status' && request.method === 'GET') {
+          const token = bearer(request);
+          const accountKey = token && options.mobileAccounts ? await options.mobileAccounts.coHostAccountKey(token) : undefined;
+          if (token && !accountKey) throw new HttpError(401, 'UNAUTHORIZED');
+          respond(response, 200, { enabled: !!platforms.length, platforms, ...(accountKey ? { ownerKey: pushConsentOwner(accountKey) } : {}) }); return;
+        }
+        if (action === 'status' || request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        if (!platforms.length || !options.backgroundAlerts || !options.mobileAccounts) throw new HttpError(503, 'PUSH_UNAVAILABLE');
+        if (!nativeAccount && sourceOrigin !== origin.origin) throw new HttpError(403, 'ORIGIN_REQUIRED');
+        const token = bearer(request);
+        if (!token) throw new HttpError(401, 'UNAUTHORIZED');
+        if (!limits.take('push:' + client, 120)) throw new HttpError(429, 'RATE_LIMITED');
+        const accountKey = await options.mobileAccounts.coHostAccountKey(token);
+        if (!accountKey) throw new HttpError(401, 'UNAUTHORIZED');
+        if (!limits.take('push-account:' + accountKey, 30)) throw new HttpError(429, 'RATE_LIMITED');
+        const input = await readJson(request, 2048, bodyTimeout);
+        if (controller.signal.aborted) return;
+        if (action === 'register') {
+          const registration = parsePushRegistration(input);
+          if (!registration || !platforms.includes(registration.platform) || registration.ownerKey !== pushConsentOwner(accountKey)) throw new HttpError(400, 'INVALID_REQUEST');
+          if (!await options.backgroundAlerts.store.register(sha256(token), registration, Date.now()))
+            throw new HttpError(409, 'PUSH_REGISTRATION_UNAVAILABLE');
+        } else {
+          if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 ||
+            !('installationId' in input) || typeof input.installationId !== 'string' || !PUSH_INSTALLATION.test(input.installationId))
+            throw new HttpError(400, 'INVALID_REQUEST');
+          await options.backgroundAlerts.store.unregister(sha256(token), input.installationId);
+        }
+        respond(response, 200, { ok: true }); return;
       }
       if (spotifyRoute) {
         const action = spotifyRoute[1];
@@ -427,7 +475,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         }
         if (host[1] === 'reply') { respond(response, 200, await options.broker.reply(ownerId, input)); return; }
         const identity = parseRoomIdentity(input); if (!identity) throw new HttpError(400, 'INVALID_ROOM');
-        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
+        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); options.backgroundAlerts?.close(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
         const mode = request.headers['x-tpv-cohost-mode'];
         if (mode !== undefined && (headerCount(request, 'x-tpv-cohost-mode') !== 1 || mode !== 'open' && mode !== 'closed'))
           throw new HttpError(400, 'INVALID_COHOST_MODE');
@@ -452,8 +500,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
           throw new HttpError(400, 'INVALID_COHOST_EMAIL_GRANTS');
+        const turn = headerCount(request, BACKGROUND_TURN_HEADER) === 1 ? parseBackgroundTurn(request.headers[BACKGROUND_TURN_HEADER]) : undefined;
         const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1',
-          roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1');
+          roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1', options.backgroundAlerts ? lease => {
+            if (coHostMode === 'closed') options.backgroundAlerts?.pause(identity);
+            else options.backgroundAlerts?.observe(lease, turn);
+          } : undefined);
+        if (options.backgroundAlerts) response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
@@ -525,6 +578,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       }
       if (controller.signal.aborted) return;
       const result = await options.broker.invoke(roomIdentity, parsed, controller.signal, verifiedEmailProof);
+      if (result.status === 200 && parsed.operation === 'join' && typeof parsed.payload.accountKey === 'string')
+        options.backgroundAlerts?.admit(roomIdentity, parsed.payload.accountKey);
       // Earlier native apps strictly validate the fields they negotiated.
       const includeSources = request.headers[GUEST_CATALOG_HEADER] === GUEST_CATALOG_WITH_SOURCES;
       const includeRotation = request.headers[GUEST_ROTATION_HEADER] === '1';

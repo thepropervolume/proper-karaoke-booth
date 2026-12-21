@@ -49,3 +49,6 @@
 .singer-notification-invitation-illustration::after { grid-row: 2; background: rgba(var(--accent-rgb), .36); }
 .singer-notification-invitation-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; }
 .singer-notification-invitation-actions button { flex: 1 1 auto; min-inline-size: 0; min-block-size: 3rem; border-radius: 999px; }
+
+.singer-notification-settings + .singer-notification-settings { margin-block-start: 1.25rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
+.singer-notification-settings h3 { margin: 0; font-size: 1rem; font-weight: 800; }

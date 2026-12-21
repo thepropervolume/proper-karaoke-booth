@@ -25,6 +25,7 @@ export class RemoteRelayScope {
   revokeInvitations(): void { this.requireActive(); this.queue.revokeInvitations(this.scope); }
   revokeGuest(singerId: string): void { this.requireActive(); this.queue.revokeGuest(singerId, this.scope); this.coHosts?.forgetAccount(singerId); this.changed(this.notify.guests); }
   guests() { this.requireActive(); return this.queue.listGuests(this.scope); }
+  backgroundTurn(generation: string) { this.requireActive(); return this.queue.backgroundTurn(generation, this.scope); }
   /** Synchronously blocks access first; persistent revocation can be retried if it fails. */
   close(): void {
     this.active = false;

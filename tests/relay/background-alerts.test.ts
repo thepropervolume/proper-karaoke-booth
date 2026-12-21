@@ -1,0 +1,171 @@
+import { strict as assert } from 'node:assert';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { request as httpRequest } from 'node:http';
+import { parseBackgroundTurn, parsePushRegistration, encodeBackgroundTurn, type PushDelivery } from '../../src/domain/background-alerts';
+import { BackgroundAlerts, type BackgroundPushStore, type PushEvent } from '../../src/relay/background-alerts';
+import { accountPushHash, generationParticipant, pushConsentOwner, requestPushEvent, sha256 } from '../../src/relay/push-identifiers';
+import { apnsPayload, createPushGateway, fcmMessage, fcmPushProvider } from '../../src/relay/background-push-provider';
+import { RelayBroker } from '../../src/relay/broker';
+import { RelayStore } from '../../src/relay/store';
+import { startQueueRelayService } from '../../src/relay/http';
+import { MobileAccounts, SITE_ONLY_PASSWORD, type AccountStore } from '../../src/relay/mobile-accounts';
+
+const registration = { installationId: 'i'.repeat(43), ownerKey: pushConsentOwner(sha256('tpv-cohost-account-v1:42')), platform: 'ios' as const, deviceToken: 'b'.repeat(64), favoriteRooms: true, myTurn: true };
+const room = { roomId: randomUUID(), generation: randomUUID(), slug: 'test-room', expiresAt: Date.now() + 60_000 };
+const delivery: PushDelivery = { platform: 'android', deviceToken: 'token'.repeat(12), kind: 'favorite-room', eventKey: 'a'.repeat(64) };
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+
+test('wire input accepts only opt-in installations and bounded non-identifying turn digests', () => {
+  assert.deepEqual(parsePushRegistration(registration), registration);
+  assert.equal(parsePushRegistration({ ...registration, favoriteRooms: false, myTurn: false }), null);
+  assert.equal(parsePushRegistration({ ...registration, accountId: 1 }), null);
+  assert.equal(parsePushRegistration({ ...registration, deviceToken: 'some token' }), null);
+  const event = requestPushEvent('host', 'request', room.generation);
+  const participant = generationParticipant(accountPushHash(42), room.generation);
+  assert.deepEqual(parseBackgroundTurn(encodeBackgroundTurn({ event, participants: [participant] })), { event, participants: [participant] });
+  assert.equal(parseBackgroundTurn(event + ',' + participant + ',' + participant), undefined);
+  assert.equal(parseBackgroundTurn(event + ',display-name'), undefined);
+  assert.equal(parseBackgroundTurn('none'), null);
+  assert.notEqual(generationParticipant(accountPushHash(42), randomUUID()), participant);
+});
+
+function fakeStore() {
+  const events: PushEvent[] = [], claimed = new Set<string>();
+  const registrations: unknown[] = [];
+  const store: BackgroundPushStore = {
+    register: async (session, value) => { registrations.push([session, value]); return true; },
+    unregister: async (session, id) => { registrations.push([session, id]); },
+    recipients: async event => { events.push(event); return ['test']; },
+    claim: async (installation, event) => {
+      if (claimed.has(event.eventKey)) return null;
+      claimed.add(event.eventKey);
+      return { platform: 'android', deviceToken: delivery.deviceToken, eventKey: event.eventKey, kind: event.kind,
+        installationHash: installation, tokenHash: 'fake' };
+    }, stillEligible: async () => true, discard: async () => {},
+  };
+  return { store, events, registrations };
+}
+
+test('only a verified admission authorizes an account target; events dedupe and stale room work is fenced', async () => {
+  const { store, events } = fakeStore(), sent: string[] = [];
+  const alerts = new BackgroundAlerts(store, async value => { sent.push(value.kind); return 'sent'; }, async () => true);
+  const event = requestPushEvent('host', 'request', room.generation);
+  const participant = generationParticipant(accountPushHash(42), room.generation);
+  const outsider = generationParticipant(accountPushHash(43), room.generation);
+  alerts.observe(room, { event, participants: [participant, outsider] }); await tick();
+  assert.deepEqual(sent, ['favorite-room']);
+  alerts.admit(room, sha256('tpv-cohost-account-v1:42'));
+  alerts.observe(room, { event, participants: [participant, outsider] }); await tick();
+  assert.deepEqual(sent, ['favorite-room', 'my-turn']);
+  assert.deepEqual(events.at(-1)?.participants, [participant]);
+  alerts.pause(room);
+  alerts.observe(room, { event, participants: [participant] }); await tick();
+  assert.deepEqual(sent, ['favorite-room', 'my-turn']);
+  alerts.observe(room, { event: requestPushEvent('host', 'next', room.generation), participants: [participant] });
+  alerts.close(room); await tick();
+  assert.deepEqual(sent, ['favorite-room', 'my-turn']);
+  alerts.stop();
+});
+
+test('a concurrent unsubscribe or closing room after the durable claim suppresses provider delivery', async () => {
+  const { store } = fakeStore(); let deliveries = 0, revoked = false;
+  const original = store.claim;
+  store.claim = async (...args) => {
+    const recipient = await original(...args);
+    revoked = true;
+    return recipient;
+  };
+  store.stillEligible = async () => !revoked;
+  const alerts = new BackgroundAlerts(store, async () => { deliveries++; return 'sent'; }, async () => true);
+  alerts.observe(room, null); await tick();
+  assert.equal(deliveries, 0); alerts.stop();
+  const second = fakeStore().store; let online = true;
+  const oldClaim = second.claim;
+  second.claim = async (...args) => { const result = await oldClaim(...args); online = false; return result; };
+  const closing = new BackgroundAlerts(second, async () => { deliveries++; return 'sent'; }, async () => online);
+  closing.observe(room, null); await tick();
+  assert.equal(deliveries, 0); closing.stop();
+});
+
+test('provider alerts are generic, have expiry, and FCM requests fixed OAuth and v1 URLs', async () => {
+  assert.equal(fcmMessage(delivery).message.android.ttl, '45s');
+  assert.deepEqual(fcmMessage(delivery).message.data, { kind: 'favorite-room' });
+  assert.equal(JSON.stringify(apnsPayload(delivery)).includes(delivery.deviceToken), false);
+  assert.equal(JSON.stringify(apnsPayload(delivery)).includes(delivery.eventKey), false);
+  const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
+  const calls: string[] = [];
+  let gone = false;
+  const provider = fcmPushProvider({ projectId: 'fake-project', clientEmail: 'fixture@fake-project.iam.gserviceaccount.com', privateKey: key }, async (input, init) => {
+    const url = String(input); calls.push(url);
+    if (url === 'https://oauth2.googleapis.com/token') {
+      const claims = JSON.parse(Buffer.from(new URLSearchParams(String(init?.body)).get('assertion')!.split('.')[1], 'base64url').toString());
+      assert.equal(claims.scope, 'https://www.googleapis.com/auth/firebase.messaging');
+      return Response.json({ access_token: 'sample', expires_in: 3600 });
+    }
+    assert.equal(url, 'https://fcm.googleapis.com/v1/projects/fake-project/messages:send');
+    assert.deepEqual(JSON.parse(String(init?.body)), fcmMessage(delivery));
+    return gone ? Response.json({ error: { details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: 'UNREGISTERED' }] } }, { status: 404 }) : Response.json({ name: 'fake' });
+  });
+  assert.equal(await provider(delivery), 'sent');
+  gone = true;
+  assert.equal(await provider(delivery), 'gone');
+  assert.equal(calls.filter(url => url.includes('oauth2')).length, 1);
+});
+
+test('loopback gateway declines browser/cross-purpose callers and invokes only validated delivery', async () => {
+  const token = 'A'.repeat(43); let calls = 0;
+  const gateway = createPushGateway(token, async value => { assert.deepEqual(value, delivery); calls++; return 'sent'; });
+  await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
+  const address = gateway.address(); assert.ok(address && typeof address !== 'string');
+  const base = 'http://127.0.0.1:' + address.port;
+  try {
+    const request = (path: string, headers: Record<string, string> = {}, value = delivery) => fetch(base + path, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(value) });
+    assert.equal((await request('/send', { Origin: 'https://evil.example' })).status, 404);
+    assert.equal((await request('/send', { Authorization: 'Bearer ' + 'B'.repeat(43) })).status, 401);
+    assert.equal((await request('/elsewhere')).status, 404);
+    assert.equal((await request('/send', {}, { ...delivery, deviceToken: 'bad' })).status, 400);
+    assert.deepEqual(await (await request('/send')).json(), { status: 'sent' });
+    assert.equal(calls, 1);
+  } finally { await new Promise<void>(resolve => gateway.close(() => resolve())); }
+});
+
+test('native enrollment authenticates the account and advertises host capability only on authenticated polls', async () => {
+  const origin = 'https://queue.example.test', token = 'A'.repeat(43), host = 'B'.repeat(43);
+  const db = new DatabaseSync(':memory:'), broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }), { pollTimeoutMs: 40 });
+  const accounts = new MobileAccounts({ session: async (hash: string) => hash === sha256(token) ? {
+    id: 42, name: 'Fixture Singer', email: 'fixture@example.test', passwordHash: SITE_ONLY_PASSWORD,
+  } : null } as unknown as AccountStore, async () => {});
+  const { store, registrations } = fakeStore();
+  const alerts = new BackgroundAlerts(store, async () => 'sent', async () => true);
+  const relay = await startQueueRelayService({ publicOrigin: origin, mobileEnabled: true, mobileAccounts: accounts, backgroundAlerts: alerts,
+    backgroundAlertPlatforms: ['ios'], broker, port: 0, owners: [{ id: randomUUID(), tokenSha256: sha256(host) }],
+    staticHandler: async () => false, closeDependencies: () => { alerts.stop(); db.close(); } });
+  const call = (path: string, body?: unknown, options: { token?: string; origin?: string; headers?: Record<string, string> } = {}) => new Promise<{ status: number; body: string; capability?: string }>((resolve, reject) => {
+    const request = httpRequest({ host: '127.0.0.1', port: relay.port, path, method: body === undefined ? 'GET' : 'POST', headers: {
+      Host: 'queue.example.test', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(options.token ? { Authorization: 'Bearer ' + options.token } : {}), ...(options.origin ? { Origin: options.origin } : {}), ...options.headers,
+    } }, response => { let data = ''; response.setEncoding('utf8'); response.on('data', part => data += part);
+      response.once('end', () => resolve({ status: response.statusCode!, body: data, capability: response.headers['x-tpv-background-alerts'] as string | undefined })); });
+    request.once('error', reject).end(body === undefined ? undefined : JSON.stringify(body));
+  });
+  const path = '/v1/mobile/account/push/';
+  try {
+    assert.deepEqual(JSON.parse((await call(path + 'status')).body), { enabled: true, platforms: ['ios'] });
+    assert.equal((await call(path + 'status', undefined, { token })).status, 200);
+    assert.equal(JSON.parse((await call(path + 'status', undefined, { token })).body).ownerKey, registration.ownerKey);
+    assert.equal((await call(path + 'register', { ...registration, ownerKey: 'a'.repeat(64) }, { origin, token })).status, 400);
+    assert.equal((await call(path + 'register', registration, { origin })).status, 401);
+    assert.equal((await call(path + 'register', registration, { origin: 'https://evil.example', token })).status, 403);
+    assert.equal((await call(path + 'register', registration, { origin: 'capacitor://localhost', token })).status, 200);
+    assert.deepEqual(registrations, [[sha256(token), registration]]);
+    assert.equal((await call(path + 'unregister', { installationId: registration.installationId }, { origin, token })).status, 200);
+    const opened = JSON.parse((await call('/v1/relay/host/open', { slug: 'test-room', openId: randomUUID() }, { token: host })).body);
+    const identity = { roomId: opened.roomId, generation: opened.generation };
+    const polled = await call('/v1/relay/host/poll', identity, { token: host });
+    assert.equal(polled.status, 200); assert.equal(polled.capability, '1');
+    assert.equal((await call('/v1/relay/host/poll', identity, { token: host, headers: { 'x-tpv-background-turn': 'invalid' } })).status, 200);
+  } finally { await relay.stop(); }
+});

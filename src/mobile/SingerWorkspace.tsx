@@ -1,3 +1,4 @@
+import { BackgroundAlertsControl, useBackgroundAlerts } from './BackgroundAlertsControl';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
@@ -219,6 +220,7 @@ export function SingerWorkspace({
   vibe = 'blue', onVibeChange, appearance, onAppearanceChange, notificationInvitationBlocked, connectCohost,
 }: WorkspaceProps = {}) {
   const account = accountSession?.account;
+  const backgroundAlerts = useBackgroundAlerts(kioskRoom ? null : accountSession);
   const accountBook = useAccountSongbook(accountSession);
   const profileSafety = usePublicProfileSafety(accountSession?.token, accountBook.receipt?.revision);
   const guestBook = useGuestSongbook();
@@ -1412,6 +1414,7 @@ export function SingerWorkspace({
           {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} appearance={appearance} onAppearanceChange={onAppearanceChange} />}
           <SingerSettingsDisclosure title="Notifications" icon={notificationsOutline}>
             <SingerNotificationSettings controller={notifications} />
+            <BackgroundAlertsControl controller={backgroundAlerts} />
             <SingerLiveActivitySetting controller={lockScreen} />
             {haptics.available && <div className="singer-live-setting">
               <IonToggle className="singer-settings-toggle" checked={haptics.enabled}

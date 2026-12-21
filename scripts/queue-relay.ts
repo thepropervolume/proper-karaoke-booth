@@ -14,6 +14,10 @@ import { relayAdminActivityConfig } from '../src/relay/admin-activity';
 import { LocalShowPresence } from '../src/relay/local-presence';
 import { SpotifyArtistImports } from '../src/relay/spotify-artists';
 import { spotifyGatewayProvider } from '../src/relay/spotify-artists-gateway';
+import { BackgroundAlerts } from '../src/relay/background-alerts';
+import { gatewayPushProvider } from '../src/relay/background-push-provider';
+import { MySqlBackgroundPushStore } from '../src/relay/mysql-background-alerts';
+import { isPushPlatform, type PushPlatform } from '../src/domain/background-alerts';
 
 const validPath = (value: string | undefined): value is string => !!value && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 function privateValue(file: string | undefined): string {
@@ -127,7 +131,8 @@ async function main(): Promise<void> {
   let started = false;
   let mobile: Awaited<ReturnType<typeof configureAccounts>>;
   let closed: Promise<void> | undefined;
-  const closeDependencies = () => closed ??= (async () => { await Promise.all([pool.end(), mobile?.pool.end()]); })();
+  let backgroundAlerts: BackgroundAlerts | undefined;
+  const closeDependencies = () => closed ??= (async () => { backgroundAlerts?.stop(); await Promise.all([pool.end(), mobile?.pool.end()]); })();
   try {
     const store = new MySqlRelayStore(pool, { publicOrigin, retainedOwnerIds: (parsed.owners as RelayOwner[]).map(owner => owner.id) });
     await store.initializeRuntime();
@@ -143,9 +148,25 @@ async function main(): Promise<void> {
         console.error('Spotify artist import disabled: verify private configuration.');
       }
     }
+    let backgroundAlertPlatforms: PushPlatform[] = [];
+    if (mobile && process.env.TPV_BACKGROUND_ALERTS === 'yes') {
+      try {
+        const platforms = (process.env.TPV_PUSH_PLATFORMS ?? '').split(',');
+        if (!platforms.length || !platforms.every(isPushPlatform) || new Set(platforms).size !== platforms.length)
+          throw new Error('Invalid push configuration.');
+        const pushStore = new MySqlBackgroundPushStore(mobile.pool);
+        await pushStore.check();
+        const provider = gatewayPushProvider(privateValue(process.env.TPV_PUSH_GATEWAY_TOKEN_FILE));
+        backgroundAlerts = new BackgroundAlerts(pushStore, provider, async room => {
+          const live = await broker.lookup(room.slug);
+          return !!live?.online && live.roomId === room.roomId && live.generation === room.generation;
+        });
+        backgroundAlertPlatforms = platforms;
+      } catch { console.error('Background alerts disabled: verify schema and private configuration.'); }
+    }
     const service = await startQueueRelayService({ publicOrigin, screenOrigin, owners: parsed.owners as RelayOwner[], broker, staticHandler, trustProxy: true,
       port: Number(rawPort), adminActivity, localPresence, closeDependencies,
-      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists,
+      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists, backgroundAlerts, backgroundAlertPlatforms,
       onAdminActivityFailure: () => console.error('Queue administration activity listener unavailable.'),
       onFailure: () => { process.exitCode = 1; console.error('Queue relay stopped unexpectedly.'); } });
     started = true;
