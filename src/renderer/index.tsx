@@ -101,6 +101,8 @@ import { LibraryCatalogPaging } from './LibraryCatalogStatus';
 import { KaraFunPanel, useKaraFunAccount } from './KaraFunPanel';
 import { karaFunAccountReady, type KaraFunBridge, type KaraFunSearchReply } from '../domain/karafun';
 import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
+import { SingaPanel, SingaTurnControls } from './SingaPanel';
+import type { SingaBridge } from '../domain/singa-browser';
 import { ProviderReauthenticationNotice } from './ProviderReauthenticationNotice';
 import { DropboxCloudSettings, useDropboxStatus } from './DropboxCloudSettings';
 import type { DropboxCloudBridge } from '../domain/dropbox-cloud';
@@ -207,6 +209,7 @@ declare global {
       dropboxCloud?: DropboxCloudBridge;
       managedLibrary?: ManagedLibraryBridge;
       partyTyme: PartyTymeBridge;
+      singa: SingaBridge;
       karaFunMix: KaraFunMixBridge;
       chooseRatingProfile: () => Promise<string | null>;
       ratingProfileStatus: (file?: string) => Promise<SongRatingsLookup>;
@@ -919,12 +922,14 @@ function App() {
   const featuredNext = staged?.id === future[0]?.id && staged && hostVersionAllowed(staged.versionId) && !stagedPreparation?.pending && !stagedPreparation?.failed ? staged : undefined;
   const stagedBlocked = !!(state && staged && !hostVersionAllowed(staged.versionId));
   const active = state?.requests.find(r => r.id === state.playback?.requestId);
+  const activeSinga = !!active && state?.versions.find(version => version.id === active.versionId)?.source?.provider === 'singa';
+  const stagedSinga = !active && !!staged && state?.versions.find(version => version.id === staged.versionId)?.source?.provider === 'singa';
   const stageOccupied = !!active?.singerId;
   const performancePaused = state?.playback?.status === 'paused';
   const pauseRemaining = state ? remainingPauseSeconds(state, clockMs) : 0;
-  const canPlay = !busy && !transportBusy && (!!active || (!stagedBlocked && !pauseRemaining && !!(staged || eligibleFuture)));
-  const canStop = !!state;
-  const performanceActive = !!active;
+  const canPlay = !busy && !transportBusy && !activeSinga && (!!active || (!stagedBlocked && !pauseRemaining && !!(staged || eligibleFuture)));
+  const canStop = !!state && !activeSinga;
+  const performanceActive = !!active && !activeSinga;
   const canSeek = performanceActive && !!queueTimeline?.seekable && !queueTimeline.seeking;
   useEffect(() => {
     void window.tpv.updateMenuContext({ busy: busy || importPickerBusy, modal: modalOpen, videoImportBlocked: importActive,
@@ -1016,7 +1021,7 @@ function App() {
         <div>
           <strong>{item.singer}</strong>
           <small>{item.title}</small>
-          <small>{status}</small>
+          <small>{status}{version?.source?.provider === 'singa' ? ' · Singa (browser)' : ''}</small>
           {preparation && <small className={preparation.failed ? 'queue-row__preparation is-failed' : 'queue-row__preparation'}>{preparation.label}</small>}
           {wait != null && <small aria-label={`Approximate wait ${formatQueueWait(wait)}`}>{formatQueueWait(wait)}</small>}
         </div>
@@ -1090,14 +1095,19 @@ function App() {
     } finally { setRelinkBusy(false); }
   };
   const playPause = async () => {
-    if (transportBusyRef.current) return;
+    if (activeSinga) {
+      setNotice('Control this performance in Singa, then use the browser-managed turn controls.', 'info');
+      return;
+    }
+    if (transportBusyRef.current || busy) return;
     if (!active && stagedBlocked) {
       setNotice('The next song is unavailable under the current policy. Change the queue or policy before starting.', 'error');
       return;
     }
     transportBusyRef.current = true; setTransportBusy(true);
     try {
-      const result = await window.tpv.playPause();
+      const result: Result = stagedSinga && staged
+        ? await window.tpv.singa.start(staged.id) : await window.tpv.playPause();
       if (!result.ok && !result.noticeReported) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
       else if (noticeRecovery) dismissNotice();
     }
@@ -1183,6 +1193,10 @@ function App() {
     void command({ type: 'holdSinger', singerId }, 'Singer on hold. Choose Return now to make their requests eligible.');
   };
   const skip = () => {
+    if (activeSinga) {
+      setNotice('Stop playback in Singa before using Skip Turn.', 'info');
+      return;
+    }
     if (state?.playback && window.confirm('Skip this performance? This consumes the singer’s turn.'))
       void command({ type: 'skip', generationId: state.playback.generationId, confirmed: true });
   };
@@ -1194,6 +1208,7 @@ function App() {
   });
   const chooseBuiltInLayout = (layout: Layout) => savePreferencePatch(builtInHostView(layout, panelSizesRef.current, viewport.width));
   const seekOffset = (seconds: number) => run(async () => {
+    if (activeSinga) return { ok: false, error: 'Seek in the Singa player.' };
     const timeline = await window.tpv.getTimeline();
     if (!timeline.generation || !timeline.seekable || timeline.seeking) return { ok: false, error: 'The current song is not ready to seek.' };
     return window.tpv.seek({ generation: timeline.generation, position: Math.max(0, Math.min(timeline.duration - .001, timeline.position + seconds)) });
@@ -1233,7 +1248,11 @@ function App() {
       else void chooseBuiltInLayout(action === 'layoutStandard' ? 'standard' : action === 'layoutRotation' ? 'rotation' : 'library');
       return;
     }
-    if (action === 'stop') { void command({ type: 'stop' }); return; }
+    if (action === 'stop') {
+      if (activeSinga) setNotice('Stop playback in Singa, then use Return to Queue or Complete Turn.', 'info');
+      else void command({ type: 'stop' });
+      return;
+    }
     if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
     switch (action) {
       case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
@@ -1245,7 +1264,10 @@ function App() {
       case 'chooseVisiblePanels': setHostPanelsOpen(true); break;
       case 'playPause': void playPause(); break;
       case 'toggleRemoteRoom': void toggleRemoteRoom(); break;
-      case 'previous': void run(() => window.tpv.restartTrack()); break;
+      case 'previous':
+        if (activeSinga) setNotice('Restart the song in the Singa player.', 'info');
+        else void run(() => window.tpv.restartTrack());
+        break;
       case 'skip': skip(); break;
       case 'seekBackward': void seekOffset(-10); break;
       case 'seekForward': void seekOffset(10); break;
@@ -1309,8 +1331,8 @@ function App() {
         </span>}
       </div>
       <div className="topbar__status" role="status" aria-live="polite">
-        <span className={`status-dot ${state?.playback?.status === 'playing' ? 'is-live' : state?.playback?.status === 'paused' ? 'is-paused' : ''}`} aria-hidden="true" />
-        <span>{state?.playback?.status === 'playing' ? `On stage · ${current.singer}` : state?.playback?.status === 'paused' ? `Paused · ${current.singer}` : staged ? `Next · ${stage.singer}` : 'Player ready'}</span>
+        <span className={`status-dot ${activeSinga ? '' : state?.playback?.status === 'playing' ? 'is-live' : state?.playback?.status === 'paused' ? 'is-paused' : ''}`} aria-hidden="true" />
+        <span>{activeSinga ? `Singa turn · ${current.singer}` : state?.playback?.status === 'playing' ? `On stage · ${current.singer}` : state?.playback?.status === 'paused' ? `Paused · ${current.singer}` : staged ? `Next · ${stage.singer}` : 'Player ready'}</span>
       </div>
       {busy && <span className="topbar__busy" role="status"><span className="spinner" aria-hidden="true" />Working…</span>}
       <div className="topbar__actions">
@@ -1451,7 +1473,17 @@ function App() {
         </>}
         {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
             <ManagedLibrarySettings bridge={window.tpv.managedLibrary} status={managedLibraryStatus} /></section>}
-          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} /><CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
+          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} />
+          {window.tpv.singa && <SingaPanel bridge={window.tpv.singa} disabled={busy} onAdded={async id => {
+            const updated = await window.tpv.getState();
+            const version = updated.versions.find(item => item.id === id && !item.removedFromLibrary);
+            if (!version) throw new Error('The saved Singa song is no longer in the current show.');
+            setState(current => !current || updated.revision >= current.revision ? updated : current);
+            selectLibraryVersion(id);
+            setQueueVersion(version);
+            setNotice('Singa song saved. Choose a singer to add it to the queue.', 'success');
+          }} />}
+          <CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
             <button type="button" onClick={() => setHiddenBulkId(null)}>Show Cache Progress</button>
@@ -1541,10 +1573,10 @@ function App() {
         </Tooltip>
       </div>
       <div className={`on-stage ${stageOccupied ? 'on-stage--occupied' : 'on-stage--empty'}`}>
-        <div className="on-stage__status"><span className={`status-dot ${active && stageOccupied && !performancePaused ? 'is-live' : ''}`} aria-hidden="true" /><span className="eyebrow">On stage</span></div>
+        <div className="on-stage__status"><span className={`status-dot ${active && stageOccupied && !performancePaused && !activeSinga ? 'is-live' : ''}`} aria-hidden="true" /><span className="eyebrow">On stage</span></div>
         {active ? <>
           <strong>{stageOccupied ? current.singer : 'No singer assigned'}</strong>
-          <small>{current.title} · {performancePaused ? 'Paused' : 'Playing'}</small>
+          <small>{current.title} · {activeSinga ? 'Singa browser turn' : performancePaused ? 'Paused' : 'Playing'}</small>
         </> : <span className="muted">No singer on stage</span>}
       </div>
       <div className="rotation__queue" role="listbox" aria-label="Singer Rotation" data-queue-list>
@@ -1580,7 +1612,16 @@ function App() {
     <AudioOutputNotice subscribe={window.tpv.onAudioRouteNotice} onOpenPreferences={() => openPreferences('audio')} />
     {settingsPath && <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
       karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />}
-    {hostVisiblePanels.playback && <footer className="transport" aria-label="Playback controls">
+    {(activeSinga || stagedSinga) && window.tpv.singa && <SingaTurnControls active={activeSinga}
+      title={activeSinga ? current.title : stage.title} singer={activeSinga ? current.singer : stage.singer}
+      disabled={busy || transportBusy} canStart={canPlay}
+      status={!activeSinga && stagedBlocked ? 'This song is unavailable under the current show policy.' : !activeSinga && pauseRemaining > 0 ? `Next song in ${pauseRemaining}s` : undefined}
+      onStart={() => void playPause()}
+      onOpen={() => { if (playbackGeneration) void run(() => window.tpv.singa.openActive(playbackGeneration)); }}
+      onFinish={outcome => {
+        if (playbackGeneration) void run(() => window.tpv.singa.finish({ generationId: playbackGeneration, outcome }));
+      }} />}
+    {hostVisiblePanels.playback && !activeSinga && !stagedSinga && <footer className="transport" aria-label="Playback controls">
       <div className="transport__track"><span className="eyebrow">{active ? 'Now playing' : staged ? 'Next in queue' : 'Player ready'}</span><strong>{active ? current.title : staged ? stage.title : 'No song selected'}</strong><small>{active ? current.singer : staged ? stage.singer : 'Add a song to begin'}</small></div>
       <div className="transport__controls">
         <KaraFunMixControl bridge={window.tpv.karaFunMix} generation={playbackGeneration} />
@@ -1639,7 +1680,7 @@ function App() {
     }} />}
     {contextMenu && <div className="song-menu" role="menu" style={{ left: contextMenu.x, top: contextMenu.y, maxHeight: `calc(100vh - ${contextMenu.y + 8}px)` }}>
       <button role="menuitem" disabled={busy || missingLocalMedia.has(contextMenu.version.id)} onClick={() => { setQueueVersion(contextMenu.version); setContextMenu(null); }}>Add to Queue</button>
-      <button role="menuitem" disabled={busy || transportBusy || !contextPlayback || missingLocalMedia.has(contextMenu.version.id)} onClick={() => {
+      <button role="menuitem" disabled={busy || transportBusy || activeSinga || contextMenu.version.source?.provider === 'singa' || !contextPlayback || missingLocalMedia.has(contextMenu.version.id)} onClick={() => {
         if (!contextPlayback) return;
         setContextMenu(null);
         void run(async () => {
