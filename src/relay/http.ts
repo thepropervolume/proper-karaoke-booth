@@ -40,7 +40,7 @@ const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
-const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|delete|songbook|public\/[A-Za-z0-9_-]{43}|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
+const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|delete|songbook|public-safety|public\/[A-Za-z0-9_-]{43}|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
 const SPOTIFY_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/spotify\/(status|start|result|cancel)$/;
 const NATIVE_ACCOUNT_ORIGINS = new Set(['capacitor://localhost', 'https://localhost']);
 const SCREEN_ROUTE = /^\/([a-z0-9-]+)\/screen(?:\/(frame))?$/;
@@ -267,14 +267,15 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (action === 'status' && request.method === 'GET') {
           const enabled = !!options.mobileAccounts;
           respond(response, 200, { enabled, capabilities: { deleteAccount: enabled,
-            ...(options.mobileAccounts?.songbookAvailable && { songbook: true }) } });
+            ...(options.mobileAccounts?.songbookAvailable && { songbook: true }),
+            ...(options.mobileAccounts?.publicProfilesAvailable && { publicProfiles: true }) } });
           return;
         }
         if (!options.mobileAccounts) throw new HttpError(503, 'ACCOUNT_UNAVAILABLE');
         if (request.method === 'POST' && action !== 'site/lookup' && !nativeAccount && sourceOrigin !== origin.origin) throw new HttpError(403, 'ORIGIN_REQUIRED');
         const method = request.method ?? '';
         const token = bearer(request);
-        if ((action === 'profile' || action === 'songbook' || action === 'delete' && method === 'POST') && !token)
+        if ((action === 'profile' || action === 'songbook' || action === 'public-safety' || action === 'delete' && method === 'POST') && !token)
           throw new HttpError(401, 'UNAUTHORIZED');
         const songbookWrite = action === 'songbook' && method === 'POST';
         if (action.startsWith('public/') && method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
@@ -284,7 +285,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           songbookWriters++;
         }
         try {
-          const bodyLimit = action === 'profile' ? MAX_PROFILE_DETAILS_BODY : songbookWrite ? MAX_SONGBOOK_BODY_BYTES : 4096;
+          const bodyLimit = action === 'profile' ? MAX_PROFILE_DETAILS_BODY : songbookWrite ? MAX_SONGBOOK_BODY_BYTES :
+            action === 'public-safety' ? 8192 : 4096;
           const input = method === 'POST' ? await readJson(request, bodyLimit, bodyTimeout) : undefined;
           if (controller.signal.aborted) return;
           const result = await options.mobileAccounts.handle(action, method, input, token, client, (key, limit, period) => limits.take(key, limit, period));

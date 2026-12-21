@@ -4,6 +4,8 @@ import { canonicalAccountEmail as canonicalEmail } from '../domain/account-email
 import { EMPTY_SINGER_PROFILE, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-proof';
 import { MobileDeviceSessions } from './mobile-device-sessions';
+import { parsePublicProfileSafetyAction } from '../domain/public-profile-safety';
+import { PublicProfileSafetyError, type PublicProfileSafety } from './public-profile-safety';
 import { isSongbookPublicId, parseSongbookMutation, type PublicSingerProfile, type SingerSongbook,
   type SongbookReceipt, type SongbookSaveResult } from '../domain/singer-songbook';
 
@@ -108,11 +110,13 @@ export class MobileAccounts {
   private readonly devices: MobileDeviceSessions;
 
   constructor(private readonly store: AccountStore, private readonly mail: AccountMailer, private readonly now = Date.now,
-    private readonly site?: SiteAccountAuthority) { this.devices = new MobileDeviceSessions(store); }
+    private readonly site?: SiteAccountAuthority, private readonly publicProfiles?: PublicProfileSafety) { this.devices = new MobileDeviceSessions(store); }
 
   get songbookAvailable(): boolean {
-    return this.store.songbookEnabled === true && !!this.store.getSongbook && !!this.store.saveSongbook && !!this.store.publicSongbook;
+    return this.store.songbookEnabled === true && !!this.store.getSongbook && !!this.store.saveSongbook;
   }
+
+  get publicProfilesAvailable(): boolean { return this.songbookAvailable && !!this.publicProfiles; }
 
   async coHostAccountKey(token: string): Promise<string | undefined> {
     return (await this.roomAccount(token))?.accountKey;
@@ -135,9 +139,32 @@ export class MobileAccounts {
       if (method !== 'GET') return fault(405, 'METHOD_NOT_ALLOWED');
       if (!isSongbookPublicId(slug)) return fault(404, 'PROFILE_NOT_FOUND');
       if (!take('booth-public-profile:' + ip, 120) || !take('booth-public-profile-global', 1200)) return fault(429, 'RATE_LIMITED');
-      if (!this.songbookAvailable || !this.store.publicSongbook) return fault(503, 'SONGBOOK_UNAVAILABLE');
-      const found = await this.store.publicSongbook(slug);
-      return found ? reply(200, { profile: found }) : fault(404, 'PROFILE_NOT_FOUND');
+      if (!this.publicProfilesAvailable || !this.publicProfiles) return fault(503, 'PUBLIC_PROFILES_UNAVAILABLE');
+      const viewer = bearer ? PROOF.test(bearer) && await this.store.session(hash(bearer), this.now()) : undefined;
+      if (bearer && !viewer) return fault(401, 'UNAUTHORIZED');
+      const found = await this.publicProfiles.readPublic(slug, viewer ? viewer.id : undefined);
+      return found ? reply(200, found) : fault(404, 'PROFILE_NOT_FOUND');
+    }
+    if (action === 'public-safety') {
+      if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (!this.publicProfilesAvailable || !this.publicProfiles) return fault(503, 'PUBLIC_PROFILES_UNAVAILABLE');
+      if (!take('booth-public-safety-ip:' + ip, 120)) return fault(429, 'RATE_LIMITED');
+      const tokenHash = bearer && PROOF.test(bearer) ? hash(bearer) : null;
+      const owner = tokenHash && await this.store.session(tokenHash, this.now());
+      if (!owner || !tokenHash) return fault(401, 'UNAUTHORIZED');
+      if (!take('booth-public-safety-owner:' + method + ':' + owner.id, 120)) return fault(429, 'RATE_LIMITED');
+      try {
+        if (method === 'GET') return reply(200, await this.publicProfiles.status(owner.id));
+        const input = parsePublicProfileSafetyAction(body);
+        if (!input) return fault(400, 'INVALID_PUBLIC_SAFETY_ACTION');
+        if (input.action === 'report' && (!take('booth-public-report-owner:' + owner.id, 5, 60 * MINUTE) ||
+            !take('booth-public-report-global', 80, 60 * MINUTE))) return fault(429, 'RATE_LIMITED');
+        const result = await this.publicProfiles.mutate(owner.id, tokenHash, input, this.now);
+        return reply(200, { ok: true, ...result });
+      } catch (error) {
+        if (error instanceof PublicProfileSafetyError) return fault(error.status, error.code);
+        throw error;
+      }
     }
     if (action === 'songbook') {
       if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');

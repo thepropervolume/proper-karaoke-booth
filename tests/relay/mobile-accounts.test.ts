@@ -12,6 +12,8 @@ import { RelayStore } from '../../src/relay/store';
 import { boothDeviceMessage } from '../../src/domain/booth-device-proof';
 import { EMPTY_SONGBOOK, MAX_SONGBOOK_BODY_BYTES, type SingerSongbook, type SongbookSaveResult } from '../../src/domain/singer-songbook';
 import { advanceSongbook, publicSongbookProfile, readStoredSongbook, songbookReceipt } from '../../src/relay/songbook';
+import { PUBLIC_PROFILE_RULES_VERSION, type PublicProfileSafetyAction } from '../../src/domain/public-profile-safety';
+import { PublicProfileSafetyError, publicProfileDigest, type PublicProfileSafety } from '../../src/relay/public-profile-safety';
 
 class MemoryAccounts implements AccountStore {
   redeemSite?: AccountStore['redeemSite'];
@@ -457,9 +459,28 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
       return null;
     },
   });
+  const consent = new Set<number>();
+  let approved = '', captured: { actor: number; input: PublicProfileSafetyAction } | undefined;
+  const safety: PublicProfileSafety = {
+    async readPublic(slug, viewer) {
+      const projected = await store.publicSongbook(slug);
+      if (!projected || !consent.has(account.id) || publicProfileDigest(projected) !== approved) return null;
+      return { profile: projected, contentHash: approved, ...(viewer === account.id && { ownProfile: true as const }) };
+    },
+    async status(ownerId) { return { publication: approved ? 'published' : 'private', consent: consent.has(ownerId), blocked: [] }; },
+    async mutate(actor, _token, input) {
+      captured = { actor, input };
+      if (input.action === 'consent') consent.add(actor);
+      if (input.action === 'report') {
+        if (input.contentHash !== approved) throw new PublicProfileSafetyError(409, 'PROFILE_CHANGED');
+        return { receipt: 'r'.repeat(43) };
+      }
+      return {};
+    },
+  };
   const relay = await startQueueRelayService({ port: 0, publicOrigin: origin,
     owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update('owner').digest('hex') }],
-    staticHandler: async () => false, mobileAccounts: new MobileAccounts(store, async () => {}), mobileEnabled: true,
+    staticHandler: async () => false, mobileAccounts: new MobileAccounts(store, async () => {}, Date.now, undefined, safety), mobileEnabled: true,
     broker, closeDependencies: () => db.close() });
   const base = '/v1/mobile/account/';
   async function call(path: string, token?: string, payload?: unknown, requestOrigin = 'capacitor://localhost') {
@@ -477,7 +498,15 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
     });
   }
   try {
-    assert.deepEqual((await call('status')).body, { enabled: true, capabilities: { deleteAccount: true, songbook: true } });
+    assert.deepEqual((await call('status')).body, { enabled: true, capabilities: { deleteAccount: true, songbook: true, publicProfiles: true } });
+    const privateOnly = new MobileAccounts(store, async () => {});
+    assert.equal(privateOnly.publicProfilesAvailable, false);
+    assert.equal(privateOnly.songbookAvailable, true);
+    assert.equal((await privateOnly.handle('public/' + 'p'.repeat(43), 'GET', undefined, undefined, 'loopback', () => true)).status, 503);
+    assert.equal((await call('public-safety')).status, 401);
+    assert.equal((await call('public-safety', proof, { action: 'consent', version: 'old' })).status, 400);
+    assert.equal((await call('public-safety', proof, { action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION })).status, 200);
+    assert.deepEqual(captured, { actor: account.id, input: { action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION } });
     assert.equal((await call('songbook')).status, 401);
     assert.equal((await call('songbook', proof, undefined, 'https://hostile.test')).status, 403);
     assert.equal((await call('songbook', proof)).body.revision, 0);
@@ -496,8 +525,20 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
     const slug = saved.body.publicSlug as string;
     assert.equal((await call('songbook', second)).body.revision, 0);
     assert.equal((await call('songbook', proof, { ...firstPayload, operationId: randomUUID() })).status, 409);
+    assert.equal((await call('public/' + slug)).status, 404, 'Unreviewed draft is not public.');
+    approved = publicProfileDigest((await store.publicSongbook(slug))!);
     const publicView = await call('public/' + slug);
     assert.equal(publicView.status, 200);
+    assert.equal(publicView.body.contentHash, approved);
+    assert.equal(publicView.body.ownProfile, undefined);
+    assert.equal((await call('public/' + slug, proof)).body.ownProfile, true);
+    assert.equal((await call('public/' + slug, 'z'.repeat(43))).status, 401);
+    const report = { action: 'report', slug, contentHash: approved, requestId: randomUUID(), reason: 'spam', details: 'Fictional report' };
+    assert.equal((await call('public-safety', second, { ...report, reporterId: account.id })).status, 400);
+    assert.equal((await call('public-safety', second, { ...report, contentHash: 'f'.repeat(64) })).status, 409);
+    assert.deepEqual((await call('public-safety', second, report)).body, { ok: true, receipt: 'r'.repeat(43) });
+    assert.deepEqual(captured, { actor: other.id, input: report });
+    assert.equal((await call('public-safety', second, { action: 'block', slug })).status, 200);
     assert.doesNotMatch(JSON.stringify(publicView), /owner@example|secret-|private-|spotify|1234/i);
     assert.deepEqual((publicView.body.profile as { favoriteArtists: string[] }).favoriteArtists, ['Manual artist']);
     const revoked = await call('songbook', proof, { expectedRevision: 1, operationId: randomUUID(),

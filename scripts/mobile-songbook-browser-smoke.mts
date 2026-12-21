@@ -4,8 +4,10 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright-core';
-import { EMPTY_SONGBOOK, parseSongbookMutation } from '../src/domain/singer-songbook';
+import { EMPTY_SONGBOOK, parseSongbookMutation, parsePublicSingerProfile } from '../src/domain/singer-songbook';
 import { advanceSongbook, publicSongbookProfile, readStoredSongbook, songbookReceipt } from '../src/relay/songbook';
+import { publicProfileDigest } from '../src/relay/public-profile-safety';
+import { parsePublicProfileSafetyAction } from '../src/domain/public-profile-safety';
 
 const origin = 'https://queue.thepropervolume.com', root = resolve('dist/mobile');
 const evidence = resolve('release/mobile-songbook-browser');
@@ -13,34 +15,59 @@ await mkdir(evidence, { recursive: true });
 const mime: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
   '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const account = { email: 'songbook-fixture@example.test', name: 'Taylor Test' }, token = 'a'.repeat(43);
+const viewer = { email: 'moderation-fixture@example.test', name: 'Jamie Test' }, viewerToken = 'b'.repeat(43);
+let consent = false, approvedHash = '', blocked = false, reports = 0;
+const blockId = 'c'.repeat(43);
 const data = structuredClone(EMPTY_SONGBOOK);
 data.playlists = [{ id: 'weekend-playlist', name: 'Friday Favorites', recordings: [{ title: 'Pink Pony Club', artist: 'Chappell Roan',
   source: 'karaokenerds', recordingKey: 'youtube:TestSong123' }] }];
 data.history = [{ key: 'show:test', title: 'Good Luck, Babe!', artist: 'Chappell Roan', observedAt: Date.now(), source: 'karaokenerds', recordingId: 'youtube:TestSong456' }];
 let state = advanceSongbook(readStoredSongbook(), data, randomUUID());
+const currentPublic = () => parsePublicSingerProfile(publicSongbookProfile(state, account.name, 'Karaoke fan'));
+const currentHash = () => { const profile = currentPublic(); return profile ? publicProfileDigest(profile) : ''; };
 let failCloud = false, conflictOnce = false;
 const browser = await chromium.launch({ executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 const errors: string[] = [];
 try {
-  async function context(signedIn: boolean) {
+  async function context(signedIn: boolean, viewingOnly = false) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
-    if (signedIn) await context.addInitScript(token => { localStorage.setItem('tpv-mobile-account-session', token); localStorage.setItem('tpv-mobile-welcome-complete', 'yes'); }, token);
+    if (signedIn) await context.addInitScript(token => { localStorage.setItem('tpv-mobile-account-session', token); localStorage.setItem('tpv-mobile-welcome-complete', 'yes'); }, viewingOnly ? viewerToken : token);
     await context.route(origin + '/**', async route => {
       const request = route.request(), url = new URL(request.url());
       const send = (status: number, json: unknown) => route.fulfill({ status, json });
       if (url.pathname.startsWith('/v1/mobile/account/')) {
         const action = url.pathname.slice('/v1/mobile/account/'.length);
+        const authorization = request.headers().authorization;
+        const other = authorization === 'Bearer ' + viewerToken;
         if (action.startsWith('public/')) {
-          assert.equal(request.headers().authorization, undefined);
-          const profile = publicSongbookProfile(state, account.name, 'Karaoke fan');
-          return profile?.slug === action.slice('public/'.length) ? send(200, { profile }) : send(404, { error: 'PROFILE_UNAVAILABLE' });
+          const profile = currentPublic();
+          return profile?.slug === action.slice('public/'.length) && consent && approvedHash === currentHash() && !(other && blocked)
+            ? send(200, { profile, contentHash: approvedHash, ...(authorization === 'Bearer ' + token && { ownProfile: true }) })
+            : send(404, { error: 'PROFILE_UNAVAILABLE' });
         }
-        if (action === 'status') return send(200, { enabled: true, capabilities: { songbook: true } });
+        if (action === 'status') return send(200, { enabled: true, capabilities: { songbook: true, publicProfiles: true } });
         if (action === 'spotify/status') return send(200, { enabled: false });
-        if (request.headers().authorization !== 'Bearer ' + token) return send(401, { error: 'UNAUTHORIZED' });
-        if (action === 'session') return send(200, { account });
+        if (action === 'password/login') {
+          assert.equal(request.postDataJSON().email, viewer.email);
+          return send(200, { account: viewer, token: viewerToken });
+        }
+        if (authorization !== 'Bearer ' + token && !other) return send(401, { error: 'UNAUTHORIZED' });
+        if (action === 'session') return send(200, { account: other ? viewer : account });
         if (action === 'profile') return send(200, { profile: { pronouns: '', bio: 'Karaoke fan', avatar: null } });
+        if (action === 'public-safety') {
+          if (request.method() === 'GET') return send(200, { consent: !other && consent,
+            publication: other || !state.publicSlug ? 'private' : !consent ? 'needs-consent' : approvedHash === currentHash() ? 'published' : 'pending',
+            blocked: other && blocked ? [{ id: blockId, name: account.name }] : [] });
+          const input = parsePublicProfileSafetyAction(request.postDataJSON());
+          assert.ok(input, 'Safety request follows actual domain contract.');
+          if (input.action === 'consent') { assert.equal(other, false); consent = true; }
+          if (input.action === 'report') { assert.equal(other, true); assert.equal(input.contentHash, approvedHash); reports++; return send(200, { ok: true, receipt: 'r'.repeat(43) }); }
+          if (input.action === 'block') { assert.equal(other, true); blocked = true; }
+          if (input.action === 'unblock') { assert.equal(other, true); assert.equal(input.id, blockId); blocked = false; }
+          return send(200, { ok: true });
+        }
         if (action === 'songbook') {
+          if (other) return send(200, songbookReceipt(readStoredSongbook()));
           if (failCloud) return send(503, { error: 'SONGBOOK_UNAVAILABLE' });
           if (request.method() === 'GET') return send(200, songbookReceipt(state));
           const mutation = parseSongbookMutation(request.postDataJSON());
@@ -108,7 +135,10 @@ try {
   failCloud = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await waitForState(() => state.data.favoriteArtists.includes('Maggie Rogers'));
-  await sharing.getByRole('checkbox', { name: 'Publish my profile' }).click();
+  await sharing.getByRole('checkbox', { name: 'I agree to the Public Profile Rules' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: resolve(evidence, 'public-profile-rules-390.png') });
+  await sharing.getByRole('checkbox', { name: 'I agree to the Public Profile Rules' }).check();
+  await sharing.getByRole('button', { name: 'Agree and Request Publication' }).click();
   await waitForState(() => state.data.visibility.publicProfile);
   await sharing.getByRole('checkbox', { name: 'Favorite artists', exact: true }).click();
   await waitForState(() => state.data.visibility.artists);
@@ -116,6 +146,12 @@ try {
   await waitForState(() => state.data.visibility.history);
   await sharing.getByRole('checkbox', { name: 'Friday Favorites', exact: true }).click();
   await waitForState(() => state.data.visibility.playlists.includes('weekend-playlist') && state.data.visibility.history && state.data.visibility.artists);
+  await sharing.getByText('Awaiting review of your public profile.').waitFor();
+  await sharing.getByText('Awaiting review of your public profile.').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: resolve(evidence, 'public-profile-pending-390.png') });
+  assert.equal(await sharing.getByRole('button', { name: 'Share My Profile' }).count(), 0);
+  approvedHash = currentHash();
+  await sharing.getByRole('button', { name: 'Check Review Status' }).click();
   await sharing.getByRole('button', { name: 'Share My Profile' }).waitFor();
   await sharing.scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'public-profile-settings-390.png') });
@@ -147,6 +183,49 @@ try {
   await visitor.page.waitForTimeout(350);
   assert.ok(await visitor.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await visitor.page.screenshot({ path: resolve(evidence, 'shared-public-profile-320.png') });
+  await publicDialog.getByRole('button', { name: 'Hide This Profile on This Device' }).click();
+  await publicDialog.getByText('This profile link is hidden on this device.').waitFor();
+  await visitor.page.reload();
+  await publicDialog.getByText('This profile link is hidden on this device.').waitFor();
+  await publicDialog.getByRole('button', { name: 'Show This Profile' }).click();
+  await publicDialog.getByRole('heading', { name: 'Taylor Test' }).waitFor();
+
+  const reporter = await context(false);
+  await reporter.page.goto(origin + '/app/?profile=' + slug + '&playlist=' + publicId);
+  const reportPanel = reporter.page.locator('.singer-community-public');
+  await reportPanel.getByRole('heading', { name: 'Taylor Test' }).waitFor();
+  await reportPanel.getByRole('button', { name: 'Sign In to Report or Block' }).click();
+  await reporter.page.getByRole('textbox', { name: 'Email address' }).fill(viewer.email);
+  await reporter.page.getByLabel('Password', { exact: true }).fill('DisposablePassword123');
+  await reporter.page.getByRole('button', { name: 'Sign In', exact: true }).click();
+  await reportPanel.getByRole('heading', { name: 'Taylor Test' }).waitFor();
+  await reporter.page.setViewportSize({ width: 320, height: 700 });
+  await reportPanel.getByRole('button', { name: 'Report Profile' }).click();
+  await reportPanel.getByRole('combobox', { name: 'Report reason' }).selectOption('spam');
+  await reportPanel.getByRole('textbox', { name: 'Report details' }).fill('Disposable moderation example');
+  await reportPanel.getByRole('button', { name: 'Send Report' }).scrollIntoViewIfNeeded();
+  await reporter.page.screenshot({ path: resolve(evidence, 'public-profile-report-320.png') });
+  await reportPanel.getByRole('button', { name: 'Send Report' }).click();
+  await reportPanel.getByText('Report received by The Proper Volume for review.').waitFor();
+  assert.equal(reports, 1);
+  await reportPanel.getByRole('button', { name: 'Block Profile', exact: true }).click();
+  await reportPanel.getByRole('button', { name: 'Confirm Block' }).scrollIntoViewIfNeeded();
+  await reporter.page.screenshot({ path: resolve(evidence, 'public-profile-block-320.png') });
+  await reportPanel.getByRole('button', { name: 'Confirm Block' }).click();
+  await reportPanel.getByText('Profile blocked. Manage public-profile blocks in Account.').waitFor();
+  assert.equal(blocked, true);
+  await reporter.page.getByRole('button', { name: 'Close', exact: true }).click();
+  await reporter.page.locator('ion-modal[aria-label="Public Profile"]').waitFor({ state: 'hidden' });
+  await reporter.page.getByRole('tab', { name: 'Account' }).click();
+  const blockedRegion = reporter.page.getByRole('region', { name: 'Blocked public profiles' });
+  await blockedRegion.getByRole('button', { name: 'Unblock Taylor Test' }).waitFor();
+  await blockedRegion.scrollIntoViewIfNeeded();
+  await reporter.page.screenshot({ path: resolve(evidence, 'public-profile-blocked-list-320.png') });
+  await blockedRegion.getByRole('button', { name: 'Unblock Taylor Test' }).click();
+  await blockedRegion.waitFor({ state: 'hidden' });
+  assert.equal(blocked, false);
+  await reporter.context.close();
+
   await publicDialog.getByRole('button', { name: /Pink Pony Club/ }).click();
   await visitor.page.getByRole('button', { name: 'Join a Room to Queue' }).waitFor();
   await page.getByRole('tab', { name: 'Playlists' }).click();
