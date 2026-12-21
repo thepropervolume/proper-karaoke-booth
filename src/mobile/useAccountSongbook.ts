@@ -131,7 +131,9 @@ export function useAccountSongbook(session: SignedInAccount | null | undefined) 
       } catch (error) {
         if (!current()) return;
         const unavailable = error instanceof MobileHttpError && [404, 501, 503].includes(error.status);
-        if (saved) publish(saved, unavailable ? 'unavailable' : 'offline',
+        const invalid = error instanceof MobileHttpError && [400, 413].includes(error.status);
+        if (saved && invalid) publish(saved, 'review', 'The cloud could not accept this Songbook change. Check the Songbook limits or choose to discard the pending change.');
+        else if (saved) publish(saved, unavailable ? 'unavailable' : 'offline',
           unavailable ? 'Cloud Songbook is unavailable. Changes stay on this device until it is available.' : 'Changes are saved on this device. Sync will retry when the connection returns.');
         else setState({ scope, status: 'review', message: error instanceof Error ? error.message : 'Songbook storage is unavailable.' });
       }

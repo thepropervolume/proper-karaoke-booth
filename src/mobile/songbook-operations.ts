@@ -110,5 +110,5 @@ export function mergeSongbookReceipt(cache: SongbookCache, receipt: SongbookRece
 }
 
 export function requiresPendingReview(pending: PendingSongbookOperation, receipt: SongbookReceipt): boolean {
-  return pending.firstAttempt !== undefined && receipt.receiptHistoryStartRevision > pending.firstAttempt + 1;
+  return pending.firstAttempt !== undefined && receipt.receiptHistoryStartRevision > pending.firstAttempt;
 }

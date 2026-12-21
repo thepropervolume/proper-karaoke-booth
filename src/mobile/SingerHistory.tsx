@@ -20,9 +20,10 @@ export function useSingerHistory(snapshot: GuestSnapshot | null | undefined, nam
   return current.scope === scope ? current.entries : [];
 }
 
-export function SingerHistory({ history, signedIn, onOpenSong }: {
+export function SingerHistory({ history, signedIn, synced, onOpenSong }: {
   history: readonly SingerPerformance[];
   signedIn: boolean;
+  synced?: boolean;
   onOpenSong?: OpenSingerSong;
 }) {
   return <section className="singer-history" aria-label="Performance history">
@@ -40,6 +41,6 @@ export function SingerHistory({ history, signedIn, onOpenSong }: {
         </li>;
       })}
     </ul> : <p className="mobile-quiet">Songs confirmed as completed by your host will appear here.</p>}
-    {history.length > 0 && <p className="mobile-quiet">{signedIn ? 'Recorded on this device' : 'Available for this session'}</p>}
+    {history.length > 0 && <p className="mobile-quiet">{signedIn ? synced ? 'Synced to your Songbook' : 'Saved on this device' : 'Available for this session'}</p>}
   </section>;
 }

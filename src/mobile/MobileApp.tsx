@@ -4,6 +4,8 @@ import { SingerWorkspace, type RoomInviteRequest } from './SingerWorkspace';
 import { AccountAccess, Welcome } from './MobileOnboarding';
 import { MobileHttpError } from './api';
 import { roomSlug } from './discovery';
+import { parsePublicProfileLink } from './SingerCommunity';
+import { MOBILE_ORIGIN } from './api';
 import { listenForNativeRoomInvites } from './native-room-invite';
 import type { ConnectCohost } from './cohost-connection';
 import { readSingerVibe, saveSingerVibe, type SingerVibe } from './SingerVibe';
@@ -21,7 +23,8 @@ function welcomeComplete(): boolean {
 
 function entersRooms(): boolean {
   const params = new URLSearchParams(location.search);
-  return location.pathname === '/app/' && (params.get('rooms') === '1' || params.has('room'));
+  return location.pathname === '/app/' && (params.get('rooms') === '1' || params.has('room') ||
+    !!parsePublicProfileLink(MOBILE_ORIGIN + '/app/' + location.search));
 }
 
 function webRoomInvite(): RoomInviteRequest | undefined {

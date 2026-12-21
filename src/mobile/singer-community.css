@@ -1,0 +1,24 @@
+.singer-community-panel { display: grid; gap: .75rem; margin-block: 1.25rem; padding: 1rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--panel); min-inline-size: 0; }
+.singer-community-panel h2, .singer-community-panel h3, .singer-community-panel p { margin: 0; }
+.singer-community-panel .singer-section-heading { margin: 0; align-items: center; gap: .5rem; }
+.singer-community-panel .singer-section-heading > span { color: var(--muted); font-size: .875rem; text-align: end; }
+.singer-community-inline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; min-inline-size: 0; }
+.singer-community-inline input { flex: 1 1 9rem; min-inline-size: 0; inline-size: auto; }
+.singer-community-inline button { flex: none; }
+.singer-community-actions, .singer-community-share { display: grid; gap: .65rem; }
+.singer-community-checkbox { display: flex; align-items: center; gap: .75rem; min-block-size: 44px; padding-block: .25rem; overflow-wrap: anywhere; }
+.singer-community-checkbox input { accent-color: var(--accent); inline-size: 1.35rem; block-size: 1.35rem; flex: none; }
+.singer-community-share a { text-align: center; padding-block: .25rem; }
+.singer-community-panel .singer-result-list { margin: 0; }
+.singer-community-public { display: grid; gap: .9rem; min-inline-size: 0; }
+.singer-community-public h2, .singer-community-public h3, .singer-community-public p { margin: 0; overflow-wrap: anywhere; }
+.singer-community-public .singer-community-panel { margin-block: 0; }
+.singer-community-artists { display: grid; gap: .5rem; padding-inline-start: 1.25rem; margin-block: 0; }
+.singer-wrapped { background: linear-gradient(145deg, var(--panel-selected), var(--panel)); }
+.singer-wrapped-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.singer-wrapped-totals > div { display: grid; gap: .25rem; padding: .75rem; border-radius: .5rem; background: var(--panel); overflow-wrap: anywhere; }
+.singer-wrapped-totals strong { color: var(--accent); font-size: 1.75rem; }
+.singer-wrapped p strong { display: block; margin-block-end: .2rem; }
+.singer-wrapped select { max-inline-size: 7rem; }
+.singer-community-preference { display: grid; gap: .65rem; margin-block: .65rem; }
+.singer-community-preference p { margin: 0; }
