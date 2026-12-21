@@ -21,6 +21,7 @@ import { mobileFetch, MOBILE_ORIGIN } from './api';
 import { clearDeletedSongbook, useAccountSongbook } from './useAccountSongbook';
 import { getPerformances, putPerformances } from './singer-performance-history';
 import { useGuestSongbook } from './useGuestSongbook';
+import { usePublicProfileSafety } from './usePublicProfileSafety';
 import { SpotifyArtistsControl } from './SpotifyArtistsControl';
 import { FavoriteArtists, PlaylistSharing, PublicProfileSettings, PublicSingerPage, SongbookDiscovery, SongbookSyncBanner,
   parsePublicProfileLink, type PublicProfileLink } from './SingerCommunity';
@@ -221,6 +222,7 @@ export function SingerWorkspace({
   const account = accountSession?.account;
   const backgroundAlerts = useBackgroundAlerts(kioskRoom ? null : accountSession);
   const accountBook = useAccountSongbook(accountSession);
+  const profileSafety = usePublicProfileSafety(accountSession?.token, accountBook.receipt?.revision);
   const guestBook = useGuestSongbook();
   const book = account ? accountBook : guestBook;
   const store = useSingerProfile(undefined, accountSession, accountBook);
@@ -230,6 +232,7 @@ export function SingerWorkspace({
   const [songbookFeedback, setSongbookFeedback] = useState('');
   const [publicLink, setPublicLink] = useState(() => parsePublicProfileLink(MOBILE_ORIGIN + '/app/' + location.search));
   const directPublicView = useRef(!!publicLink);
+  const publicSignInReturn = useRef<PublicProfileLink | undefined>(undefined);
   const [rulesAgreed, setRulesAgreed] = useState(false);
   const [sheetError, setSheetError] = useState('');
   const joinErrorId = useId();
@@ -376,8 +379,17 @@ export function SingerWorkspace({
   useEffect(() => {
     if (!accountDashboardRequest || accountDashboardRequest === dashboardSeen.current) return;
     dashboardSeen.current = accountDashboardRequest;
+    if (publicSignInReturn.current) return;
     if (tab !== 'profile' || sheet) navigate({ tab: 'profile', playlist: null, sheet: null }, !!sheet);
   }, [accountDashboardRequest, navigate, sheet, tab]);
+  useEffect(() => {
+    // Close the Ionic overlay during sign-in so it cannot cover the account
+    // form. Restore the original shared link on success or cancellation.
+    if (notificationInvitationBlocked || !publicSignInReturn.current) return;
+    const link = publicSignInReturn.current;
+    publicSignInReturn.current = undefined;
+    navigate({ tab: 'profile', playlist: null, sheet: { kind: 'public-profile', link } });
+  }, [notificationInvitationBlocked, navigate]);
   useEffect(() => {
     if (previousAccount.current === account?.email) return;
     previousAccount.current = account?.email;
@@ -1390,7 +1402,7 @@ export function SingerWorkspace({
         {!kiosk && <FavoriteArtists data={visibleBook} apply={changeBook} onSearchArtist={searchArtist} disabled={!!account && !accountBook.ready} />}
         {accountSession && !kiosk && <SpotifyArtistsControl token={accountSession.token} artists={accountBook.data.spotifyArtists}
           onImport={artists => accountBook.apply({ type: 'spotify-artists', artists })} onRemove={() => accountBook.apply({ type: 'spotify-artists', artists: [] })} />}
-        {account && !kiosk && <PublicProfileSettings book={accountBook} openProfile={openPublic} />}
+        {account && !kiosk && <PublicProfileSettings book={accountBook} safety={profileSafety} openProfile={openPublic} />}
         {account && accountBook.pending > 0 && <p role="status" className="mobile-quiet">{accountBook.pending} Songbook {accountBook.pending === 1 ? 'change' : 'changes'} awaiting sync.</p>}
         <h2 className="singer-subheading" id="singer-settings-heading">Settings</h2>
         <IonList className="singer-settings-list" aria-labelledby="singer-settings-heading">
@@ -1621,8 +1633,13 @@ export function SingerWorkspace({
         {room && guest && canSubmitGuestPhoto(snapshot) ? <SingerPhotoSubmission client={room.client} view={confirmedView(guest)} listen={listener} standalone />
           : <p>Photo sharing is unavailable in this room.</p>}
         {guest?.message && <p className="singer-photo-receipt" role="status">{guest.message}</p>}
-      </> : sheet.kind === 'public-profile' ? <PublicSingerPage link={sheet.link} onOpenSong={openReferencedSong} />
-      : sheet.kind === 'share-playlist' ? <PlaylistSharing book={accountBook} playlistId={sheet.playlistId} openSettings={() => changeTab('profile')} />
+      </> : sheet.kind === 'public-profile' ? <PublicSingerPage key={sheet.link.slug + ':' + (accountSession?.token ?? 'guest')} link={sheet.link} onOpenSong={openReferencedSong}
+        token={accountSession?.token} onSignIn={onSignIn ? () => {
+          publicSignInReturn.current = sheet.link;
+          navigate({ tab: 'profile', playlist: null, sheet: null }, true);
+          onSignIn();
+        } : undefined} onSafetyChanged={profileSafety.refresh} />
+      : sheet.kind === 'share-playlist' ? <PlaylistSharing book={accountBook} safety={profileSafety} playlistId={sheet.playlistId} openSettings={() => changeTab('profile')} />
       : sheet.kind === 'playlist-options' ? <>
         <p>Delete {currentPlaylist?.name} {account ? 'from your Songbook' : 'from this device'}?</p>
         <IonButton type="button" className="singer-ion-delete" expand="block" shape="round" disabled={saving}
