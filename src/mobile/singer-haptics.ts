@@ -19,8 +19,8 @@ function pulse(kind: 'success' | 'turn') {
 
 export function useSingerHaptics(allowed: boolean, guest: GuestView | null, turn: GuestRotationEntry | undefined, live: boolean) {
   const [enabled, setEnabled] = useState(readPreference);
-  const previous = useRef<{ show?: string; receipt?: string; first?: string }>({});
-  const receipt = guest?.confirmedInteraction?.commandId;
+  const previous = useRef<{ show?: string; receipt?: number; first?: string }>({});
+  const receipt = guest?.confirmedInteraction?.sequence;
   const show = guest?.snapshot && JSON.stringify([guest.snapshot.showId, guest.snapshot.hostEpoch, guest.snapshot.singerId]);
   const first = turn?.position === 1 && turn.status === 'queued'
     ? turn.ownRequestId ?? (turn.participating ? turn.title : undefined) : undefined;

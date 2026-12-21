@@ -47,7 +47,7 @@ export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs
   songOffers?: SongOfferBoard | null;
   message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean; catalogQuery?: string; catalogSource?: SourceId;
   joinError?: JoinIdentityRejected['reason'];
-  confirmedInteraction?: { commandId: string; kind: 'song' | 'applause' | 'song-offer' };
+  confirmedInteraction?: { sequence: number; kind: 'song' | 'applause' | 'song-offer' };
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null; lastReadStartedAt?: number };
 
 export function canSubmitGuestPhoto(snapshot: GuestSnapshot | null | undefined): boolean {
@@ -118,6 +118,7 @@ export class SingerClient {
   private resumeSecret = '';
   private pendingJoin: PendingJoin | null = null;
   private pendingRequest: PendingRequest | null = null;
+  private confirmedInteractionSequence = 0;
   private view: GuestView = { joined: false, snapshot: null, songs: [], nextOffset: null, busy: false, message: '', uncertain: false, retryAvailable: false, joinUncertain: false,
     connection: 'connecting', lastUpdatedAt: null };
   constructor(private transport: GuestTransport, invitation: string, private random: () => string = randomSecret) { this.invitation = invitation; }
@@ -680,7 +681,7 @@ export class SingerClient {
     const kind = pending.kind;
     this.emit(listener, { uncertain: false, retryAvailable: false,
       ...(result.ok && (kind === 'song' || kind === 'applause' || kind === 'song-offer') ?
-        { confirmedInteraction: { commandId: pending.command.commandId, kind } } : {}) });
+        { confirmedInteraction: { sequence: ++this.confirmedInteractionSequence, kind } } : {}) });
     const success = pending.kind === 'song-offer'
       ? pending.command.action === 'offer' ? 'Offer sent.' : pending.command.action === 'decline'
         ? 'Request opened to other singers.' : 'Song request added to your requests.'

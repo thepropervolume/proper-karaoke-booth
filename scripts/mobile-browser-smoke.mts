@@ -863,7 +863,7 @@ try {
   await exactButton('View full-screen song artwork').click();
   const fullArtwork = singer.getByRole('dialog', { name: 'Artwork for Rehearsal Song' });
   await fullArtwork.waitFor();
-  assert.ok(await fullArtwork.getByRole('img', { name: 'Video thumbnail for Rehearsal Song' }).isVisible());
+  await fullArtwork.getByRole('img', { name: 'Video thumbnail for Rehearsal Song' }).waitFor({ state: 'visible' });
   await singer.screenshot({ path: resolve(evidence, 'now-playing-full-artwork-390.png') });
   await exactButton('Close artwork').click();
   await fullArtwork.waitFor({ state: 'hidden' });

@@ -119,6 +119,9 @@ test('an uncertain applause checks its original receipt before another applause'
   await client.checkOutcome(listen);
   assert.equal(outcomeId, 'secret-3');
   assert.equal(client.state().uncertain, false);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'applause' });
+  await client.refresh(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'applause' });
 });
 
 test('join retries a lost response with exactly the same identity and never exposes secrets in view', async () => {
@@ -151,6 +154,9 @@ test('uncertain request is never replayed; outcome lookup and reconnect retain t
   assert.equal(resume, 'secret-2');
   assert.equal(outcomeId, 'secret-3');
   assert.equal(client.state().uncertain, false);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
+  await client.refresh(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
 });
 
 test('a proven rolled-back join conflict can acquire a fresh revision and retry', async () => {
@@ -890,4 +896,21 @@ test('reading a continuation never extends old reference grants beyond their loo
   assert.equal(await client.request(first.id, listen), false);
   assert.equal(await client.request(renewed.id, listen), true);
   assert.deepEqual(sent, [renewed.id]);
+});
+
+test('only confirmed successful interactions advance the native feedback sequence', async () => {
+  const transport = fake();
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  assert.equal(client.state().confirmedInteraction, undefined);
+  assert.equal(await client.request('song-123', listen), true);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
+  transport.submit = async () => ({ ok: false, code: 'NOT_AVAILABLE', message: 'Unavailable', revision: 5 });
+  assert.equal(await client.request('song-123', listen), false);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 1, kind: 'song' });
+  transport.applaud = async () => ({ ok: true, revision: 6 });
+  await client.applaud(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 2, kind: 'applause' });
+  await client.refresh(listen);
+  assert.deepEqual(client.state().confirmedInteraction, { sequence: 2, kind: 'applause' });
 });
