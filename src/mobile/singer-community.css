@@ -26,3 +26,5 @@
 .singer-community-public-identity { display: flex; align-items: center; gap: .9rem; min-inline-size: 0; }
 .singer-community-public-identity .singer-profile-portrait { flex: none; inline-size: 70px; block-size: 70px; font-size: 1.5rem; }
 .singer-community-public-identity > div { min-inline-size: 0; display: grid; gap: .35rem; }
+
+.singer-community-qr { display: block; place-self: center; inline-size: min(100%, 12rem); block-size: auto; border-radius: .65rem; }

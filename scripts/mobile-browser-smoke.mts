@@ -696,6 +696,8 @@ try {
   assert.equal(recordedApplause, 1);
   await openRoomDetails();
   const roomOptions = singer.getByRole('region', { name: 'Room Options' });
+  await roomOptions.getByRole('button', { name: 'Favorite This Room', exact: true }).click();
+  await roomOptions.getByRole('button', { name: 'Remove Favorite Room', exact: true }).waitFor();
   await roomOptions.getByRole('button', { name: 'Copy Invitation', exact: true }).waitFor();
   await roomOptions.getByRole('button', { name: 'Availability', exact: true }).press('Enter');
   await roomOptions.getByRole('spinbutton', { name: 'Minutes away' }).waitFor();
@@ -821,6 +823,12 @@ try {
   await exactButton('Increase key').click();
   await exactButton('Increase key').click();
   await exactButton('Decrease speed').click();
+  await singer.getByText('+2 st', { exact: true }).waitFor();
+  await singer.getByText('95%', { exact: true }).waitFor();
+  await exactButton('Remember Key & Speed').click();
+  await singer.getByText('Song preferences saved for next time.', { exact: true }).waitFor();
+  await exactButton('Back to Search').click();
+  await roomLaterResult.click();
   await singer.getByText('+2 st', { exact: true }).waitFor();
   await singer.getByText('95%', { exact: true }).waitFor();
   await exactButton('Add to Queue').click();
@@ -975,6 +983,8 @@ try {
 
   await openRoomDetails();
   await exactButton('Leave Room').click();
+  await singer.getByRole('heading', { name: 'Favorite Rooms', exact: true }).waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'favorite-rooms-390.png') });
   await tab('Search');
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await singer.getByRole('searchbox').fill('Oasis');

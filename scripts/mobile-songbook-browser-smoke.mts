@@ -119,6 +119,12 @@ try {
   assert.equal(await visitor.page.getByText(account.email, { exact: true }).count(), 0);
   await visitor.page.waitForTimeout(380);
   await visitor.page.screenshot({ path: resolve(evidence, 'shared-public-profile-390.png') });
+  await visitor.page.reload();
+  await publicDialog.getByRole('heading', { name: 'Taylor Test' }).waitFor();
+  await visitor.page.setViewportSize({ width: 320, height: 700 });
+  await visitor.page.waitForTimeout(350);
+  assert.ok(await visitor.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await visitor.page.screenshot({ path: resolve(evidence, 'shared-public-profile-320.png') });
   await publicDialog.getByRole('button', { name: /Pink Pony Club/ }).click();
   await visitor.page.getByRole('button', { name: 'Join a Room to Queue' }).waitFor();
   await page.getByRole('tab', { name: 'Playlists' }).click();
@@ -128,6 +134,8 @@ try {
   await page.getByRole('button', { name: /Friday Favorites 1 song/ }).click();
   await button('Share').click();
   await page.getByRole('button', { name: 'Share Playlist Link' }).waitFor();
+  await page.getByRole('button', { name: 'Show QR Code' }).click();
+  await page.getByRole('img', { name: 'QR code for this public KaraBooth link' }).waitFor();
   await page.waitForTimeout(380);
   await page.screenshot({ path: resolve(evidence, 'playlist-sharing-390.png') });
   await page.getByRole('button', { name: 'Close', exact: true }).click();

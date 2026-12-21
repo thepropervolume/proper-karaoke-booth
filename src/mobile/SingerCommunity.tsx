@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { IonIcon } from '@ionic/react';
 import { chevronForwardOutline, musicalNotesOutline, starOutline } from 'ionicons/icons';
 import { isSongbookPublicId, parsePublicSingerProfile, type PublicSingerProfile, type SingerSongbook } from '../domain/singer-songbook';
@@ -8,6 +8,8 @@ import { mobileJson, MOBILE_ORIGIN } from './api';
 import type { AccountSongbook } from './useAccountSongbook';
 import type { SongbookOperation } from './songbook-operations';
 import { SongArtwork } from './SingerSongArtwork';
+import { canShareInvitation, shareSingerLink } from './singer-invite';
+import { liveQueueQrSvg } from '../domain/live-queue-qr';
 import { countNames, songbookStats, recommendRoomSongs } from './songbook-insights';
 import './singer-community.css';
 
@@ -32,11 +34,13 @@ export function shareProfileUrl(slug: string, playlist?: string): string {
 function ShareLink({ url, label }: { url: string; label: string }) {
   const [message, setMessage] = useState('');
   const [manual, setManual] = useState(false);
-  useEffect(() => { setMessage(''); setManual(false); }, [url]);
+  const [showQr, setShowQr] = useState(false);
+  const qr = useMemo(() => showQr ? liveQueueQrSvg(url, 'day') : undefined, [showQr, url]);
+  useEffect(() => { setMessage(''); setManual(false); setShowQr(false); }, [url]);
   async function share() {
     setMessage('');
     try {
-      if (navigator.share) await navigator.share({ title: label, url });
+      if (canShareInvitation()) await shareSingerLink({ title: 'KaraBooth', text: 'Open this KaraBooth share', url }, label);
       else { await navigator.clipboard.writeText(url); setMessage('Link copied.'); }
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -46,6 +50,8 @@ function ShareLink({ url, label }: { url: string; label: string }) {
   }
   return <div className="singer-community-share">
     <button type="button" className="singer-secondary-action" onClick={() => void share()}>{label}</button>
+    <button type="button" className="singer-text-action" aria-expanded={showQr} onClick={() => setShowQr(value => !value)}>{showQr ? 'Hide QR Code' : 'Show QR Code'}</button>
+    {qr && <img className="singer-community-qr" src={qr} alt="QR code for this public KaraBooth link" />}
     <a href={url} target="_blank" rel="noopener noreferrer">Preview public page</a>
     {manual && <input aria-label="Public link" value={url} readOnly onFocus={event => event.target.select()} />}
     {message && <p role="status">{message}</p>}

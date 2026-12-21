@@ -21,13 +21,15 @@ export function canShareInvitation() {
   return Capacitor.isPluginAvailable('Share') || typeof navigator.share === 'function';
 }
 
-export async function shareSingerInvite(invite: SingerInvite) {
+export async function shareSingerLink(invite: SingerInvite, dialogTitle: string) {
   if (Capacitor.isPluginAvailable('Share')) {
-    await nativeShare.share({ ...invite, dialogTitle: 'Invite to Karaoke' });
+    await nativeShare.share({ ...invite, dialogTitle });
   } else {
     await navigator.share({ text: invitationMessage(invite) });
   }
 }
+
+export function shareSingerInvite(invite: SingerInvite) { return shareSingerLink(invite, 'Invite to Karaoke'); }
 
 export function openNativeSongRequest(): Promise<void> | null {
   return Capacitor.isPluginAvailable('Browser') ? nativeBrowser.open({ url: CUSTOM_REQUEST_URL }) : null;
