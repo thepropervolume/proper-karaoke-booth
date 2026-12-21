@@ -22,3 +22,7 @@
 .singer-wrapped select { max-inline-size: 7rem; }
 .singer-community-preference { display: grid; gap: .65rem; margin-block: .65rem; }
 .singer-community-preference p { margin: 0; }
+
+.singer-community-public-identity { display: flex; align-items: center; gap: .9rem; min-inline-size: 0; }
+.singer-community-public-identity .singer-profile-portrait { flex: none; inline-size: 70px; block-size: 70px; font-size: 1.5rem; }
+.singer-community-public-identity > div { min-inline-size: 0; display: grid; gap: .35rem; }

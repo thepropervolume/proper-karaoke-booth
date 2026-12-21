@@ -117,6 +117,7 @@ try {
   await publicDialog.getByText('Pink Pony Club', { exact: true }).waitFor();
   await publicDialog.getByText('Good Luck, Babe!', { exact: true }).waitFor();
   assert.equal(await visitor.page.getByText(account.email, { exact: true }).count(), 0);
+  await visitor.page.waitForTimeout(380);
   await visitor.page.screenshot({ path: resolve(evidence, 'shared-public-profile-390.png') });
   await publicDialog.getByRole('button', { name: /Pink Pony Club/ }).click();
   await visitor.page.getByRole('button', { name: 'Join a Room to Queue' }).waitFor();
@@ -127,6 +128,7 @@ try {
   await page.getByRole('button', { name: /Friday Favorites 1 song/ }).click();
   await button('Share').click();
   await page.getByRole('button', { name: 'Share Playlist Link' }).waitFor();
+  await page.waitForTimeout(380);
   await page.screenshot({ path: resolve(evidence, 'playlist-sharing-390.png') });
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('tab', { name: 'Account' }).click();

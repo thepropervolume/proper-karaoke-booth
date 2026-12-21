@@ -1,4 +1,5 @@
 import { isGuestRecordingId, isGuestSource } from './guest-sources';
+import { parseSingerProfileDetails } from './singer-profile-details';
 import type { SourceId } from './settings';
 import { isRecordingKey, type RecordingKey } from './song-rating';
 import { isTrackAdjustmentValue } from '../shared/track-adjustments';
@@ -26,7 +27,7 @@ export type SongbookPerformance = {
 export type SongbookPreference = { recording: SongbookRecording; key?: number; tempo?: number };
 export type SongbookSpotifyArtist = { id: string; name: string };
 export type SongbookRoom = { slug: string; name: string };
-export type SongbookVisibility = { publicProfile: boolean; artists: boolean; history: boolean; playlists: string[] };
+export type SongbookVisibility = { publicProfile: boolean; artists: boolean; history: boolean; playlists: string[]; avatar?: true };
 export type SingerSongbook = {
   format: 1;
   playlists: SongbookPlaylist[];
@@ -53,7 +54,7 @@ export type SongbookSaveResult = { kind: 'saved' | 'conflict'; songbook: Songboo
 export type SongbookMutation = { operationId: string; expectedRevision: number; data: SingerSongbook };
 export type PublicSongbookTrack = { title: string; artist: string };
 export type PublicSingerProfile = {
-  slug: string; name: string; bio: string; favoriteArtists: string[];
+  slug: string; name: string; bio: string; favoriteArtists: string[]; avatar?: string;
   history: PublicSongbookTrack[];
   playlists: { id: string; name: string; tracks: PublicSongbookTrack[] }[];
 };
@@ -152,12 +153,12 @@ export function parseSingerSongbook(value: unknown): SingerSongbook | null {
   if (!playlists || playlists.filter(item => item.kind === 'starred').length > 1 || !history || !preferences ||
       !favoriteArtists || !spotifyArtists || !favoriteRooms) return null;
   const visible = value.visibility;
-  if (!record(visible) || !keysOnly(visible, ['publicProfile', 'artists', 'history', 'playlists']) ||
-      typeof visible.publicProfile !== 'boolean' || typeof visible.artists !== 'boolean' || typeof visible.history !== 'boolean') return null;
+  if (!record(visible) || !keysOnly(visible, ['publicProfile', 'artists', 'history', 'playlists', 'avatar']) ||
+      typeof visible.publicProfile !== 'boolean' || typeof visible.artists !== 'boolean' || typeof visible.history !== 'boolean' || (visible.avatar !== undefined && visible.avatar !== true)) return null;
   const visiblePlaylists = uniqueArray(visible.playlists, MAX_PLAYLISTS, item => id(item) ? item : null, item => item);
   if (!visiblePlaylists) return null;
   const result: SingerSongbook = { format: 1, playlists, history, preferences, favoriteArtists, spotifyArtists, favoriteRooms,
-    visibility: { publicProfile: visible.publicProfile, artists: visible.artists, history: visible.history,
+    visibility: { publicProfile: visible.publicProfile, artists: visible.artists, history: visible.history, ...(visible.avatar === true && { avatar: true as const }),
       playlists: visiblePlaylists.filter(playlistId => playlists.some(playlist => playlist.id === playlistId)) } };
   // Keep normalized stored data and its full owner receipt under the mobile wire budget.
   return new TextEncoder().encode(JSON.stringify(result)).length <= MAX_SONGBOOK_BODY_BYTES - 1024 ? result : null;
@@ -196,12 +197,13 @@ function parsePublicPlaylist(value: unknown): PublicSingerProfile['playlists'][n
   return tracks.every(track => track !== null) ? { id: value.id, name: value.name.trim(), tracks } : null;
 }
 export function parsePublicSingerProfile(value: unknown): PublicSingerProfile | null {
-  if (!record(value) || !keysOnly(value, ['slug', 'name', 'bio', 'favoriteArtists', 'history', 'playlists']) ||
+  if (!record(value) || !keysOnly(value, ['slug', 'name', 'bio', 'favoriteArtists', 'history', 'playlists', 'avatar']) ||
       !isSongbookPublicId(value.slug) || !text(value.name, 120) || !text(value.bio, 320, true) ||
-      !Array.isArray(value.history) || value.history.length > MAX_HISTORY) return null;
+      !Array.isArray(value.history) || value.history.length > MAX_HISTORY ||
+      (value.avatar !== undefined && (typeof value.avatar !== 'string' || !parseSingerProfileDetails({ pronouns: '', bio: '', avatar: value.avatar })))) return null;
   const favoriteArtists = uniqueArray(value.favoriteArtists, MAX_FAVORITE_ARTISTS, artistName, item => item.toLowerCase());
   const playlists = uniqueArray(value.playlists, MAX_PLAYLISTS, parsePublicPlaylist, item => item.id);
   const history = value.history.map(publicTrack);
   return favoriteArtists && playlists && history.every(track => track !== null)
-    ? { slug: value.slug, name: value.name.trim(), bio: value.bio.trim(), favoriteArtists, playlists, history } : null;
+    ? { slug: value.slug, name: value.name.trim(), bio: value.bio.trim(), favoriteArtists, playlists, history, ...(typeof value.avatar === 'string' && { avatar: value.avatar }) } : null;
 }

@@ -123,11 +123,11 @@ export class MySqlMobileAccountStore implements AccountStore {
 
   async publicSongbook(slug: string) {
     // One read of the current publication state makes old links stop working on unpublish or account deletion.
-    const [rows] = await this.pool.execute<(SongbookRow & { name: string; bio: string | null })[]>(
-      `SELECT ${SONGBOOK_COLUMNS},a.name,p.bio FROM booth_account_songbooks s INNER JOIN booth_accounts a ON s.account_id=a.id
+    const [rows] = await this.pool.execute<(SongbookRow & { name: string; bio: string | null; avatar: string | null })[]>(
+      `SELECT ${SONGBOOK_COLUMNS},a.name,p.bio,p.avatar FROM booth_account_songbooks s INNER JOIN booth_accounts a ON s.account_id=a.id
       LEFT JOIN booth_account_profiles p ON a.id=p.account_id WHERE s.public_slug=?`, [slug]);
     const row = rows[0];
-    return row?.publicSlug === slug ? publicSongbookProfile(readStoredSongbook(row), row.name, row.bio ?? '') : null;
+    return row?.publicSlug === slug ? publicSongbookProfile(readStoredSongbook(row), row.name, row.bio ?? '', row.avatar) : null;
   }
 
   async account(email: string): Promise<BoothAccount | null> {

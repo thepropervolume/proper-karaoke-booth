@@ -12,7 +12,7 @@ export type SongbookOperation =
   | { type: 'artist'; name: string; selected: boolean }
   | { type: 'spotify-artists'; artists: SpotifyArtist[] }
   | { type: 'room'; room: FavoriteRoom; selected: boolean }
-  | { type: 'visibility'; field: 'publicProfile' | 'artists' | 'history'; value: boolean }
+  | { type: 'visibility'; field: 'publicProfile' | 'artists' | 'history' | 'avatar'; value: boolean }
   | { type: 'share-playlist'; playlistId: string; selected: boolean };
 
 export type PendingSongbookOperation = { id: string; operation: SongbookOperation; firstAttempt?: number };
@@ -82,7 +82,10 @@ export function applySongbookOperation(data: SingerSongbook, operation: Songbook
       next.favoriteRooms = next.favoriteRooms.filter(room => room.slug !== operation.room.slug);
       if (operation.selected) next.favoriteRooms.push(operation.room);
       break;
-    case 'visibility': next.visibility[operation.field] = operation.value; break;
+    case 'visibility':
+      if (operation.field === 'avatar') { if (operation.value) next.visibility.avatar = true; else delete next.visibility.avatar; }
+      else next.visibility[operation.field] = operation.value;
+      break;
     case 'share-playlist':
       next.visibility.playlists = next.visibility.playlists.filter(id => id !== operation.playlistId);
       if (operation.selected && next.playlists.some(playlist => playlist.id === operation.playlistId)) next.visibility.playlists.push(operation.playlistId);

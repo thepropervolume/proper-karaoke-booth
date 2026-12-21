@@ -4,13 +4,13 @@ Booth for iPhone, Android, and the [mobile web app](https://queue.thepropervolum
 
 ## First launch and accounts
 
-Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse, save tracks, and join rooms with a singer name. The queue website opens directly to **Rooms**. You can sign in from **Account** and keep the playlists on this device.
+Choose **Continue as Guest** or **Sign In / Create Account**. Guests can browse, save tracks, and join rooms with a singer name. The queue website opens directly to **Rooms**. You can sign in from **Account** to keep a private Songbook synced across devices. Guests keep their saves on this device.
 
 Enter your Booth or Proper Volume email and password together, or fill both from your password manager. Choose **Create an Account** if you’re new, enter the name you sing under, and choose a password of at least 12 characters. KaraBooth signs you in when it creates your account.
 
 Use **Show password** to check what you typed. If sign-in fails, KaraBooth keeps your email, clears the password, restores masking, and shows the error in red.
 
-Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Help & Support** at the bottom of Account if you need help with an existing account. Playlists live on this device. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. The **Singer Name** row shows the name this device offers when joining a room. Tap the row to select your saved name and start typing.
+Sign-in and account creation happen inside KaraBooth. Keep your password for your next device. New Booth email addresses are unverified. Choose **Help & Support** at the bottom of Account if you need help with an existing account. Your signed-in Songbook syncs playlists, starred songs, performance history, key/speed preferences, favorite artists and favorite rooms. Guest playlists stay on this device until you choose **Import Device Playlists**. Use **Account → Edit Profile** to change your photo or bio. Choose a JPEG or PNG, or tap **Take Photo** when your installed app supports capture. Save to publish the photo or bio to your Booth account. The **Singer Name** row shows the name this device offers when joining a room. Tap the row to select your saved name and start typing.
 
 The interface starts with a dark Pink theme. Use **Account → Theme** to choose Blue, Purple or Pink and a dark or light appearance. Both choices are saved on this device.
 
@@ -30,7 +30,7 @@ Scan the host’s QR code and open the detected link. On supported installed bui
 
 ## Delete a Booth Account
 
-When the account service supports deletion, sign in and open **Account → Manage Account → Delete Booth Account**. Review the account email, type **DELETE**, and confirm. Booth removes its profile and ends its sign-in sessions. Manage the separate The Proper Volume website account on the website. Device playlists and show records are managed on the device where they were saved.
+When the account service supports deletion, sign in and open **Account → Manage Account → Delete Booth Account**. Review the account email, type **DELETE**, and confirm. Booth removes its profile and ends its sign-in sessions. Manage the separate The Proper Volume website account on the website. Deleting the account also removes its synced Songbook and public links. Independently saved guest playlists stay on their original devices.
 
 The same flow will be available from the browser account-deletion page after the matching mobile web app and relay are deployed. Choose **Help & Support** in Account for help.
 
@@ -42,7 +42,7 @@ In a room, Search starts empty. Choose **Browse Host Library** to see saved song
 
 Tap a row under **Recent Searches** to run it again with your current room or browse sources.
 
-Tap a song or its options button to open its details. Choose **Add to Queue** for an available room recording. Use the back arrow to return to the same place in Search.
+Tap a song or its options button to open its details. Swipe a result to reveal Star and Queue actions. The queue action opens Song Details so you can confirm the exact version. Choose **Add to Queue** for an available room recording. Use the back arrow to return to the same place in Search.
 
 Internet rooms need an updated relay and desktop host to share the subscription check with mobile. Co-hosts on older desktop versions can keep managing the queue and playback. Searching for a replacement track requires an updated host.
 
@@ -50,7 +50,17 @@ Star a recording to save it to your starred playlist, or choose **Save to Playli
 
 Tap a playlist title to select the heading text, then type its replacement. Press **Done** or tap outside the title to save. **Escape** restores the original title. Use **Playlist options** to delete a custom playlist.
 
-Tap a saved track to open Song Details. In a room, KaraBooth checks whether the host offers the saved recording and lets you queue it or select an available version. Leaving a room keeps your saved songs. **Performance History** shows requests you completed while this device received room updates.
+Tap a saved track to open Song Details. In a room, KaraBooth checks whether the host offers the saved recording and lets you queue it or select an available version. Leaving a room keeps your saved songs. Swipe a playlist track right to find Star and Queue actions, or left to remove that track. **Performance History** shows requests confirmed as completed while KaraBooth received room updates. Signed-in singers sync that history with their account.
+
+## My Songbook and Community
+
+Open **Playlists** to create, star, import and manage your private Songbook. Account changes are saved on this device immediately and synchronize when the account service is available. A pending-sync status identifies edits awaiting confirmation. A conflict merges independent changes against the current cloud version; an older uncertain change may require your review rather than being silently repeated.
+
+From Song Details, choose **Remember Key & Speed** on supported recordings to keep your own request adjustments. In **Account**, add favorite artists by name, or review and import your privately stored Spotify top artists when Spotify integration is available. Spotify requires an explicit authorization each time you refresh the list. The imported artists are separate from your manual favorites and are excluded from public profiles and recommendations.
+
+Choose **Favorite This Room** while connected to save its room code. The Rooms page lists your favorite rooms separately. Enable favorite-room alerts in Notifications. **Songs for You** in Playlists suggests available room recordings from your manually chosen artists and confirmed karaoke history. **Karaoke Wrapped** summarizes your recorded performance history by year.
+
+Your public profile is private by default. In **Account → Public Profile**, choose **Publish my profile**, then explicitly select any playlists, performance history, profile photo or manually added favorite artists you want to share. The public link becomes available after the account server confirms publication. It does not include email, private room identifiers, recording IDs, timestamps, or the Spotify list. Turn publication off to revoke the link after sync. You can share a particular published playlist from its Share action, and visitors can open a shared song to find a version their own room can queue. A public profile or playlist URL opens without an account; paste links in Public Profile settings when signed in.
 
 ## Queue and Now Playing
 

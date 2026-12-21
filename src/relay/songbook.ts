@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { parseSingerProfileDetails } from '../domain/singer-profile-details';
 import {
   EMPTY_SONGBOOK, isSongbookOperationId, isSongbookPublicId, isSongbookRevision, parseSingerSongbook,
   MAX_SONGBOOK_REVISION, SONGBOOK_RECEIPT_LIMIT, type PublicSingerProfile, type SingerSongbook, type SongbookReceipt,
@@ -48,11 +49,12 @@ export function advanceSongbook(state: StoredSongbook, data: SingerSongbook, ope
     operations: [...state.operations, operationId].slice(-SONGBOOK_RECEIPT_LIMIT) };
 }
 
-export function publicSongbookProfile(state: StoredSongbook, name: string, bio: string): PublicSingerProfile | null {
+export function publicSongbookProfile(state: StoredSongbook, name: string, bio: string, avatar?: string | null): PublicSingerProfile | null {
   const { publicSlug: slug, data } = state;
   if (!slug || !data.visibility.publicProfile) return null;
   const track = ({ title, artist }: { title: string; artist: string }) => ({ title, artist });
-  return { slug, name, bio,
+  const approvedAvatar = data.visibility.avatar && avatar && parseSingerProfileDetails({ pronouns: '', bio: '', avatar }) ? avatar : undefined;
+  return { slug, name, bio, ...(approvedAvatar && { avatar: approvedAvatar }),
     favoriteArtists: data.visibility.artists ? [...data.favoriteArtists] : [],
     history: data.visibility.history ? data.history.map(track) : [],
     playlists: data.playlists.filter(playlist => data.visibility.playlists.includes(playlist.id)).map(playlist => ({

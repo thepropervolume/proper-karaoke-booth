@@ -334,7 +334,7 @@ export function SingerWorkspace({
     !notificationInvitationBlocked && !connecting && (tab === 'room' || tab === 'library' || tab === 'queue');
   const incomingOffers = guest?.songOffers?.offers.filter(offer => offer.direction === 'incoming') ?? [];
   const notifications = useSingerNotifications({
-    snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk,
+    snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk, favoriteRooms: book.data.favoriteRooms,
     invitationBlocked: notificationInvitationBlocked || !!sheet || connecting || roomTipVisible ||
       roomRules?.acceptedAt === null ||
       (tab !== 'room' && tab !== 'library' && !(roomLive && tab === 'queue')),
@@ -1534,7 +1534,7 @@ export function SingerWorkspace({
       : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : sheet.kind === 'share-playlist' ? 'Share Playlist' : sheet.kind === 'public-profile' ? 'Public Profile' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving || sheet.kind === 'room-rules' && !!guest?.busy}
-      fullHeight={sheet.kind === 'join' && !joinUnavailable}
+      fullHeight={sheet.kind === 'public-profile' || sheet.kind === 'join' && !joinUnavailable}
       onPresented={() => {
         if (sheet.kind !== 'join' || !sheet.automatic || activeSheet.current !== sheet || automaticJoins.current.has(sheet)) return;
         automaticJoins.current.add(sheet);

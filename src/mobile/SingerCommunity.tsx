@@ -112,6 +112,8 @@ export function PublicProfileSettings({ book, openProfile }: { book: AccountSong
       onChange={event => mutate({ type: 'visibility', field: 'publicProfile', value: event.target.checked })} /> Publish my profile</label>
     {receipt?.data.visibility.publicProfile && !data.visibility.publicProfile && <p role="status">Your link stays active until this change syncs.</p>}
     {data.visibility.publicProfile && <>
+      <label className="singer-community-checkbox"><input type="checkbox" checked={data.visibility.avatar === true} disabled={!book.ready}
+        onChange={event => mutate({ type: 'visibility', field: 'avatar', value: event.target.checked })} /> Profile photo</label>
       <label className="singer-community-checkbox"><input type="checkbox" checked={data.visibility.artists} disabled={!book.ready}
         onChange={event => mutate({ type: 'visibility', field: 'artists', value: event.target.checked })} /> Favorite artists</label>
       <label className="singer-community-checkbox"><input type="checkbox" checked={data.visibility.history} disabled={!book.ready}
@@ -139,7 +141,6 @@ export function PlaylistSharing({ book, playlistId, openSettings }: { book: Acco
   const confirmed = book.receipt?.publicPlaylists.find(item => item.playlistId === playlistId);
   const publicSlug = book.receipt?.publicSlug;
   return <section className="singer-community-panel" aria-label="Share playlist">
-    <h2 className="singer-subheading">Share Playlist</h2>
     {book.data.visibility.publicProfile ? <>
       <label className="singer-community-checkbox"><input type="checkbox" checked={selected} disabled={!book.ready} onChange={event => {
         setMessage(''); void book.apply({ type: 'share-playlist', playlistId, selected: event.target.checked }).catch(error => setMessage(error.message));
@@ -175,7 +176,10 @@ export function PublicSingerPage({ link, onOpenSong }: { link: PublicProfileLink
   }
   return <section className="singer-community-public" aria-label="Shared singer profile">
     {!profile ? <><p role="status">{status}</p>{status !== 'Loading public profile…' && <button type="button" className="singer-secondary-action" onClick={() => setRetry(value => value + 1)}>Try Again</button>}</> : <>
-      <h2>{profile.name}</h2>{profile.bio && <p>{profile.bio}</p>}
+      <div className="singer-community-public-identity">
+        <span className="singer-profile-portrait">{profile.avatar ? <img src={profile.avatar} alt="" /> : <span aria-hidden="true">{profile.name.trim().split(/\s+/).slice(0, 2).map(value => Array.from(value)[0]).join('').toUpperCase()}</span>}</span>
+        <div><h2>{profile.name}</h2>{profile.bio && <p>{profile.bio}</p>}</div>
+      </div>
       {profile.favoriteArtists.length > 0 && <><h3>Favorite Artists</h3><ul className="singer-community-artists">{profile.favoriteArtists.map(artist => <li key={artist}>{artist}</li>)}</ul></>}
       {profile.playlists.length > 0 && <><h3>Playlists</h3>{profile.playlists.map(playlist => <section className="singer-community-panel" key={playlist.id}>
         <button className="singer-list-link" type="button" aria-expanded={expanded === playlist.id} onClick={() => setExpanded(current => current === playlist.id ? undefined : playlist.id)}>
@@ -210,7 +214,7 @@ export function SongbookDiscovery({ data, songs, onOpenSong, onSearchArtist }: {
     {data.history.length > 0 && <section className="singer-community-panel singer-wrapped" aria-label="Karaoke Wrapped">
       <div className="singer-section-heading"><h2 className="singer-subheading"><IonIcon icon={starOutline} aria-hidden="true" /> Karaoke Wrapped</h2>
         <select aria-label="Performance year" value={selectedYear} onChange={event => setSelectedYear(Number(event.target.value))}>{years.map(value => <option key={value}>{value}</option>)}</select></div>
-      <div className="singer-wrapped-totals"><div><strong>{summary.performances}</strong><span>Performances</span></div><div><strong>{summary.uniqueSongs}</strong><span>Different songs</span></div></div>
+      <div className="singer-wrapped-totals"><div><strong>{summary.performances}</strong><span>{summary.performances === 1 ? 'Performance' : 'Performances'}</span></div><div><strong>{summary.uniqueSongs}</strong><span>{summary.uniqueSongs === 1 ? 'Different song' : 'Different songs'}</span></div></div>
       {summary.topArtist && <p><strong>Top Artist</strong> {summary.topArtist.name} · {summary.topArtist.count} {summary.topArtist.count === 1 ? 'performance' : 'performances'}</p>}
       {summary.topSong && <p><strong>Most Sung</strong> {summary.topSong.name} · {summary.topSong.count} {summary.topSong.count === 1 ? 'time' : 'times'}</p>}
       <p className="mobile-quiet">Based on recorded performance history.</p>
