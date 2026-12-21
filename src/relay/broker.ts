@@ -257,7 +257,8 @@ export class RelayBroker {
   }
   async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
     roomModerationEnabled = false, roomRulesEnabled = false, coHostEmailProofs: readonly string[] = [], livePhotoSupported = false,
-    catalogSourceFilterSupported = false, songInvitationsSupported = false): Promise<{ requests: RpcEnvelope[] }> {
+    catalogSourceFilterSupported = false, songInvitationsSupported = false,
+    onAuthenticatedPoll?: (lease: RoomLease) => void): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -275,6 +276,7 @@ export class RelayBroker {
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
+    try { onAuthenticatedPoll?.(lease); } catch { /* Optional delivery must not interfere with live queue traffic. */ }
     return new Promise((resolve, reject) => {
       let timer: Timer;
       const abort = () => { if (room.poll !== poll) return; room.poll = undefined; poll.cleanup(); reject(new RelayError(503, 'poll-cancelled')); };

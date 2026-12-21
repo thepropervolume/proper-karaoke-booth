@@ -1,3 +1,4 @@
+import { BACKGROUND_ALERTS_HEADER, BACKGROUND_TURN_HEADER, encodeBackgroundTurn } from '../domain/background-alerts';
 /** Outbound, host-authenticated relay client. It never opens a listener or proxies URLs. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
@@ -229,7 +230,8 @@ class RelayFailure extends Error {
 /** Bounded JSON on a single trusted HTTPS origin. Redirects and arbitrary proxy targets are forbidden. */
 async function post(fetcher: Fetcher, config: Connection | null, operation: 'open' | 'poll' | 'reply' | 'close' | 'screen' | 'access', payload: unknown,
   signal: AbortSignal, timeoutMs: number, maxResponse = MAX_POLL, coHostMode?: 'open' | 'closed',
-  roomModerationEnabled = false, emailProofs: readonly string[] = []): Promise<unknown> {
+  roomModerationEnabled = false, emailProofs: readonly string[] = [], backgroundTurn?: string,
+  negotiatedBackgroundAlerts?: (enabled: boolean) => void): Promise<unknown> {
   const controller = new AbortController();
   let rejectAbort!: (reason: Error) => void;
   const cancelled = new Promise<never>((_, reject) => { rejectAbort = reject; });
@@ -248,11 +250,13 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
           ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER]: '1',
             [SONG_INVITATIONS_HOST_HEADER]: '1' } : {}),
           ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
-          ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}) },
+          ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}),
+          ...(operation === 'poll' && backgroundTurn !== undefined ? { [BACKGROUND_TURN_HEADER]: backgroundTurn } : {}) },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       });
       if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); throw new RelayFailure(true); }
       if (!response.ok) { void response.body?.cancel().catch(() => {}); throw new RelayFailure(response.status === 429 || response.status >= 500, response.status); }
+      if (operation === 'poll') negotiatedBackgroundAlerts?.(response.headers.get(BACKGROUND_ALERTS_HEADER) === '1');
       if (response.status === 204) return null;
       if (!response.body || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') || Number(response.headers.get('content-length') ?? 0) > maxResponse) throw new RelayFailure(false);
       const reader = response.body.getReader(), parts: Uint8Array[] = []; let size = 0;
@@ -621,14 +625,19 @@ export class InternetQueueClient {
       }).finally(() => { tasks.delete(task); });
       tasks.add(task);
     };
-    let retry = 0;
+    let retry = 0, backgroundAlerts = false;
     while (this.live(controller, epoch)) {
       try {
         if (!this.currentRoom || !this.scope || !this.config || this.currentRoom.expiresAt <= Date.now()) throw new RelayFailure(false);
         const current = this.currentRoom, config = this.config, scope = this.scope;
+        let backgroundTurn: string | undefined;
+        if (backgroundAlerts) {
+          try { backgroundTurn = encodeBackgroundTurn(this.admissionEnabled ? scope.backgroundTurn(current.generation) : null); }
+          catch { backgroundTurn = 'none'; }
+        }
         const value = await post(this.options.fetch ?? fetch, config, 'poll', { roomId: current.roomId, generation: current.generation }, controller.signal, 25000,
           MAX_POLL, this.options.coHost ? (this.admissionEnabled ? 'open' : 'closed') : undefined, !!this.scope.authority.roomModeration,
-          this.options.coHost?.permanent.emailProofs(current));
+          this.options.coHost?.permanent.emailProofs(current), backgroundTurn, enabled => { backgroundAlerts = enabled; });
         if (!this.live(controller, epoch)) return;
         const batch = calls(value, current), responses: InternetGuestReply[] = [];
         if (this.state === 'reconnecting') { this.state = 'online'; this.message = 'Session online. Singers can reconnect and check their saved requests.'; this.changed(); }

@@ -1,3 +1,5 @@
+import { generationParticipant, requestPushEvent } from '../relay/push-identifiers';
+import type { BackgroundTurn } from '../domain/background-alerts';
 import { performerIds, partnerIds } from '../domain/performers';
 import { catalogQueryMatcher, normalizeGuestCatalogQuery, orderGuestCatalog, validCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { isGuestSource, type SubscribedCatalogSource } from '../domain/guest-sources';
@@ -446,6 +448,27 @@ export class RemoteQueue {
     if (rows.length > MAX_ROOM_GUESTS) throw new Error('Remote guest list needs recovery.');
     const names = new Map(state.singers.map(singer => [singer.id, singer.name]));
     return rows.map(({ singerId, name }) => ({ singerId, name: names.get(singerId) ?? name }));
+  }
+  /** Private, generation-scoped next-turn digests for negotiated background delivery. */
+  backgroundTurn(generation: string, scope: string): BackgroundTurn | null {
+    this.requireAuthority();
+    const state = this.state(), settings = this.settings(), now = this.now();
+    const { visible } = this.library(state, settings);
+    const request = orderedFuture(state, settings.rotationMode, now).find(candidate => {
+      const version = visible.get(candidate.versionId);
+      return !!version && this.sourceAvailable(version, settings) &&
+        guestStageText(version.title, 500) && guestStageText(version.artist, 500, true);
+    });
+    if (!request) return null;
+    const performers = performerIds(request);
+    if (!performers.length || performers.some(id => !state.singers.some(singer => singer.id === id && !singer.archived &&
+      (singer.unavailableUntilMs ?? 0) <= now))) return null;
+    const admitted = new Set(this.listGuests(scope).map(guest => guest.singerId));
+    const participants = [...new Set(performers.flatMap(id => {
+      const accountHash = admitted.has(id) ? this.singerIdentity(state.showId, id)?.accountHash : null;
+      return accountHash ? [generationParticipant(accountHash, generation)] : [];
+    }))];
+    return participants.length && participants.length <= 6 ? { event: requestPushEvent(state.hostEpoch, request.id, generation), participants } : null;
   }
   /** Host-only, process-local evidence from successful authenticated refreshes. */
   connectedSingers(): { singerId: string; seenAt: number }[] {
