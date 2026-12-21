@@ -28,6 +28,7 @@
   border-block-end: 1px solid var(--line);
 }
 .spotify-artists-card a:not(.spotify-auth-link) { color: var(--accent); overflow-wrap: anywhere; }
+.spotify-artists-card > a:not(.spotify-auth-link) { display: flex; align-items: center; min-block-size: 44px; }
 .spotify-artists-card .spotify-auth-link {
   display: flex;
   justify-content: center;

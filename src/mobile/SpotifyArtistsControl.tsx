@@ -228,7 +228,7 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
     {available === null && <p role="status" className="mobile-quiet">Checking Spotify availability…</p>}
     {available === false && <p className="mobile-quiet">Spotify import is currently unavailable.{' '}
       <button type="button" className="singer-text-action" onClick={() => setAttempt(value => value + 1)}>Retry</button></p>}
-    {!!available && !flow && <button type="button" className="singer-secondary-action" disabled={busy} onClick={() => void begin()}>
+    {!!available && !flow && <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void begin()}>
       {artists.length ? 'Refresh from Spotify' : 'Import from Spotify'}</button>}
     {!!flow && flow.artists === undefined && <>
       <p role="status">Authorize on Spotify, then return to KaraBooth to finish.</p>
@@ -244,10 +244,10 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
     {!!flow && flow.artists !== undefined && <>
       <p role="status">Review your imported list before saving it.</p>
       {list(flow.artists)}
-      <button type="button" className="singer-secondary-action" disabled={busy} onClick={() => void saveImport()}>Save private Spotify list</button>
+      <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void saveImport()}>Save private Spotify list</button>
       <button type="button" className="singer-text-action" disabled={busy} onClick={cancel}>Cancel import</button>
     </>}
-    {!flow && artists.length > 0 && <button type="button" className="singer-text-action" disabled={busy}
+    {!flow && artists.length > 0 && <button type="button" className="singer-destructive-action" disabled={busy}
       onClick={() => void remove()}>Remove imported Spotify artists</button>}
     <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">Manage Spotify app access</a>
     {note && <p role={error ? 'alert' : 'status'}>{note}</p>}
