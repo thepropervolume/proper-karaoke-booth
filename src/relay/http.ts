@@ -1,5 +1,5 @@
 import { isRoomEmailAction } from '../domain/cohost';
-import { SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { SONG_OFFERS_HEADER, SONG_INVITATIONS_HEADER, SONG_INVITATIONS_HOST_HEADER } from '../domain/song-offers';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
 import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
 /** Exact-origin, guest-only relay boundary. The desktop remains the show authority. */
@@ -443,12 +443,15 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (catalogSourceFilter !== undefined &&
           (headerCount(request, GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER) !== 1 || catalogSourceFilter !== '1'))
           throw new HttpError(400, 'INVALID_CATALOG_SOURCE_FILTER_CAPABILITY');
+        const songInvitations = request.headers[SONG_INVITATIONS_HOST_HEADER];
+        if (songInvitations !== undefined && (headerCount(request, SONG_INVITATIONS_HOST_HEADER) !== 1 || songInvitations !== '1'))
+          throw new HttpError(400, 'INVALID_SONG_INVITATIONS_CAPABILITY');
         const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
           throw new HttpError(400, 'INVALID_COHOST_EMAIL_GRANTS');
         const result = await options.broker.poll(ownerId, identity, controller.signal, coHostMode, roomModeration === '1',
-          roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1');
+          roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1');
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
@@ -487,6 +490,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       }
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
+      const includeSongInvitations = request.headers[SONG_INVITATIONS_HEADER] === '1' && headerCount(request, SONG_INVITATIONS_HEADER) === 1;
+      if (parsed.operation === 'song-invitations' && !includeSongInvitations) throw new HttpError(404, 'song-invitations-unavailable');
       const includeRoomRules = parsed.operation === 'snapshot' && request.headers[ROOM_RULES_CLIENT_HEADER] === '1' &&
         headerCount(request, ROOM_RULES_CLIENT_HEADER) === 1;
       if (includeRoomRules) parsed.payload.roomRules = true;
@@ -535,12 +540,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || !includeCatalogOrder ||
           parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources ||
             !includeCatalogSourceFilter && result.body?.catalogSourceFilter === true ||
+            !includeSongInvitations && result.body?.songInvitationsEnabled === true ||
             !includeRoomRules && result.body?.roomRules !== undefined || !includePhotoReview && result.body?.photoReviewRequired === true ||
             !includePhotoLive && result.body?.photoLive === true));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
           includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive,
-          includeCatalogSourceFilter);
+          includeCatalogSourceFilter, includeSongInvitations);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

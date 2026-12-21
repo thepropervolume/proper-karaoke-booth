@@ -60,7 +60,7 @@ export function parseGuestCatalog(value: unknown, offset: number, limit: number)
 }
 
 export function parseGuestSnapshot(value: unknown): GuestSnapshot {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'photoReviewRequired', 'photoLive', 'sources', 'stage', 'songOffersEnabled', 'requestAdjustments', 'subscribedSources', 'catalogOrder', 'catalogVersion', 'catalogSourceFilter', 'roomRules']) ||
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'photoReviewRequired', 'photoLive', 'sources', 'stage', 'songOffersEnabled', 'songInvitationsEnabled', 'requestAdjustments', 'subscribedSources', 'catalogOrder', 'catalogVersion', 'catalogSourceFilter', 'roomRules']) ||
       !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision) || !id(value.singerId) || !text(value.singerName, 100) ||
       value.unavailableUntilMs !== undefined && !integer(value.unavailableUntilMs) || value.serverNowMs !== undefined && !integer(value.serverNowMs) ||
       value.requestsTruncated !== undefined && typeof value.requestsTruncated !== 'boolean' ||
@@ -69,6 +69,7 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
       value.photoReviewRequired !== undefined && (value.photoReviewRequired !== true || value.photoEnabled !== true) ||
       value.photoLive !== undefined && (value.photoLive !== true || value.photoEnabled !== true || value.photoReviewRequired !== undefined) ||
       value.songOffersEnabled !== undefined && value.songOffersEnabled !== true ||
+      value.songInvitationsEnabled !== undefined && (value.songInvitationsEnabled !== true || value.songOffersEnabled !== true) ||
       value.requestAdjustments !== undefined && value.requestAdjustments !== true ||
       value.catalogOrder !== undefined && value.catalogOrder !== 'recent' && value.catalogOrder !== 'title' ||
       value.catalogVersion !== undefined && !isGuestCatalogVersion(value.catalogVersion) ||
@@ -97,6 +98,7 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
     ...(value.catalogVersion ? { catalogVersion: value.catalogVersion } : {}),
     ...(value.catalogSourceFilter === true ? { catalogSourceFilter: true } : {}),
     ...(value.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
+    ...(value.songInvitationsEnabled === true ? { songInvitationsEnabled: true } : {}),
     ...(value.requestAdjustments === true ? { requestAdjustments: true } : {}),
     ...(value.unavailableUntilMs !== undefined ? { unavailableUntilMs: value.unavailableUntilMs as number } : {}),
     ...(value.serverNowMs !== undefined ? { serverNowMs: value.serverNowMs as number } : {}),

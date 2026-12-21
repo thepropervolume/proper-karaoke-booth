@@ -10,7 +10,7 @@ import { isGuestCatalogVersion, parseGuestCatalogRequest } from '../domain/guest
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { isRoomRulesVersion, parseGuestRoomRules } from '../domain/room-rules';
-export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact', 'moderation'] as const;
+export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'song-invitations', 'cohost', 'account-contact', 'moderation'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
 export const MAX_GUEST_BODY_BYTES = 8192;
@@ -145,9 +145,9 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
         if (!catalog) return null;
         payload = catalog; break;
       }
-      case 'song-offers': {
+      case 'song-offers': case 'song-invitations': {
         if (exact(input, [])) { payload = {}; break; }
-        const command = exact(input, ['command']) ? parseSongOfferInput(input.command) : null;
+        const command = exact(input, ['command']) ? parseSongOfferInput(input.command, op === 'song-invitations') : null;
         if (!command) return null;
         payload = { command }; break;
       }
@@ -222,7 +222,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
   includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true,
-  includeCatalogSourceFilter = true): GuestResponse | null {
+  includeCatalogSourceFilter = true, includeSongInvitations = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -259,8 +259,9 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         body = { revision: input.revision, items, nextOffset: input.nextOffset,
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}) }; break;
       }
-      case 'song-offers':
-        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input);
+      case 'song-offers': case 'song-invitations':
+        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input, op === 'song-invitations');
+        if (!body) return null;
         break;
       case 'moderation':
         body = parseRoomModerationReply(input); if (!body) return null;
@@ -279,6 +280,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
             (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
             (input.catalogSourceFilter !== undefined && input.catalogSourceFilter !== true) ||
+            (input.songInvitationsEnabled !== undefined && input.songInvitationsEnabled !== true) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
             (input.points !== undefined && !integer(input.points))) return null;
         const requests: Record<string, unknown>[] = [], ids = new Set<string>();
@@ -301,6 +303,8 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}),
           ...(includeCatalogSourceFilter && input.catalogSourceFilter === true ? { catalogSourceFilter: true } : {}),
           ...(includeSongOffers && input.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
+          ...(includeSongInvitations && includeSongOffers && input.songOffersEnabled === true && input.songInvitationsEnabled === true
+            ? { songInvitationsEnabled: true } : {}),
           ...(includeAdjustments && input.requestAdjustments === true ? { requestAdjustments: true } : {}),
           ...(input.unavailableUntilMs === undefined ? {} : { unavailableUntilMs: input.unavailableUntilMs }),
           ...(input.serverNowMs === undefined ? {} : { serverNowMs: input.serverNowMs }),

@@ -5,7 +5,7 @@ import { PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
-import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { parseSongOfferBoard, SONG_OFFERS_HEADER, SONG_INVITATIONS_HEADER } from '../domain/song-offers';
 import { parseRoomModerationReply } from '../domain/room-moderation';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
@@ -94,6 +94,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         headers[SONG_OFFERS_HEADER] = '1';
         headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
       }
+      if (operation === 'snapshot' || operation === 'song-invitations') headers[SONG_INVITATIONS_HEADER] = '1';
       // WebKit sends Origin: null for no-referrer POSTs. Origin-only referrers preserve the relay's same-origin checks without sending the room page URL.
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',
         cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
@@ -142,6 +143,12 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       return board;
     }, session),
     changeSongOffer: (session, command) => post('song-offers', { command }, parseGuestOutcome, session),
+    songInvitations: session => post('song-invitations', {}, value => {
+      const board = parseSongOfferBoard(value, true);
+      if (!board) throw new Error('Invalid song invitation response.');
+      return board;
+    }, session),
+    changeSongInvitation: (session, command) => post('song-invitations', { command }, parseGuestOutcome, session),
     roomModeration: (session, command) => post('moderation', command ? { command } : {}, parseRoomModerationReply, session),
     submit: (session, command) => post('request', { command }, parseGuestOutcome, session),
     withdraw: (session, command) => post('withdraw', { command }, parseGuestOutcome, session),

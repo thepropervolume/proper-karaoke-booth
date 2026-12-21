@@ -1,5 +1,5 @@
 import React, { useId, useRef, useState } from 'react';
-import { SONG_OFFER_BONUS } from '../domain/song-offers';
+import { SONG_OFFER_BONUS, type SongInvitationMode } from '../domain/song-offers';
 import type { GuestView, SingerClient, Song } from './client';
 import type { SingerOfferReport } from './SingerRoomModeration';
 import type { OpenSingerSong, SingerSongReference } from '../mobile/SingerRoomActions';
@@ -12,31 +12,48 @@ const locked = (view: GuestView) => view.busy || view.uncertain || view.connecti
 
 export function SingerSongOfferComposer({ client, view, listen, song }: Props & { song: Song }) {
   const board = view.songOffers;
-  const [open, setOpen] = useState(false);
+  type OfferKind = 'request' | SongInvitationMode;
+  const [mode, setMode] = useState<OfferKind | null>(null);
   const [targetId, setTargetId] = useState('');
-  const [sent, setSent] = useState('');
+  const [sent, setSent] = useState<{ mode: OfferKind; name: string }>();
   const [error, setError] = useState('');
   const composerId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   if (!board) return null;
+  const invitationsEnabled = view.snapshot?.songInvitationsEnabled === true;
+  const open = mode === 'request' || invitationsEnabled ? mode : null;
   const target = board.singers.find(singer => singer.id === targetId);
   const sender = view.snapshot?.singerName?.trim();
-  if (sent) return <p className="song-offers-note" role="status">Offer sent to {sent}.</p>;
+  if (sent) return <p className="song-offers-note" role="status">
+    {sent.mode === 'request' ? 'Offer' : sent.mode === 'duet' ? 'Duet invitation' : 'Song challenge'} sent to {sent.name}.
+  </p>;
   const closeComposer = () => {
-    setOpen(false);
+    setMode(null);
     setTargetId('');
     setError('');
     trigger.current?.focus();
   };
+  const openComposer = (kind: OfferKind, event: React.MouseEvent<HTMLButtonElement>) => {
+    if (open === kind) { closeComposer(); return; }
+    setMode(kind);
+    setTargetId('');
+    setError('');
+    trigger.current = event.currentTarget;
+  };
+  const action = (kind: OfferKind, label: string) => <button key={kind} type="button" className="song-offers-button"
+    disabled={open === kind ? view.busy : locked(view)} aria-expanded={open === kind}
+    aria-controls={open === kind ? composerId : undefined} onClick={event => openComposer(kind, event)}>{label}</button>;
   return <div className="song-offer-request">
-    <button type="button" className="song-offers-button" ref={trigger} disabled={open ? view.busy : locked(view)}
-      aria-expanded={open} aria-controls={open ? composerId : undefined}
-      onClick={open ? closeComposer : () => setOpen(true)}>Request for a singer</button>
+    {action('request', 'Request for a singer')}
+    {invitationsEnabled && <>
+      {action('duet', 'Invite to duet')}
+      {action('challenge', 'Challenge a singer')}
+    </>}
     {open && <form id={composerId} className="song-offers-composer" onSubmit={async event => {
       event.preventDefault();
       if (locked(view) || !sender || !target) return;
       setError('');
-      if (await client.offerSong(song.id, target.id, listen)) setSent(target.name);
+      if (await client.offerSong(song.id, target.id, listen, open === 'request' ? undefined : open)) setSent({ mode: open, name: target.name });
       else setError(client.state().message || 'This request could not be sent.');
     }}>
       {sender ? <p className="song-offers-note">Requesting as {sender}</p> : <p className="song-offers-note">Join with a display name to send a request.</p>}
@@ -45,9 +62,11 @@ export function SingerSongOfferComposer({ client, view, listen, song }: Props & 
           <option value="">Select a singer</option>
           {board.singers.map(singer => <option key={singer.id} value={singer.id}>{singer.name}</option>)}
         </select></label>
-        <p className="song-offers-note">They get the first chance to sing it. If they decline, other singers can claim it.</p>
+        <p className="song-offers-note">{open === 'request' ? 'They get the first chance to sing it. If they decline, other singers can claim it.'
+          : open === 'duet' ? 'If they accept, you will both be included in one queue request. They can decline privately.'
+            : 'They can accept the challenge and queue a solo request, or decline privately.'}</p>
         <button type="submit" className="song-offers-button song-offers-primary"
-          disabled={locked(view) || !sender || !target}>Send offer</button>
+          disabled={locked(view) || !sender || !target}>{open === 'request' ? 'Send offer' : open === 'duet' ? 'Send invitation' : 'Send challenge'}</button>
         {error && <p role="alert">{error}</p>}
       </> : <p className="song-offers-note">Other singers can be selected after they join the room.</p>}
       <button type="button" className="song-offers-button song-offers-cancel" disabled={view.busy} onClick={closeComposer}>Cancel</button>
@@ -80,10 +99,14 @@ export function SingerSongOffers({ client, view, listen, onReport, onOpenSong }:
       <h2>Requests for you</h2>
       <ul>{incoming.map(offer => <li key={offer.id}>
         {songTitle({ title: offer.title, artist: offer.artist })}
-        <p className="song-offers-note">{offer.requester} requested this song for you. Declining opens it to other singers.</p>
+        <p className="song-offers-note">{offer.mode === 'duet' ? offer.requester + ' invited you to sing this together. Accept to request it as a duet.'
+          : offer.mode === 'challenge' ? offer.requester + ' challenged you to perform this song. Accept to request it for yourself.'
+            : offer.requester + ' requested this song for you. Declining opens it to other singers.'}</p>
         <div className="song-offers-actions">
           <button type="button" className="song-offers-button song-offers-primary" disabled={locked(view)}
-            onClick={() => void client.respondToSongOffer(offer.id, 'accept', listen)}>Accept request</button>
+            onClick={() => void client.respondToSongOffer(offer.id, 'accept', listen)}>
+            {offer.mode === 'duet' ? 'Accept duet' : offer.mode === 'challenge' ? 'Accept challenge' : 'Accept request'}
+          </button>
           <button type="button" className="song-offers-button" disabled={locked(view)}
             onClick={() => void client.respondToSongOffer(offer.id, 'decline', listen)}>Decline</button>
           {reportButton({ id: offer.id, title: offer.title })}
@@ -104,9 +127,10 @@ export function SingerSongOffers({ client, view, listen, onReport, onOpenSong }:
       <summary>Offers you sent ({sent.length})</summary>
       <ul>{sent.map(offer => <li key={offer.id}>
         {onOpenSong ? songTitle({ title: offer.title, artist: offer.artist }) : <strong>{offer.title}</strong>}
-        <span>{offer.target ? offer.target + ' · ' : ''}{statusLabels[offer.status]}</span>
+        <span>{offer.mode === 'duet' ? 'Duet · ' : offer.mode === 'challenge' ? 'Challenge · ' : ''}
+          {offer.target ? offer.target + ' · ' : ''}{statusLabels[offer.status]}</span>
       </li>)}</ul>
     </details>}
-    {board.pointsEnabled && <p className="song-offers-note">The requester and singer each earn {SONG_OFFER_BONUS} bonus points when the song is completed.</p>}
+    {board.pointsEnabled && <p className="song-offers-note">For ordinary song requests, the requester and singer each earn {SONG_OFFER_BONUS} bonus points when the song is completed.</p>}
   </section>;
 }

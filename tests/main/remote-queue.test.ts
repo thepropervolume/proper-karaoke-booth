@@ -793,6 +793,90 @@ test('a named audience offer is private until declined, claimed once, and reward
   } finally { s.db.close(); }
 });
 
+test('duet and challenge invitations require explicit consent, keep legacy offers private, and preserve singer limits', () => {
+  const s = setup({ ...DEFAULT_SETTINGS, autoApprove: true, maxFutureRequestsPerSinger: 1 });
+  try {
+    const service = s.service(), scope = service.beginRelayScope(), invite = service.createInvitation(5000, scope);
+    const join = (name: string) => service.join(invite, randomUUID(), secret(), name, s.read().revision, scope);
+    const a = join('Inviting Singer'), b = join('Recipient Singer'), c = join('Other Singer');
+    const fields = () => ({ commandId: randomUUID(), showId: s.read().showId, hostEpoch: s.read().hostEpoch, expectedRevision: s.read().revision });
+    const inviteSong = (sender: typeof a, recipient: typeof b, mode: 'duet' | 'challenge', versionId = 'version-clean') =>
+      service.changeSongInvitation(sender.session, { ...fields(), action: 'offer', targetId: recipient.singerId, versionId, mode }, scope);
+    const respond = (guest: typeof a, action: 'accept' | 'decline', offerId: string) =>
+      service.changeSongInvitation(guest.session, { ...fields(), action, offerId }, scope);
+    assert.equal(inviteSong(a, b, 'duet', 'version-hidden').ok, false);
+    assert.equal(inviteSong(a, b, 'duet').ok, true);
+    const duet = service.songInvitations(b.session, scope).offers[0];
+    assert.equal(duet.mode, 'duet');
+    assert.equal(duet.direction, 'incoming');
+    assert.deepEqual(service.songOffers(b.session, scope).offers, [], 'Legacy clients do not see invitations.');
+    assert.deepEqual(service.songInvitations(c.session, scope).offers, []);
+    assert.equal(service.changeSongOffer(b.session, { ...fields(), action: 'accept', offerId: duet.id }, scope).ok, false);
+    assert.equal(respond(c, 'accept', duet.id).ok, false);
+    assert.throws(() => service.changeSongInvitation(b.session, { ...fields(), action: 'claim', offerId: duet.id }, scope));
+    assert.equal(s.read().requests.length, 0);
+
+    // The inviter's existing ordinary request uses their future turn limit.
+    assert.equal(service.submit(a.session, { ...fields(), versionId: 'version-clean' }, scope).ok, true);
+    assert.equal(respond(b, 'accept', duet.id).ok, false, 'Duet cannot exceed the inviter’s own future-turn limit.');
+    const firstRequest = s.read().requests[0];
+    assert.equal(service.withdraw(a.session, { ...fields(), requestId: firstRequest.id }, scope).ok, true);
+    const acceptance = { ...fields(), action: 'accept', offerId: duet.id };
+    const accepted = service.changeSongInvitation(b.session, acceptance, scope);
+    assert.equal(accepted.ok, true, JSON.stringify(accepted));
+    assert.deepEqual(service.changeSongInvitation(b.session, acceptance, scope), accepted);
+    const queued = s.read().requests.filter(request => request.status === 'accepted');
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].singerId, b.singerId);
+    assert.equal(queued[0].coSingerId, a.singerId);
+    assert.ok(service.snapshot(a.session, scope).requests.some(request => request.id === queued[0].id));
+    assert.ok(service.snapshot(b.session, scope).requests.some(request => request.id === queued[0].id));
+    assert.equal(service.withdraw(c.session, { ...fields(), requestId: queued[0].id }, scope).ok, false);
+    assert.equal(service.withdraw(a.session, { ...fields(), requestId: queued[0].id }, scope).ok, true,
+      'An invited duet partner can withdraw their consent without requiring host privileges.');
+    assert.equal(s.read().songInvitations?.find(offer => offer.id === duet.id)?.status, 'closed');
+
+    assert.equal(inviteSong(a, b, 'challenge').ok, true);
+    const challenge = service.songInvitations(b.session, scope).offers.find(row => row.mode === 'challenge')!;
+    assert.equal(respond(b, 'decline', challenge.id).ok, true);
+    assert.equal(s.read().songInvitations?.find(offer => offer.id === challenge.id)?.status, 'closed');
+    assert.deepEqual(service.songInvitations(c.session, scope).offers, [], 'A declined challenge never opens to the room.');
+    assert.equal(inviteSong(a, b, 'challenge').ok, true);
+    const incoming = service.songInvitations(b.session, scope).offers.find(row => row.mode === 'challenge')!;
+    assert.equal(respond(b, 'accept', incoming.id).ok, true);
+    const solo = s.read().requests.find(request => request.status === 'accepted')!;
+    assert.equal(solo.singerId, b.singerId);
+    assert.equal(solo.coSingerId, undefined);
+    assert.equal(service.withdraw(a.session, { ...fields(), requestId: solo.id }, scope).ok, false);
+  } finally { s.db.close(); }
+});
+
+test('room safety blocks invitations and host revocation closes unanswered invitations', () => {
+  const s = setup();
+  try {
+    const service = s.service(), scope = service.beginRelayScope(), invite = service.createInvitation(5000, scope);
+    const join = (name: string) => service.join(invite, randomUUID(), secret(), name, s.read().revision, scope);
+    const a = join('First Singer'), b = join('Second Singer'), c = join('Third Singer');
+    const fields = () => ({ commandId: randomUUID(), showId: s.read().showId, hostEpoch: s.read().hostEpoch, expectedRevision: s.read().revision });
+    const offer = (sender: typeof a, recipient: typeof b) => service.changeSongInvitation(sender.session,
+      { ...fields(), action: 'offer', versionId: 'version-clean', targetId: recipient.singerId, mode: 'duet' }, scope);
+    assert.equal(offer(a, b).ok, true);
+    const pending = service.songInvitations(b.session, scope).offers[0];
+    const moderate = { commandId: randomUUID(), showId: s.read().showId, hostEpoch: s.read().hostEpoch, action: 'block', singerId: a.singerId };
+    service.roomModeration(b.session, moderate, scope);
+    assert.equal(s.read().songInvitations?.find(row => row.id === pending.id)?.status, 'closed');
+    assert.equal(service.changeSongInvitation(b.session, { ...fields(), action: 'accept', offerId: pending.id }, scope).ok, false);
+    assert.equal(offer(a, b).ok, false);
+    assert.equal(offer(b, a).ok, false);
+    assert.equal(offer(a, c).ok, true);
+    const revoked = service.songInvitations(c.session, scope).offers[0];
+    service.revokeGuest(a.singerId, scope);
+    assert.equal(s.read().songInvitations?.find(row => row.id === revoked.id)?.status, 'closed');
+    assert.equal(service.changeSongInvitation(c.session, { ...fields(), action: 'accept', offerId: revoked.id }, scope).ok, false);
+    assert.equal(s.read().requests.length, 0);
+  } finally { s.db.close(); }
+});
+
 test('each guest in a host-assigned group receives its private deferral without gaining withdrawal rights', () => {
   const s = setup();
   try {

@@ -4,7 +4,7 @@ import type { SourceId } from '../domain/settings';
 import { isSubscribedCatalogSource, type SubscribedCatalogSource } from '../domain/guest-sources';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import type { RecordingKey } from '../domain/song-rating';
-import type { SongOfferBoard, SongOfferInput } from '../domain/song-offers';
+import type { SongInvitationMode, SongOfferBoard, SongOfferInput } from '../domain/song-offers';
 import type { RoomModerationCommand, RoomModerationReply } from '../domain/room-moderation';
 import type { GuestStage } from '../domain/guest-stage';
 import { prepareGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
@@ -17,7 +17,7 @@ import { ROOM_RULES_VERSION, type GuestRoomRules } from '../domain/room-rules';
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
-  stage?: GuestStage; songOffersEnabled?: boolean; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
+  stage?: GuestStage; songOffersEnabled?: boolean; songInvitationsEnabled?: true; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
   catalogOrder?: GuestCatalogOrder; catalogVersion?: string; catalogSourceFilter?: true; roomRules?: GuestRoomRules; photoReviewRequired?: true; photoLive?: true;
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
 export type GuestAdmission = { showId: string; hostEpoch: string; revision: number; singerIdentity?: true };
@@ -39,6 +39,8 @@ export type GuestTransport = {
   submitMissing(session: string, request: { commandId: string; title: string; artist: string }): Promise<Outcome>;
   songOffers?(session: string): Promise<SongOfferBoard | null>;
   changeSongOffer?(session: string, command: SongOfferInput): Promise<Outcome>;
+  songInvitations?(session: string): Promise<SongOfferBoard | null>;
+  changeSongInvitation?(session: string, command: SongOfferInput): Promise<Outcome>;
   roomModeration?(session: string, command?: RoomModerationCommand): Promise<RoomModerationReply | null>;
   outcome(session: string, commandId: string): Promise<Outcome | null>;
 };
@@ -66,7 +68,7 @@ type PendingRequest =
   | { kind: 'availability'; command: Parameters<NonNullable<GuestTransport['setAvailability']>>[1] }
   | { kind: 'applause'; command: Parameters<NonNullable<GuestTransport['applaud']>>[1] }
   | { kind: 'photo'; command: Parameters<NonNullable<GuestTransport['submitPhoto']>>[1] }
-  | { kind: 'song-offer'; command: SongOfferInput }
+  | { kind: 'song-offer'; command: SongOfferInput; invitation?: true }
   | { kind: 'missing'; command: Parameters<GuestTransport['submitMissing']>[1] };
 function validOutcome(value: unknown): value is Outcome {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -237,7 +239,7 @@ export class SingerClient {
         const sources = new Set(snapshot.sources);
         changes.songs = this.view.songs.filter(song => !song.source || sources.has(song.source));
       }
-      if (newEpoch || !snapshot.songOffersEnabled) {
+      if (newEpoch || !snapshot.songOffersEnabled || previous?.songInvitationsEnabled !== snapshot.songInvitationsEnabled) {
         this.offerSequence++;
         changes.songOffers = null;
       }
@@ -256,10 +258,12 @@ export class SingerClient {
     if (!this.transport.songOffers) return;
     const sequence = ++this.offerSequence;
     this.lastOfferCheck = Date.now();
-    const board = await this.transport.songOffers(session).catch(() => null);
+    const board = await (snapshot.songInvitationsEnabled && this.transport.songInvitations
+      ? this.transport.songInvitations(session) : this.transport.songOffers(session)).catch(() => null);
     const current = this.view.snapshot;
     if (sequence !== this.offerSequence || session !== this.session || !current ||
-        current.showId !== snapshot.showId || current.hostEpoch !== snapshot.hostEpoch) return;
+        current.showId !== snapshot.showId || current.hostEpoch !== snapshot.hostEpoch ||
+        current.songInvitationsEnabled !== snapshot.songInvitationsEnabled) return;
     if (board && board.revision < current.revision) return;
     this.emit(listener, { songOffers: board });
   }
@@ -562,24 +566,26 @@ export class SingerClient {
       expectedRevision: snapshot.revision, versionId, ...(adjustments ? { adjustments: { ...adjustments } } : {}) } };
     return this.sendPending(listener);
   }
-  async offerSong(versionId: string, targetId: string, listener: (view: GuestView) => void): Promise<boolean> {
+  async offerSong(versionId: string, targetId: string, listener: (view: GuestView) => void, mode?: SongInvitationMode): Promise<boolean> {
     const board = this.view.songOffers;
     if (!board?.singers.some(singer => singer.id === targetId) || !this.requestableSong(versionId)) return false;
-    return this.sendSongOffer({ action: 'offer', versionId, targetId }, listener);
+    return this.sendSongOffer({ action: 'offer', versionId, targetId, ...(mode && { mode }) }, listener, !!mode);
   }
   async respondToSongOffer(offerId: string, action: 'accept' | 'decline' | 'claim', listener: (view: GuestView) => void): Promise<boolean> {
     const row = this.view.songOffers?.offers.find(offer => offer.id === offerId);
     if (!row || row.direction !== (action === 'claim' ? 'open' : 'incoming')) return false;
-    return this.sendSongOffer({ action, offerId }, listener);
+    return this.sendSongOffer({ action, offerId }, listener, !!row.mode);
   }
   private async sendSongOffer(
-    payload: { action: 'offer'; targetId: string; versionId: string } | { action: 'accept' | 'decline' | 'claim'; offerId: string },
+    payload: { action: 'offer'; targetId: string; versionId: string; mode?: SongInvitationMode } | { action: 'accept' | 'decline' | 'claim'; offerId: string },
     listener: (view: GuestView) => void,
+    invitation = false,
   ): Promise<boolean> {
     const snapshot = this.view.snapshot, board = this.view.songOffers;
-    if (!snapshot || !board || !this.session || !this.transport.changeSongOffer || this.view.connection !== 'live' ||
+    if (!snapshot || !board || !this.session || (invitation
+      ? !snapshot.songInvitationsEnabled || !this.transport.changeSongInvitation : !this.transport.changeSongOffer) || this.view.connection !== 'live' ||
         this.view.busy || this.pendingRequest || !snapshot.singerName.trim()) return false;
-    this.pendingRequest = { kind: 'song-offer', command: { ...payload, commandId: this.random(), showId: snapshot.showId,
+    this.pendingRequest = { kind: 'song-offer', ...(invitation && { invitation: true }), command: { ...payload, commandId: this.random(), showId: snapshot.showId,
       hostEpoch: snapshot.hostEpoch, expectedRevision: Math.max(snapshot.revision, board.revision) } };
     return this.sendPending(listener);
   }
@@ -637,8 +643,9 @@ export class SingerClient {
     try {
       let result: Outcome;
       if (pending.kind === 'song-offer') {
-        if (!this.transport.changeSongOffer) throw new Error('Song offers are unavailable.');
-        result = await this.transport.changeSongOffer(this.session, { ...pending.command });
+        const change = pending.invitation ? this.transport.changeSongInvitation : this.transport.changeSongOffer;
+        if (!change) throw new Error('Song offers are unavailable.');
+        result = await change(this.session, { ...pending.command });
       } else if (pending.kind === 'song') result = await this.transport.submit(this.session, { ...pending.command });
       else if (pending.kind === 'withdraw') result = await this.transport.withdraw(this.session, { ...pending.command });
       else if (pending.kind === 'availability') {
@@ -683,8 +690,8 @@ export class SingerClient {
       ...(result.ok && (kind === 'song' || kind === 'applause' || kind === 'song-offer') ?
         { confirmedInteraction: { sequence: ++this.confirmedInteractionSequence, kind } } : {}) });
     const success = pending.kind === 'song-offer'
-      ? pending.command.action === 'offer' ? 'Offer sent.' : pending.command.action === 'decline'
-        ? 'Request opened to other singers.' : 'Song request added to your requests.'
+      ? pending.command.action === 'offer' ? pending.invitation ? 'Invitation sent.' : 'Offer sent.' : pending.command.action === 'decline'
+        ? pending.invitation ? 'Invitation declined.' : 'Request opened to other singers.' : 'Song request added to your requests.'
       : pending.kind === 'photo' ? pending.command.live ? 'Photo shown on the singer screen.' : 'Photo sent to the host for review.'
         : kind === 'applause' ? 'Applause sent.' : kind === 'availability' ? 'Availability updated.' : kind === 'missing' ? 'Missing-song request sent to the host.' : kind === 'withdraw' ? 'Request withdrawn.' : 'Request received.';
     const unavailable = kind === 'song' && !result.ok && result.code === 'NOT_AVAILABLE';

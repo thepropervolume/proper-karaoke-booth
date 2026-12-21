@@ -16,6 +16,7 @@ import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HOST_HEADER } from '../domain/photo';
 import { isCoHostAccountKey } from '../domain/cohost';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
+import { SONG_INVITATIONS_HOST_HEADER } from '../domain/song-offers';
 import { isRoomRulesVersion, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -89,6 +90,11 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
       case 'song-offers':
         if (exact(payload, []) && authority.songOffers) body = authority.songOffers(guest());
         else if (exact(payload, ['command']) && authority.changeSongOffer) body = authority.changeSongOffer(guest(), payload.command);
+        else return denied();
+        break;
+      case 'song-invitations':
+        if (exact(payload, []) && authority.songInvitations) body = authority.songInvitations(guest());
+        else if (exact(payload, ['command']) && authority.changeSongInvitation) body = authority.changeSongInvitation(guest(), payload.command);
         else return denied();
         break;
       case 'moderation': {
@@ -239,7 +245,8 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
       const response = await fetcher(INTERNET_QUEUE_ORIGIN + path, {
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
-          ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER]: '1' } : {}),
+          ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER]: '1',
+            [SONG_INVITATIONS_HOST_HEADER]: '1' } : {}),
           ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}) },
         body: JSON.stringify(payload), signal: controller.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
@@ -651,7 +658,8 @@ export class InternetQueueClient {
           // letting other guests read the latest committed show state.
           const readOnly = call.operation === 'admission' || call.operation === 'outcome' ||
             call.operation === 'snapshot' && record(call.payload) && !Object.hasOwn(call.payload, 'roomRulesVersion') ||
-            (call.operation === 'song-offers' || call.operation === 'moderation') && record(call.payload) && exact(call.payload, []);
+            (call.operation === 'song-offers' || call.operation === 'song-invitations' || call.operation === 'moderation') &&
+              record(call.payload) && exact(call.payload, []);
           const mayWait = call.operation === 'cohost' || call.operation === 'photo' || call.operation === 'applause';
           if (!readOnly && (mayWait || queuedMutations)) {
             if (mutationReplies.size >= MAX_PENDING_REPLIES) { responses.push(denied(call)); continue; }

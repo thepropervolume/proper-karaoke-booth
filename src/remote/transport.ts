@@ -1,5 +1,5 @@
 import { boundedGuestRequest } from './request-timeout';
-import { parseSongOfferBoard, SONG_OFFERS_HEADER } from '../domain/song-offers';
+import { parseSongOfferBoard, SONG_INVITATIONS_HEADER, SONG_OFFERS_HEADER } from '../domain/song-offers';
 import { parseRoomModerationReply } from '../domain/room-moderation';
 import { parseGuestAdmission, parseGuestJoinConflict, parseGuestOutcome } from './guest-response';
 import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
@@ -32,6 +32,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
       headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
       headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
     }
+    if (path === '/api/v1/snapshot' || path === '/api/v1/song-invitations') headers[SONG_INVITATIONS_HEADER] = '1';
     return await boundedGuestRequest(async signal => {
       const response = await fetcher(new URL(path, base), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
         mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
@@ -59,6 +60,8 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
     },
     songOffers: async session => parseSongOfferBoard(await post('/api/v1/song-offers', {}, session)),
     changeSongOffer: async (session, command) => parseGuestOutcome(await post('/api/v1/song-offers', { command }, session)),
+    songInvitations: async session => parseSongOfferBoard(await post('/api/v1/song-invitations', {}, session), true),
+    changeSongInvitation: async (session, command) => parseGuestOutcome(await post('/api/v1/song-invitations', { command }, session)),
     roomModeration: async (session, command) => parseRoomModerationReply(await post('/api/v1/moderation', command ? { command } : {}, session)),
     submit: (session, command) => post('/api/v1/request', { command }, session),
     setAvailability: (session, command) => post('/api/v1/availability', { command }, session),
