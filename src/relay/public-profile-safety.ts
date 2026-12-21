@@ -180,15 +180,27 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
     const db = await this.pool.getConnection();
     try {
       await db.beginTransaction();
-      const found = await this.candidate(db, accountId, true);
-      if (!found) fail(404, 'PROFILE_NOT_FOUND');
-      if (decision === 'approve' && (!found!.consent || found!.suspended || !digest || digest !== found!.digest))
-        fail(409, 'PROFILE_CHANGED_OR_UNAVAILABLE');
-      // A suspension must stick even when the owner creates a different public link.
-      // Resuming clears prior approval, so content must be reviewed again.
-      if (decision === 'approve') await db.execute('UPDATE booth_public_profile_reviews SET approved_hash=? WHERE account_id=?', [digest!, accountId]);
-      else await db.execute(`INSERT INTO booth_public_profile_reviews (account_id,suspended) VALUES (?,?)
-        ON DUPLICATE KEY UPDATE suspended=VALUES(suspended),approved_hash=NULL`, [accountId, decision === 'suspend' ? 1 : 0]);
+      if (decision === 'approve') {
+        // Serialize reviewer decisions on the review row alone. The reviewer
+        // has read-only, column-scoped access to the projection source tables.
+        const [review] = await db.execute<RowDataPacket[]>(
+          'SELECT account_id FROM booth_public_profile_reviews WHERE account_id=? FOR UPDATE', [accountId]);
+        const found = await this.candidate(db, accountId);
+        if (!found) return fail(404, 'PROFILE_NOT_FOUND');
+        if (!review.length || !found.consent || found.suspended || !digest || digest !== found.digest)
+          return fail(409, 'PROFILE_CHANGED_OR_UNAVAILABLE');
+        // Public reads compare the approved digest with a single current
+        // projection. An owner edit or withdrawal during this transaction
+        // therefore cannot expose anything the reviewer did not approve.
+        await db.execute('UPDATE booth_public_profile_reviews SET approved_hash=? WHERE account_id=?', [digest, accountId]);
+      } else {
+        const [accounts] = await db.execute<RowDataPacket[]>('SELECT id FROM booth_accounts WHERE id=?', [accountId]);
+        if (!accounts.length) return fail(404, 'PROFILE_NOT_FOUND');
+        // The upsert serializes on the same review row. Suspension follows
+        // the account across new public links; resume requires new approval.
+        await db.execute(`INSERT INTO booth_public_profile_reviews (account_id,suspended) VALUES (?,?)
+          ON DUPLICATE KEY UPDATE suspended=VALUES(suspended),approved_hash=NULL`, [accountId, decision === 'suspend' ? 1 : 0]);
+      }
       await db.commit();
     } catch (error) {
       try { await db.rollback(); } catch { db.destroy(); }
