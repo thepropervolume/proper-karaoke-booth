@@ -171,6 +171,75 @@ const useLocalRelay = async (route: Route) => {
 };
 
 try {
+  // Exercise the real mobile workspace through its native app-state and
+  // ActivityKit bridge contracts without contacting any external provider.
+  const activityContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await activityContext.addInitScript({ content: `(() => {
+    const calls = [];
+    const listeners = new Map();
+    let active = true, id = 0;
+    const methods = names => names.map(name => ({ name, rtype: name === 'addListener' ? 'callback' : 'promise' }));
+    localStorage.setItem('tpv-singer-lock-screen', 'yes');
+    Object.assign(window, { webkit: { messageHandlers: { bridge: { postMessage() {} }, tpvLaunchReady: { postMessage() {} } } },
+      activityQA: { calls, active(value) { active = value; for (const entry of listeners.values())
+        if (entry.eventName === 'appStateChange') entry.callback({ isActive: value }); } },
+      Capacitor: { PluginHeaders: [
+        { name: 'App', methods: methods(['addListener', 'removeListener', 'getState', 'getLaunchUrl']) },
+        { name: 'CapacitorHttp', methods: methods(['request']) },
+        { name: 'TPVRoomDiscovery', methods: methods(['discover']) },
+        { name: 'TPVLiveActivity', methods: methods(['status', 'update', 'clear', 'haptic']) },
+      ],
+      nativeCallback(_plugin, _method, options, callback) {
+        const key = String(++id); listeners.set(key, { eventName: options.eventName, callback }); return key;
+      },
+      async nativePromise(plugin, method, request) {
+        if (plugin === 'App') {
+          if (method === 'removeListener' && request.callbackId) listeners.delete(request.callbackId);
+          return method === 'getState' ? { isActive: active } : {};
+        }
+        if (plugin === 'TPVRoomDiscovery') return { rooms: [] };
+        if (plugin === 'TPVLiveActivity') { if (method !== 'status') calls.push(method); return { status: 'available' }; }
+        const reply = await fetch(request.url, { method: request.method, headers: request.headers,
+          ...(request.data === undefined ? {} : { body: JSON.stringify(request.data) }) });
+        return { status: reply.status, data: await reply.json() };
+      } },
+    });
+  })();` });
+  await activityContext.route(origin + '/**', useLocalRelay);
+  const activityPage = await activityContext.newPage();
+  activityPage.on('pageerror', error => errors.push(error.message));
+  await activityPage.goto(origin + '/app/');
+  await activityPage.getByRole('button', { name: 'Continue as Guest' }).click();
+  await activityPage.getByRole('textbox', { name: 'Room code or invitation link' }).fill(slug);
+  await activityPage.getByRole('button', { name: 'Go', exact: true }).click();
+  await activityPage.getByRole('textbox', { name: 'Singer name', exact: true }).fill('Live Activity Rehearsal');
+  await activityPage.getByRole('checkbox', { name: 'I agree to the Room Rules' }).check();
+  await activityPage.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Join Room', exact: true }).click();
+  await activityPage.waitForFunction(() => (window as any).activityQA.calls.includes('update'));
+  await activityPage.evaluate(() => { (window as any).activityQA.calls.length = 0; (window as any).activityQA.active(false); });
+  await activityPage.waitForTimeout(150);
+  assert.deepEqual(await activityPage.evaluate(() => (window as any).activityQA.calls), [], 'Suspension must keep the last confirmed native activity without refreshing it.');
+  let releaseSnapshot!: () => void;
+  let snapshotStarted!: () => void;
+  const startedSnapshot = new Promise<void>(resolve => { snapshotStarted = resolve; });
+  const heldSnapshot = new Promise<void>(resolve => { releaseSnapshot = resolve; });
+  const snapshotPattern = '**/guest/snapshot';
+  const holdSnapshot = async (route: Route) => { snapshotStarted(); await heldSnapshot; await useLocalRelay(route); };
+  await activityPage.route(snapshotPattern, holdSnapshot);
+  await activityPage.evaluate(() => (window as any).activityQA.active(true));
+  await startedSnapshot;
+  assert.deepEqual(await activityPage.evaluate(() => (window as any).activityQA.calls), [], 'Foreground waiting for an authoritative read must retain the last native snapshot.');
+  releaseSnapshot();
+  await activityPage.waitForFunction(() => (window as any).activityQA.calls.includes('update'));
+  assert.ok(!(await activityPage.evaluate(() => (window as any).activityQA.calls)).includes('clear'), 'Fresh foreground recovery updates an existing activity.');
+  await activityPage.unroute(snapshotPattern, holdSnapshot);
+  await activityPage.evaluate(() => { (window as any).activityQA.calls.length = 0; (window as any).activityQA.active(false); });
+  await activityPage.route(snapshotPattern, route => route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } }));
+  await activityPage.evaluate(() => (window as any).activityQA.active(true));
+  await activityPage.waitForFunction(() => (window as any).activityQA.calls.includes('clear'));
+  await activityContext.close();
+  checks.push('Native activity status survives deliberate suspension and pending foreground recovery, refreshes from an authoritative snapshot, and clears on confirmed failure.');
+
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   await context.route(origin + '/**', useLocalRelay);
   const login = await context.newPage();
