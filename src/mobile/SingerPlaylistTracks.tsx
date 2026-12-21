@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { IonActionSheet, IonIcon, IonItem, IonItemOption, IonItemOptions, IonItemSliding, IonReorder, IonReorderGroup,
   type ActionSheetButton, type ReorderEndCustomEvent } from '@ionic/react';
-import { ellipsisHorizontal, reorderThreeOutline, trashOutline } from 'ionicons/icons';
+import { ellipsisHorizontal, listOutline, reorderThreeOutline, starOutline, trashOutline } from 'ionicons/icons';
 import { SINGER_SOURCE_LABELS } from './browse-catalog';
 import type { SingerProfileStore } from './SingerProfilePanel';
-import { singerRecordingIdentity, type SingerPlaylist, type SingerPlaylistRecording } from './singer-profile';
+import { singerRecordingIdentity, starredPlaylist, type SingerPlaylist, type SingerPlaylistRecording } from './singer-profile';
 import { SongArtwork } from './SingerSongArtwork';
 import './singer-playlist-tracks.css';
 
@@ -96,6 +96,7 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
       onIonReorderEnd={finishDrag}>
       {rows.map(track => {
         const { key, recording } = track;
+        const starred = starredPlaylist(store.profile)?.recordings.some(item => singerRecordingIdentity(item) === key) ?? false;
         const sourceLabel = recording.source ? SINGER_SOURCE_LABELS[recording.source] : '';
         const song = <>
           <SongArtwork source={recording.source} />
@@ -122,6 +123,16 @@ export function SingerPlaylistTracks({ playlist, store, onOpenRecording }: {
               </IonReorder>}
             </div>
           </IonItem>
+          {onOpenRecording && <IonItemOptions side="start" className="singer-playlist-swipe-quick">
+            <IonItemOption className="singer-playlist-quick-action" disabled={locked} onClick={() => void apply(
+              () => store.setStarred(recording, !starred), starred ? recording.title + ' unstarred.' : recording.title + ' starred.')}>
+              <IonIcon icon={starOutline} aria-hidden="true" /><span>{starred ? 'Unstar' : 'Star'}</span>
+            </IonItemOption>
+            <IonItemOption className="singer-playlist-quick-action" disabled={locked} onClick={event => {
+              const opener = event.currentTarget.closest('ion-item-sliding')?.querySelector<HTMLButtonElement>('.singer-song-link');
+              if (opener) { void closeSlider(); onOpenRecording(recording, opener); }
+            }}><IonIcon icon={listOutline} aria-hidden="true" /><span>Queue…</span></IonItemOption>
+          </IonItemOptions>}
           <IonItemOptions side="end" className="singer-playlist-swipe-actions">
             <IonItemOption className="singer-playlist-swipe-delete" disabled={locked} onClick={() => remove(track)}>
               <IonIcon icon={trashOutline} aria-hidden="true" />

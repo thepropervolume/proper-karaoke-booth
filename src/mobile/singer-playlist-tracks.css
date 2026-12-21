@@ -70,3 +70,9 @@ ion-action-sheet.singer-playlist-track-actions .action-sheet-button:focus-visibl
   outline: 2px solid var(--focus);
   outline-offset: -3px;
 }
+
+.singer-playlist-tracks ion-item-sliding:not(.item-sliding-active-options-start) > .singer-playlist-swipe-quick { visibility: hidden; }
+.singer-playlist-swipe-quick { align-items: center; gap: .35rem; padding-inline: 8px 12px; border-block-end-width: 0; }
+.singer-playlist-quick-action { --background: var(--panel-raised); --color: var(--text); --padding-start: 10px; --padding-end: 10px; min-inline-size: 60px; min-block-size: 60px; border-radius: .65rem; }
+.singer-playlist-quick-action::part(native) { flex-direction: column; gap: .25rem; }
+.singer-playlist-quick-action ion-icon { color: var(--accent); font-size: 1.2rem; }
