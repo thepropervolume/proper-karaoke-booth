@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fchmodSync, fstatSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { isManagedLibrarySource } from '../domain/managed-library';
-import { isSingaSource } from '../domain/streaming-source';
 import type { Version } from '../domain';
 import type { ShowReportDetails, ShowReportPage, ShowReportPeriod, ShowReportSummary } from '../domain/show-reports';
 
@@ -17,7 +16,7 @@ type Observation = { generation: string; position: number; at: number };
 
 function trackIdentifier(version: Version): string {
   const source = version.source;
-  if (!source || source.provider === 'dropbox' || source.provider === 'singa' || isManagedLibrarySource(source)) return version.id;
+  if (!source || source.provider === 'dropbox' || isManagedLibrarySource(source)) return version.id;
   if (source.provider === 'karafun') return source.catalog === 'catalog' ? `KV-${source.songId}` : `karafun-community:${source.songId}`;
   return `${source.provider}:${source.videoId}`;
 }
@@ -70,7 +69,6 @@ export class ShowReports {
 
   /** Require movement between confirmed renderer observations to count actual playback. */
   observe(showId: string, track: Track, position: number, now: number): void {
-    if (isSingaSource(track.version.source)) return;
     const prior = this.observation;
     this.observation = { generation: track.generation, position, at: now };
     const elapsed = prior && now - prior.at;
@@ -88,19 +86,18 @@ export class ShowReports {
         if (known.reportId === active?.id) this.touch(known.reportId, now);
         return;
       }
-      this.recordTrack(showId, track, prior.at, now, active);
+      const current = active?.showId === showId ? active : { id: randomUUID(), showId };
+      if (current !== active) {
+        this.db.exec('UPDATE reports SET ended=1 WHERE ended=0');
+        this.db.prepare('INSERT INTO reports(id,show_id,started_at,last_at) VALUES(?,?,?,?)').run(current.id, showId, prior.at, now);
+      }
+      this.db.prepare('INSERT INTO report_tracks VALUES(?,?,?,?,?,?)')
+        .run(track.generation, current.id, prior.at, trackIdentifier(track.version), track.version.title, track.version.artist);
+      const singer = this.db.prepare('INSERT OR IGNORE INTO report_singers VALUES(?,?)');
+      for (const id of track.singerIds) if (id) singer.run(current.id, id);
+      this.touch(current.id, now);
     });
     this.tracked = { generation: track.generation, lastProgressAt: now, lastWriteAt: now };
-  }
-
-  /** Singa's browser owns playback. An explicit host completion is the only
-   * reportable confirmation; no playback position or start time is inferred. */
-  recordExternalCompletion(showId: string, track: Track, now: number): void {
-    if (!isSingaSource(track.version.source)) return;
-    this.transaction(() => {
-      if (this.db.prepare('SELECT 1 FROM report_tracks WHERE generation=?').get(track.generation)) return;
-      this.recordTrack(showId, track, now, now, this.active(now));
-    });
   }
 
   /** Pausing or seeking fences position comparisons. The last honest sample caps duration. */
@@ -169,19 +166,6 @@ export class ShowReports {
       SELECT id, show_id AS showId FROM reports
       WHERE ended=0 AND last_at>? ORDER BY last_at DESC LIMIT 1
     `).get(now - IDLE_LIMIT) as ActiveReport | undefined;
-  }
-
-  private recordTrack(showId: string, track: Track, recordedAt: number, now: number, active: ActiveReport | undefined): void {
-    const current = active?.showId === showId ? active : { id: randomUUID(), showId };
-    if (current !== active) {
-      this.db.exec('UPDATE reports SET ended=1 WHERE ended=0');
-      this.db.prepare('INSERT INTO reports(id,show_id,started_at,last_at) VALUES(?,?,?,?)').run(current.id, showId, recordedAt, now);
-    }
-    this.db.prepare('INSERT INTO report_tracks VALUES(?,?,?,?,?,?)')
-      .run(track.generation, current.id, recordedAt, trackIdentifier(track.version), track.version.title, track.version.artist);
-    const singer = this.db.prepare('INSERT OR IGNORE INTO report_singers VALUES(?,?)');
-    for (const id of track.singerIds) if (id) singer.run(current.id, id);
-    this.touch(current.id, now);
   }
 
   private touch(id: string, at: number): void {

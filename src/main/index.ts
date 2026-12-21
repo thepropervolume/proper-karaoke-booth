@@ -155,8 +155,7 @@ import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './manage
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
 import { DEFAULT_YOUTUBE_COOKIES_FILENAME, isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
 import { youtubeCookieDefaultAvailable } from './youtube-cookies';
-import { isSingaSource, streamingSourceLabel, youtubeIdentity } from '../domain/streaming-source';
-import { parseSingaSongInput, singaFinishCommand, singaRecording, singaTransportError, SINGA_CATALOG_URL, type SingaResult } from '../domain/singa-browser';
+import { streamingSourceLabel, youtubeIdentity } from '../domain/streaming-source';
 import { PlaybackTimeline } from './playback-timeline';
 import { LocalShowPresence } from './local-show-presence';
 import { ShowReports } from './show-reports';
@@ -901,7 +900,7 @@ function queueMediaReady(versionId: string): boolean {
   if (media) return !mediaIsBeingTrashed(media.path) && existsSync(media.path);
   const version = state.versions.find(item => item.id === versionId);
   return !!version && !version.removedFromLibrary &&
-    (isSingaSource(version.source) || (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source)) && connectedRecordingAvailable(version));
+    (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source)) && connectedRecordingAvailable(version);
 }
 function queueStageReady(versionId: string): boolean {
   const version = state.versions.find(item => item.id === versionId);
@@ -1057,7 +1056,6 @@ const showAdvance = new ShowAdvance(reason => {
   const mediaPresent = !!media && existsSync(media.path);
   let ready = mediaPresent;
   let error: string | undefined, recovery: MediaRecovery | undefined, recordingFailed: true | undefined;
-  const manualSinga = isSingaSource(version?.source);
   const unavailable = version && queuedSourceProblem(version);
   if (request && !isVersionAllowed(state, request.versionId, settings)) error = 'The next song is blocked by the show policy. Review the queue and press Play.';
   else if (unavailable) {
@@ -1086,9 +1084,6 @@ const showAdvance = new ShowAdvance(reason => {
       recovery = recoveryForMedia(version.id);
       recordingFailed = true;
     }
-  } else if (manualSinga) {
-    // The host starts the browser turn deliberately; it has no Booth media file.
-    ready = false;
   } else if (request && !mediaPresent) {
     error = 'The saved song file is unavailable. Relink it to try again.';
     recovery = recoveryForMedia(request.versionId);
@@ -1096,7 +1091,7 @@ const showAdvance = new ShowAdvance(reason => {
   }
   return { enabled: !!(reason === 'queued' ? settings?.autoStartQueued : settings?.autoAdvance) &&
       !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest &&
-      request?.playbackDeferredAt === undefined && !manualSinga,
+      request?.playbackDeferredAt === undefined,
     playing: !!state?.playback, requestId: request?.id ?? null, notBeforeMs: state?.nextStartAtMs ?? 0,
     ready: !!request && ready && requestSingersAvailable(state, request, Date.now()) && !error,
     ...(error ? { error, mediaRecovery: recovery, recordingFailed } : {}) };
@@ -1473,8 +1468,7 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  const external = playback && isSingaSource(version?.source) && version ? { title: version.title, singer: singer || '' } : undefined;
-  display.webContents.send('display:state', { playback: current, ...(external ? { externalPlayback: external } : {}), queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily,
+  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1483,9 +1477,7 @@ function publishDisplay(): void {
 }
 // The state transition and completion history are committed together. A renderer
 // callback from an older generation must never consume the current singer's turn.
-function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: ControlQueueEnvelope, browserTurn = false): ReturnType<typeof applyCommand>['outcome'] {
-  const sourceBlock = !browserTurn && singaTransportError(state, command);
-  if (sourceBlock) return { ok: false, code: 'INVALID_STATE', message: sourceBlock, revision: state.revision };
+function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: ControlQueueEnvelope): ReturnType<typeof applyCommand>['outcome'] {
   const previousGeneration = state.playback?.generationId;
   const expected = control ?? { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision };
   const result = applyCommand(state, { ...expected, actor: { role: actor, id: control ? 'local-cli' : actor }, command }, { ...settings, recordingFilenames }, Date.now(),
@@ -2061,7 +2053,7 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
     const sources = guestProviderCatalog.sources();
     return searchableVersions(state, { ...settings, recordingFilenames }).filter(version => {
       const provider = sourceForVersion(version);
-      return provider !== 'singa' && sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
+      return sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (provider !== 'karafun' && provider !== 'partytyme' || sources.includes(provider));
     });
   };
@@ -2314,7 +2306,6 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
       return {
         karaFun: { state: karaFunAccount?.status().state ?? 'unavailable' },
         partyTyme: { state: partyTyme?.state ?? 'unavailable', premium: partyTyme?.premium === true },
-        singa: { mode: 'browser', savedTracks: state.versions.filter(version => !version.removedFromLibrary && isSingaSource(version.source)).length },
         dropbox: dropboxCloud?.connectionStatus() ?? { state: 'unavailable', folderSelected: false },
         googleDrive: cloudSource(sources?.['google-drive']),
         ftp: cloudSource(sources?.ftp),
@@ -2667,7 +2658,6 @@ async function requestPhoto(singerId: string, commandId: string, showId: string,
   }
 }
 function hostPlayPause(authorized = () => true): Promise<TransportResult> {
-  if (singaRecording(state, state.playback?.requestId)) return Promise.resolve({ ok: false, error: 'Use Singa’s browser and the local Singa turn controls.' });
   queuedVideoStart = null;
   showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; autoStageSuspended = false;
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
@@ -2715,96 +2705,7 @@ function hostPlayPause(authorized = () => true): Promise<TransportResult> {
     return { ok: false, error: 'Press Play to start another queued song.', noticeReported: true };
   });
 }
-function addSingaSong(input: unknown): SingaResult {
-  if (shuttingDown || restorePending || restoreRequest) return { ok: false, error: 'Wait for the current show operation to finish.' };
-  if (!settings.sourceVisibility.singa) return { ok: false, error: 'Enable Singa in Sources before saving a song.' };
-  const parsed = parseSingaSongInput(input);
-  if (!parsed) return { ok: false, error: 'Enter a shared Singa song link, title and artist.' };
-  const existing = state.versions.find(version => !version.removedFromLibrary &&
-    isSingaSource(version.source) && version.source.songUrl === parsed.songUrl);
-  if (existing) return { ok: true, versionId: existing.id };
-  const id = randomUUID();
-  const result = perform({ type: 'addVersion', version: {
-    id, title: parsed.title, artist: parsed.artist, rating: 'unrated',
-    source: { provider: 'singa', songUrl: parsed.songUrl },
-  } });
-  return result.ok ? { ok: true, versionId: id } : { ok: false, error: result.message };
-}
-
-function startSingaTurn(requestId: unknown): Promise<SingaResult> {
-  if (!shortString(requestId)) return Promise.resolve({ ok: false, error: 'Choose the staged Singa request.' });
-  return hostTransport.run('playPause', async current => {
-    const recording = singaRecording(state, requestId);
-    if (!recording || state.stagedRequestId !== requestId || state.playback)
-      return { ok: false, error: 'The staged Singa request changed. Review the rotation.' };
-    if (shuttingDown || restorePending || restoreRequest || playbackTransition || youtubeAudioGate.playbackBlocked() || youtubeAudioGate.bumperStartPending())
-      return { ok: false, error: 'Finish the current player or show operation before starting Singa.' };
-    const policyError = startPolicyError(state, { type: 'start' }, requestId, settings);
-    if (policyError) return { ok: false, error: policyError };
-    const intent = startIntentFence.capture(state, settings, Date.now());
-    const stillCurrent = () => current() && !shuttingDown && !state.playback &&
-      startIntentFence.current(state, settings, Date.now(), intent);
-    showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
-    playbackTransition = true;
-    publishBumper();
-    try {
-      // Stop Booth audio before the user takes over in the external player.
-      await bumper?.karaokeStarting();
-      if (!stillCurrent()) return { ok: false, error: 'The staged Singa request changed.' };
-      const generationId = randomUUID();
-      const result = perform({ type: 'start', generationId }, 'host', undefined, true);
-      if (!result.ok) return { ok: false, error: result.message };
-      try {
-        await shell.openExternal(recording.source.songUrl);
-      } catch {
-        if (singaFinishCommand(state, { generationId, outcome: 'return' })) perform({ type: 'stop' }, 'host', undefined, true);
-        return { ok: false, error: 'Could not open Singa in your browser. The request remains in the rotation.' };
-      }
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Could not start the Singa browser turn. Check the current player and try again.' };
-    } finally {
-      if (!state.playback) bumper?.karaokeEnded();
-      playbackTransition = false;
-      publishBumper();
-      publishDisplay();
-    }
-  });
-}
-
-async function openActiveSinga(generationId: unknown): Promise<SingaResult> {
-  const playback = state.playback;
-  const recording = typeof generationId === 'string' && playback && playback.generationId === generationId && singaRecording(state, playback.requestId);
-  if (!recording || shuttingDown || playbackTransition) return { ok: false, error: 'This Singa turn is no longer active.' };
-  try {
-    await shell.openExternal(recording.source.songUrl);
-    return { ok: true };
-  } catch { return { ok: false, error: 'Could not open Singa in your browser.' }; }
-}
-
-function finishSingaTurn(input: unknown): SingaResult {
-  if (shuttingDown || playbackTransition || hostTransport.busy())
-    return { ok: false, error: 'Wait for the current player operation.' };
-  const command = singaFinishCommand(state, input);
-  if (!command) return { ok: false, error: 'This Singa turn is no longer active.' };
-  const generation = state.playback?.generationId;
-  const request = state.requests.find(item => item.id === state.playback?.requestId);
-  const version = singaRecording(state, request?.id);
-  const showId = state.showId;
-  const result = perform(command, command.type === 'complete' ? 'engine' : 'host', undefined, true);
-  if (result.ok && command.type === 'complete' && generation && request && version) {
-    writeShowReport(reports => reports.recordExternalCompletion(showId, {
-      generation, version, singerIds: performerIds(request),
-    }, Date.now()));
-  }
-  // The local host has explicitly confirmed the external player is silent.
-  if (result.ok && generation && command.type !== 'stop') void automaticBumper.acknowledge(generation);
-  return result.ok ? { ok: true } : { ok: false, error: result.message };
-}
-
 function hostPlayNow(versionId: string): Promise<TransportResult> {
-  if (singaRecording(state, state.playback?.requestId) || isSingaSource(state.versions.find(item => item.id === versionId)?.source))
-    return Promise.resolve({ ok: false, error: 'Finish the active Singa performance or add the Singa song to the rotation and start its browser turn.' });
   if (shuttingDown || playbackTransition || hostTransport.busy() || playbackTimeline.snapshot().seeking)
     return Promise.resolve({ ok: false, error: 'Wait for the current playback action to finish.' });
   if (!isVersionAllowed(state, versionId, settings)) return Promise.resolve({ ok: false, error: 'The song is unavailable under the current show policy.' });
@@ -2888,7 +2789,6 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
   }
 }
 function restartCurrentTrack(): Promise<TransportResult> {
-  if (singaRecording(state, state.playback?.requestId)) return Promise.resolve({ ok: false, error: 'Restart the song in the Singa player.' });
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
   return hostTransport.run('restart', async current => {
     if (shuttingDown || playbackTransition || !displayReady || !display || display.isDestroyed()) return { ok: false, error: 'The singer player is not ready. Open it and resume the song before restarting.' };
@@ -3048,8 +2948,6 @@ async function localQueueMediaError(versionId: string): Promise<TransportResult 
   return reason === 'missing' || reason === 'invalid' ? fileProblem(versionId, 'The saved song file is unavailable.') : null;
 }
 async function executeHostCommand(command: Command, transportOwned = false, observedRecovery?: { generation: string; revision: number } | null, automaticCurrent?: () => boolean, transportCurrent?: () => boolean): Promise<TransportResult> {
-  const sourceBlock = singaTransportError(state, command);
-  if (sourceBlock) return { ok: false, error: sourceBlock };
   // Invalidate delayed work at the host's intent, including while an async file
   // check is busy, so Stop can never be followed by a late automatic start.
   if (!automaticCurrent && ['pause', 'stop', 'release', 'start', 'resume', 'playNow'].includes(command.type)) {
@@ -4456,11 +4354,6 @@ else {
     if (scope === 'account-services') return providerCatalog.search(query, ACCOUNT_CATALOG_IDS);
     throw new Error('Choose a valid catalog search scope.');
   });
-  ipcMain.handle('host:singa-open-catalog', async event => { guardHost(event.sender.id); await shell.openExternal(SINGA_CATALOG_URL); });
-  ipcMain.handle('host:singa-add-song', (event, input: unknown) => { guardHost(event.sender.id); return addSingaSong(input); });
-  ipcMain.handle('host:singa-start', (event, requestId: unknown) => { guardHost(event.sender.id); return startSingaTurn(requestId); });
-  ipcMain.handle('host:singa-open-active', (event, generationId: unknown) => { guardHost(event.sender.id); return openActiveSinga(generationId); });
-  ipcMain.handle('host:singa-finish', (event, input: unknown) => { guardHost(event.sender.id); return finishSingaTurn(input); });
   ipcMain.handle('host:open-karaoke-on-demand-catalog', async event => {
     guardHost(event.sender.id);
     await shell.openExternal('https://karaokeondemand.com/catalog');
@@ -4960,7 +4853,7 @@ else {
       if (value.route === 'system' || value.route === 'fallback' || value.route === 'selected') publishAudioRoute(value.route);
       return;
     }
-    if(!state.playback || value.generation !== state.playback.generationId || singaRecording(state, state.playback.requestId)) return;
+    if(!state.playback || value.generation !== state.playback.generationId) return;
     if (queuedVideoStart?.generation === value.generation &&
         typeof value.position === 'number' && value.position > 0) queuedVideoStart = null;
     if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable' || value.type === 'keyApplied' || value.type === 'keyUnavailable') {

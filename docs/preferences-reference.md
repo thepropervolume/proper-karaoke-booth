@@ -10,7 +10,7 @@ Choose the Day, Night or system theme, accent color, host font and interface zoo
 
 ## Library and Sources
 
-- **Search Sources** controls what is included in search. Connect or refresh Dropbox, Google Drive, FTP/SFTP, KaraFun and Party Tyme in **Sources**. Add Singa song links there for browser-assisted turns. See [Sources and Accounts](source-status.md).
+- **Search Sources** controls what is included in search. Connect or refresh Dropbox, Google Drive, FTP/SFTP, KaraFun and Party Tyme in **Sources**. See [Sources and Accounts](source-status.md).
 - **Search Results** sets the default sort and displayed columns. Enable **Latest Tracks** by choosing the number of days to consider. A zero-day window turns it off.
 - **Imported Song Metadata** defines filename and folder patterns and the fallback format. Save the patterns before previewing existing songs. Select the changed rows you want to apply. See [Filename Metadata Templates](metadata-templates.md).
 - **Caching & Filesystem** groups the managed Stable or Nightly yt-dlp tool, optional custom executable, private YouTube cookies file, saved media usage and cache folder. New downloads use the selected folder after you save. Use the cache review before removing saved videos. See [Video Downloads](youtube-downloads.md).

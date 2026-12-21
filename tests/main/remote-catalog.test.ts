@@ -527,16 +527,3 @@ test('the next catalog page returns the latest revision after changes to the sho
     assert.equal(calls, 1);
   } finally { f.store.close(); }
 });
-
-
-test('Singa is never a declared guest catalog source and saved metadata does not include its browser URL', () => {
-  const remote = new RemoteCatalog({ sources: () => ['local', 'singa', 'karaokenerds'],
-    generation: () => '1', search: async () => [] }, () => 1000);
-  assert.deepEqual(remote.sources(), ['local', 'karaokenerds']);
-  const version = { id: 'singa-song-1', title: 'Song', artist: 'Artist', rating: 'unrated' as const,
-    source: { provider: 'singa' as const, songUrl: 'https://singa.com/artists/artist/song/Ab12/' } };
-  const song = remote.savedSong(version);
-  assert.equal(song.source, undefined);
-  assert.equal(song.recordingId, undefined);
-  assert.doesNotMatch(JSON.stringify(song), /singa\.com|songUrl|Ab12/);
-});

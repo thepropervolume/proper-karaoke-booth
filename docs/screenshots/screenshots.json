@@ -1,39 +1,39 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.50",
-  "sourceCommit": "d28337babb5c2d18e3b1e5e8560b6a54e0508139",
+  "version": "1.0.0",
+  "sourceCommit": "e8c4aabdc544249d850c77e2de326f5645d5d092",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-7a05a0d14dde.png",
+      "file": "screenshot-booth-desktop-host-1010521febb9.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194733,
-      "sha256": "7a05a0d14dde679ac09a49389d538cb225c2870911d6bd77b0121b943e99aaca",
+      "bytes": 194501,
+      "sha256": "1010521febb9ec3568450659bacad31bc17f0d03b0363933c455209fe7935959",
       "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-68ef9c71875f.png",
+      "file": "screenshot-booth-desktop-singer-8177a37e04d6.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145332,
-      "sha256": "68ef9c71875fdf587e7e66e03d78a47df671f8ab4468b89dbb1834e931b0552f",
+      "bytes": 145236,
+      "sha256": "8177a37e04d6e4100c8876918aa3441a3c91ead350f442c1b117c5745b968331",
       "alt": "KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.",
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-14a88096a7e7.png",
+      "file": "screenshot-booth-desktop-preferences-16885ae7326e.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115336,
-      "sha256": "14a88096a7e7b30ccb1288c8f5c3d4e0ca3a51900793358baeb61dde2665365a",
+      "bytes": 115119,
+      "sha256": "16885ae7326e291a599248c0b4d513a8862bf395e6bb1899bbd4d73c4822406a",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
       "caption": "Set up the room and singer access."
     },
@@ -82,5 +82,5 @@
       "caption": "Follow the live rotation and see your upcoming turn."
     }
   ],
-  "captureTree": "7ad88676d918e1262bbc853d87608167b1403c05bca7a468c6d4d2d1148ace3c"
+  "captureTree": "00c5496f101bddc7cd8cbc9fad2a9eb9c1bdb42aec2957ad661653ba93ad9de1"
 }

@@ -53,6 +53,7 @@ const withFixture = async run => { const dir = await fixture(); try { await run(
 
 test('versions increase numerically, unchanged versions skip, and malformed or downgraded versions fail', () => {
   assert.equal(versionChanged('0.8.0', '0.9.0'), true); assert.equal(versionChanged('0.9.9', '0.10.0'), true);
+  assert.equal(versionChanged('0.10.50', '1.0.0'), true); assert.equal(versionChanged('1.0.0', '1.1.0'), true);
   assert.equal(versionChanged('0.8.0', version), false); assert.equal(versionChanged(null, version), true);
   for (const value of ['v0.8.0', '0.08.0', '0.8', '0.8.0\ninjected=true', '../0.8.0', '0.8.0-beta', null]) assert.throws(() => releaseVersion(value));
   assert.throws(() => versionChanged('0.9.0', version), /increase/);
@@ -60,6 +61,7 @@ test('versions increase numerically, unchanged versions skip, and malformed or d
 test('explicit beta identity keeps the numeric package version and rejects stale or malformed markers', () => {
   const tag = 'v1.0.0-beta.1';
   assert.deepEqual(releaseIdentity({ version }), { version, betaTag: null, betaAssets: null });
+  assert.deepEqual(releaseIdentity({ version: '1.0.0' }), { version: '1.0.0', betaTag: null, betaAssets: null });
   assert.deepEqual(releaseIdentity({ version, releaseBeta: { version, tag } }), { version, betaTag: tag, betaAssets: 'origin' });
   assert.deepEqual(releaseIdentity({ version, releaseBeta: { version, tag, hosting: 'github' } }), { version, betaTag: tag, betaAssets: 'github' });
   for (const marker of [null, {}, { version: '0.8.1', tag }, { version, tag: 'v1.0.0' }, { version, tag: '../beta' },
