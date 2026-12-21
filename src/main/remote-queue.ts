@@ -17,7 +17,7 @@ import { guestSourceForVersion, sourceIsVisible } from '../domain/source-visibil
 import { recordingKeyFor } from '../domain/song-rating';
 import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
-import { allSongOffers, isSongInvitationMode, parseSongOfferInput, validSongOfferLabel, type SongOfferBoard, type SongInvitationMode } from '../domain/song-offers';
+import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, parseSongOfferInput, validSongOfferLabel, type SongOfferBoard, type SongInvitationMode } from '../domain/song-offers';
 import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { GuestSnapshot, Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_PLAYBACK_DEFERRALS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
@@ -507,8 +507,9 @@ export class RemoteQueue {
     let visibleCount = 0;
     for (let index = state.requests.length - 1; index >= 0; index--) {
       const request = state.requests[index];
-      const duetPartner = partnerIds(request).includes(guest.singerId) && state.songInvitations?.some(offer =>
-        offer.mode === 'duet' && offer.requesterId === guest.singerId && offer.claim?.requestId === request.id);
+      const duetPartner = state.songInvitations?.some(offer =>
+        offer.mode === 'duet' && offer.requesterId === guest.singerId && offer.claim?.requestId === request.id &&
+        invitationMatchesRequest(offer, request));
       if (request.singerId !== guest.singerId && !duetPartner || !visible.has(request.versionId) || !validId(request.versionId)) continue;
       visibleCount++;
       const target = ['pending', 'accepted', 'staged', 'playing'].includes(request.status) ? active : recent;

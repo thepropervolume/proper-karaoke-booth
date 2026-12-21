@@ -1,3 +1,5 @@
+import { partnerIds, type SingerPartners } from './performers';
+
 export const SONG_OFFERS_HEADER = 'x-tpv-song-offers';
 export const SONG_INVITATIONS_HEADER = 'x-tpv-song-invitations';
 export const SONG_INVITATIONS_HOST_HEADER = 'x-tpv-song-invitations-host';
@@ -15,6 +17,11 @@ export type SongOffer = {
 export type SongInvitationMode = 'duet' | 'challenge';
 export type SongInvitation = SongOffer & { mode: SongInvitationMode };
 export const isSongInvitationMode = (value: unknown): value is SongInvitationMode => value === 'duet' || value === 'challenge';
+export function invitationMatchesRequest(invitation: SongInvitation, request: SingerPartners & { singerId: string | null; versionId: string }): boolean {
+  if (request.singerId !== invitation.targetId || request.versionId !== invitation.versionId) return false;
+  const partners = partnerIds(request);
+  return invitation.mode === 'duet' ? partners.length === 1 && partners[0] === invitation.requesterId : partners.length === 0;
+}
 export function allSongOffers(state: { songOffers?: SongOffer[]; songInvitations?: SongInvitation[] }): (SongOffer | SongInvitation)[] {
   return [...state.songOffers ?? [], ...state.songInvitations ?? []];
 }

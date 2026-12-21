@@ -9,7 +9,7 @@ import { isVersionSuperseded, supersededRecordingIds, SUPERSEDED_RECORDING, type
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
-import { allSongOffers, isSongInvitationMode, MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS,
+import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS,
   type SongOffer, type SongInvitation, type SongInvitationMode } from './song-offers';
 import { validTrackDate } from './latest-tracks';
 import { sourceForVersion } from './source-visibility';
@@ -495,7 +495,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     case 'withdrawRequest': {
       const request = state.requests.find(r => r.id === cmd.requestId && (r.singerId === envelope.actor.id ||
         state.songInvitations?.some(offer => offer.mode === 'duet' && offer.status === 'claimed' && offer.claim?.requestId === r.id &&
-          offer.requesterId === envelope.actor.id && partnerIds(r).includes(offer.requesterId))));
+          offer.requesterId === envelope.actor.id && invitationMatchesRequest(offer, r))));
       if (!request) reject('FORBIDDEN', 'Request is not available');
       else if (!['pending', 'accepted', 'staged'].includes(request.status)) reject('INVALID_STATE', 'Only a pending or queued request can be withdrawn');
       else { request.status = 'withdrawn'; if (state.stagedRequestId === request.id) state.stagedRequestId = null; if (state.promotedRequestId === request.id) state.promotedRequestId = null; }
@@ -735,7 +735,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (offer.status !== 'claimed' || !offer.claim) continue;
       const request = state.requests.find(item => item.id === offer.claim?.requestId);
       if (!request || request.singerId !== offer.claim.singerId || request.versionId !== offer.versionId ||
-          'mode' in offer && offer.mode === 'duet' && !partnerIds(request).includes(offer.requesterId) ||
+          'mode' in offer && !invitationMatchesRequest(offer, request) ||
           ['skipped', 'removed', 'rejected', 'withdrawn'].includes(request.status)) offer.status = 'closed';
       else if (cmd.type === 'complete' && request.id === original.playback?.requestId && request.status === 'completed') {
         offer.status = 'fulfilled';

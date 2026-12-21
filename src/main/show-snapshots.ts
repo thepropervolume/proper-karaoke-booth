@@ -104,13 +104,13 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
           continue;
         }
         if (!record(claim) || !singers.has(claim.singerId) || claim.singerId === offer.requesterId ||
+            invitations && claim.singerId !== offer.targetId ||
             !id(claim.requestId) || claims.has(claim.requestId) || offer.status === 'offered' || offer.status === 'open') return false;
         const request = requests.find(item => item.id === claim.requestId);
         if (!request || (offer.status === 'claimed' || offer.status === 'fulfilled') &&
             (request.versionId !== offer.versionId || request.singerId !== claim.singerId ||
-              invitations && (claim.singerId !== offer.targetId ||
-                offer.mode === 'duet' && request.coSingerId !== offer.requesterId &&
-                  !(Array.isArray(request.additionalSingerIds) && request.additionalSingerIds.includes(offer.requesterId))) ||
+              invitations && (offer.mode === 'duet' ? request.coSingerId !== offer.requesterId || request.additionalSingerIds !== undefined
+                : request.coSingerId != null || request.additionalSingerIds !== undefined) ||
               (offer.status === 'fulfilled' ? request.status !== 'completed' : !['pending', 'accepted', 'staged', 'playing'].includes(String(request.status))))) return false;
         claims.add(claim.requestId);
       }
