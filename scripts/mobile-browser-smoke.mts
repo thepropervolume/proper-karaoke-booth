@@ -1120,7 +1120,7 @@ try {
   assert.equal(await exactButton('After the Show 1 song').count(), 0);
   checks.push('Playlist actions start hidden and reveal Delete on the trailing side. Keyboard reorder and deletion survive reload. Title editing selects the heading text, retains heading styling, and supports Escape and persistent custom and Starred renames.');
   await tab('Rooms');
-  await exactButton(slug).click();
+  await singer.getByRole('region', { name: 'Recently Joined', exact: true }).getByRole('button', { name: slug, exact: true }).click();
   const returningSheet = singer.locator('ion-modal.singer-sheet');
   await returningSheet.getByRole('link', { name: 'Room Rules', exact: true }).waitFor();
   const returningName = returningSheet.getByRole('textbox', { name: 'Singer name', exact: true });
