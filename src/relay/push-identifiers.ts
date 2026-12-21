@@ -14,3 +14,7 @@ export function requestPushEvent(hostEpoch: string, requestId: string, generatio
 export function favoritePushEvent(roomId: string, generation: string): string {
   return sha256('tpv-push-favorite-v1:' + roomId + ':' + generation);
 }
+
+export function pushConsentOwner(accountKey: string): string {
+  return sha256('tpv-private-push-consent-owner-v1:' + accountKey);
+}

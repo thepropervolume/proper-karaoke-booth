@@ -10,6 +10,7 @@ export interface BackgroundPushStore {
   unregister(sessionHash: string, installationId: string): Promise<void>;
   recipients(event: PushEvent, after: string, now: number): Promise<string[]>;
   claim(installationHash: string, event: PushEvent, now: number): Promise<PushRecipient | null>;
+  stillEligible(installationHash: string, tokenHash: string, event: PushEvent, now: number): Promise<boolean>;
   discard(installationHash: string, tokenHash: string): Promise<void>;
 }
 export type PushProvider = (delivery: PushDelivery) => Promise<'sent' | 'gone'>;
@@ -35,10 +36,11 @@ export class BackgroundAlerts {
     const prior = this.rooms.get(key), deadline = Math.min(now + BACKGROUND_ALERT_TTL_SECONDS * 1000, room.expiresAt);
     const admitted = prior?.admitted ?? new Set<string>();
     const participants = turn?.participants.filter(participant => admitted.has(participant)).sort() ?? [];
-    const turnKey = turn && participants.length ? [turn.event, ...participants].join(',') : null;
+    const scopedEvent = turn ? sha256('tpv-push-event-v1:' + key + ':' + turn.event) : null;
+    const turnKey = scopedEvent && participants.length ? [scopedEvent, ...participants].join(',') : null;
     this.rooms.set(key, { room, deadline, turn: turnKey, admitted });
     if (!prior) this.enqueue({ event: { room, kind: 'favorite-room', eventKey: favoritePushEvent(room.roomId, room.generation), participants: [] }, deadline });
-    if (turn && turnKey && prior?.turn !== turnKey) this.enqueue({ event: { room, kind: 'my-turn', eventKey: turn.event, participants }, deadline });
+    if (scopedEvent && turnKey && prior?.turn !== turnKey) this.enqueue({ event: { room, kind: 'my-turn', eventKey: scopedEvent, participants }, deadline });
   }
 
   // Only the relay's successful authenticated guest join can authorize this target.
@@ -91,7 +93,8 @@ export class BackgroundAlerts {
           // The claim repeats membership, session and opt-in checks atomically. A lost send
           // receipt is deliberately not retried to avoid a second notification.
           const recipient = await this.store.claim(installation, item.event, this.now());
-          if (!recipient || !this.current(item)) return;
+          if (!recipient || !this.current(item) || !await this.verify(item.event.room).catch(() => false) ||
+              !await this.store.stillEligible(installation, recipient.tokenHash, item.event, this.now()) || !this.current(item)) return;
           const { platform, deviceToken, kind, eventKey } = recipient;
           try {
             if (await this.provider({ platform, deviceToken, kind, eventKey }) === 'gone')

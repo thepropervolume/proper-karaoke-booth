@@ -16,6 +16,7 @@ interface PushPlugin {
   addListener(event: 'registrationError', listener: () => void): Promise<PluginListenerHandle>;
 }
 const push = registerPlugin<PushPlugin>('PushNotifications');
+const androidConfig = registerPlugin<{ status(): Promise<{ configured: boolean }> }>('TPVBackgroundPush');
 const route = '/v1/mobile/account/push/';
 const installationKey = 'tpv-background-push-installation-v1', choicesKey = 'tpv-background-push-consent-v1';
 const pendingRemovalKey = 'tpv-background-push-removal-v1';
@@ -23,6 +24,7 @@ const defaultChoices: PushChoices = { favoriteRooms: true, myTurn: true };
 const initialChoice = () => ({ ...defaultChoices });
 type Consent = PushChoices & { owner: string };
 let serial = Promise.resolve(), consentGeneration = 0;
+let enrollment: { owner: string; token: string } | undefined;
 function queueWrite(action: () => Promise<void>): Promise<void> {
   const task = serial.then(action);
   serial = task.catch(() => {});
@@ -32,9 +34,9 @@ function availablePlatform(): PushPlatform | undefined {
   const platform = Capacitor.getPlatform();
   return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('PushNotifications') && isPushPlatform(platform) ? platform : undefined;
 }
-async function ownerKey(email: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('tpv-private-push-consent-v1:' + email.toLowerCase()));
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+async function nativeConfigured(platform: PushPlatform): Promise<boolean> {
+  if (platform === 'ios') return true;
+  return Capacitor.isPluginAvailable('TPVBackgroundPush') && (await androidConfig.status()).configured === true;
 }
 function readConsent(): Consent | null {
   try {
@@ -73,14 +75,13 @@ async function tokenForDevice(platform: PushPlatform): Promise<string> {
 }
 
 /** Remove consent immediately, queue server removal after any in-flight enrollment, and unregister with the OS. */
-export async function unregisterBackgroundAlerts(token?: string): Promise<boolean> {
+export async function unregisterBackgroundAlerts(token?: string, ownerHint?: string): Promise<boolean> {
   consentGeneration++;
   const consent = readConsent(), hadConsent = !!consent;
   const id = installationId(false);
-  try {
-    if (consent) localStorage.setItem(pendingRemovalKey, consent.owner);
-    localStorage.removeItem(choicesKey);
-  } catch { /* Session deletion still cascades. */ }
+  const removalOwner = consent?.owner ?? ownerHint ?? (enrollment?.token === token ? enrollment?.owner : undefined);
+  try { if (removalOwner) localStorage.setItem(pendingRemovalKey, removalOwner); } catch {}
+  try { localStorage.removeItem(choicesKey); } catch { /* Session deletion still cascades. */ }
   if (!hadConsent && !id) return true;
   const native = availablePlatform() ? push.unregister().then(() => true, () => false) : Promise.resolve(true);
   let server = !token || !id;
@@ -100,6 +101,7 @@ export function useBackgroundAlerts(session?: SignedInAccount | null) {
   const [selected, setSelected] = useState(initialChoice), [active, setActive] = useState<PushChoices | null>(null);
   const [message, setMessage] = useState(''), [removalPending, setRemovalPending] = useState(false);
   const sessionRef = useRef(session), ownerRef = useRef<string | null>(null), running = useRef(false), lastChecked = useRef(0), supported = useRef(false);
+  const previousIdentity = useRef<{ token: string; owner: string } | null>(null);
   const mounted = useRef(true), refreshRef = useRef<(() => Promise<void>) | null>(null);
   sessionRef.current = session;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -109,13 +111,14 @@ export function useBackgroundAlerts(session?: SignedInAccount | null) {
     if (!platform || running.current || !supported.current || !choices.favoriteRooms && !choices.myTurn) return;
     const generation = consentGeneration, id = installationId(true);
     if (!id) { setState('error'); setMessage('Device storage is unavailable. Try again.'); return; }
-    running.current = true; setState('working'); setMessage('');
+    running.current = true; enrollment = { owner, token }; setState('working'); setMessage('');
+    let writeAttempted = false;
     try {
       let permission = (await push.checkPermissions()).receive;
       if (explicit && (permission === 'prompt' || permission === 'prompt-with-rationale')) permission = (await push.requestPermissions()).receive;
       if (!matches(token, generation)) return;
       if (permission !== 'granted') {
-        await unregisterBackgroundAlerts(token);
+        await unregisterBackgroundAlerts(token, owner);
         if (sessionRef.current?.token === token && mounted.current) {
           setActive(null); setState('error'); setMessage('Allow notifications in your device settings to receive background alerts.');
         }
@@ -125,21 +128,35 @@ export function useBackgroundAlerts(session?: SignedInAccount | null) {
       if (!matches(token, generation)) return;
       await queueWrite(async () => {
         if (!matches(token, generation)) return;
-        await mobileJson(route + 'register', { installationId: id, platform, deviceToken, ...choices }, { token });
+        writeAttempted = true;
+        await mobileJson(route + 'register', { installationId: id, ownerKey: owner, platform, deviceToken, ...choices }, { token });
         if (!matches(token, generation)) return;
         // Persist only the opt-in and isolated owner fingerprint; provider token stays out of browser storage.
         localStorage.setItem(choicesKey, JSON.stringify({ owner, ...choices }));
-        localStorage.removeItem(pendingRemovalKey);
+        if (readConsent()?.owner !== owner) throw new Error('Consent was not saved.');
+        try { localStorage.removeItem(pendingRemovalKey); } catch {}
         setActive({ ...choices }); setState('registered'); lastChecked.current = Date.now();
       });
     } catch {
       if (matches(token, generation)) {
         setState('error'); setMessage('Background alerts could not be registered. Try again.');
         // A failed enrollment with no prior consent must not leave OS registration enabled.
-        if (readConsent()?.owner !== owner) await unregisterBackgroundAlerts(token);
+        if (readConsent()?.owner !== owner) {
+          const removed = await unregisterBackgroundAlerts(token, owner);
+          if (!removed && mounted.current && sessionRef.current?.token === token) setRemovalPending(true);
+        }
       }
     } finally {
-      if (consentGeneration !== generation && !readConsent()) await push.unregister().catch(() => {});
+      if (!matches(token, generation) && writeAttempted) {
+        // A stale enrollment may have committed before the account changed.
+        // Remove its session-bound row without touching the next account's consent.
+        await queueWrite(async () => {
+          try { await mobileJson(route + 'unregister', { installationId: id }, { token, signal: AbortSignal.timeout(5000) }); }
+          catch { if (!readConsent()) try { localStorage.setItem(pendingRemovalKey, owner); } catch {} }
+        });
+      }
+      if (!matches(token, generation) && !readConsent()) await push.unregister().catch(() => {});
+      if (enrollment?.token === token) enrollment = undefined;
       running.current = false;
       if (sessionRef.current?.token !== token) void refreshRef.current?.();
     }
@@ -148,37 +165,40 @@ export function useBackgroundAlerts(session?: SignedInAccount | null) {
   useEffect(() => {
     supported.current = false; ownerRef.current = null; setActive(null); setSelected(initialChoice()); setMessage(''); setRemovalPending(false);
     if (!platform || !session) { setState('unavailable'); return; }
-    const token = session.token, email = session.account.email;
+    const token = session.token;
     let stopped = false;
     const refresh = async () => {
       if (stopped || running.current || !mounted.current || sessionRef.current?.token !== token) return;
       const generation = consentGeneration;
       try {
-        const owner = await ownerKey(email);
+        if (!await nativeConfigured(platform)) { if (!stopped && matches(token, generation)) setState('unavailable'); return; }
+        const result = await mobileJson(route + 'status', undefined, { token }) as { enabled?: unknown; platforms?: unknown; ownerKey?: unknown } | null;
         if (stopped || !matches(token, generation)) return;
-        ownerRef.current = owner;
+        if (typeof result?.ownerKey !== 'string' || !/^[a-f0-9]{64}$/.test(result.ownerKey)) throw new Error('Invalid enrollment identity.');
+        const owner = result.ownerKey, priorIdentity = previousIdentity.current;
+        ownerRef.current = owner; previousIdentity.current = { token, owner };
+        supported.current = result.enabled === true && Array.isArray(result.platforms) && result.platforms.includes(platform);
         const consent = readConsent();
         if (consent?.owner === owner) {
           const choices = { favoriteRooms: consent.favoriteRooms, myTurn: consent.myTurn };
           setSelected(choices); setActive(choices);
         }
         if (localStorage.getItem(pendingRemovalKey) === owner && !consent) {
-          const removed = await unregisterBackgroundAlerts(token);
+          const removed = await unregisterBackgroundAlerts(token, owner);
           if (!removed) { setRemovalPending(true); setState('error'); setMessage('Server removal could not be confirmed. Retry when connected.'); return; }
           setRemovalPending(false);
-          if (!stopped) { void refresh(); }
+          if (!stopped) void refresh();
           return;
         }
-        const result = await mobileJson(route + 'status') as { enabled?: unknown; platforms?: unknown } | null;
-        if (stopped || !matches(token, generation)) return;
-        ownerRef.current = owner;
-        supported.current = result?.enabled === true && Array.isArray(result.platforms) && result.platforms.includes(platform);
-        if (!supported.current) { setState('unavailable'); return; }
-        if (!consent || consent.owner !== owner) {
-          if (consent) await unregisterBackgroundAlerts();
+        if (consent && consent.owner !== owner) {
+          // An account replaced under the same email requires new explicit consent.
+          // If the previous live session is known, remove its enrollment; otherwise stop OS delivery.
+          await unregisterBackgroundAlerts(priorIdentity?.owner === consent.owner ? priorIdentity.token : undefined);
           if (stopped || sessionRef.current?.token !== token) return;
-          setState('ready'); return;
+          setActive(null);
         }
+        if (!supported.current) { setState('unavailable'); return; }
+        if (!consent || consent.owner !== owner) { setState('ready'); return; }
         const choices = { favoriteRooms: consent.favoriteRooms, myTurn: consent.myTurn };
         setSelected(choices); setActive(choices);
         if (Date.now() - lastChecked.current >= 12 * 60 * 60_000) await registerCurrent(choices, false, token, owner);
@@ -192,7 +212,7 @@ export function useBackgroundAlerts(session?: SignedInAccount | null) {
     const online = () => { if (!document.hidden) void refresh(); };
     window.addEventListener('online', online);
     return () => { stopped = true; if (refreshRef.current === refresh) refreshRef.current = null; remove(); window.removeEventListener('online', online); };
-  }, [platform, session?.token, session?.account.email]);
+  }, [platform, session?.token]);
 
   function enable() {
     const current = sessionRef.current, owner = ownerRef.current;
@@ -202,7 +222,7 @@ export function useBackgroundAlerts(session?: SignedInAccount | null) {
     const token = sessionRef.current?.token;
     if (running.current) return;
     setState('working'); setMessage(''); setActive(null);
-    const success = await unregisterBackgroundAlerts(token);
+    const success = await unregisterBackgroundAlerts(token, ownerRef.current ?? undefined);
     if (!mounted.current || sessionRef.current?.token !== token) return;
     setRemovalPending(!success);
     setState(success ? supported.current ? 'ready' : 'unavailable' : 'error');
@@ -232,4 +252,3 @@ export function BackgroundAlertsControl({ controller }: { controller: ReturnType
     {!!message && <p role="status">{message}</p>}
   </section>;
 }
-

@@ -28,7 +28,7 @@ import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID } from '../domain/spotify-artist
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
 import { BACKGROUND_ALERTS_HEADER, BACKGROUND_TURN_HEADER, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
 import type { BackgroundAlerts } from './background-alerts';
-import { sha256 } from './push-identifiers';
+import { pushConsentOwner, sha256 } from './push-identifiers';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
 import type { LocalShowPresence } from './local-presence';
@@ -217,7 +217,10 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         }
         const platforms = options.backgroundAlerts && options.mobileAccounts ? options.backgroundAlertPlatforms ?? [] : [];
         if (action === 'status' && request.method === 'GET') {
-          respond(response, 200, { enabled: !!platforms.length, platforms }); return;
+          const token = bearer(request);
+          const accountKey = token && options.mobileAccounts ? await options.mobileAccounts.coHostAccountKey(token) : undefined;
+          if (token && !accountKey) throw new HttpError(401, 'UNAUTHORIZED');
+          respond(response, 200, { enabled: !!platforms.length, platforms, ...(accountKey ? { ownerKey: pushConsentOwner(accountKey) } : {}) }); return;
         }
         if (action === 'status' || request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
         if (!platforms.length || !options.backgroundAlerts || !options.mobileAccounts) throw new HttpError(503, 'PUSH_UNAVAILABLE');
@@ -232,7 +235,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (controller.signal.aborted) return;
         if (action === 'register') {
           const registration = parsePushRegistration(input);
-          if (!registration || !platforms.includes(registration.platform)) throw new HttpError(400, 'INVALID_REQUEST');
+          if (!registration || !platforms.includes(registration.platform) || registration.ownerKey !== pushConsentOwner(accountKey)) throw new HttpError(400, 'INVALID_REQUEST');
           if (!await options.backgroundAlerts.store.register(sha256(token), registration, Date.now()))
             throw new HttpError(409, 'PUSH_REGISTRATION_UNAVAILABLE');
         } else {

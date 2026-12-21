@@ -1,7 +1,7 @@
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { PushRegistration } from '../domain/background-alerts';
 import type { BackgroundPushStore, PushEvent, PushRecipient } from './background-alerts';
-import { accountPushHash, sha256 } from './push-identifiers';
+import { accountPushHash, pushConsentOwner, sha256 } from './push-identifiers';
 
 type Device = RowDataPacket & { installationHash: string; tokenHash: string; deviceToken: string; platform: 'ios' | 'android' };
 const DEVICE_COLUMNS = 'd.installation_hash AS installationHash,d.token_hash AS tokenHash,d.device_token AS deviceToken,d.platform';
@@ -19,7 +19,7 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
   constructor(private readonly pool: Pool) {}
   async check() {
     await this.pool.execute(`SELECT ${DEVICE_COLUMNS},d.account_id,d.account_hash,d.favorite_rooms,d.my_turn,d.session_hash,d.updated_at FROM booth_push_devices d LIMIT 0`);
-    await this.pool.execute('SELECT installation_hash,event_key,expires_at FROM booth_push_receipts LIMIT 0');
+    await this.pool.execute('SELECT installation_hash,event_key,kind,expires_at FROM booth_push_receipts LIMIT 0');
     await this.pool.execute('SELECT data_json FROM booth_account_songbooks LIMIT 0');
     const [rows] = await this.pool.execute<(RowDataPacket & { tableName: string; referenced: string })[]>(`
       SELECT TABLE_NAME AS tableName,REFERENCED_TABLE_NAME AS referenced FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
@@ -33,6 +33,7 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
       'SELECT account_id AS accountId FROM booth_account_sessions WHERE token_hash=? AND expires_at>?', [sessionHash, now]);
     if (!owner[0]) return false;
     const accountId = owner[0].accountId;
+    if (registration.ownerKey !== pushConsentOwner(sha256('tpv-cohost-account-v1:' + accountId))) return false;
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -97,8 +98,13 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
         WHERE d.installation_hash=? AND s.expires_at>? AND d.updated_at>? AND ${match.clause} FOR UPDATE`,
         [installationHash, now, now - 30 * 24 * 60 * 60_000, ...match.values]);
       if (!rows[0]) { await connection.rollback(); return null; }
-      await connection.execute('INSERT INTO booth_push_receipts (installation_hash,event_key,expires_at) VALUES (?,?,?)',
-        [installationHash, event.eventKey, now + 24 * 60 * 60_000]);
+      if (event.kind === 'my-turn') {
+        const [recent] = await connection.execute<RowDataPacket[]>('SELECT event_key FROM booth_push_receipts WHERE installation_hash=? AND kind=? AND expires_at>? LIMIT 1',
+          [installationHash, event.kind, now + 24 * 60 * 60_000 - 20_000]);
+        if (recent.length) { await connection.rollback(); return null; }
+      }
+      await connection.execute('INSERT INTO booth_push_receipts (installation_hash,event_key,kind,expires_at) VALUES (?,?,?,?)',
+        [installationHash, event.eventKey, event.kind, now + 24 * 60 * 60_000]);
       await connection.commit();
       return { ...rows[0], kind: event.kind, eventKey: event.eventKey };
     } catch (error) {
@@ -107,8 +113,14 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
       throw error;
     } finally { connection.release(); }
   }
+  async stillEligible(installationHash: string, tokenHash: string, event: PushEvent, now: number): Promise<boolean> {
+    const match = eligibility(event);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(`SELECT 1 ${joined}
+      WHERE d.installation_hash=? AND d.token_hash=? AND s.expires_at>? AND d.updated_at>? AND ${match.clause} LIMIT 1`,
+      [installationHash, tokenHash, now, now - 30 * 24 * 60 * 60_000, ...match.values]);
+    return !!rows.length;
+  }
   async discard(installationHash: string, tokenHash: string): Promise<void> {
     await this.pool.execute('DELETE FROM booth_push_devices WHERE installation_hash=? AND token_hash=?', [installationHash, tokenHash]);
   }
 }
-

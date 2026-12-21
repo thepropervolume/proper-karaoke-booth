@@ -7,7 +7,7 @@ const DIGEST = /^[a-f0-9]{64}$/;
 export type PushPlatform = 'ios' | 'android';
 export type PushAlertKind = 'favorite-room' | 'my-turn';
 export type PushChoices = { favoriteRooms: boolean; myTurn: boolean };
-export type PushRegistration = PushChoices & { installationId: string; platform: PushPlatform; deviceToken: string };
+export type PushRegistration = PushChoices & { installationId: string; ownerKey: string; platform: PushPlatform; deviceToken: string };
 export type BackgroundTurn = { event: string; participants: string[] };
 export type PushDelivery = { platform: PushPlatform; deviceToken: string; kind: PushAlertKind; eventKey: string };
 
@@ -19,12 +19,13 @@ export function isPushDeviceToken(platform: PushPlatform, token: unknown): token
     : /^[A-Za-z0-9_:.~-]{16,512}$/.test(token));
 }
 export function parsePushRegistration(value: unknown): PushRegistration | null {
-  if (!record(value) || Object.keys(value).sort().join(',') !== 'deviceToken,favoriteRooms,installationId,myTurn,platform' ||
+  if (!record(value) || Object.keys(value).sort().join(',') !== 'deviceToken,favoriteRooms,installationId,myTurn,ownerKey,platform' ||
       typeof value.installationId !== 'string' || !PUSH_INSTALLATION.test(value.installationId) ||
+      typeof value.ownerKey !== 'string' || !DIGEST.test(value.ownerKey) ||
       !isPushPlatform(value.platform) || !isPushDeviceToken(value.platform, value.deviceToken) ||
       typeof value.favoriteRooms !== 'boolean' || typeof value.myTurn !== 'boolean' ||
       !value.favoriteRooms && !value.myTurn) return null;
-  return { installationId: value.installationId, platform: value.platform,
+  return { installationId: value.installationId, ownerKey: value.ownerKey, platform: value.platform,
     deviceToken: value.platform === 'ios' ? value.deviceToken.toLowerCase() : value.deviceToken,
     favoriteRooms: value.favoriteRooms, myTurn: value.myTurn };
 }

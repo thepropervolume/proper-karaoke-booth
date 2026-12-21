@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS booth_push_devices (
 CREATE TABLE IF NOT EXISTS booth_push_receipts (
     installation_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     event_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    kind ENUM('favorite-room','my-turn') NOT NULL,
     expires_at BIGINT UNSIGNED NOT NULL,
     PRIMARY KEY (installation_hash,event_key),
     INDEX booth_push_receipt_expiry (expires_at),

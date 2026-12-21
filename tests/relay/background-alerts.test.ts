@@ -5,14 +5,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
 import { parseBackgroundTurn, parsePushRegistration, encodeBackgroundTurn, type PushDelivery } from '../../src/domain/background-alerts';
 import { BackgroundAlerts, type BackgroundPushStore, type PushEvent } from '../../src/relay/background-alerts';
-import { accountPushHash, generationParticipant, requestPushEvent, sha256 } from '../../src/relay/push-identifiers';
+import { accountPushHash, generationParticipant, pushConsentOwner, requestPushEvent, sha256 } from '../../src/relay/push-identifiers';
 import { apnsPayload, createPushGateway, fcmMessage, fcmPushProvider } from '../../src/relay/background-push-provider';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayStore } from '../../src/relay/store';
 import { startQueueRelayService } from '../../src/relay/http';
 import { MobileAccounts, SITE_ONLY_PASSWORD, type AccountStore } from '../../src/relay/mobile-accounts';
 
-const registration = { installationId: 'i'.repeat(43), platform: 'ios' as const, deviceToken: 'b'.repeat(64), favoriteRooms: true, myTurn: true };
+const registration = { installationId: 'i'.repeat(43), ownerKey: pushConsentOwner(sha256('tpv-cohost-account-v1:42')), platform: 'ios' as const, deviceToken: 'b'.repeat(64), favoriteRooms: true, myTurn: true };
 const room = { roomId: randomUUID(), generation: randomUUID(), slug: 'test-room', expiresAt: Date.now() + 60_000 };
 const delivery: PushDelivery = { platform: 'android', deviceToken: 'token'.repeat(12), kind: 'favorite-room', eventKey: 'a'.repeat(64) };
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -43,7 +43,7 @@ function fakeStore() {
       claimed.add(event.eventKey);
       return { platform: 'android', deviceToken: delivery.deviceToken, eventKey: event.eventKey, kind: event.kind,
         installationHash: installation, tokenHash: 'fake' };
-    }, discard: async () => {},
+    }, stillEligible: async () => true, discard: async () => {},
   };
   return { store, events, registrations };
 }
@@ -67,6 +67,26 @@ test('only a verified admission authorizes an account target; events dedupe and 
   alerts.close(room); await tick();
   assert.deepEqual(sent, ['favorite-room', 'my-turn']);
   alerts.stop();
+});
+
+test('a concurrent unsubscribe or closing room after the durable claim suppresses provider delivery', async () => {
+  const { store } = fakeStore(); let deliveries = 0, revoked = false;
+  const original = store.claim;
+  store.claim = async (...args) => {
+    const recipient = await original(...args);
+    revoked = true;
+    return recipient;
+  };
+  store.stillEligible = async () => !revoked;
+  const alerts = new BackgroundAlerts(store, async () => { deliveries++; return 'sent'; }, async () => true);
+  alerts.observe(room, null); await tick();
+  assert.equal(deliveries, 0); alerts.stop();
+  const second = fakeStore().store; let online = true;
+  const oldClaim = second.claim;
+  second.claim = async (...args) => { const result = await oldClaim(...args); online = false; return result; };
+  const closing = new BackgroundAlerts(second, async () => { deliveries++; return 'sent'; }, async () => online);
+  closing.observe(room, null); await tick();
+  assert.equal(deliveries, 0); closing.stop();
 });
 
 test('provider alerts are generic, have expiry, and FCM requests fixed OAuth and v1 URLs', async () => {
@@ -134,6 +154,9 @@ test('native enrollment authenticates the account and advertises host capability
   const path = '/v1/mobile/account/push/';
   try {
     assert.deepEqual(JSON.parse((await call(path + 'status')).body), { enabled: true, platforms: ['ios'] });
+    assert.equal((await call(path + 'status', undefined, { token })).status, 200);
+    assert.equal(JSON.parse((await call(path + 'status', undefined, { token })).body).ownerKey, registration.ownerKey);
+    assert.equal((await call(path + 'register', { ...registration, ownerKey: 'a'.repeat(64) }, { origin, token })).status, 400);
     assert.equal((await call(path + 'register', registration, { origin })).status, 401);
     assert.equal((await call(path + 'register', registration, { origin: 'https://evil.example', token })).status, 403);
     assert.equal((await call(path + 'register', registration, { origin: 'capacitor://localhost', token })).status, 200);
