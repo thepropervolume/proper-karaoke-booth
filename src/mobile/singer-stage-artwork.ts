@@ -7,4 +7,3 @@ export function playingArtworkUrl(playing: GuestNowPlaying): string | undefined 
   const match = /^youtube:([A-Za-z0-9_-]{11})$/.exec(playing.recordingId ?? '');
   return match ? 'https://i.ytimg.com/vi/' + match[1] + '/hqdefault.jpg' : undefined;
 }
-
