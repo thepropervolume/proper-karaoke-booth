@@ -18,7 +18,7 @@ import { recordingKeyFor } from '../domain/song-rating';
 import { capturedMetadataValue } from '../domain/metadata';
 import { songSearchIdentity } from '../domain/song-identity';
 import { parseSongOfferInput, validSongOfferLabel, type SongOfferBoard } from '../domain/song-offers';
-import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
+import { guestCatalogDateAdded, guestCatalogIdentity, guestCatalogSong, guestCatalogText, RemoteCatalog, type GuestCatalogCandidate } from './remote-catalog';
 import type { GuestSnapshot, Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_PLAYBACK_DEFERRALS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
@@ -536,7 +536,8 @@ export class RemoteQueue {
     };
     const all = orderedFuture(state, settings.rotationMode, this.now()).flatMap(request => {
       const song = describe(request);
-      return song ? [{ title: song.title, artist: song.artist, singer: song.singer,
+      return song ? [{ title: song.title, artist: song.artist, singer: song.singer, version: song.version,
+        tempo: request.adjustments?.tempo,
         status: telemetry?.preparingVersionIds.has(request.versionId) ? 'preparing' : 'queued',
         ...(request.singerId === guest.singerId && guestStageText(request.id, 500) ? { ownRequestId: request.id } : {}),
         ...(partnerIds(request).includes(guest.singerId) ? { participating: true } : {}) }] : [];
@@ -568,7 +569,11 @@ export class RemoteQueue {
     const applause = playing && pulse?.generation === state.playback?.generationId && age >= 0 && age < GUEST_APPLAUSE_WINDOW_MS ? pulse : undefined;
     return projectGuestStage({ nowPlaying: playing, ...(applause ? { applause } : {}), ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}),
       ...(playbackDeferrals.length ? { playbackDeferrals } : {}),
-      queue: all.slice(0, MAX_GUEST_ROTATION).map((row, index) => ({ ...row, position: index + 1 })),
+      queue: all.slice(0, MAX_GUEST_ROTATION).map(({ version, tempo, ...row }, index) => {
+        const duration = (this.remoteCatalog?.savedSong(version) ?? guestCatalogSong(version)).metadata?.durationSeconds;
+        const durationSeconds = duration ? duration * 100 / (tempo || 100) : undefined;
+        return { ...row, position: index + 1, ...(durationSeconds ? { durationSeconds } : {}) };
+      }),
       queueTruncated: all.length > MAX_GUEST_ROTATION });
   }
   private sourceAvailable(version: Version, settings: RemoteQueueSettings): boolean {

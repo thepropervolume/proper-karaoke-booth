@@ -47,6 +47,7 @@ export type GuestView = { joined: boolean; snapshot: GuestSnapshot | null; songs
   songOffers?: SongOfferBoard | null;
   message: string; uncertain: boolean; retryAvailable: boolean; joinUncertain: boolean; searching?: boolean; catalogQuery?: string; catalogSource?: SourceId;
   joinError?: JoinIdentityRejected['reason'];
+  confirmedInteraction?: { commandId: string; kind: 'song' | 'applause' | 'song-offer' };
   connection: 'connecting' | 'live' | 'stale'; lastUpdatedAt: number | null; lastReadStartedAt?: number };
 
 export function canSubmitGuestPhoto(snapshot: GuestSnapshot | null | undefined): boolean {
@@ -677,7 +678,9 @@ export class SingerClient {
   }
   private async afterOutcome(result: Outcome, listener: (view: GuestView) => void, pending: PendingRequest): Promise<void> {
     const kind = pending.kind;
-    this.emit(listener, { uncertain: false, retryAvailable: false });
+    this.emit(listener, { uncertain: false, retryAvailable: false,
+      ...(result.ok && (kind === 'song' || kind === 'applause' || kind === 'song-offer') ?
+        { confirmedInteraction: { commandId: pending.command.commandId, kind } } : {}) });
     const success = pending.kind === 'song-offer'
       ? pending.command.action === 'offer' ? 'Offer sent.' : pending.command.action === 'decline'
         ? 'Request opened to other singers.' : 'Song request added to your requests.'

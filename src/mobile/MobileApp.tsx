@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useRef } from 'react';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { SingerWorkspace, type RoomInviteRequest } from './SingerWorkspace';
 import { AccountAccess, Welcome } from './MobileOnboarding';
 import { MobileHttpError } from './api';
@@ -8,7 +8,7 @@ import { parsePublicProfileLink } from './SingerCommunity';
 import { MOBILE_ORIGIN } from './api';
 import { listenForNativeRoomInvites } from './native-room-invite';
 import type { ConnectCohost } from './cohost-connection';
-import { readSingerVibe, saveSingerVibe, type SingerVibe } from './SingerVibe';
+import { readSingerVibe, saveSingerVibe, readSingerAppearance, saveSingerAppearance, type SingerVibe, type SingerAppearance } from './SingerVibe';
 import {
   accountLinkToken, forgetDeviceSession, knownSessionToken, rememberAccountDevice, rememberSessionToken,
   restoreAccountSession, signOut, type MobileAccount, type SignedInAccount,
@@ -53,9 +53,14 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
   const [accountRetry, setAccountRetry] = useState(0);
   const [accountDashboardRequest, setAccountDashboardRequest] = useState(0);
   const [vibe, setVibe] = useState(readSingerVibe);
+  const [appearance, setAppearance] = useState(readSingerAppearance);
   const restore = useRef<AbortController | null>(null);
 
   useLayoutEffect(() => { document.documentElement.dataset.mobileVibe = vibe; }, [vibe]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.mobileAppearance = appearance;
+    if (Capacitor.isNativePlatform()) void SystemBars.setStyle({ style: appearance === 'light' ? SystemBarsStyle.Light : SystemBarsStyle.Dark }).catch(() => {});
+  }, [appearance]);
 
   useEffect(() => listenForNativeRoomInvites(slug => {
     setRoomInvite({ slug, autoJoin: true });
@@ -152,6 +157,11 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
     setVibe(next);
   }
 
+  function changeAppearance(next: SingerAppearance) {
+    saveSingerAppearance(next);
+    setAppearance(next);
+  }
+
   function enter() {
     try { localStorage.setItem(enteredKey, 'yes'); } catch { /* Guest access does not require storage. */ }
     setEntered(true);
@@ -199,7 +209,7 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
       <SingerWorkspace accountSession={session} connectCohost={connectCohost} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut}
         accountDashboardRequest={accountDashboardRequest} onAccountSessionEnded={endAccountSession}
         onAccountUpdated={updateAccount} roomInvite={showAccount || accountStatus === 'checking' ? undefined : roomInvite}
-        vibe={vibe} onVibeChange={changeVibe} notificationInvitationBlocked={showAccount}
+        vibe={vibe} onVibeChange={changeVibe} appearance={appearance} onAppearanceChange={changeAppearance} notificationInvitationBlocked={showAccount}
         accountStatus={accountStatus} onRetryAccount={() => setAccountRetry(attempt => attempt + 1)} />
     </div>}
     {showAccount

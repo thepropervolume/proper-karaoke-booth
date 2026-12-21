@@ -3,8 +3,8 @@ import { playbackDeferralMessage } from '../remote/playback-deferral';
 import type { GuestRotationEntry } from '../domain/guest-stage';
 import type { DiscoveredRoom } from './discovery';
 
-export type SingerNoticePreferences = { enabled: boolean; turn: 0 | 1 | 2 | 3; nearby: boolean; ready: boolean };
-export const DEFAULT_SINGER_NOTICE_PREFERENCES: SingerNoticePreferences = { enabled: false, turn: 2, nearby: false, ready: true };
+export type SingerNoticePreferences = { enabled: boolean; turn: 0 | 1 | 2 | 3; nearby: boolean; ready: boolean; favoriteRooms?: boolean };
+export const DEFAULT_SINGER_NOTICE_PREFERENCES: SingerNoticePreferences = { enabled: false, turn: 2, nearby: false, ready: true, favoriteRooms: false };
 export type SingerNotice = { title: string; body: string };
 export type SingerNoticeInvitation = 'waiting' | 'pending' | 'offered' | 'seen' | 'dismissed';
 type Sample = {
@@ -32,7 +32,7 @@ export function parseSingerNoticePreferences(value: string | null): SingerNotice
     const data: unknown = value ? JSON.parse(value) : null;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { ...DEFAULT_SINGER_NOTICE_PREFERENCES };
     const prefs = data as Record<string, unknown>;
-    return { enabled: prefs.enabled === true, nearby: prefs.nearby === true, ready: prefs.ready !== false,
+    return { enabled: prefs.enabled === true, nearby: prefs.nearby === true, ready: prefs.ready !== false, favoriteRooms: prefs.favoriteRooms === true,
       turn: prefs.turn === 0 || prefs.turn === 1 || prefs.turn === 2 || prefs.turn === 3 ? prefs.turn : DEFAULT_SINGER_NOTICE_PREFERENCES.turn };
   } catch { return { ...DEFAULT_SINGER_NOTICE_PREFERENCES }; }
 }
@@ -152,5 +152,26 @@ export class SingerNoticeTracker {
       if (available.length) notices.push({ title: 'Song Request Available', body: nameReady(available) });
     }
     return notices;
+  }
+}
+
+export type FavoriteRoom = { slug: string; name: string };
+export type FavoriteRoomObservation = FavoriteRoom & { instance: string | null };
+
+/** Only authoritative open/closed observations are passed here. A network
+ * error is not a closure. Baseline after visibility or favorites changes. */
+export class FavoriteRoomNoticeTracker {
+  private readonly previous = new Map<string, string | null>();
+
+  reset() { this.previous.clear(); }
+
+  observe(observation: FavoriteRoomObservation): SingerNotice | undefined {
+    const { slug, name, instance } = observation;
+    const known = this.previous.has(slug);
+    const old = this.previous.get(slug);
+    this.previous.set(slug, instance);
+    if (known && instance && old !== instance) {
+      return { title: 'Favorite Karaoke Room Open', body: displayLabel(name) + ' is open.' };
+    }
   }
 }

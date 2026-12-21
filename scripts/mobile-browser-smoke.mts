@@ -88,6 +88,7 @@ const opened = await hostPost('open', { slug, openId: crypto.randomUUID() });
 const room = { roomId: opened.roomId, generation: opened.generation };
 const stopPolling = new AbortController();
 let announceStage = true;
+let announceArtwork = false;
 let ambiguousStage = false;
 let stageStatus: 'playing' | 'paused' = 'playing';
 let subscribedSources: SubscribedCatalogSource[] | undefined;
@@ -129,7 +130,8 @@ const polling = (async () => {
               const current = show.state();
               reply.body.stage = {
                 nowPlaying: { title: 'Rehearsal Song', artist: 'Oasis', singer: 'House Singer', versionId: 'youtube_RoomTest001',
-                  status: stageStatus, source: 'karaokenerds', timing: { position: 75, duration: 240 } },
+                  status: stageStatus, source: 'karaokenerds', timing: { position: 75, duration: 240 },
+                  ...(announceArtwork && { recordingId: 'youtube:RoomTest001' }) },
                 queue: current.queue.filter(entry => entry.status === 'accepted').slice(0, 30).map((entry, index) => {
                   const song = current.songs.find(item => item.id === entry.songId)!;
                   return { title: song.title, artist: song.artist, singer: entry.singer, position: index + 1, status: 'queued',
@@ -401,7 +403,51 @@ try {
   await phone.reload();
   await searchTab.waitFor();
   assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(255, 128, 186)');
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.getByRole('button', { name: 'View profile', exact: true }).tap();
+  await themeRow.tap();
+  const appearanceGroup = phone.getByRole('radiogroup', { name: 'Appearance' });
+  await appearanceGroup.getByRole('radio', { name: 'Light appearance' }).tap();
+  await phone.waitForFunction(() => document.documentElement.dataset.mobileAppearance === 'light');
+  assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(248, 248, 245)');
+  await appearanceGroup.scrollIntoViewIfNeeded();
+  await phone.locator('.singer-settings-disclosure').filter({ hasText: 'Light appearance' }).evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await phone.waitForTimeout(300);
+  await phone.screenshot({ path: resolve(evidence, 'theme-light-390.png') });
+  await phoneNav.getByRole('tab', { name: 'Search', exact: true }).tap();
+  await phone.getByRole('searchbox').fill('Oasis');
+  const touchRow = phone.locator('.singer-search-swipe-row').filter({ hasText: 'Wonderwall' });
+  await touchRow.waitFor();
+  const touchBounds = await touchRow.boundingBox();
+  assert.ok(touchBounds);
+  const touch = await iphone.newCDPSession(phone);
+  const touchY = touchBounds.y + touchBounds.height / 2;
+  const touchX = touchBounds.x + touchBounds.width * .75;
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touchX, y: touchY }] });
+  for (const dx of [15, 35, 60, 100]) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: touchX - dx, y: touchY }] });
+  }
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await touch.detach();
+  await touchRow.getByRole('button', { name: 'Star Wonderwall', exact: true }).waitFor();
+  await phone.screenshot({ path: resolve(evidence, 'song-swipe-light-390.png') });
+  await phone.waitForTimeout(400);
+  await touchRow.getByRole('button', { name: 'Star Wonderwall', exact: true }).tap();
+  try {
+    await touchRow.getByRole('button', { name: 'Remove Wonderwall from starred songs', exact: true }).waitFor({ timeout: 5000 });
+  } catch (error) {
+    console.error('Swipe action result:', await touchRow.innerText());
+    await phone.screenshot({ path: resolve(evidence, 'song-swipe-debug.png') });
+    throw error;
+  }
+  await phone.setViewportSize({ width: 320, height: 700 });
+  await phone.screenshot({ path: resolve(evidence, 'song-swipe-light-320.png') });
+  await touchRow.getByRole('button', { name: 'Done', exact: true }).tap();
+  await phone.reload();
+  await phone.waitForFunction(() => document.documentElement.dataset.mobileAppearance === 'light');
+  assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(248, 248, 245)');
   await iphone.close();
+  checks.push('Light appearance retains the selected color and stays saved on reload; a real mobile-touch horizontal swipe reveals Star and room actions without queueing.');
   checks.push('The iPhone singer app stays dark on a light system despite a saved Day theme. All four complete tab labels fit and respond to touch on small and home-indicator displays.');
   checks.push('Theme applies the selected accent throughout the app, preserves the saved choice on reload, and falls back to Pink for an unknown saved value.');
 
@@ -759,6 +805,13 @@ try {
   assert.equal(show.state().queue[0].songId, 'youtube_RoomTest054');
   assert.deepEqual(recordedAdjustments, { key: 2, tempo: 95 });
   await singer.getByText('Your turn · #1', { exact: true }).waitFor();
+  const myTurnCard = singer.getByRole('region', { name: 'My Turn' });
+  await myTurnCard.getByText('~3 min', { exact: true }).waitFor();
+  assert.equal(await myTurnCard.getByRole('progressbar', { name: 'Progress of the current performance' }).getAttribute('value'), '75');
+  await singer.screenshot({ path: resolve(evidence, 'my-turn-390.png') });
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await singer.screenshot({ path: resolve(evidence, 'my-turn-320.png') });
+  await singer.setViewportSize(originalViewport);
   await singer.screenshot({ path: resolve(evidence, 'queue.png') });
   const queueSong = singer.locator('.singer-queue-row').getByRole('button', { name: 'Song details for Room Match 54', exact: true });
   const requestSong = singer.locator('.singer-request-song').filter({ hasText: 'Room Match 54' });
@@ -801,6 +854,20 @@ try {
     return artwork.naturalWidth > 0;
   });
   assert.ok(background, 'Now Playing photo should be rendered from the bundled asset.');
+  // Use a synthetic image fixture for the canonical artwork URL; never contact a real provider.
+  await singer.route('https://i.ytimg.com/vi/RoomTest001/hqdefault.jpg', route =>
+    route.fulfill({ status: 200, contentType: 'image/webp', path: resolve('assets/branding/mobile/playing-photo.webp') }));
+  announceArtwork = true;
+  await refreshSearchRoom();
+  await exactButton('View full-screen song artwork').waitFor();
+  await exactButton('View full-screen song artwork').click();
+  const fullArtwork = singer.getByRole('dialog', { name: 'Artwork for Rehearsal Song' });
+  await fullArtwork.waitFor();
+  assert.ok(await fullArtwork.getByRole('img', { name: 'Video thumbnail for Rehearsal Song' }).isVisible());
+  await singer.screenshot({ path: resolve(evidence, 'now-playing-full-artwork-390.png') });
+  await exactButton('Close artwork').click();
+  await fullArtwork.waitFor({ state: 'hidden' });
+  checks.push('Now Playing uses the bundled fallback until a canonical public song thumbnail is available, then opens full-screen artwork.');
   await singer.getByRole('heading', { name: 'Rehearsal Song' }).waitFor();
   await singer.locator('.singer-playing-title').getByRole('button').click();
   await exactButton('Add to Queue').waitFor();

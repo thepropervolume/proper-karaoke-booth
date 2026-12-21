@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { GuestNowPlaying } from '../domain/guest-stage';
+import type { GuestNowPlaying, GuestRotationEntry } from '../domain/guest-stage';
 
 export type NativeLiveActivityStatus = 'available' | 'blocked' | 'unsupported';
 
@@ -10,6 +10,11 @@ type ActivityUpdate = {
   singer: string;
   paused: boolean;
   progress?: number;
+  hasPlaying: boolean;
+  nextTitle?: string;
+  nextPosition?: number;
+  nextWaitMinutes?: number;
+  nextPreparing?: boolean;
 };
 
 interface LiveActivityPlugin {
@@ -56,16 +61,19 @@ export function clearNativeLiveActivity(): Promise<void> {
   });
 }
 
-export function updateNativeLiveActivity(room: string, playing: GuestNowPlaying | null): Promise<void> {
+export function updateNativeLiveActivity(room: string, playing: GuestNowPlaying | null, turn?: GuestRotationEntry, minutes?: number): Promise<void> {
   if (!supported()) return Promise.resolve();
-  if (!playing) return clearNativeLiveActivity();
+  if (!playing && !turn) return clearNativeLiveActivity();
 
-  const progress = playing.timing && Number.isFinite(playing.timing.position) &&
+  const progress = playing?.timing && Number.isFinite(playing.timing.position) &&
     Number.isFinite(playing.timing.duration) && playing.timing.duration > 0
     ? Math.floor(Math.min(100, Math.max(0, 100 * playing.timing.position / playing.timing.duration))) : undefined;
   const update: ActivityUpdate = {
-    room: shortText(room, 80), title: shortText(playing.title, 110), artist: shortText(playing.artist, 85),
-    singer: shortText(playing.singer, 85), paused: playing.status === 'paused',
+    room: shortText(room, 80), title: playing ? shortText(playing.title, 110) : 'Between songs',
+    artist: shortText(playing?.artist ?? '', 85), singer: shortText(playing?.singer ?? '', 85),
+    paused: playing?.status === 'paused', hasPlaying: !!playing,
+    ...(turn && { nextTitle: shortText(turn.title, 110), nextPosition: turn.position, nextPreparing: turn.status === 'preparing',
+      ...(minutes !== undefined && { nextWaitMinutes: Math.min(1440, Math.max(0, Math.ceil(minutes))) }) }),
     ...(progress === undefined ? {} : { progress }),
   };
   if (!update.title) return clearNativeLiveActivity();

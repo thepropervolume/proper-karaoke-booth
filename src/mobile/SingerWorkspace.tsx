@@ -38,6 +38,11 @@ import { SingerPhotoSubmission, SingerRoomActions, SingerRequests } from './Sing
 import { SaveToSingerPlaylist, SingerStarButton, useSingerProfile, type SingerProfileStore } from './SingerProfilePanel';
 import { SingerPlaylistTracks } from './SingerPlaylistTracks';
 import { SongArtwork } from './SingerSongArtwork';
+import { SingerStageArtwork } from './SingerStageArtwork';
+import { SingerSearchResultRow } from './SingerSearchResultRow';
+import { SingerMyTurn } from './SingerMyTurn';
+import { estimatedTurnMinutes, upcomingTurn } from './singer-turn';
+import { useSingerHaptics } from './singer-haptics';
 import { starredPlaylist, type SingerPlaylist, type SingerPlaylistRecording } from './singer-profile';
 import type { SingerSongReference } from './SingerRoomActions';
 import { SingerSheet } from './SingerSheet';
@@ -49,7 +54,7 @@ import { SingerLiveActivitySetting, useSingerLiveActivity } from './SingerLiveAc
 import { SingerApplause, useSingerApplause } from './SingerApplause';
 import { SingerAccountProfile } from './SingerProfileDetailsEditor';
 import { SingerAccountDeletion } from './SingerAccountDeletion';
-import { SingerVibeSetting, type SingerVibe } from './SingerVibe';
+import { SingerVibeSetting, type SingerVibe, type SingerAppearance } from './SingerVibe';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 import { saveAccountName, type MobileAccount, type SignedInAccount } from './account';
 import { useSingerNavigation, type SingerScreen } from './singer-navigation';
@@ -86,6 +91,8 @@ type WorkspaceProps = {
   roomInvite?: RoomInviteRequest;
   vibe?: SingerVibe;
   onVibeChange?: (value: SingerVibe) => void;
+  appearance?: SingerAppearance;
+  onAppearanceChange?: (value: SingerAppearance) => void;
   notificationInvitationBlocked?: boolean;
   kioskRoom?: string;
   onKioskDone?: () => void;
@@ -208,7 +215,7 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
 export function SingerWorkspace({
   accountSession, accountDashboardRequest, accountStatus, onRetryAccount, onSignIn, onSignOut,
   onAccountSessionEnded, onAccountUpdated, roomInvite, kioskRoom, onKioskDone,
-  vibe = 'blue', onVibeChange, notificationInvitationBlocked, connectCohost,
+  vibe = 'blue', onVibeChange, appearance, onAppearanceChange, notificationInvitationBlocked, connectCohost,
 }: WorkspaceProps = {}) {
   const account = accountSession?.account;
   const accountBook = useAccountSongbook(accountSession);
@@ -799,7 +806,10 @@ export function SingerWorkspace({
       openSheet({ kind: 'song', song, browseSong, reference: browseSong && joined ? saveRecording(song, browseSong) : undefined,
         roomNumber: room?.number, hostEpoch: snapshot?.hostEpoch });
     };
-    return <li className="singer-result-row" key={label + ':' + (song.recordingId || song.id)}>
+    return <SingerSearchResultRow key={label + ':' + (song.recordingId || song.id)} onReveal={() => searchBox.current?.blur()} actions={!kiosk ? <>
+      <SingerStarButton store={store} recording={saveRecording(song, browseSong)} displayName={snapshot?.singerName} showLabel />
+      <button className="singer-secondary-action" type="button" onClick={select}>{joined ? 'Queue…' : 'Find in Room'}</button>
+    </> : undefined}>
       <button type="button" className="singer-song-link" onClick={select}>
         <SongArtwork source={source} />
         <span className="singer-copy"><strong>{song.title}</strong>
@@ -808,7 +818,7 @@ export function SingerWorkspace({
       <button type="button" className="singer-icon-button singer-icon-quiet" aria-label={'Options for ' + song.title} onClick={select}>
         <IonIcon icon={ellipsisHorizontal} aria-hidden="true" />
       </button>
-    </li>;
+    </SingerSearchResultRow>;
   }
 
   function dismissSheet() {
@@ -885,7 +895,9 @@ export function SingerWorkspace({
   const playing = stage?.nowPlaying;
   const songPlaying = roomLive && (playing?.status === 'playing' ||
     !playing && cohostState.kind === 'ready' && cohostState.snapshot.playback?.status === 'playing');
-  const turn = rotation.find(entry => entry.ownRequestId || entry.participating);
+  const turn = upcomingTurn(stage);
+  const turnMinutes = estimatedTurnMinutes(stage, turn, roomLive);
+  const pendingTurn = !turn && snapshot?.requests.find(request => request.status === 'pending');
   const next = rotation[0];
   const playingRecording: SingerPlaylistRecording | undefined = playing && room ? {
     title: playing.title, artist: playing.artist, source: playing.source, recordingKey: playing.recordingId, id: playing.versionId, roomId: room.id,
@@ -899,7 +911,8 @@ export function SingerWorkspace({
   const accountName = connectName || 'Guest';
   const heading = titles[tab];
   const label = roomName || room?.slug || 'Your Room';
-  const lockScreen = useSingerLiveActivity(roomLive && !kiosk, label, playing);
+  const lockScreen = useSingerLiveActivity(roomLive && !kiosk, label, playing, turn, turnMinutes);
+  const haptics = useSingerHaptics(!kiosk, guest, turn, roomLive);
   const applause = useSingerApplause(roomLive ? stage?.applause : undefined, snapshot?.serverNowMs);
   const visibleBrowseSources = sources.filter(source => activeFilter === 'all' || source === activeFilter);
   const visibleBrowsePages = visibleBrowseSources.map(source => browse.pages[source]);
@@ -1235,7 +1248,9 @@ export function SingerWorkspace({
             {playing
               ? <NowButton playing={playing} live={roomLive} onClick={() => changeTab('playing')} onOpenSong={opener => openPlayingSong(playing, opener)} />
               : <p className="mobile-quiet">The stage is between songs.</p>}
-            {turn && <div className="singer-queue-turn"><strong>Your turn · #{turn.position}</strong><button className="singer-reference-title singer-turn-song" type="button" aria-label={'Song details for ' + turn.title} onClick={event => openReferencedSong(rotationReference(turn), event.currentTarget)}><span>{turn.title} · {turn.status === 'preparing' ? 'Preparing' : 'Queued'}</span><IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button></div>}
+            <SingerMyTurn turn={turn} minutes={turnMinutes} live={roomLive} playing={playing}
+              onOpen={opener => { if (turn) openReferencedSong(rotationReference(turn), opener); }}
+              pending={pendingTurn ? <p>{pendingTurn.title || requestNames.current.get(pendingTurn.versionId)?.title || 'Song request'} · Awaiting host approval</p> : undefined} />
             <div className="singer-section-heading">
               <h2 className="singer-subheading">Coming Up</h2>
               {!!rotation.length && <span>{stage.queueTruncated ? 'Next ' : ''}{rotation.length} {rotation.length === 1 ? 'song' : 'songs'}</span>}
@@ -1262,10 +1277,10 @@ export function SingerWorkspace({
 
       {tab === 'playing' && <section className="singer-player-view" aria-label="Now Playing">
         {playing && playingRecording && joined && room && guest ? <>
-          <div className="singer-stage-art">
+          <SingerStageArtwork key={playing.recordingId || playing.versionId} playing={playing} live={roomLive}>
             <SingerApplause animationId={applause} />
             <span className={'singer-badge' + (roomLive && playing.status === 'playing' ? ' singer-badge-live' : '')}>{!roomLive ? 'Last seen' : playing.status === 'paused' ? 'Paused' : 'On Stage'}</span>
-          </div>
+          </SingerStageArtwork>
           <div className="singer-playing-details">
             <h2 className="singer-playing-title"><button type="button" className="singer-reference-title" aria-label={'Song details for ' + playing.title}
               onClick={event => openPlayingSong(playing, event.currentTarget)}>{playing.title} <IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button></h2>
@@ -1343,10 +1358,15 @@ export function SingerWorkspace({
             <IonLabel>Singer Name</IonLabel>
             <IonNote slot="end">{connectName || 'Not set'}</IonNote>
           </IonItem>
-          {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} />}
+          {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} appearance={appearance} onAppearanceChange={onAppearanceChange} />}
           <SingerSettingsDisclosure title="Notifications" icon={notificationsOutline}>
             <SingerNotificationSettings controller={notifications} />
             <SingerLiveActivitySetting controller={lockScreen} />
+            {haptics.available && <div className="singer-live-setting">
+              <IonToggle className="singer-settings-toggle" checked={haptics.enabled}
+                onIonChange={event => haptics.setEnabled(event.detail.checked)}>Haptic Feedback</IonToggle>
+              <p className="mobile-quiet">Feel a confirmation for successful requests, applause and your next turn.</p>
+            </div>}
           </SingerSettingsDisclosure>
           <IonItem className="singer-settings-row" button detail detailIcon={chevronForwardOutline} lines="none" onClick={() => changeTab('playlists')}>
             <IonIcon slot="start" icon={albumsOutline} aria-hidden="true" />

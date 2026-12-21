@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { IonToggle } from '@ionic/react';
-import type { GuestNowPlaying } from '../domain/guest-stage';
+import type { GuestNowPlaying, GuestRotationEntry } from '../domain/guest-stage';
 import { clearNativeLiveActivity, getNativeLiveActivityStatus, updateNativeLiveActivity, type NativeLiveActivityStatus } from './native-live-activity';
 import './singer-extras.css';
 
@@ -12,7 +12,7 @@ function storedLockScreen() {
   catch { return false; }
 }
 
-export function useSingerLiveActivity(allowed: boolean, room: string, playing: GuestNowPlaying | null | undefined) {
+export function useSingerLiveActivity(allowed: boolean, room: string, playing: GuestNowPlaying | null | undefined, turn?: GuestRotationEntry, minutes?: number) {
   const [enabled, setEnabled] = useState(storedLockScreen);
   const [status, setStatus] = useState<NativeLiveActivityStatus>('unsupported');
 
@@ -27,10 +27,10 @@ export function useSingerLiveActivity(allowed: boolean, room: string, playing: G
     };
   }, []);
   useEffect(() => {
-    if (allowed && enabled && status === 'available' && playing)
-      void updateNativeLiveActivity(room, playing);
+    if (allowed && enabled && status === 'available' && (playing || turn))
+      void updateNativeLiveActivity(room, playing ?? null, turn, minutes);
     else void clearNativeLiveActivity();
-  }, [allowed, enabled, status, room, playing]);
+  }, [allowed, enabled, status, room, playing, turn, minutes]);
   useEffect(() => () => { void clearNativeLiveActivity(); }, []);
 
   return { enabled, status, setEnabled(value: boolean) {
@@ -43,10 +43,10 @@ export function SingerLiveActivitySetting({ controller }: { controller: ReturnTy
   const { enabled, status, setEnabled } = controller;
   return <div className="singer-live-setting">
     <IonToggle className="singer-settings-toggle" checked={enabled} disabled={status !== 'available' && !enabled}
-      onIonChange={event => setEnabled(event.detail.checked)}>Now Playing on Lock Screen</IonToggle>
+      onIonChange={event => setEnabled(event.detail.checked)}>Room & Your Turn on Lock Screen</IonToggle>
     <p className="mobile-quiet">{status === 'unsupported' ? 'Lock-screen status isn’t available in this build.' :
       status === 'blocked' ? Capacitor.getPlatform() === 'ios' ? 'Allow Live Activities for Booth in Settings to show room status.' :
       'Allow Booth notifications in your device settings to show room status.' :
-        'See the host’s current song. Status expires when Booth stops receiving room updates.'}</p>
+        'See the current song and your upcoming turn while Booth receives room updates. Status becomes stale when updates stop, including while the system suspends Booth.'}</p>
   </div>;
 }

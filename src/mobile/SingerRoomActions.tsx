@@ -28,11 +28,12 @@ export function SingerRequests({ client, view, listen, names, onOpenSong }: Prop
         const song = names.get(request.versionId);
         const title = request.title ?? song?.title ?? 'Song Request';
         const artist = request.artist || song?.artist || '';
-        const status = request.status === 'accepted' || request.status === 'staged' ? 'Queued' : request.status;
+        const status = ({ pending: 'Awaiting approval', accepted: 'Queued', staged: 'Ready for stage', playing: 'On stage',
+          completed: 'Completed', skipped: 'Skipped', removed: 'Removed by host', rejected: 'Declined by host', withdrawn: 'Withdrawn' })[request.status];
         const description = <>
           <strong>{title}</strong>
           {artist && <span>{artist}</span>}
-          <span className="singer-request-status">{status}</span>
+          <span className="singer-request-status" data-status={request.status}>{status}{view.connection !== 'live' && ' · Last seen'}</span>
         </>;
         return <li key={request.id} className="mobile-song">
           <div>

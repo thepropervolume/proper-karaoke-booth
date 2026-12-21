@@ -3,9 +3,11 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { IonIcon, IonSelect, IonSelectOption, IonToggle } from '@ionic/react';
 import { notificationsOutline } from 'ionicons/icons';
 import type { GuestSnapshot } from '../remote/client';
-import type { DiscoveredRoom } from './discovery';
+import { roomSlug, type DiscoveredRoom } from './discovery';
+import { lookupInternetSingerRoom, InternetSessionEnded } from '../remote/internet-transport';
+import { mobileFetch } from './api';
 import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker,
-  type SingerNoticeInvitation, type SingerNoticePreferences } from './singer-notifications';
+  FavoriteRoomNoticeTracker, type FavoriteRoom, type SingerNoticeInvitation, type SingerNoticePreferences } from './singer-notifications';
 import './singer-notifications.css';
 
 type DisplayPermission = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
@@ -54,9 +56,10 @@ type SingerNotificationInput = {
   joined: boolean;
   enabled: boolean;
   invitationBlocked?: boolean;
+  favoriteRooms?: readonly FavoriteRoom[];
 };
 
-export function useSingerNotifications({ snapshot, nearby, joined, enabled, invitationBlocked = false }: SingerNotificationInput) {
+export function useSingerNotifications({ snapshot, nearby, joined, enabled, invitationBlocked = false, favoriteRooms = [] }: SingerNotificationInput) {
   const [preferences, setPreferences] = useState(readPreferences);
   const [permissionState, setPermission] = useState<DevicePermission>(usable() ? 'checking' : 'unavailable');
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
@@ -65,6 +68,8 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled, invi
   const alive = useRef(true);
   const permissionRequest = useRef(0);
   const [tracker] = useState(() => new SingerNoticeTracker());
+  const [favoriteTracker] = useState(() => new FavoriteRoomNoticeTracker());
+  const favoriteSignature = JSON.stringify(favoriteRooms.map(({ slug, name }) => ({ slug, name })));
   const counter = useRef(Date.now() % 1_000_000_000);
   const destination = joined ? JSON.stringify([snapshot?.showId, snapshot?.hostEpoch, snapshot?.singerId]) : 'nearby';
   const scheduleState = useRef({ enabled, preferences, visible, destination });
@@ -126,6 +131,46 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled, invi
       return localNotifications.schedule({ notifications });
     }).catch(() => {});
   }, [snapshot, nearby, joined, enabled, visible, preferences, permissionState, destination, tracker]);
+
+  const favoriteAlerts = enabled && visible && !joined && preferences.enabled && preferences.favoriteRooms === true &&
+    permissionState === 'granted';
+  useEffect(() => {
+    favoriteTracker.reset();
+    if (!favoriteAlerts) return;
+    const favorites = (JSON.parse(favoriteSignature) as FavoriteRoom[]).filter(room =>
+      roomSlug(room.slug) === room.slug && !!room.name.trim());
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let offset = 0;
+    async function scan() {
+      if (!active || document.visibilityState !== 'visible') return;
+      const batch = favorites.slice(offset, offset + 12);
+      offset = (offset + batch.length) % Math.max(1, favorites.length);
+      for (const favorite of batch) {
+        if (!active || document.visibilityState !== 'visible') return;
+        let instance: string | null;
+        try {
+          const room = await lookupInternetSingerRoom(favorite.slug, mobileFetch);
+          instance = room.online ? room.roomId + ':' + room.generation : null;
+        } catch (error) {
+          if (!(error instanceof InternetSessionEnded)) continue; // Network failures are not closed rooms.
+          instance = null;
+        }
+        if (!active || document.visibilityState !== 'visible') return;
+        const notice = favoriteTracker.observe({ ...favorite, instance });
+        if (!notice || await permission() !== 'granted') continue;
+        if (!active || document.visibilityState !== 'visible' || !scheduleState.current.enabled ||
+            !scheduleState.current.preferences.enabled || !scheduleState.current.preferences.favoriteRooms ||
+            scheduleState.current.destination !== 'nearby') continue;
+        counter.current = (counter.current + 1) % 1_000_000_000;
+        try { await localNotifications.schedule({ notifications: [{ ...notice, id: counter.current + 1 }] }); }
+        catch { /* Device alerts are best effort. */ }
+      }
+      if (active) timer = setTimeout(() => void scan(), 120_000);
+    }
+    void scan();
+    return () => { active = false; if (timer) clearTimeout(timer); };
+  }, [favoriteAlerts, favoriteSignature, favoriteTracker]);
 
   async function enableDeviceAlerts(): Promise<void> {
     if (!usable() || prompting) return;
@@ -197,7 +242,7 @@ export function SingerNotificationSettings({ controller }: { controller: Control
     ? 'Device alerts are unavailable in this build.'
     : 'Device alerts require the installed Booth app for iPhone or Android.'}</p>;
   return <div className="singer-notification-settings">
-    <p className="mobile-quiet">Get alerts for your turn, available requests, and nearby rooms while Booth is open. Alerts are silent in kiosk mode.</p>
+    <p className="mobile-quiet">Get alerts for your turn, available requests, nearby rooms, and favorite rooms while Booth is open. Alerts are silent in kiosk mode.</p>
     {permission === 'checking' && <p role="status">Checking notification settings…</p>}
     {permission === 'denied' && <p role="status">Allow notifications for Booth in your device’s Settings to receive these alerts.</p>}
     {preferences.enabled ?
@@ -215,5 +260,7 @@ export function SingerNotificationSettings({ controller }: { controller: Control
       onIonChange={event => setOption('ready', event.detail.checked)}>A song request becomes available</IonToggle>
     <IonToggle className="singer-settings-toggle" checked={preferences.nearby}
       onIonChange={event => setOption('nearby', event.detail.checked)}>A karaoke room appears on my Wi-Fi</IonToggle>
+    <IonToggle className="singer-settings-toggle" checked={preferences.favoriteRooms === true}
+      onIonChange={event => setOption('favoriteRooms', event.detail.checked)}>A favorite room opens</IonToggle>
   </div>;
 }

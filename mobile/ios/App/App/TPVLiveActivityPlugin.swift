@@ -10,7 +10,8 @@ public class TPVLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise)
     ]
 
     @objc func status(_ call: CAPPluginCall) {
@@ -32,7 +33,12 @@ public class TPVLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         let progress = call.getInt("progress").flatMap { (0...100).contains($0) ? $0 : nil }
         let state = TPVRoomActivityAttributes.ContentState(
             title: title, artist: text(call, "artist", limit: 85), singer: text(call, "singer", limit: 85),
-            paused: call.getBool("paused") ?? false, progress: progress)
+            paused: call.getBool("paused") ?? false, progress: progress,
+            hasPlaying: call.getBool("hasPlaying"),
+            nextTitle: text(call, "nextTitle", limit: 110),
+            nextPosition: call.getInt("nextPosition").flatMap { (1...30).contains($0) ? $0 : nil },
+            nextWaitMinutes: call.getInt("nextWaitMinutes").flatMap { (0...1440).contains($0) ? $0 : nil },
+            nextPreparing: call.getBool("nextPreparing"))
 
         Task { @MainActor in
             // A suspended WebView can't supply room updates. ActivityKit marks this
@@ -71,6 +77,21 @@ public class TPVLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         Task { @MainActor in
             for activity in Activity<TPVRoomActivityAttributes>.activities {
                 await activity.end(nil, dismissalPolicy: .immediate)
+            }
+            call.resolve()
+        }
+    }
+
+    @objc func haptic(_ call: CAPPluginCall) {
+        let kind = call.getString("kind") ?? ""
+        guard kind == "success" || kind == "turn" else { call.reject("Invalid haptic kind."); return }
+        DispatchQueue.main.async {
+            if UIApplication.shared.applicationState == .active {
+                if kind == "success" {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                } else {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                }
             }
             call.resolve()
         }
