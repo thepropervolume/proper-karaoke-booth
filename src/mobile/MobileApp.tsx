@@ -1,3 +1,4 @@
+import { unregisterBackgroundAlerts } from './BackgroundAlertsControl';
 import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { SingerWorkspace, type RoomInviteRequest } from './SingerWorkspace';
@@ -96,12 +97,14 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
       const current = () => !controller.signal.aborted && knownSessionToken() === token;
       void restoreAccountSession(token, controller.signal).then(restored => {
         if (!current()) return;
+        if (!restored) void unregisterBackgroundAlerts(token);
         rememberSessionToken(restored?.token ?? null);
         setSession(restored);
         setAccountStatus(undefined);
       }).catch(error => {
         if (!current()) return;
         if (error instanceof MobileHttpError && error.status === 401) {
+          void unregisterBackgroundAlerts(token);
           rememberSessionToken(null);
           setSession(null);
           setAccountStatus(undefined);
@@ -191,6 +194,7 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
     if (knownSessionToken() === token) rememberSessionToken(null);
     setSession(null);
     setAccountStatus(undefined);
+    void unregisterBackgroundAlerts(token ?? undefined);
     if (token) void signOut(token).catch(() => {});
   }
 
@@ -199,6 +203,7 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
       restore.current?.abort();
       rememberSessionToken(null);
       void forgetDeviceSession();
+      void unregisterBackgroundAlerts(token);
       setAccountStatus(undefined);
     }
     setSession(current => current?.token === token ? null : current);

@@ -8,7 +8,7 @@ const DEVICE_COLUMNS = 'd.installation_hash AS installationHash,d.token_hash AS 
 
 function eligibility(event: PushEvent) {
   return event.kind === 'favorite-room'
-    ? { clause: `d.favorite_rooms=1 AND JSON_CONTAINS(b.data_json, JSON_OBJECT('slug', ?), '$.favoriteRooms')=1`, values: [event.room.slug] }
+    ? { clause: `d.favorite_rooms=1 AND JSON_CONTAINS(IF(JSON_VALID(b.data_json), b.data_json, '{}'), JSON_OBJECT('slug', ?), '$.favoriteRooms')=1`, values: [event.room.slug] }
     : { clause: `d.my_turn=1 AND SHA2(CONCAT('tpv-push-participant-v1:', ?, ':', d.account_hash), 256) IN (${event.participants.map(() => '?').join(',')})`,
       values: [event.room.generation, ...event.participants] };
 }
@@ -111,3 +111,4 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
     await this.pool.execute('DELETE FROM booth_push_devices WHERE installation_hash=? AND token_hash=?', [installationHash, tokenHash]);
   }
 }
+

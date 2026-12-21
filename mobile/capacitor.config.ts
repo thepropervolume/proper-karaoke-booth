@@ -6,6 +6,7 @@ const config: CapacitorConfig = { appId: 'com.thepropervolume.karaoke', appName:
     CapacitorHttp: { enabled: false },
     SystemBars: { style: 'DARK' },
     App: { disableBackButtonHandler: true },
+    PushNotifications: { presentationOptions: [] },
     LocalNotifications: { smallIcon: 'ic_room_now_playing', iconColor: '#0EB7FF', presentationOptions: ['banner', 'list'] }
   } };
 export default config;
