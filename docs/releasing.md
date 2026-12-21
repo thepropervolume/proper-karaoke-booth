@@ -6,7 +6,7 @@ Starting in 0.10.14, the packaged desktop app reads the signed update feed for i
 
 ## Publish an update
 
-1. Increase the root and mobile package versions and platform version metadata together. Use semantic `0.x.y` versions; **1.0.0** remains the approved official release target.
+1. Increase the root and mobile package versions and platform version metadata together. Use numeric semantic `major.minor.patch` versions. KaraBooth 1.0.0 starts the official stable series.
 2. Commit and push or merge to the default branch. The workflow compares the package version with the preceding push; unchanged versions skip packaging and downgrades fail.
 3. Windows, Linux, macOS, Android, iOS Simulator and planning jobs use the same commit. The Apple silicon job builds and verifies both Mac editions and stages both on Linode. The Intel job verifies the build manifest and launches the exact x64 release ZIP on a native Intel runner. Publication waits for all required packages and both Mac launch checks.
 4. After the host publishes, the workflow checks the Mac DMG, ZIP and PKG downloads for both architectures against the versioned manifest and checksum list. It checks the latest aliases while this version is current. The workflow then creates the matching `vVERSION` tag and GitHub release with links to the versioned files.
@@ -26,9 +26,9 @@ Use a new numeric desktop and mobile build version, such as `0.10.48`, and add t
 }
 ```
 
-The host identifies itself by the beta tag. The internal numeric version keeps native installer metadata and signed desktop update compatibility intact, so the later 1.0.0 release can upgrade the beta normally. Increment both the build version and the beta tag for subsequent candidates.
+The host identifies itself by the beta tag. The internal numeric version keeps native installer metadata and signed desktop update compatibility intact, so a later regular release can upgrade the beta normally. Increment both the build version and the beta tag for subsequent candidates.
 
-Beta publication verifies the same complete package set, records the release as a GitHub prerelease, and places its download page and gallery under `/booth/beta/`. With GitHub hosting, the workflow collects the same-attempt platform artifacts and the page links to the checksum-verified release assets. The regular `/booth/latest/` aliases and signed desktop feeds continue to serve the existing release. Download and install the beta manually from its versioned page and leave the official release version for maintainer approval. Beta publication does not submit a mobile build to an app store.
+Beta publication verifies the same complete package set, records the release as a GitHub prerelease, and places its download page and gallery under `/booth/beta/`. With GitHub hosting, the workflow collects the same-attempt platform artifacts and the page links to the checksum-verified release assets. The regular `/booth/latest/` aliases and signed desktop feeds continue to serve the existing release. Download and install the beta manually from its versioned page and publish the regular version after maintainer approval. Beta publication does not submit a mobile build to an app store.
 
 Remove the `releaseBeta` property when cutting the regular release. The release check rejects metadata that still identifies a different build version.
 

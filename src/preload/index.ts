@@ -209,13 +209,6 @@ contextBridge.exposeInMainWorld('tpv', {
   chooseProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-choose-profile', provider),
   clearProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-clear-profile', provider),
   openProviderCatalogSong: (input: unknown) => ipcRenderer.invoke('host:provider-catalog-open', input),
-  singa: {
-    openCatalog: () => ipcRenderer.invoke('host:singa-open-catalog'),
-    addSong: (input: import('../domain/singa-browser').SingaSongInput) => ipcRenderer.invoke('host:singa-add-song', input),
-    start: (requestId: string) => ipcRenderer.invoke('host:singa-start', requestId),
-    openActive: (generationId: string) => ipcRenderer.invoke('host:singa-open-active', generationId),
-    finish: (input: { generationId: string; outcome: import('../domain/singa-browser').SingaTurnOutcome }) => ipcRenderer.invoke('host:singa-finish', input),
-  } satisfies import('../domain/singa-browser').SingaBridge,
   openKaraokeOnDemandCatalog: () => ipcRenderer.invoke('host:open-karaoke-on-demand-catalog'),
   ratingKeys: (versionIds: string[]) => ipcRenderer.invoke('host:rating-keys', versionIds),
   lookupSongRatings: (keys: string[]) => ipcRenderer.invoke('host:rating-lookup', keys),

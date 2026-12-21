@@ -81,7 +81,6 @@ try {
   const { betaTag } = releaseIdentity(metadata);
   const sourceCommit = git('rev-parse', 'HEAD');
   const sourceStatus = git('status', '--porcelain');
-  if (!/^0\.\d+\.\d+$/.test(metadata.version)) throw new Error('Development packaging expects a 0.x.y version until official release approval.');
   const installedElectron = JSON.parse(await readFile(join(repo, 'node_modules/electron/package.json'), 'utf8')).version;
   const linuxPackageFiles = [];
   if (platform === 'linux') {

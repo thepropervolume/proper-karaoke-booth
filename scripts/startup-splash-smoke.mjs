@@ -125,8 +125,7 @@ try {
   assert.ok(await preferenceSearch.evaluate(input => input === document.activeElement));
   await preferenceSearch.fill('Search Sources');
   await preferences.getByRole('group', { name: 'My Sources', exact: true }).waitFor();
-  assert.equal(await preferences.getByRole('checkbox', { name: /Sunfly|Stingray|DigiTrax|unavailable sources/i }).count(), 0);
-  assert.equal(await preferences.getByRole('checkbox', { name: 'Show Singa in search' }).count(), 1);
+  assert.equal(await preferences.getByRole('checkbox', { name: /Sunfly|Stingray|DigiTrax|Singa|unavailable sources/i }).count(), 0);
   if (screenshots) await host.screenshot({ path: join(screenshots, 'preferences-my-sources-day.png') });
   await preferences.getByRole('button', { name: 'Close preferences', exact: true }).click();
   await host.keyboard.press('Control+f');
@@ -138,9 +137,7 @@ try {
   await host.getByRole('button', { name: 'Sources', exact: true }).click();
   const sources = host.locator('.sources-panel');
   await sources.waitFor();
-  assert.doesNotMatch(await sources.innerText(), /Sunfly|Stingray|Karaoke On Demand|Developer Profile/);
-  assert.equal(await sources.getByRole('button', { name: 'Open Singa in Browser' }).count(), 1);
-  assert.equal(await sources.getByLabel('Song share link').count(), 1);
+  assert.doesNotMatch(await sources.innerText(), /Sunfly|Stingray|Karaoke On Demand|Singa|Developer Profile/);
   if (screenshots) await host.screenshot({ path: join(screenshots, 'sources-day.png') });
   await electron.close();
 
