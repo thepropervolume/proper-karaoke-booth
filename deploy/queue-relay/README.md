@@ -407,6 +407,10 @@ Use a private Linux operator account and separate local MySQL principal
 `tpv_public_profile_reviewer`. Grant only the necessary account ID/name,
 profile bio/photo and Songbook projection source columns, safety-table reads,
 review approval/suspension writes and report resolution/retention writes.
+The reviewer only locks the review row, so the account, profile, and Songbook
+tables need column-scoped SELECT privileges. Review writes can be limited to
+INSERT (account_id, suspended) and UPDATE (approved_hash, suspended). The
+reviewer must not grant the account's rules consent.
 Do not grant the moderator account password hashes, account sessions, room
 lease data, provider or website credentials, schema/admin privileges or an
 external database connection. The review process necessarily reads the private

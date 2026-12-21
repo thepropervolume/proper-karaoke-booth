@@ -12,6 +12,59 @@ import { MySqlPublicProfileSafety } from '../../src/relay/public-profile-safety'
 const connectionFile = process.env.TPV_PUBLIC_SAFETY_MYSQL_TEST_CONNECTION;
 const enabled = !!connectionFile && isAbsolute(connectionFile);
 const token = () => createHash('sha256').update(randomUUID()).digest('hex');
+// Pause only the reviewer's real SELECT after its result is materialized, so
+// owner edits happen precisely between the checksum read and approval write.
+function pauseApprovalAfterProjection(pool: Pool) {
+  let reached!: () => void, proceed!: () => void;
+  let paused = false;
+  const ready = new Promise<void>(resolve => { reached = resolve; });
+  const release = new Promise<void>(resolve => { proceed = resolve; });
+  const instrumented = new Proxy(pool, {
+    get(target, property) {
+      if (property === 'getConnection') return async () => {
+        const db = await target.getConnection();
+        return new Proxy(db, {
+          get(connection, method) {
+            if (method === 'execute') return async (...args: unknown[]) => {
+              const result = await Reflect.apply(connection.execute, connection, args);
+              const statement = args[0];
+              if (!paused && typeof statement === 'string' && statement.includes('FROM booth_accounts a LEFT JOIN booth_account_profiles') &&
+                  statement.includes('WHERE a.id=?')) {
+                paused = true; reached(); await release;
+              }
+              return result;
+            };
+            const member = Reflect.get(connection, method, connection);
+            return typeof member === 'function' ? member.bind(connection) : member;
+          },
+        });
+      };
+      const member = Reflect.get(target, property, target);
+      return typeof member === 'function' ? member.bind(target) : member;
+    },
+  });
+  return { reviewer: new MySqlPublicProfileSafety(instrumented), ready, proceed };
+}
+
+async function whileApprovalPaused(pool: Pool, accountId: number, digest: string, during: () => Promise<void>) {
+  const gate = pauseApprovalAfterProjection(pool);
+  const approval = gate.reviewer.reviewDecision(accountId, 'approve', digest);
+  try {
+    await Promise.race([gate.ready, approval.then(() => { throw new Error('Approval finished without the projection checkpoint.'); })]);
+    await during();
+  } finally {
+    gate.proceed();
+    await approval;
+  }
+}
+async function quickly<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Owner mutation was blocked by the reviewer.')), 2500);
+    })]);
+  } finally { clearTimeout(timer); }
+}
 test('public safety DTO forbids impersonation and pins report evidence to the visible checksum', () => {
   const report = { action: 'report', slug: 's'.repeat(43), requestId: randomUUID(), reason: 'other', details: 'Fixture', contentHash: 'a'.repeat(64) };
   assert.deepEqual(parsePublicProfileSafetyAction(report), report);
@@ -48,9 +101,10 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
       'SELECT (id,name) ON ' + database + '.booth_accounts',
       'SELECT (account_id,bio,avatar) ON ' + database + '.booth_account_profiles',
       'SELECT (account_id,revision,data_json,public_slug,operations_json) ON ' + database + '.booth_account_songbooks',
-      'SELECT, INSERT, UPDATE ON ' + database + '.booth_public_profile_reviews',
+      'SELECT ON ' + database + '.booth_public_profile_reviews',
+      'INSERT (account_id,suspended), UPDATE (approved_hash,suspended) ON ' + database + '.booth_public_profile_reviews',
       'SELECT ON ' + database + '.booth_public_profile_blocks',
-      'SELECT, UPDATE, DELETE ON ' + database + '.booth_public_profile_reports',
+      'SELECT, DELETE, UPDATE (resolved_at) ON ' + database + '.booth_public_profile_reports',
     ]) await pool.query('GRANT ' + grant + ' TO ?@?', principal);
     reviewerPool = createPool({ ...opts, database, user: reviewerName, password: reviewerPassword });
     const accounts = new MySqlMobileAccountStore(pool), safety = new MySqlPublicProfileSafety(pool);
@@ -62,6 +116,7 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
       'UPDATE booth_accounts SET name=name WHERE 1=0',
       'UPDATE booth_account_profiles SET bio=bio WHERE 1=0',
       'UPDATE booth_account_songbooks SET data_json=data_json WHERE 1=0',
+      'UPDATE booth_public_profile_reviews SET consent_version=consent_version WHERE 1=0',
     ]) await assert.rejects(reviewerPool.query(attempt), /denied/i);
     const now = Date.now();
     const [author, viewer] = await Promise.all(['author', 'viewer'].map(async name => {
@@ -154,5 +209,58 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     assert.equal(await safety.readPublic(secondSlug), null);
     assert.equal(await reviewer.reportEvidence(accepted.receipt), null);
     assert.deepEqual((await safety.status(visitor)).blocked, []);
+
+    const raceSession = { tokenHash: token(), expires: now + 60_000 };
+    const raceOwner = await accounts.registerPassword({ email: 'race@example.test', name: 'Race Singer', passwordHash: 'v2:fixture' }, raceSession);
+    assert.ok(raceOwner);
+    const raceId = raceOwner.id;
+    // Suspend also works before there is a consent or Songbook record.
+    await reviewer.reviewDecision(raceId, 'suspend');
+    assert.equal((await safety.status(raceId)).publication, 'suspended');
+    await reviewer.reviewDecision(raceId, 'resume');
+    assert.equal((await safety.status(raceId)).publication, 'private');
+    await accounts.saveSongbook(raceSession.tokenHash, 0, data, randomUUID(), () => now);
+    await safety.mutate(raceId, raceSession.tokenHash, { action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION }, () => now);
+    const raceDraft = await reviewer.reviewCandidate(raceId);
+    assert.ok(raceDraft?.digest);
+    const raceSlug = raceDraft.profile.slug;
+    await whileApprovalPaused(reviewerPool, raceId, raceDraft.digest, async () => {
+      await quickly(accounts.saveProfileDetails(raceId, { pronouns: '', bio: 'Concurrent edit', avatar: null }));
+      assert.equal(await safety.readPublic(raceSlug), null);
+    });
+    // A stale approved digest may have been recorded, but no stale or changed
+    // content becomes public. The exact new projection is still pending review.
+    assert.equal(await safety.readPublic(raceSlug), null);
+    assert.equal((await safety.status(raceId)).publication, 'pending');
+    const changed = await reviewer.reviewCandidate(raceId);
+    assert.ok(changed?.digest);
+    assert.notEqual(changed.digest, raceDraft.digest);
+    await reviewer.reviewDecision(raceId, 'approve', changed.digest);
+    assert.ok(await safety.readPublic(raceSlug));
+    let suspension: Promise<void> | undefined;
+    await whileApprovalPaused(reviewerPool, raceId, changed.digest, async () => {
+      suspension = reviewer.reviewDecision(raceId, 'suspend');
+      const completed = await Promise.race([suspension.then(() => true), new Promise<false>(resolve => setTimeout(() => resolve(false), 100))]);
+      assert.equal(completed, false, 'Suspension waits behind the locked review row.');
+    });
+    await suspension;
+    assert.equal((await safety.status(raceId)).publication, 'suspended');
+    assert.equal(await safety.readPublic(raceSlug), null);
+    await reviewer.reviewDecision(raceId, 'resume');
+    await whileApprovalPaused(reviewerPool, raceId, changed.digest, async () => {
+      const withdrawal = await quickly(accounts.saveSongbook(raceSession.tokenHash, 1,
+        { ...data, visibility: { ...data.visibility, publicProfile: false } }, randomUUID(), () => now));
+      assert.equal(withdrawal.kind, 'saved');
+      assert.equal(await safety.readPublic(raceSlug), null);
+    });
+    assert.equal(await safety.readPublic(raceSlug), null);
+    await accounts.saveSongbook(raceSession.tokenHash, 2, data, randomUUID(), () => now);
+    const rotated = await reviewer.reviewCandidate(raceId);
+    assert.ok(rotated?.digest);
+    assert.notEqual(rotated.profile.slug, raceSlug);
+    assert.equal(await safety.readPublic(rotated.profile.slug), null);
+    assert.equal((await safety.status(raceId)).publication, 'pending');
+    await reviewer.reviewDecision(raceId, 'approve', rotated.digest);
+    assert.ok(await safety.readPublic(rotated.profile.slug));
   } finally { if (reviewerPool) await reviewerPool.end(); await pool.end(); }
 });
