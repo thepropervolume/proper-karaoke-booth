@@ -42,4 +42,3 @@ export function parsePublicProfileSafetyStatus(value: unknown): PublicProfileSaf
   }
   return { publication: value.publication as PublicProfilePublication, consent: value.consent, blocked };
 }
-

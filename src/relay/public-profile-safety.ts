@@ -220,5 +220,3 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
     return result.affectedRows;
   }
 }
-
-

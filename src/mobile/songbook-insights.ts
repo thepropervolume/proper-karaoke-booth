@@ -37,4 +37,3 @@ export function recommendRoomSongs(data: SingerSongbook, candidates: readonly So
   }
   return result;
 }
-

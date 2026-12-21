@@ -41,4 +41,3 @@ export function usePublicProfileSafety(token: string | undefined, revision?: num
   return { status: visible?.status, unavailable: visible?.unavailable === true, refresh, mutate };
 }
 export type PublicProfileSafetyView = ReturnType<typeof usePublicProfileSafety>;
-

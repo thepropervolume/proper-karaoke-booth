@@ -68,4 +68,3 @@ async function run(): Promise<void> {
   } finally { await pool.end(); }
 }
 void run().catch(error => { console.error(error instanceof Error ? error.message : 'Review failed.'); process.exitCode = 1; });
-

@@ -132,4 +132,3 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     assert.deepEqual((await safety.status(visitor)).blocked, []);
   } finally { await pool.end(); }
 });
-
