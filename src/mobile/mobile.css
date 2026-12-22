@@ -1744,3 +1744,5 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   font-size: 1.4rem;
 }
 .singer-drawer-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.singer-song-requests > .singer-adjustment-feedback { margin: 0 0 .35rem; color: var(--muted); font-size: .9rem; }

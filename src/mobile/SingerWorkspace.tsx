@@ -232,6 +232,7 @@ export function SingerWorkspace({
   const [sheetValue, setSheetValue] = useState('');
   const [bookFeedback, setBookFeedback] = useState('');
   const [songbookFeedback, setSongbookFeedback] = useState('');
+  const [adjustmentFeedback, setAdjustmentFeedback] = useState<{ text: string; failed: boolean } | null>(null);
   const [publicLink, setPublicLink] = useState(() => parsePublicProfileLink(MOBILE_ORIGIN + '/app/' + location.search));
   const directPublicView = useRef(!!publicLink);
   const publicSignInReturn = useRef<PublicProfileLink | undefined>(undefined);
@@ -262,7 +263,7 @@ export function SingerWorkspace({
   const { tab, playlist, sheet, drawer } = route;
   const activeTab = useRef(tab);
   activeTab.current = tab;
-  useEffect(() => { setRequestKey(undefined); setRequestTempo(undefined); setSongbookFeedback(''); }, [sheet]);
+  useEffect(() => { setRequestKey(undefined); setRequestTempo(undefined); setSongbookFeedback(''); setAdjustmentFeedback(null); }, [sheet]);
   const activeSheet = useRef(sheet);
   activeSheet.current = sheet;
   const scrollOffsets = useRef(new Map<string, number>());
@@ -1085,14 +1086,14 @@ export function SingerWorkspace({
     preferencesApplied.current = { sheet, songId: sheetSong.id, edited: true };
     setRequestKey(nextKey); setRequestTempo(nextTempo);
     setSheetError('');
-    setSongbookFeedback('');
+    setAdjustmentFeedback(null);
     const write = ++adjustmentWrite.current;
     void book.apply({ type: 'preference', recording: detailRecording, key: nextKey, tempo: nextTempo }).then(() => {
       if (activeSheet.current === sheet && adjustmentWrite.current === write)
-        setSongbookFeedback(account ? 'Key and tempo remembered on this device.' : 'Key and tempo remembered.');
+        setAdjustmentFeedback({ text: account ? 'Key and tempo remembered on this device.' : 'Key and tempo remembered.', failed: false });
     }).catch(error => {
       if (activeSheet.current === sheet && adjustmentWrite.current === write)
-        setSheetError(error instanceof Error ? error.message : 'Could not remember the adjustment. You can still queue with these settings.');
+        setAdjustmentFeedback({ text: error instanceof Error ? error.message : 'Could not remember the adjustment. You can still queue with these settings.', failed: true });
     });
   }
   const lastUpdated = guest?.lastUpdatedAt ? new Date(guest.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
@@ -1596,6 +1597,7 @@ export function SingerWorkspace({
                   onClick={() => rememberAdjustment(undefined, undefined)}>Use Defaults</button>}
               </div>}
               {canAdjustRequest && account && !accountBook.ready && <p className="mobile-quiet">Loading your saved adjustments…</p>}
+              {canAdjustRequest && adjustmentFeedback && <p className="singer-adjustment-feedback" role={adjustmentFeedback.failed ? 'alert' : 'status'}>{adjustmentFeedback.text}</p>}
               {sheetCanQueue && sheetSong ? <IonButton type="button" className="singer-ion-action singer-queue-action" expand="block" shape="round"
                 disabled={!roomLive || guest.busy || guest.uncertain || saving} onClick={async () => {
                   setSaving(true);
@@ -1621,7 +1623,7 @@ export function SingerWorkspace({
                         {referenceChoices.map((candidate, index) => <li key={candidate.id} className="singer-result-row">
                           <button className="singer-song-link" type="button" onClick={() => {
                             setReferenceLookup({ ...lookup, selectedId: candidate.id });
-                            setRequestKey(undefined); setRequestTempo(undefined); setSheetError('');
+                            setRequestKey(undefined); setRequestTempo(undefined); setSheetError(''); setAdjustmentFeedback(null);
                           }}><SongArtwork source={candidate.source} /><span className="singer-copy"><strong>{candidate.title}</strong>
                             <small>{[candidate.artist, SINGER_SOURCE_LABELS[candidate.source ?? 'local'], candidate.metadata?.brand, candidate.metadata?.djCode, candidate.metadata?.trackNumber, candidate.metadata?.channelName, candidate.metadata?.durationSeconds !== undefined ? elapsed(candidate.metadata.durationSeconds) : undefined].filter(Boolean).join(' · ')}{referenceChoices.length > 1 && ' · Version ' + (index + 1)}</small></span>
                             <IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button>
