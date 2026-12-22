@@ -71,6 +71,7 @@ karabooth-cli settings get hostZoom
 karabooth-cli settings explain sourceVisibility.karaokenerds
 karabooth-cli settings toggle sourceVisibility.karaokenerds
 karabooth-cli settings set hostZoom 120
+karabooth-cli settings explain photoReviewRequired
 karabooth-cli settings set librarySourceFilters '["local","karaokenerds"]'
 karabooth-cli providers status --json
 karabooth-cli room start my-room
@@ -84,7 +85,7 @@ Use IDs from `library search`, `singers list`, `queue list`, and `reports list` 
 
 Tempo uses 75–125 percent in one-percentage-point increments. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
 
-Use `settings explain` for the running desktop's full list of preference keys and write restrictions. `providers status` reports connection state, whether a Dropbox folder is selected, and the indexed track counts for Google Drive and FTP/SFTP. Refresh folders, change provider sign-in, approve photos, and manage permanent co-hosts in the desktop. Singa reports browser mode and its saved song count, not an account connection or subscription state. Begin, reopen, complete, skip or return Singa browser turns from the desktop host controls.
+Use `settings explain` for the running desktop's full list of preference keys and write restrictions. Set `photoReviewRequired` to `true` to require review (default), or `false` to allow compatible guests to choose live photo display. The setting persists across shows and restarts. `providers status` reports connection state, whether a Dropbox folder is selected, and the indexed track counts for Google Drive and FTP/SFTP. Refresh folders, change provider sign-in, approve photos, and manage permanent co-hosts in the desktop. Singa reports browser mode and its saved song count, not an account connection or subscription state. Begin, reopen, complete, skip or return Singa browser turns from the desktop host controls.
 
 The desktop prepares queued cloud tracks from its workspace, the CLI, and Live Queue. `queue list --json` includes `playbackDeferred: true` on requests held after a playback failure. The desktop's Event Logs show the reason. After fixing the issue, run `queue promote REQUEST_ID` to return the request to the front. Use `queue edit REQUEST_ID VERSION_ID` with the appropriate singer flags to replace the recording.
 

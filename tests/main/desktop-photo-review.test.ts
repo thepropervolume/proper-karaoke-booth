@@ -93,6 +93,8 @@ test('live photos require a host opt-in and keep the manual queue intact', async
     assert.equal(review.snapshot().pending.length, 1);
     review.setRequired(false);
     review.reset();
+    assert.deepEqual(review.snapshot(), { reviewRequired: false, pending: [], presenting: false, showing: false });
+    review.reset(true);
     assert.deepEqual(review.snapshot(), { reviewRequired: true, pending: [], presenting: false, showing: false });
   } finally { review.reset(); }
 });

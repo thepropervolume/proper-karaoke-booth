@@ -21,6 +21,8 @@ Choose the Day, Night or system theme, accent color, host font and interface zoo
 
 Choose singer rotation or request order. Set approval, automatic starting of idle queues, automatic advance after a performance, and the future-request limit. A limit of zero is unlimited. A lower limit applies to new requests. Use **Enable singer points** to control participation awards.
 
+Under **Photo Display**, choose **Review before display** (default) or **Allow live photos** for compatible guests. Your choice persists across shows and app restarts. The same setting is available in **Live Queue → Photos**. Pending photos still require review even after allowing live display.
+
 Set the host handle, Live Queue QR display, optional custom QR link and nearby room discovery. Open, pause or end the current room from **Live Queue**. Under **Remote Host Controller**, review the room link and manage permanent co-host grants. See [Queue Management](queue-management.md) and [Internet Sessions](internet-sessions.md#co-host-playback).
 
 ## Audio

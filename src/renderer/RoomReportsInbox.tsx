@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ROOM_REPORT_REASONS, type RoomModerationReport } from '../domain/room-moderation';
 import './room-reports.css';
 
@@ -10,34 +10,53 @@ export type RoomReportsBridge = {
 const targetLabels = { singer: 'Singer', offer: 'Song offer', photo: 'Photo' } as const;
 const reportTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function RoomReportsInbox({ bridge, showId }: { bridge: RoomReportsBridge; showId: string }) {
-  const [reports, setReports] = useState<RoomModerationReport[]>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const revision = useRef(0);
-  const heading = useRef<HTMLHeadingElement>(null);
+type ReportState = { showId: string; reports?: RoomModerationReport[]; loading: boolean; error: string };
 
-  const update = useCallback(async (reportId?: string) => {
-    const request = ++revision.current;
-    setLoading(true);
-    setError('');
-    try {
-      const current = reportId === undefined ? await bridge.list(showId) : await bridge.resolve(showId, reportId);
-      if (request === revision.current) setReports(current);
-    } catch {
-      if (request === revision.current) setError(reportId === undefined
-        ? 'Could not load reports. Try Refresh.'
-        : 'Could not resolve this report. Refresh the inbox and try again.');
-    } finally {
-      if (request === revision.current) setLoading(false);
-    }
-  }, [bridge, showId]);
+export function useHostRoomReports(showId: string | undefined, bridge: RoomReportsBridge | undefined, active: boolean) {
+  const [state, setState] = useState<ReportState>();
+  const actions = useRef<{ update(reportId?: string): void } | null>(null);
 
   useEffect(() => {
+    if (!showId || !bridge || !active) return;
+    let alive = true, revision = 0, inFlight = false;
+    const publish = (patch: Partial<Omit<ReportState, 'showId'>>) => {
+      if (alive) setState(current => ({ showId, loading: false, error: '',
+        ...(current?.showId === showId ? current : {}), ...patch }));
+    };
+    const update = async (reportId?: string, background = false) => {
+      if (background && inFlight) return;
+      const request = ++revision;
+      inFlight = true;
+      if (!background) publish({ loading: true, error: '' });
+      try {
+        const reports = reportId === undefined ? await bridge.list(showId) : await bridge.resolve(showId, reportId);
+        if (alive && request === revision) publish({ reports, error: '' });
+      } catch {
+        if (alive && request === revision) publish({ error: reportId === undefined
+          ? 'Could not load reports. Try Refresh.'
+          : 'Could not resolve this report. Refresh the inbox and try again.' });
+      } finally {
+        if (request === revision) { inFlight = false; publish({ loading: false }); }
+      }
+    };
+    actions.current = { update: reportId => void update(reportId) };
+    // The existing private list IPC already fences the show. Refresh only
+    // while the Live Queue workspace is visible, including when its inbox is hidden.
     void update();
-    return () => { revision.current++; };
-  }, [update]);
+    const timer = window.setInterval(() => void update(undefined, true), 3000);
+    return () => { alive = false; actions.current = null; window.clearInterval(timer); };
+  }, [bridge, showId, active]);
 
+  return {
+    state: state?.showId === showId ? state : undefined,
+    update: (reportId?: string) => actions.current?.update(reportId),
+  };
+}
+
+export function RoomReportsInbox({ controller }: { controller: ReturnType<typeof useHostRoomReports> }) {
+  const { reports, loading, error } = controller.state ?? {};
+  const { update } = controller;
+  const heading = useRef<HTMLHeadingElement>(null);
   const openCount = reports?.filter(report => report.status === 'open').length ?? 0;
   return <section className="room-reports" aria-labelledby="room-reports-heading">
     <header className="room-reports__header">

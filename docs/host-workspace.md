@@ -334,9 +334,9 @@ Reports are stored on this computer in `show-reports.sqlite` in the app data fol
 
 ## Photo approval
 
-Open **Live Queue → Photos** to manage casts. **Review before display** is the default on launch and for each new show. Choose **Allow live photos** for the current show to let compatible guests send a photo straight to the open Singer Display. Guests see the live-display option before they send. Enabled singer-screen mirrors can also show the photo.
+Open **Live Queue → Photos** to manage casts. **Review before display** is enabled by default. Choose **Allow live photos** to let compatible guests send a photo straight to the open Singer Display. Your choice is saved across shows and app restarts, and is also available in **Preferences → Queue & Rooms → Photo Display**. Each pending photo produces a dismissible alert with a link to the review queue. Guests see the live-display option before they send. Enabled singer-screen mirrors can also show the photo.
 
-Photos already waiting for approval stay in the review queue. Choose **Review before display** to return to approval and clear a live photo. **Clear Display** removes the current photo at any time. Room Safety reports and blocking remain available.
+Photos already waiting for approval stay in the review queue. Choose **Review before display** to return to approval and clear a live photo. **Clear Display** removes the current photo at any time. Room Safety reports and blocking remain available. **Live Queue → Reports** appears when the current show has a singer-submitted report and retains resolved reports for review.
 
 ## Remote Host Controller
 

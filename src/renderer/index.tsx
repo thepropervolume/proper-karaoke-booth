@@ -69,7 +69,8 @@ import { DisplayToolbar } from './DisplayToolbar';
 import type { QueueDisplayBridge } from '../shared/singer-queue-display';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
-import { RoomReportsInbox, type RoomReportsBridge } from './RoomReportsInbox';
+import { RoomReportsInbox, useHostRoomReports, type RoomReportsBridge } from './RoomReportsInbox';
+import { PhotoReviewNotices } from './PhotoReviewNotices';
 import { RoomPhotoReviewPanel, useHostPhotoReview, type HostPhotoReviewBridge } from './RoomPhotoReviewPanel';
 import type { InternetSessionBridge, InternetSessionStatus } from '../remote/internet-session-control';
 import type { CoHostChange } from '../domain/cohost';
@@ -317,6 +318,12 @@ function App() {
   const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports' | 'photos'>('room');
   const showId = state?.showId;
   const photoReview = useHostPhotoReview(showId, window.tpv.photoReview);
+  const roomReports = useHostRoomReports(showId, window.tpv.roomReports, screen === 'remote');
+  const hasRoomReports = !!roomReports.state?.reports?.length;
+  useEffect(() => {
+    if (liveQueueView === 'reports' && !hasRoomReports) setLiveQueueView('room');
+  }, [liveQueueView, hasRoomReports]);
+  const actualLiveQueueView = liveQueueView === 'reports' && !hasRoomReports ? 'room' : liveQueueView;
   const waitingPhotos = photoReview.review?.photos?.pending.length ?? 0;
   const photoReviewMessage = waitingPhotos > 0
     ? `${waitingPhotos} ${waitingPhotos === 1 ? 'photo is' : 'photos are'} waiting for review in Live Queue.`
@@ -1378,20 +1385,20 @@ function App() {
       }}>
       {screen === 'remote' && <>
         <div className="live-queue-views" role="group" aria-label="Live Queue views">
-          <button type="button" aria-pressed={liveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
-          <button type="button" aria-pressed={liveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>
-          {window.tpv.photoReview && <button type="button" aria-pressed={liveQueueView === 'photos'}
+          <button type="button" aria-pressed={actualLiveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
+          {hasRoomReports && <button type="button" aria-pressed={actualLiveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>}
+          {window.tpv.photoReview && <button type="button" aria-pressed={actualLiveQueueView === 'photos'}
             aria-describedby={waitingPhotos ? 'photo-review-announcement' : undefined} onClick={() => setLiveQueueView('photos')}>
             Photos{waitingPhotos > 0 && <span className="room-photo-review__count" aria-hidden="true">{waitingPhotos}</span>}
           </button>}
         </div>
-        <div hidden={liveQueueView !== 'room'}>
+        <div hidden={actualLiveQueueView !== 'room'}>
           <InternetSessionPanel bridge={window.tpv.internetSessions} />
           <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
             onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
         </div>
-        {liveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} showId={state.showId} bridge={window.tpv.roomReports} />}
-        {liveQueueView === 'photos' && state && window.tpv.photoReview && <RoomPhotoReviewPanel key={state.showId} controller={photoReview} />}
+        {actualLiveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} controller={roomReports} />}
+        {actualLiveQueueView === 'photos' && state && window.tpv.photoReview && <RoomPhotoReviewPanel key={state.showId} controller={photoReview} />}
       </>}
       <ImportPanel bridge={window.tpv.imports} onActiveChange={setImportActive} />
       <CdgImportPanel bridge={window.tpv.cdg} showStart={false} />
@@ -1742,6 +1749,8 @@ function App() {
       <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
         hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
         onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
+      {showId && <PhotoReviewNotices key={showId} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
+        onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
       {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
         {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
         {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}
