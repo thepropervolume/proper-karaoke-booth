@@ -60,29 +60,41 @@ function ShareLink({ url, label }: { url: string; label: string }) {
   </div>;
 }
 
-export function SongbookSyncBanner({ book, devicePlaylistCount, importDevice, deviceHistoryCount, importHistory }: {
+export function SongbookSyncBanner({ book, devicePlaylistCount, importDevice, deviceHistoryCount, importHistory, devicePlaylistsAvailable = false }: {
   book: AccountSongbook; devicePlaylistCount: number; importDevice: () => Promise<void>; deviceHistoryCount: number; importHistory: () => Promise<void>;
+  devicePlaylistsAvailable?: boolean;
 }) {
-  const [message, setMessage] = useState('');
-  return <section className="singer-community-panel" aria-label="Songbook synchronization">
-    <div className="singer-section-heading"><h2 className="singer-subheading">My Songbook</h2>
-      <span role="status">{book.status === 'synced' ? 'Synced' : book.status === 'loading' || book.status === 'syncing' ? 'Syncing…' : book.pending ? `${book.pending} pending` : 'On this device'}</span>
+  const [message, setMessage] = useState<{ kind: 'playlists' | 'history'; owner?: string; error?: string }>();
+  const [working, setWorking] = useState(false);
+  const connected = book.status === 'synced' && !!book.receipt && !book.pending;
+  const owner = book.tokenProof;
+  async function importData(kind: 'playlists' | 'history', action: () => Promise<void>) {
+    if (!connected || working) return;
+    setWorking(true);
+    setMessage(undefined);
+    try { await action(); setMessage({ kind, owner }); }
+    catch (error) { setMessage({ kind, owner, error: error instanceof Error ? error.message : 'Could not save the device data.' }); }
+    finally { setWorking(false); }
+  }
+  return <section className="singer-community-panel" aria-label="Account synchronization">
+    <div className="singer-section-heading"><h2 className="singer-subheading">Account Sync</h2>
+      <span role="status">{connected ? 'Synced' : book.status === 'loading' || book.status === 'syncing' ? 'Syncing…' : book.pending ? `${book.pending} pending` : 'On this device'}</span>
     </div>
+    <p className="mobile-quiet">Syncs your music using your KaraBooth account across iPhone, Android and web.</p>
     {book.storageError && <p role="status" className="mobile-quiet">{book.storageError}</p>}
     {book.status === 'review' && book.pending > 0 ? <div className="singer-community-actions">
       <button type="button" className="singer-secondary-action" onClick={() => void book.resolveReview(true)}>Keep My Change</button>
-      <button type="button" className="singer-secondary-action" onClick={() => void book.resolveReview(false)}>Use Cloud Version for This Change</button>
-    </div> : book.status !== 'synced' && book.status !== 'syncing' && book.status !== 'loading' &&
+      <button type="button" className="singer-secondary-action" onClick={() => void book.resolveReview(false)}>Use Account Version for This Change</button>
+    </div> : book.status === 'offline' &&
       <button type="button" className="singer-secondary-action" onClick={book.retry}>Retry Sync</button>}
-    {devicePlaylistCount > 0 && <><p className="mobile-quiet">You have {devicePlaylistCount} {devicePlaylistCount === 1 ? 'playlist' : 'playlists'} saved separately on this device.</p>
-      <button type="button" className="singer-secondary-action" disabled={!book.ready} onClick={() => {
-        setMessage(''); void importDevice().then(() => setMessage('Device playlists added to your Songbook.')).catch(error => setMessage(error.message));
-      }}>Import Device Playlists</button></>}
-    {deviceHistoryCount > 0 && <><p className="mobile-quiet">Import {deviceHistoryCount} previously recorded {deviceHistoryCount === 1 ? 'performance' : 'performances'} from this device.</p>
-      <button type="button" className="singer-secondary-action" disabled={!book.ready} onClick={() => {
-        setMessage(''); void importHistory().then(() => setMessage('Device performance history added to your Songbook.')).catch(error => setMessage(error.message));
-      }}>Import Device History</button></>}
-    {message && <p role="status">{message}</p>}
+    {!connected && devicePlaylistsAvailable && <p className="mobile-quiet">Your device playlists are still available here. Import them after account sync connects.</p>}
+    {connected && devicePlaylistCount > 0 && <><p className="mobile-quiet">{devicePlaylistCount} device {devicePlaylistCount === 1 ? 'playlist has' : 'playlists have'} music that hasn’t been imported into this account.</p>
+      <button type="button" className="singer-secondary-action" disabled={working} onClick={() => void importData('playlists', importDevice)}>Import Device Playlists</button></>}
+    {connected && deviceHistoryCount > 0 && <><p className="mobile-quiet">Import {deviceHistoryCount} previously recorded {deviceHistoryCount === 1 ? 'performance' : 'performances'} from this device.</p>
+      <button type="button" className="singer-secondary-action" disabled={working} onClick={() => void importData('history', importHistory)}>Import Device History</button></>}
+    {message && message.owner === owner && <p role={message.error ? 'alert' : 'status'}>{message.error ||
+      (connected && (message.kind === 'playlists' ? !devicePlaylistCount : !deviceHistoryCount)
+        ? 'Device data synchronized to your account.' : 'Device data is saved locally. Check account sync to confirm it was synchronized.')}</p>}
   </section>;
 }
 

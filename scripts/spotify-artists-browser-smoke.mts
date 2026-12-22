@@ -21,7 +21,7 @@ const compiled = await build({
       const [artists, setArtists] = useState([{id:'C'.repeat(22),name:'Previous Example'}]);
       return <div className="mobile-app singer-workspace" data-dock="false"><main className="singer-workspace-main">
         <header className="singer-screen-heading"><h1>Account</h1></header>
-        <SpotifyArtistsControl token={'A'.repeat(43)} artists={artists}
+        <SpotifyArtistsControl token={'A'.repeat(43)} artists={artists} syncReady={localStorage.getItem('sync-disabled') !== 'yes'}
           onImport={async values => setArtists(values)} onRemove={async () => setArtists([])} />
       </main></div>;
     }
@@ -37,7 +37,7 @@ const styles = [...files.keys()].find(name => name.endsWith('.css'))!;
 const origin = 'https://queue.thepropervolume.com';
 const artists = [{ id: 'D'.repeat(22), name: 'Synthetic Duet' }, { id: 'E'.repeat(22), name: 'Sample Quartet' }];
 const browser = await chromium.launch({ executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
-let linked = false, enabled = true, cancelCount = 0;
+let linked = false, enabled = true, cancelCount = 0, statusFailure: number | undefined;
 const calls: string[] = [], errors: string[] = [];
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
@@ -61,6 +61,10 @@ try {
     calls.push(action);
     assert.equal(request.headers().authorization, 'Bearer ' + 'A'.repeat(43));
     let response: unknown;
+    if (action === 'status' && statusFailure) {
+      await route.fulfill({ status: statusFailure, contentType: 'application/json', body: JSON.stringify({ error: 'NOT_FOUND' }) });
+      return;
+    }
     if (action === 'status') response = { enabled };
     else if (action === 'start') response = {
       flowId: 'F'.repeat(43),
@@ -96,14 +100,31 @@ try {
   assert.ok(cancelCount > 0);
   enabled = false;
   await page.reload();
-  await page.getByText('Spotify import is currently unavailable.', { exact: false }).waitFor();
+  await page.getByText('Spotify connection is currently unavailable.', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Retry Connection' }).count(), 0);
+  await page.screenshot({ path: resolve(evidence, 'spotify-disabled-320.png') });
   await page.getByRole('button', { name: 'Remove imported Spotify artists' }).click();
   await page.getByText('Imported Spotify artists removed.').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Import from Spotify' }).count(), 0);
+  statusFailure = 404;
+  await page.reload();
+  await page.getByText('Spotify connection is currently unavailable.', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Retry Connection' }).count(), 0);
+  statusFailure = 502;
+  await page.reload();
+  await page.getByRole('button', { name: 'Retry Connection' }).waitFor();
+  statusFailure = undefined;
+  enabled = true;
+  await page.getByRole('button', { name: 'Retry Connection' }).click();
+  await page.getByRole('button', { name: 'Refresh from Spotify' }).waitFor();
+  await page.evaluate(() => localStorage.setItem('sync-disabled', 'yes'));
+  await page.reload();
+  await page.getByText('Wait for account sync to connect', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Refresh from Spotify' }).count(), 0);
   assert.deepEqual(errors, []);
   await writeFile(resolve(evidence, 'result.json'), JSON.stringify({ calls, errors, checks: [
     'Private source link and attribution', 'External consent and preview', 'Explicit save and removal',
-    'Removal still works when the gateway is disabled',
+    'Removal still works when the gateway is disabled', 'Older server and transient connection states', 'Confirm account sync before import',
   ] }, null, 2));
 } finally { await browser.close(); }
 console.log('Spotify component browser smoke passed.');

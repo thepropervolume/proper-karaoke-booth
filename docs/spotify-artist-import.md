@@ -6,7 +6,9 @@ Spotify authorization uses one fresh server-side PKCE verifier and one callback 
 
 ## Provider review and deployment
 
-The feature is disabled by default. The December 2026 Spotify platform changes define a Personal tier for limited, non-commercial testing and a Business tier for products offered to the public. KaraBooth needs an approved Spotify Business integration and business verification before enabling general access. Review that the approved use case is the user-directed transfer of their own top-artist data. The Spotify data remains outside profiling, derived listenership metrics and karaoke challenges. The deployment privacy policy must disclose the private data transfer and deletion flow and reflect the provider's requirements. An approved operator should complete this process in the Spotify Developer Dashboard.
+The feature is disabled by default. The December 2026 Spotify platform changes define a Personal tier for limited, non-commercial testing and a Business tier for products offered to the public. KaraBooth needs one approved Spotify Business integration and business verification before enabling general access. TPV completes registration once; singers authorize using their existing Spotify accounts. Review that the approved use case is the user-directed transfer of their own top-artist data. The Spotify data remains outside profiling, derived listenership metrics and karaoke challenges. The deployment privacy policy must disclose the private data transfer and deletion flow and reflect the provider's requirements. An approved operator should complete this process in the Spotify Developer Dashboard.
+
+The current native clients use the operating system's browser authorization surface and resume the existing server-owned HTTPS PKCE flow in KaraBooth. Spotify's platform-native SDKs have distinct authorization and callback contracts. Direct Spotify-app authorization requires an approved integration, registered native callback configuration and testing of that SDK flow without exposing provider tokens to the singer UI. Until that is available, the standard browser consent flow remains supported. Account Sync must be confirmed before starting a fresh import. If Spotify itself is disabled or the server has no Spotify route, the UI explains availability without offering an ineffective retry action. Previously imported lists can still be removed.
 
 1. Register the KaraBooth application and set the exact HTTPS callback URI `https://queue.thepropervolume.com/v1/mobile/spotify/callback`. Enable the Web API scope `user-top-read`. The PKCE authorization flow uses the client ID.
 2. With the existing trusted Node and locked dependencies, build the separate gateway using `npx esbuild scripts/spotify-artists-gateway.ts --bundle --platform=node --format=cjs --outfile=release/spotify-artists-gateway.cjs`. Test the bundle and install it beside the protected queue-relay bundle. The target is a new service. The existing relay remains in its localhost-only IP sandbox.
@@ -18,6 +20,9 @@ The feature is disabled by default. The December 2026 Spotify platform changes d
 ## Official references
 
 - [Authorization Code with PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow)
+- [Spotify authorization](https://developer.spotify.com/business/documentation/web-api/concepts/authorization)
+- [Spotify Android authorization](https://developer.spotify.com/documentation/android/tutorials/authorization)
+- [Spotify iOS authentication](https://github.com/spotify/ios-auth)
 - [Get User's Top Items](https://developer.spotify.com/business/documentation/web-api/reference/get-users-top-artists-and-tracks)
 - [Spotify access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers)
 - [December 2026 access update](https://developer.spotify.com/blog/2026-12-08-updates-to-spotify-for-developers)

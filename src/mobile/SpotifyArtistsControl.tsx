@@ -28,20 +28,21 @@ function fromStart(value: unknown): Flow {
 function failure(reason: unknown): string {
   if (reason === 'denied') return 'Spotify authorization was declined. You can try again when you’re ready.';
   if (reason === 'spotify-rate-limited') return 'Spotify needs a little time before the next import. Try again later.';
-  if (reason === 'spotify-access-restricted') return 'Spotify hasn’t granted access to the requested artist list for this account. Try another eligible Spotify account.';
+  if (reason === 'spotify-access-restricted') return 'Spotify hasn’t granted KaraBooth access to this artist list yet.';
   return 'Spotify is unavailable. Please try again later.';
 }
 
 type Props = {
   token: string;
   artists: readonly SpotifyArtist[];
+  syncReady: boolean;
   onImport: (artists: SpotifyArtist[]) => Promise<void>;
   onRemove: () => Promise<void>;
 };
 
 /** Artists from Spotify stay separate from the singer's manually curated, shareable favorites. */
-export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Props) {
-  const [available, setAvailable] = useState<boolean | null>(null);
+export function SpotifyArtistsControl({ token, artists, syncReady, onImport, onRemove }: Props) {
+  const [availability, setAvailability] = useState<'checking' | 'available' | 'disabled' | 'offline'>('checking');
   const [flow, setFlow] = useState<Flow | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -51,6 +52,8 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
   const action = useRef<AbortController | null>(null);
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   function message(text: string, failed = false) {
     setNote(text);
@@ -61,13 +64,15 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
     const controller = new AbortController();
     current.current = null;
     setFlow(null);
-    setAvailable(null);
+    setAvailability('checking');
     setBusy(false);
     setNote('');
     void mobileJson(root + 'status', undefined, { token, signal: controller.signal }).then(response => {
-      if (!controller.signal.aborted) setAvailable((response as { enabled?: unknown } | null)?.enabled === true);
-    }).catch(() => {
-      if (!controller.signal.aborted) setAvailable(false);
+      const enabled = (response as { enabled?: unknown } | null)?.enabled;
+      if (!controller.signal.aborted) setAvailability(enabled === true ? 'available' : enabled === false ? 'disabled' : 'offline');
+    }).catch(error => {
+      if (!controller.signal.aborted) setAvailability(error instanceof MobileHttpError &&
+        ([404, 501].includes(error.status) || error.code === 'SPOTIFY_UNAVAILABLE') ? 'disabled' : 'offline');
     });
     return () => {
       controller.abort();
@@ -77,6 +82,22 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
       if (id) void mobileJson(root + 'cancel', { flowId: id }, { token }).catch(() => {});
     };
   }, [token, attempt]);
+
+  useEffect(() => {
+    if (availability !== 'offline' && availability !== 'disabled' || flow || busy) return;
+    const refresh = () => {
+      if (!document.hidden && !current.current && !busyRef.current) setAttempt(value => value + 1);
+    };
+    let wasActive: boolean | undefined;
+    const native = listenForNativeAppState(active => {
+      const resumed = wasActive === false && active;
+      wasActive = active;
+      if (resumed) refresh();
+    });
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => { native(); document.removeEventListener('visibilitychange', refresh); window.removeEventListener('online', refresh); };
+  }, [availability, flow, busy]);
 
   useEffect(() => {
     if (!flow || flow.artists !== undefined) return;
@@ -148,7 +169,7 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
   }
 
   async function begin() {
-    if (!available || busy || flow) return;
+    if (availability !== 'available' || !syncReady || busy || flow) return;
     const native = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('Browser');
     let popup: Window | null = null;
     if (!native && !Capacitor.isNativePlatform()) {
@@ -177,9 +198,14 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
       } else if (popup && !popup.closed) {
         popup.location.replace(started.authorizationUrl);
       }
-    } catch {
+    } catch (failure) {
       popup?.close();
-      if (active()) message('Could not start the Spotify import. Please try again.', true);
+      if (active()) {
+        if (failure instanceof MobileHttpError && (failure.code === 'SPOTIFY_UNAVAILABLE' || failure.status === 404)) {
+          setAvailability('disabled');
+          message('Spotify connection is currently unavailable.', true);
+        } else message('Could not start the Spotify import. Please try again.', true);
+      }
     } finally { if (active()) setBusy(false); }
   }
 
@@ -225,10 +251,12 @@ export function SpotifyArtistsControl({ token, artists, onImport, onRemove }: Pr
     <p className="mobile-quiet">Import your Spotify top artists from approximately the last six months. Your imported list is private.
       We request only your top artists when you start an import, and you can remove the list at any time.</p>
     {!flow && artists.length > 0 && list(artists)}
-    {available === null && <p role="status" className="mobile-quiet">Checking Spotify availability…</p>}
-    {available === false && <p className="mobile-quiet">Spotify import is currently unavailable.{' '}
-      <button type="button" className="singer-text-action" onClick={() => setAttempt(value => value + 1)}>Retry</button></p>}
-    {!!available && !flow && <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void begin()}>
+    {availability === 'checking' && <p role="status" className="mobile-quiet">Checking Spotify availability…</p>}
+    {availability === 'disabled' && <p role="status" className="mobile-quiet">Spotify connection is currently unavailable. When access is enabled, you can authorize directly with your existing Spotify account.</p>}
+    {availability === 'offline' && <><p role="status" className="mobile-quiet">Couldn’t check the Spotify connection.</p>
+      <button type="button" className="singer-secondary-action" onClick={() => setAttempt(value => value + 1)}>Retry Connection</button></>}
+    {availability === 'available' && !syncReady && !flow && <p role="status" className="mobile-quiet">Wait for account sync to connect before importing your Spotify artists.</p>}
+    {availability === 'available' && syncReady && !flow && <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void begin()}>
       {artists.length ? 'Refresh from Spotify' : 'Import from Spotify'}</button>}
     {!!flow && flow.artists === undefined && <>
       <p role="status">Authorize on Spotify, then return to KaraBooth to finish.</p>
