@@ -829,6 +829,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 
 .singer-brand-action {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;

@@ -52,6 +52,7 @@ import { SingerSideDrawer, useSingerDrawerSwipe } from './SingerSideDrawer';
 import { SingerInviteActions, CustomSongRequestAction } from './SingerInvite';
 import { SingerHistory, useSingerHistory } from './SingerHistory';
 import { SingerNotificationInvitation, SingerNotificationSettings, useSingerNotifications } from './SingerNotifications';
+import { SingerNotificationBadge, SingerNotificationCenter, SingerNotificationToast, useSingerInbox } from './SingerInbox';
 import { playbackDeferralMessage } from '../remote/playback-deferral';
 import { SingerLiveActivitySetting, useSingerLiveActivity } from './SingerLiveActivity';
 import { SingerApplause, useSingerApplause } from './SingerApplause';
@@ -111,7 +112,8 @@ type Sheet =
   | { kind: 'profile' }
   | { kind: 'room-rules' }
   | { kind: 'room-safety'; offer?: SingerOfferReport }
-  | { kind: 'cast-photo' };
+  | { kind: 'cast-photo' }
+  | { kind: 'notifications' };
 const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png', import.meta.url).href;
 function PlayingWave() {
   return <span className="singer-playing-wave" aria-hidden="true"><span /><span /><span /><span /><span /></span>;
@@ -237,6 +239,7 @@ export function SingerWorkspace({
   const [sheetError, setSheetError] = useState('');
   const joinErrorId = useId();
   const playbackStatusId = useId();
+  const unreadStatusId = useId();
   const joinFeedback = useRef<HTMLParagraphElement>(null);
   const [joinUnavailable, setJoinUnavailable] = useState(false);
   const [roomTipSeen, setRoomTipSeen] = useState(() => savedValue(firstRoomTipKey) === 'yes');
@@ -339,7 +342,13 @@ export function SingerWorkspace({
   const roomTipVisible = !roomTipSeen && !kiosk && roomLive && roomRules?.acceptedAt !== null && !sheet && !drawer &&
     !notificationInvitationBlocked && !connecting && (tab === 'room' || tab === 'library' || tab === 'queue');
   const incomingOffers = guest?.songOffers?.offers.filter(offer => offer.direction === 'incoming') ?? [];
+  const inbox = useSingerInbox({
+    ownerKey: accountBook.receipt?.ownerKey, accountToken: accountSession?.token, accountPresent: !!accountSession,
+    joined, roomKey: room ? room.id + ':' + room.generation : undefined, snapshot: roomLive ? snapshot : null,
+    offers: roomLive ? guest?.songOffers : null, enabled: !kiosk, systemMessage: notice,
+  });
   const notifications = useSingerNotifications({
+    onNotice: inbox.capture,
     snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk, favoriteRooms: book.data.favoriteRooms,
     invitationBlocked: notificationInvitationBlocked || !!sheet || !!drawer || connecting || roomTipVisible ||
       roomRules?.acceptedAt === null ||
@@ -1178,13 +1187,20 @@ export function SingerWorkspace({
       </section>;
   }
 
+  function openNotifications() {
+    if (saving || connecting || sheet?.kind === 'notifications') return;
+    openSheet({ kind: 'notifications' });
+  }
+
   function renderBrandMenu() {
     return <>
       <button ref={roomActionButton} type="button" className="singer-brand-action"
         aria-label="Room and account actions" aria-haspopup="dialog"
-        aria-describedby={songPlaying ? playbackStatusId : undefined} onClick={() => openDrawer('menu')}>
+        aria-describedby={[songPlaying ? playbackStatusId : '', inbox.unreadCount ? unreadStatusId : ''].filter(Boolean).join(' ') || undefined} onClick={() => openDrawer('menu')}>
         {roomLive ? <ConnectedMark playing={songPlaying} /> : <img src={boothMark} alt="" />}
+        <SingerNotificationBadge count={inbox.unreadCount} />
       </button>
+      <span id={unreadStatusId} className="singer-visually-hidden">{inbox.unreadCount} unread notifications</span>
       <span id={playbackStatusId} className="singer-visually-hidden" role="status">
         {songPlaying ? 'Song playing in this room.' : ''}
       </span>
@@ -1483,7 +1499,12 @@ export function SingerWorkspace({
             <IonNote slot="end">{connectName || 'Not set'}</IonNote>
           </IonItem>
           {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} appearance={appearance} onAppearanceChange={onAppearanceChange} />}
-          <SingerSettingsDisclosure title="Notifications" icon={notificationsOutline}>
+          <IonItem className="singer-settings-row" button detail detailIcon={chevronForwardOutline} lines="none"
+            aria-haspopup="dialog" onClick={openNotifications}>
+            <IonIcon icon={notificationsOutline} slot="start" aria-hidden="true" /><IonLabel>Notifications</IonLabel>
+            {inbox.unreadCount > 0 && <IonNote slot="end">{inbox.unreadCount} unread</IonNote>}
+          </IonItem>
+          <SingerSettingsDisclosure title="Notification Settings" icon={notificationsOutline}>
             <SingerNotificationSettings controller={notifications} />
             <BackgroundAlertsControl controller={backgroundAlerts} />
             <SingerLiveActivitySetting controller={lockScreen} />
@@ -1685,6 +1706,10 @@ export function SingerWorkspace({
             <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => {
               lastPlaylist.current = null; changeTab('playlists');
             }}><IonIcon icon={albumsOutline} slot="start" aria-hidden="true" /><IonLabel>My Playlists</IonLabel></IonItem>
+            <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={openNotifications}>
+              <IonIcon icon={notificationsOutline} slot="start" aria-hidden="true" /><IonLabel>Notifications</IonLabel>
+              {inbox.unreadCount > 0 && <IonNote slot="end">{inbox.unreadCount} unread</IonNote>}
+            </IonItem>
             <IonItem className="singer-settings-row" button lines="none" detail={false} href="https://thepropervolume.com/contact/" target="_blank" rel="noopener noreferrer">
               <IonIcon icon={openOutline} slot="start" aria-hidden="true" /><IonLabel>Help &amp; Support</IonLabel>
             </IonItem>
@@ -1701,17 +1726,21 @@ export function SingerWorkspace({
           }}><IonIcon icon={logOutOutline} slot="start" aria-hidden="true" /><IonLabel>Leave Room</IonLabel></IonItem>
         </IonList>}
       </>}
+      <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} />
     </SingerSideDrawer>}
+
+    {!drawer && !kiosk && (!sheet || sheet.kind === 'song') && <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} />}
 
     {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet
       key={sheet.kind === 'join' ? 'join:' + sheet.slug + ':' + !!sheet.automatic : 'singer-sheet'}
       title={sheet.kind === 'join' ? 'Join Room'
       : sheet.kind === 'playlist' ? 'New Playlist'
+      : sheet.kind === 'notifications' ? 'Notifications'
       : sheet.kind === 'room-rules' ? 'Room Rules'
       : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : sheet.kind === 'share-playlist' ? 'Share Playlist' : sheet.kind === 'public-profile' ? 'Public Profile' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving || sheet.kind === 'room-rules' && !!guest?.busy}
-      fullHeight={sheet.kind === 'public-profile' || sheet.kind === 'join' && !joinUnavailable}
+      fullHeight={sheet.kind === 'notifications' || sheet.kind === 'public-profile' || sheet.kind === 'join' && !joinUnavailable}
       onPresented={() => {
         if (sheet.kind !== 'join' || !sheet.automatic || activeSheet.current !== sheet || automaticJoins.current.has(sheet)) return;
         automaticJoins.current.add(sheet);
@@ -1719,7 +1748,7 @@ export function SingerWorkspace({
       }}
       focusField={sheet.kind === 'name' ? 'select' : sheet.kind === 'playlist' ||
         (sheet.kind === 'join' && !sheet.automatic && !joinView?.joinUncertain && !joinUnavailable)}>
-      {sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
+      {sheet.kind === 'notifications' ? <SingerNotificationCenter controller={inbox} onOpenQueue={joined ? () => changeTab('queue') : undefined} /> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
         event.preventDefault();
         if (!room || !rulesAgreed || !roomLive) return;
         void room.client.acceptRoomRules(listener).then(accepted => {
