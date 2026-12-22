@@ -51,7 +51,7 @@ try {
             : send(404, { error: 'PROFILE_UNAVAILABLE' });
         }
         if (action === 'status') return send(200, { enabled: true, capabilities: { songbook: true, publicProfiles: true } });
-        if (action === 'spotify/status') return send(200, { enabled: false });
+        if (action === 'spotify/v2/status') return send(200, { enabled: false, saved: null });
         if (action === 'password/login') {
           assert.equal(request.postDataJSON().email, viewer.email);
           return send(200, { account: viewer, token: viewerToken });

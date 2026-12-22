@@ -39,7 +39,7 @@ export class SpotifyArtistImports {
   private readonly state = new Map<string, string>();
   private readonly accounts = new Map<string, string>();
   private readonly lists = new Map<string, Saved>();
-  private readonly startGuards = new Map<string, Set<symbol>>();
+  private readonly epochs = new Map<string, { value: string; expiresAt: number }>();
   private readonly redirectUri: string;
 
   constructor(private readonly clientId: string, publicOrigin: string, private readonly exchange: SpotifyImportProvider,
@@ -50,19 +50,25 @@ export class SpotifyArtistImports {
 
   get nativeAvailable(): boolean { return !!this.nativeExchange; }
 
-  /** Fence authenticated starts still awaiting a request body or account check. */
-  guardStart(account: string): { current: () => boolean; release: () => void } {
-    const marker = Symbol();
-    const guards = this.startGuards.get(account) ?? new Set<symbol>();
-    guards.add(marker);
-    this.startGuards.set(account, guards);
-    return {
-      current: () => this.startGuards.get(account)?.has(marker) === true,
-      release: () => {
-        guards.delete(marker);
-        if (!guards.size && this.startGuards.get(account) === guards) this.startGuards.delete(account);
-      },
-    };
+  /** An authenticated UI may start only in the account epoch it observed.
+   * Disconnect invalidates every earlier UI, even before authentication/body I/O completes. */
+  epoch(account: string): string | null {
+    const now = this.now();
+    const current = this.epochs.get(account);
+    if (current && current.expiresAt > now) {
+      current.expiresAt = now + SPOTIFY_IMPORT_LIFETIME_MS;
+      return current.value;
+    }
+    for (const [key, marker] of this.epochs) if (marker.expiresAt <= now) this.epochs.delete(key);
+    if (this.epochs.size >= MAX_SAVED_LISTS) return null;
+    const value = mint();
+    this.epochs.set(account, { value, expiresAt: now + SPOTIFY_IMPORT_LIFETIME_MS });
+    return value;
+  }
+
+  permitsStart(account: string, epoch: unknown): boolean {
+    const marker = this.epochs.get(account);
+    return !!marker && marker.expiresAt > this.now() && marker.value === epoch;
   }
 
   private erase(flow: Flow): void {
@@ -141,9 +147,10 @@ export class SpotifyArtistImports {
     return true;
   }
 
-  async result(owner: string, flowId: string): Promise<SpotifyImportStatus | null> {
+  async result(owner: string, flowId: string, account?: string): Promise<SpotifyImportStatus | null> {
     const flow = this.get(flowId);
-    if (!flow || flow.owner !== owner) return null;
+    if (!flow) return this.peek(owner, flowId, account);
+    if (flow.owner !== owner) return null;
     if (flow.kind === 'native' || !flow.code || !flow.verifier) return flow.status;
     const code = flow.code, verifier = flow.verifier;
     delete flow.code;
@@ -151,9 +158,14 @@ export class SpotifyArtistImports {
     return this.fetch(flow, signal => this.exchange(code, verifier, signal));
   }
 
-  peek(owner: string, flowId: string): SpotifyImportStatus | null {
+  peek(owner: string, flowId: string, account?: string): SpotifyImportStatus | null {
     const flow = this.get(flowId);
-    return flow?.owner === owner ? flow.status : null;
+    if (flow?.owner === owner) return flow.status;
+    if (!flow && account) {
+      const list = this.saved(account);
+      if (list?.owner === owner && list.flowId === flowId) return { status: 'ready', artists: list.artists };
+    }
+    return null;
   }
 
   /** The installed SDK sends only its short-lived access token over native HTTPS;
@@ -239,7 +251,7 @@ export class SpotifyArtistImports {
   /** Cancel all current authorization material before dropping the saved list.
    * Every later authorization must create a fresh, random flow ID. */
   disconnect(account: string): void {
-    this.startGuards.delete(account);
+    this.epochs.delete(account);
     const flowId = this.accounts.get(account);
     const flow = flowId && this.flows.get(flowId);
     if (flow) this.erase(flow);

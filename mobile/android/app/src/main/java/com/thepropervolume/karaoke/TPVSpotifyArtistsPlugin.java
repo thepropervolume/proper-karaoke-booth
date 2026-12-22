@@ -259,6 +259,13 @@ public final class TPVSpotifyArtistsPlugin extends Plugin {
             JSObject response = new JSObject();
             response.put("status", result);
             return response;
+        } catch (java.io.IOException ignored) {
+            if (Thread.currentThread().isInterrupted()) return failed("denied");
+            // A lost reply may follow a successful relay read. Let the
+            // authenticated status poll resolve it without resending the token.
+            JSObject response = new JSObject();
+            response.put("status", "pending");
+            return response;
         } finally { provider.disconnect(); }
     }
 }

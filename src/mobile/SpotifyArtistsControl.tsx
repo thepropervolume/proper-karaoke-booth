@@ -52,6 +52,9 @@ function rememberIntent(key: string | undefined, pending: boolean) {
   if (!key) return;
   try { if (pending) localStorage.setItem(key, 'yes'); else localStorage.removeItem(key); } catch { /* Current session still retries. */ }
 }
+export function clearSpotifyDisconnectIntent(ownerKey?: string) {
+  rememberIntent(disconnectKey(ownerKey), false);
+}
 
 type Props = { token: string; ownerKey?: string };
 
@@ -66,7 +69,9 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
   const [note, setNote] = useState('');
   const [error, setError] = useState(false);
   const [nativeAllowed, setNativeAllowed] = useState(false);
+  const [importEpoch, setImportEpoch] = useState<string | null>(null);
   const [browserAlternative, setBrowserAlternative] = useState(false);
+  const [renderOwner, setRenderOwner] = useState(token);
   const current = useRef<Flow | null>(null);
   const action = useRef<AbortController | null>(null);
   const statusRequest = useRef<AbortController | null>(null);
@@ -109,18 +114,23 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     const epoch = generation.current;
     try {
       const status = await mobileJson(root + 'status', undefined, { token, signal: request.signal }) as {
-        enabled?: unknown; nativeAuth?: unknown; saved?: unknown;
+        enabled?: unknown; nativeAuth?: unknown; saved?: unknown; importEpoch?: unknown;
       } | null;
       if (request.signal.aborted || tokenRef.current !== token || generation.current !== epoch || !foreground.current || pending.current) return;
       if (typeof status?.enabled !== 'boolean' || status.saved !== null && !parseSpotifySavedList(status.saved))
         throw new Error('Invalid Spotify status.');
+      const serverEpoch = typeof status.importEpoch === 'string' && SPOTIFY_FLOW_ID.test(status.importEpoch) ? status.importEpoch : null;
+      if (status.enabled && !serverEpoch) throw new Error('Missing Spotify import epoch.');
+      setImportEpoch(serverEpoch);
       setAvailability(status.enabled ? 'available' : 'disabled');
       setNativeAllowed(status.enabled && status.nativeAuth === true);
       const list = parseSpotifySavedList(status.saved);
-      setSaved(list && list.expiresAt > Date.now() ? list : null);
+      if (pendingIntent(keyRef.current)) { void disconnect(); return; }
+      setSaved(keyRef.current && list && list.expiresAt > Date.now() ? list : null);
     } catch (error) {
       if (!request.signal.aborted && generation.current === epoch && tokenRef.current === token && foreground.current) {
         setSaved(null);
+        setImportEpoch(null);
         setAvailability(error instanceof MobileHttpError && [404, 501].includes(error.status) ? 'disabled' : 'offline');
       }
     } finally { if (statusRequest.current === request) statusRequest.current = null; }
@@ -138,6 +148,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     saving.current = false;
     setActionBusy(false);
     setSaved(null);
+    setImportEpoch(null);
     pending.current = true;
     rememberIntent(keyRef.current, true);
     setDisconnectPending(true);
@@ -165,10 +176,12 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
 
   useEffect(() => {
     generation.current++;
+    setRenderOwner(token);
     updateFlow(null);
     setSaved(null);
     setAvailability('checking');
     setNativeAllowed(false);
+    setImportEpoch(null);
     setBrowserAlternative(false);
     saving.current = false;
     setActionBusy(false);
@@ -224,6 +237,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     if (!intentKey) return;
     if (pending.current) rememberIntent(intentKey, true);
     else if (pendingIntent(intentKey)) void disconnect();
+    else void refresh();
   }, [intentKey]);
 
   useEffect(() => {
@@ -286,7 +300,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
   }, [flow, token]);
 
   async function begin(forceBrowser = false) {
-    if (availability !== 'available' || pending.current || busyRef.current || current.current) return;
+    if (availability !== 'available' || !importEpoch || !keyRef.current || pending.current || busyRef.current || current.current) return;
     const native = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('Browser');
     let popup: Window | null = null;
     if (!native && !Capacitor.isNativePlatform()) {
@@ -301,7 +315,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       const appFirst = !forceBrowser && nativeAllowed && Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('TPVSpotifyArtists') &&
         await nativeSpotify.status().then(result => result?.supported === true, () => false);
       if (!valid()) return;
-      const started = fromStart(await mobileJson(root + 'start', { kind: appFirst ? 'native' : 'browser' }, { token, signal: controller.signal }),
+      const started = fromStart(await mobileJson(root + 'start', { kind: appFirst ? 'native' : 'browser', importEpoch }, { token, signal: controller.signal }),
         appFirst ? 'native' : 'browser');
       if (!valid()) { popup?.close(); abandon(started, token); return; }
       updateFlow(started);
@@ -309,8 +323,9 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
         let result: Awaited<ReturnType<typeof nativeSpotify.authorize>>;
         try { result = await nativeSpotify.authorize({ operationId: started.id, accountToken: token }); }
         catch { result = { status: 'failed' }; }
-        if (!valid() || current.current?.id !== started.id) return;
-        if (result.status !== 'ready' && result.status !== 'pending' && !current.current.artists) {
+        const latest = current.current as Flow | null;
+        if (!valid() || latest?.id !== started.id) return;
+        if (result.status !== 'ready' && result.status !== 'pending' && !latest.artists) {
           updateFlow(null);
           abandon(started, token);
           setBrowserAlternative(true);
@@ -323,6 +338,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       popup?.close();
       if (valid()) {
         if (failure instanceof MobileHttpError && (failure.status === 404 || failure.code === 'SPOTIFY_UNAVAILABLE')) setAvailability('disabled');
+        if (failure instanceof MobileHttpError && failure.status === 409) void refresh();
         message('Could not start the Spotify import. Please try again.', true);
       }
     } finally { if (valid()) setActionBusy(false); }
@@ -362,19 +378,23 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       : <p className="mobile-quiet">No top artists returned.</p>;
   }
 
+  // React effects may run after paint. A changed session must never display the
+  // previous account's transient list while its own status request is pending.
+  if (renderOwner !== token) return <p role="status" className="mobile-quiet">Checking Spotify availability…</p>;
+
   return <section className="spotify-artists-card" aria-labelledby="spotify-artists-heading">
     <div className="spotify-attribution"><img src={spotifyMark} alt="Spotify" /></div>
     <h3 id="spotify-artists-heading">Spotify top artists</h3>
-    <p className="mobile-quiet">Import your Spotify top artists from approximately the last six months. Your private list expires within four days.
-      Import again whenever you want a fresh list. We only contact Spotify when you authorize an import.</p>
-    {!flow && !disconnectPending && saved && <>{list(saved.artists)}<p className="mobile-quiet">Available until {new Date(saved.expiresAt).toLocaleString()}.</p></>}
+    <p className="mobile-quiet">Authorize Spotify to import your top artists from the last six months. Your private list expires within four days or when our service restarts. Authorize again to refresh it.</p>
+    {!flow && !disconnectPending && saved && <>{list(saved.artists)}<p className="mobile-quiet">Expires by {new Date(saved.expiresAt).toLocaleString()}.</p></>}
     {availability === 'checking' && !disconnectPending && <p role="status" className="mobile-quiet">Checking Spotify availability…</p>}
     {availability === 'disabled' && !disconnectPending && <p role="status" className="mobile-quiet">Spotify connection is currently unavailable. When access is enabled, you can authorize directly with your existing Spotify account.</p>}
     {availability === 'offline' && !disconnectPending && <><p role="status" className="mobile-quiet">Couldn’t check the Spotify connection.</p>
       <button type="button" className="singer-secondary-action" onClick={() => void refresh()}>Retry Connection</button></>}
-    {availability === 'available' && !disconnectPending && !flow && <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void begin()}>
+    {availability === 'available' && !intentKey && !disconnectPending && <p role="status" className="mobile-quiet">Verifying your account before opening Spotify imports.</p>}
+    {availability === 'available' && !!intentKey && !disconnectPending && !flow && <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void begin()}>
       {saved ? 'Refresh from Spotify' : 'Import from Spotify'}</button>}
-    {availability === 'available' && !disconnectPending && !flow && browserAlternative &&
+    {availability === 'available' && !!intentKey && !disconnectPending && !flow && browserAlternative &&
       <button type="button" className="singer-secondary-action" disabled={busy} onClick={() => void begin(true)}>Use Browser Instead</button>}
     {!!flow && flow.artists === undefined && <>
       <p role="status">Authorize on Spotify, then return to KaraBooth to finish.</p>
@@ -395,7 +415,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     </>}
     <button type="button" className="singer-destructive-action" disabled={disconnecting} onClick={() => void disconnect()}>
       {disconnectPending ? 'Retry Spotify Data Removal' : 'Disconnect Spotify and Remove Data'}</button>
-    <p className="mobile-quiet">Disconnect here to remove your imported data on every KaraBooth device. To revoke KaraBooth’s permission at Spotify, open Manage Spotify App Access and remove KaraBooth there.</p>
+    <p className="mobile-quiet">Disconnect here to remove your imported data from your account. To revoke permission at Spotify, open Manage Spotify App Access and remove KaraBooth there.</p>
     <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">Manage Spotify App Access</a>
     {disconnectPending && !note && <p role="status">Waiting for account removal confirmation.</p>}
     {note && <p role={error ? 'alert' : 'status'}>{note}</p>}

@@ -115,4 +115,3 @@ try {
   assert.deepEqual(deleted.replacement.pending, []);
   console.log('Real Chromium IndexedDB: all current/prior records scrubbed; unrelated fields retained; stale writes rejected; account archives deleted; new session opens clean cache.');
 } finally { await browser.close(); }
-

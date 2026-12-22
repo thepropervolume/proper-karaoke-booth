@@ -300,8 +300,10 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const owner = spotifyFlowBinding(accountKey, token);
         const imports = options.spotifyArtists;
         if (action === 'status') {
-          respond(response, 200, { enabled: !!imports,
-            ...(imports?.nativeAvailable && options.spotifyNativeAuth ? { nativeAuth: true } : {}),
+          const importEpoch = imports?.epoch(accountKey);
+          respond(response, 200, { enabled: !!importEpoch,
+            ...(importEpoch ? { importEpoch } : {}),
+            ...(importEpoch && imports?.nativeAvailable && options.spotifyNativeAuth ? { nativeAuth: true } : {}),
             // Disablement or a process restart necessarily drops all volatile lists.
             saved: imports?.list(accountKey) ?? null });
           return;
@@ -309,62 +311,60 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (!imports && action !== 'disconnect') throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
         if (!limits.take((action === 'disconnect' ? 'spotify-disconnect-account:' : 'spotify-account:') + accountKey, 120) ||
             action === 'start' && !limits.take('spotify-start:' + accountKey, 5, 60 * 60_000)) throw new HttpError(429, 'RATE_LIMITED');
-        const guard = action === 'start' ? imports?.guardStart(accountKey) : undefined;
-        try {
-          const input = await readJson(request, action === 'native-result' ? 8192 : 512, bodyTimeout);
-          if (controller.signal.aborted) return;
-          if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_REQUEST');
-          if (await options.mobileAccounts.coHostAccountKey(token) !== accountKey) throw new HttpError(401, 'UNAUTHORIZED');
-          if (controller.signal.aborted) return;
-          const fields = Object.keys(input).sort().join(',');
-          if (action === 'disconnect') {
-            if (fields) throw new HttpError(400, 'INVALID_REQUEST');
-            imports?.disconnect(accountKey);
-            respond(response, 200, { ok: true });
-            return;
-          }
-          if (action === 'start') {
-            const kind = (input as { kind?: unknown }).kind;
-            if (fields !== 'kind' || kind !== 'browser' && kind !== 'native') throw new HttpError(400, 'INVALID_REQUEST');
-            if (kind === 'native' && (!options.spotifyNativeAuth || !imports?.nativeAvailable)) throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
-            if (!guard?.current()) throw new HttpError(409, 'SPOTIFY_IMPORT_EXPIRED');
-            const started = imports!.start(owner, accountKey, kind);
-            if (!started) throw new HttpError(429, 'RATE_LIMITED');
-            respond(response, 200, started);
-            return;
-          }
-          const { flowId, accessToken } = input as { flowId?: unknown; accessToken?: unknown };
-          if (typeof flowId !== 'string' || !SPOTIFY_FLOW_ID.test(flowId) ||
-              fields !== (action === 'native-result' ? 'accessToken,flowId' : 'flowId'))
-            throw new HttpError(400, 'INVALID_REQUEST');
-          if (action === 'cancel') {
-            imports!.cancel(owner, flowId);
-            respond(response, 200, { ok: true });
-            return;
-          }
-          if (action === 'save') {
-            const saved = imports!.save(accountKey, owner, flowId);
-            if (!saved) throw new HttpError(409, 'SPOTIFY_IMPORT_EXPIRED');
-            respond(response, 200, saved);
-            return;
-          }
-          if (action === 'native-result' && (!options.spotifyNativeAuth || !imports!.nativeAvailable ||
-              typeof accessToken !== 'string' || !SPOTIFY_ACCESS_TOKEN.test(accessToken))) throw new HttpError(400, 'INVALID_REQUEST');
-          const result = action === 'native-result'
-            ? await imports!.nativeResult(owner, flowId, accessToken as string)
-            : await imports!.result(owner, flowId);
-          if (controller.signal.aborted) return;
-          if (!result) throw new HttpError(404, 'SPOTIFY_IMPORT_EXPIRED');
-          if (await options.mobileAccounts.coHostAccountKey(token) !== accountKey) {
-            imports!.cancelSession(accountKey, owner);
-            throw new HttpError(401, 'UNAUTHORIZED');
-          }
-          // A disconnect may occur during the account check above. Fetch the
-          // current status again without reusing a late provider result.
-          const current = imports!.peek(owner, flowId);
-          if (!current) throw new HttpError(404, 'SPOTIFY_IMPORT_EXPIRED');
-          respond(response, 200, action === 'native-result' && current.status === 'ready' ? { status: 'ready' } : current);
-        } finally { guard?.release(); }
+        const input = await readJson(request, action === 'native-result' ? 8192 : 512, bodyTimeout);
+        if (controller.signal.aborted) return;
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_REQUEST');
+        if (await options.mobileAccounts.coHostAccountKey(token) !== accountKey) throw new HttpError(401, 'UNAUTHORIZED');
+        if (controller.signal.aborted) return;
+        const fields = Object.keys(input).sort().join(',');
+        if (action === 'disconnect') {
+          if (fields) throw new HttpError(400, 'INVALID_REQUEST');
+          imports?.disconnect(accountKey);
+          respond(response, 200, { ok: true });
+          return;
+        }
+        if (action === 'start') {
+          const { kind, importEpoch } = input as { kind?: unknown; importEpoch?: unknown };
+          if (fields !== 'importEpoch,kind' || kind !== 'browser' && kind !== 'native' ||
+              typeof importEpoch !== 'string' || !SPOTIFY_FLOW_ID.test(importEpoch)) throw new HttpError(400, 'INVALID_REQUEST');
+          if (kind === 'native' && (!options.spotifyNativeAuth || !imports?.nativeAvailable)) throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
+          if (!imports!.permitsStart(accountKey, importEpoch)) throw new HttpError(409, 'SPOTIFY_IMPORT_EXPIRED');
+          const started = imports!.start(owner, accountKey, kind);
+          if (!started) throw new HttpError(429, 'RATE_LIMITED');
+          respond(response, 200, started);
+          return;
+        }
+        const { flowId, accessToken } = input as { flowId?: unknown; accessToken?: unknown };
+        if (typeof flowId !== 'string' || !SPOTIFY_FLOW_ID.test(flowId) ||
+            fields !== (action === 'native-result' ? 'accessToken,flowId' : 'flowId'))
+          throw new HttpError(400, 'INVALID_REQUEST');
+        if (action === 'cancel') {
+          imports!.cancel(owner, flowId);
+          respond(response, 200, { ok: true });
+          return;
+        }
+        if (action === 'save') {
+          const saved = imports!.save(accountKey, owner, flowId);
+          if (!saved) throw new HttpError(409, 'SPOTIFY_IMPORT_EXPIRED');
+          respond(response, 200, saved);
+          return;
+        }
+        if (action === 'native-result' && (!options.spotifyNativeAuth || !imports!.nativeAvailable ||
+            typeof accessToken !== 'string' || !SPOTIFY_ACCESS_TOKEN.test(accessToken))) throw new HttpError(400, 'INVALID_REQUEST');
+        const result = action === 'native-result'
+          ? await imports!.nativeResult(owner, flowId, accessToken as string)
+          : await imports!.result(owner, flowId, accountKey);
+        if (controller.signal.aborted) return;
+        if (!result) throw new HttpError(404, 'SPOTIFY_IMPORT_EXPIRED');
+        if (await options.mobileAccounts.coHostAccountKey(token) !== accountKey) {
+          imports!.cancelSession(accountKey, owner);
+          throw new HttpError(401, 'UNAUTHORIZED');
+        }
+        // A disconnect may occur during the account check above. Fetch the
+        // current status again without reusing a late provider result.
+        const current = imports!.peek(owner, flowId, accountKey);
+        if (!current) throw new HttpError(404, 'SPOTIFY_IMPORT_EXPIRED');
+        respond(response, 200, action === 'native-result' && current.status === 'ready' ? { status: 'ready' } : current);
         return;
       }
       if (accountRoute) {

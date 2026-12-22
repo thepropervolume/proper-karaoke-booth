@@ -24,7 +24,7 @@ import { clearDeletedSongbook, useAccountSongbook } from './useAccountSongbook';
 import { getPerformances, putPerformances } from './singer-performance-history';
 import { useGuestSongbook } from './useGuestSongbook';
 import { usePublicProfileSafety } from './usePublicProfileSafety';
-import { SpotifyArtistsControl } from './SpotifyArtistsControl';
+import { clearSpotifyDisconnectIntent, SpotifyArtistsControl } from './SpotifyArtistsControl';
 import { FavoriteArtists, PlaylistSharing, PublicProfileSettings, PublicSingerPage, SongbookDiscovery, SongbookSyncBanner,
   parsePublicProfileLink, type PublicProfileLink } from './SingerCommunity';
 import { findSongPreference, type SongbookOperation } from './songbook-operations';
@@ -1561,7 +1561,7 @@ export function SingerWorkspace({
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
-            if (outcome === 'deleted') { inbox.clearDeletedAccount(); void clearDeletedSongbook(accountSession.account.email, accountSession.token).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); if (pendingHistoryScope) putPerformances(pendingHistoryScope, []); }
+            if (outcome === 'deleted') { inbox.clearDeletedAccount(); clearSpotifyDisconnectIntent(accountBook.receipt?.ownerKey); void clearDeletedSongbook(accountSession.account.email, accountSession.token).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); if (pendingHistoryScope) putPerformances(pendingHistoryScope, []); }
             onAccountSessionEnded(token);
             setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
               'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
