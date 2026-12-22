@@ -400,7 +400,8 @@ try {
     assert.ok(await singer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await singer.setViewportSize({ width: 390, height: 844 });
-  checks.push('Four workspace destinations fit small phones and tablets, with Search last.');
+  checks.push('Four workspace destinations fit small phones and tablets, with Catalog last.');
+  console.log('QA checkpoint: compact dock and ordinary resize with an active search field');
 
   const iphone = await browser.newContext({ isMobile: true, hasTouch: true, colorScheme: 'light', serviceWorkers: 'block' });
   await iphone.route(origin + '/**', useLocalRelay);
@@ -517,6 +518,7 @@ try {
   const lightDrawer = phone.locator('.singer-side-drawer[data-side="menu"]');
   await phone.getByRole('button', { name: 'Room and account actions', exact: true }).tap();
   await lightDrawer.waitFor();
+  await phone.waitForTimeout(400);
   await phone.screenshot({ path: resolve(evidence, 'global-right-menu-light-390.png') });
   await lightDrawer.getByRole('button', { name: 'Close', exact: true }).tap();
   await phone.setViewportSize({ width: 320, height: 700 });
@@ -528,12 +530,18 @@ try {
   assert.ok(await lightBody.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'The light drawer does not horizontally overflow at 320px and 200% text.');
   await lightBody.evaluate(element => { element.scrollTop = element.scrollHeight; });
   const enlargedClose = await lightDrawer.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+  const enlargedIcon = await lightDrawer.getByRole('button', { name: 'Close', exact: true }).locator('ion-icon').boundingBox();
   assert.ok(enlargedClose && enlargedClose.y >= 20 && enlargedClose.y + enlargedClose.height < 700);
+  assert.ok(enlargedClose && enlargedIcon && enlargedIcon.x >= enlargedClose.x && enlargedIcon.x + enlargedIcon.width <= enlargedClose.x + enlargedClose.width &&
+    Math.abs(enlargedIcon.x + enlargedIcon.width / 2 - enlargedClose.x - enlargedClose.width / 2) <= 2,
+    'The close glyph stays centered inside its touch target at 200% text.');
+  await phone.waitForTimeout(400);
   await phone.screenshot({ path: resolve(evidence, 'global-right-menu-light-320-200.png') });
   await lightDrawer.getByRole('button', { name: 'Close', exact: true }).tap();
   await phone.evaluate(() => { document.documentElement.style.removeProperty('font-size'); });
   await phone.setViewportSize({ width: 390, height: 844 });
   await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } });
+  console.log('QA checkpoint: Light menu and 320px/200% fixed Close');
   await phone.getByRole('searchbox').fill('Oasis');
   const touchRow = phone.locator('.singer-search-swipe-row').filter({ hasText: 'Wonderwall' });
   await touchRow.waitFor();
@@ -723,6 +731,7 @@ try {
   await tab('Catalog');
   await refreshSearchRoom();
   checks.push('A genuine incoming offer from a compatible older host appears immediately across tabs with an unread count and remains in the same Notifications center from Account and the global menu.');
+  console.log('QA checkpoint: received offer toast, badge, Account and menu inbox');
   await idleRoomSearch();
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
@@ -779,6 +788,7 @@ try {
   await gestureDevice.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await gestureDevice.detach();
   checks.push('Horizontal edge gestures open the right global menu and left live Queue, with compact menu scrolling, Escape dismissal and explicit close.');
+  console.log('QA checkpoint: actual left and right touch gestures with sticky drawer header');
   await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
   // Use a synthetic image fixture for the canonical artwork URL; never contact a real provider.
   await singer.route('https://i.ytimg.com/vi/RoomTest001/hqdefault.jpg', route =>
@@ -1016,6 +1026,7 @@ try {
     action: 'offer', versionId: 'youtube_Video123456', targetId: 'fixture-singer',
   })));
   checks.push('The full-width singer offer expands in place, cancels back to the opener, and preserves the selected singer through a rejected offer and retry.');
+  console.log('QA checkpoint: song action hierarchy and retryable singer offer');
   await exactButton('Star Wonderwall').click();
   await singer.getByRole('button', { name: 'Remove Wonderwall from starred songs', pressed: true }).waitFor();
   assert.equal(show.state().queue.length, 0);
@@ -1116,6 +1127,7 @@ try {
   ambiguousStage = false;
   await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   checks.push('Queue, own turn and requests, the now-playing card, and title-only rotation entries open shared details with verified or explicitly selected versions.');
+  console.log('QA checkpoint: automatic key and tempo persistence and exact recording queue');
   await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
   const background = await singer.locator('.singer-stage-art').evaluate(async element => {
     const match = /url\("([^"]+)"\)/.exec(getComputedStyle(element).backgroundImage);
@@ -1178,6 +1190,7 @@ try {
   await singer.locator('#singer-mini-song').and(singer.locator(':focus')).waitFor();
   assert.equal(await singer.getByRole('searchbox').inputValue(), 'Oasis', 'Playlist lookup preserves the independent search.');
   checks.push('Saved playlist tracks, completed performance history, and the mini-player open shared details, restore focus on Back, and request the exact host recording without changing Search.');
+  console.log('QA checkpoint: playlist/history/mini-player navigation and exact queue recording');
   // A failed snapshot must mark the cached view stale without dropping the singer or replaying a command.
   await openRoomDetails();
   const snapshotRoute = '**/guest/snapshot';
@@ -1341,6 +1354,7 @@ try {
   await exactButton('Favorites for the Show 1 song').waitFor();
   assert.equal(await exactButton('After the Show 1 song').count(), 0);
   checks.push('Playlist actions start hidden and reveal Delete on the trailing side. Keyboard reorder and deletion survive reload. Title editing selects the heading text, retains heading styling, and supports Escape and persistent custom and Starred renames.');
+  console.log('QA checkpoint: reconnection and local playlist editing/reload');
   await tab('Rooms');
   await singer.getByRole('region', { name: 'Recently Joined', exact: true }).getByRole('button', { name: slug, exact: true }).click();
   const returningSheet = singer.locator('ion-modal.singer-sheet');
