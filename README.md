@@ -5,7 +5,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 ## Downloads
 
 - [KaraBooth Desktop for Windows, Linux and macOS](https://release.thepropervolume.com/booth/)
-- [KaraBooth 1.0.0 release notes and packages](https://release.thepropervolume.com/booth/v1.0.0/)
+- [KaraBooth 1.1.0 release notes and packages](https://release.thepropervolume.com/booth/v1.1.0/)
 - [KaraBooth Mobile Karaoke for iPhone and iPad](https://apps.apple.com/app/id6838505810)
 - [KaraBooth Mobile Karaoke for Android](https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke)
 
@@ -16,7 +16,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 - A host preview, customizable singer screen and bumper music between songs.
 - Phone requests through remote sessions and optional local-network singer screens.
 
-Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Dropbox, Google Drive and FTP/SFTP libraries prepare upcoming queued MP4s in the background. See the [source status](docs/source-status.md) for availability and limitations.
+Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Singa browser-assisted turns use the host’s own Singa account and shared song-page links. Dropbox, Google Drive and FTP/SFTP libraries prepare upcoming queued MP4s in the background. See the [source status](docs/source-status.md) for availability and limitations.
 
 ## Run from source
 
@@ -32,29 +32,41 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 1.0.0 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 1.1.0 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-1010521febb9.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-58d1d54ef891.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-8177a37e04d6.png)
+![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-aa26472f1e0d.png)
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-16885ae7326e.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-76ccca70ab1a.png)
+
+### Singa browser-assisted turns
+
+![KaraBooth Sources with the Singa browser-assisted form filled with fictional song details.](docs/screenshots/screenshot-booth-desktop-singa-source-df5603df71ee.png)
+
+![KaraBooth host workspace showing a staged fictional Singa song ready for a manual browser-assisted start.](docs/screenshots/screenshot-booth-desktop-singa-staged-faa70326cb8a.png)
+
+![KaraBooth host workspace with a fictional active Singa turn and explicit completion, skip and return controls.](docs/screenshots/screenshot-booth-desktop-singa-active-aa893e1736f0.png)
 
 ### Singer companion on mobile web
 
 | KaraFun Search | Host Library |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-search-58d607e0fc4b.png" width="240" alt="KaraBooth mobile Search with the enabled KaraFun source selected and fictional results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-host-library-a40662c290d3.png" width="240" alt="KaraBooth mobile Search with the host library selected and fictional song results."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-search-a9ff7d937e08.png" width="240" alt="KaraBooth mobile Search with the enabled KaraFun source selected and fictional results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-host-library-3fdc7f24a642.png" width="240" alt="KaraBooth mobile Search with the host library selected and fictional song results."> |
 
 | Song details | Live Queue |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-38224d8df586.png" width="240" alt="KaraBooth mobile song details showing a fictional KaraFun recording with its metadata and request controls."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-d45b679e991f.png" width="240" alt="KaraBooth mobile Live Queue showing a fictional performance, upcoming singers and the guest’s own turn."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-4d50e07ddb7f.png" width="240" alt="KaraBooth mobile song details showing a fictional KaraFun recording with its metadata and request controls."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-cb89490598f7.png" width="240" alt="KaraBooth mobile Live Queue showing a fictional performance, upcoming singers and the guest’s own turn."> |
+
+| Songs for You and Karaoke Wrapped | Reviewed public profile (sample account) |
+| --- | --- |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png" width="240" alt="KaraBooth mobile Songbook recommendations and annual performance summary with sample data."> | <img src="docs/screenshots/screenshot-booth-mobile-web-public-profile-4d5e3abfe759.png" width="240" alt="KaraBooth mobile public profile approved in an isolated review fixture, with sample favorites, playlist and performance history."> |
 
 ### Mobile companion on Android
 
