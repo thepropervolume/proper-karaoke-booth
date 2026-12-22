@@ -27,6 +27,7 @@ export class RemoteRelayScope {
   guests() { this.requireActive(); return this.queue.listGuests(this.scope); }
   sendDjAlert(input: unknown) { this.requireActive(); return this.queue.sendDjAlert(input, this.scope); }
   backgroundTurn(generation: string) { this.requireActive(); return this.queue.backgroundTurn(generation, this.scope); }
+  backgroundInbox(generation: string) { this.requireActive(); return this.queue.backgroundInbox(generation, this.scope); }
   /** Synchronously blocks access first; persistent revocation can be retried if it fails. */
   close(): void {
     this.active = false;

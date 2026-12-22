@@ -33,6 +33,11 @@ export class RemoteSingerInbox {
       WHERE room_key=? AND singer_id=? AND created_at>=? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(room, singerId, now - RETENTION_MS, MAX_SINGER_INBOX_EVENTS) as SingerInboxEvent[];
   }
+  recent(room: string, now: number): { id: string; kind: SingerInboxHostKind; singerId: string }[] {
+    return this.db.prepare(`SELECT id, kind, singer_id AS singerId FROM remote_singer_inbox
+      WHERE room_key=? AND created_at>? ORDER BY created_at DESC, rowid DESC LIMIT 500`)
+      .all(room, now - 120_000) as { id: string; kind: SingerInboxHostKind; singerId: string }[];
+  }
 
   directAlert(room: string, commandId: string, body: string, target: string | null, recipients: readonly string[], now: number): number {
     const fingerprint = digest([target, body]);

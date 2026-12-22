@@ -26,7 +26,7 @@ import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
 import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID } from '../domain/spotify-artists';
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
-import { BACKGROUND_ALERTS_HEADER, BACKGROUND_TURN_HEADER, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
+import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_TURN_HEADER, parseBackgroundInboxEvents, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
 import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../domain/singer-inbox';
 import type { BackgroundAlerts } from './background-alerts';
 import { pushConsentOwner, sha256 } from './push-identifiers';
@@ -41,7 +41,7 @@ type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly R
   mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence; spotifyArtists?: SpotifyArtistImports;
   backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
 const POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen)$/;
+const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen|inbox)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
@@ -221,7 +221,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           const token = bearer(request);
           const accountKey = token && options.mobileAccounts ? await options.mobileAccounts.coHostAccountKey(token) : undefined;
           if (token && !accountKey) throw new HttpError(401, 'UNAUTHORIZED');
-          respond(response, 200, { enabled: !!platforms.length, platforms, ...(accountKey ? { ownerKey: pushConsentOwner(accountKey) } : {}) }); return;
+          respond(response, 200, { enabled: !!platforms.length, platforms,
+            ...(platforms.length ? { inboxEvents: true } : {}), ...(accountKey ? { ownerKey: pushConsentOwner(accountKey) } : {}) }); return;
         }
         if (action === 'status' || request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
         if (!platforms.length || !options.backgroundAlerts || !options.mobileAccounts) throw new HttpError(503, 'PUSH_UNAVAILABLE');
@@ -448,8 +449,22 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (!ownerId && token && options.mobileEnabled) ownerId = mobile.authenticate(token);
         if (!token || !ownerId) { if (!limits.take('failed-host:' + client, 30)) throw new HttpError(429, 'RATE_LIMITED'); throw new HttpError(401, 'UNAUTHORIZED'); }
         if (!limits.take('owner:' + ownerId, 3_000) || host[1] === 'open' && !limits.take('open:' + ownerId, 120, 3_600_000)) throw new HttpError(429, 'RATE_LIMITED');
-        const input = await readJson(request, host[1] === 'reply' ? MAX_HOST_REPLY_BYTES : host[1] === 'screen' ? Math.ceil(SCREEN_FRAME_BYTES * 4 / 3) + 2048 : 8192, bodyTimeout);
+        const input = await readJson(request, host[1] === 'reply' ? MAX_HOST_REPLY_BYTES : host[1] === 'screen' ? Math.ceil(SCREEN_FRAME_BYTES * 4 / 3) + 2048 :
+          host[1] === 'inbox' ? 64 * 1024 : 8192, bodyTimeout);
         if (controller.signal.aborted) return;
+        if (host[1] === 'inbox') {
+          if (!options.backgroundAlerts) throw new HttpError(404, 'NOT_FOUND');
+          if (!input || typeof input !== 'object' || Array.isArray(input) ||
+              Object.keys(input).sort().join(',') !== 'events,generation,roomId') throw new HttpError(400, 'INVALID_INBOX_EVENTS');
+          const value = input as Record<string, unknown>;
+          const identity = parseRoomIdentity({ roomId: value.roomId, generation: value.generation });
+          const events = parseBackgroundInboxEvents(value.events);
+          if (!identity || !events) throw new HttpError(400, 'INVALID_INBOX_EVENTS');
+          const lease = await options.broker.screenLease(ownerId, identity);
+          if (controller.signal.aborted) return;
+          options.backgroundAlerts.observeInbox(lease, events);
+          respond(response, 200, { ok: true }); return;
+        }
         if (host[1] === 'screen') {
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_SCREEN');
           const value = input as Record<string, unknown>;
@@ -511,7 +526,10 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
             if (coHostMode === 'closed') options.backgroundAlerts?.pause(identity);
             else options.backgroundAlerts?.observe(lease, turn);
           } : undefined, singerInbox === '1');
-        if (options.backgroundAlerts) response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
+        if (options.backgroundAlerts) {
+          response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
+          response.setHeader(BACKGROUND_INBOX_HEADER, '1');
+        }
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }

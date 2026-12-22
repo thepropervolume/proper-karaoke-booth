@@ -1,5 +1,5 @@
 import { generationParticipant, requestPushEvent } from '../relay/push-identifiers';
-import type { BackgroundTurn } from '../domain/background-alerts';
+import type { BackgroundInboxEvent, BackgroundTurn } from '../domain/background-alerts';
 import { performerIds, partnerIds } from '../domain/performers';
 import { catalogQueryMatcher, normalizeGuestCatalogQuery, orderGuestCatalog, validCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
 import { isGuestSource, type SubscribedCatalogSource } from '../domain/guest-sources';
@@ -457,6 +457,24 @@ export class RemoteQueue {
   notifications(token: unknown, scope = '') {
     const { guest, state } = this.authorizedState(token, scope);
     return this.singerInbox.forSinger(this.moderationRoom(state, scope), guest.singerId, this.now());
+  }
+  backgroundInbox(generation: string, scope: string): BackgroundInboxEvent[] {
+    const state = this.state(), admitted = new Set(this.listGuests(scope).map(guest => guest.singerId));
+    const grouped = new Map<string, BackgroundInboxEvent>();
+    for (const row of this.singerInbox.recent(this.moderationRoom(state, scope), this.now())) {
+      if (!admitted.has(row.singerId)) continue;
+      const accountHash = this.singerIdentity(state.showId, row.singerId)?.accountHash;
+      if (!accountHash) continue;
+      const participant = generationParticipant(accountHash, generation);
+      let event = grouped.get(row.id);
+      if (!event) {
+        if (grouped.size >= 50) continue;
+        event = { eventKey: row.id, kind: row.kind, participants: [] };
+        grouped.set(row.id, event);
+      }
+      if (!event.participants.includes(participant)) event.participants.push(participant);
+    }
+    return [...grouped.values()];
   }
   /** Host-only IPC entry. Recipients are resolved from active room admissions, never client display names. */
   sendDjAlert(input: unknown, scope = ''): number {

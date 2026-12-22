@@ -3,7 +3,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
-import { parseBackgroundTurn, parsePushRegistration, encodeBackgroundTurn, type PushDelivery } from '../../src/domain/background-alerts';
+import { parseBackgroundInboxEvents, parseBackgroundTurn, parsePushDelivery, parsePushRegistration, encodeBackgroundTurn, type PushDelivery } from '../../src/domain/background-alerts';
 import { BackgroundAlerts, type BackgroundPushStore, type PushEvent } from '../../src/relay/background-alerts';
 import { accountPushHash, generationParticipant, pushConsentOwner, requestPushEvent, sha256 } from '../../src/relay/push-identifiers';
 import { apnsPayload, createPushGateway, fcmMessage, fcmPushProvider } from '../../src/relay/background-push-provider';
@@ -67,6 +67,35 @@ test('only a verified admission authorizes an account target; events dedupe and 
   alerts.close(room); await tick();
   assert.deepEqual(sent, ['favorite-room', 'my-turn']);
   alerts.stop();
+});
+
+test('private inbox push uses only admitted generation digests and deduplicates exact event IDs', async () => {
+  const { store, events } = fakeStore(), sent: string[] = [];
+  const alerts = new BackgroundAlerts(store, async value => { sent.push(value.kind); return 'sent'; }, async () => true);
+  const participant = generationParticipant(accountPushHash(42), room.generation);
+  const outsider = generationParticipant(accountPushHash(43), room.generation);
+  const message = { eventKey: 'e'.repeat(64), kind: 'dj-alert' as const, participants: [participant, outsider] };
+  assert.deepEqual(parseBackgroundInboxEvents([message]), [message]);
+  assert.equal(parseBackgroundInboxEvents([{ ...message, body: 'private' }]), null);
+  assert.equal(parseBackgroundInboxEvents([message, message]), null);
+  alerts.observe(room, null);
+  alerts.observeInbox(room, [message]); await tick();
+  assert.deepEqual(sent, ['favorite-room']);
+  alerts.admit(room, sha256('tpv-cohost-account-v1:42'));
+  alerts.observeInbox(room, [message]); await tick();
+  assert.deepEqual(sent, ['favorite-room', 'dj-alert']);
+  assert.deepEqual(events.at(-1)?.participants, [participant]);
+  alerts.observeInbox(room, [message]); await tick();
+  assert.deepEqual(sent, ['favorite-room', 'dj-alert']);
+  alerts.pause(room);
+  alerts.observeInbox(room, [{ ...message, eventKey: 'f'.repeat(64) }]); await tick();
+  assert.deepEqual(sent, ['favorite-room', 'dj-alert']);
+  alerts.stop();
+  const extended = { ...delivery, kind: 'dj-alert' as const, ownerKey: 'c'.repeat(64) };
+  assert.deepEqual(parsePushDelivery(extended), extended);
+  assert.deepEqual(fcmMessage(extended).message.data, { kind: 'dj-alert', eventKey: extended.eventKey, ownerKey: extended.ownerKey });
+  assert.equal(apnsPayload(extended).ownerKey, extended.ownerKey);
+  assert.equal(parsePushRegistration({ ...registration, favoriteRooms: false, myTurn: false, songRequests: true })?.songRequests, true);
 });
 
 test('a concurrent unsubscribe or closing room after the durable claim suppresses provider delivery', async () => {
@@ -153,7 +182,7 @@ test('native enrollment authenticates the account and advertises host capability
   });
   const path = '/v1/mobile/account/push/';
   try {
-    assert.deepEqual(JSON.parse((await call(path + 'status')).body), { enabled: true, platforms: ['ios'] });
+    assert.deepEqual(JSON.parse((await call(path + 'status')).body), { enabled: true, platforms: ['ios'], inboxEvents: true });
     assert.equal((await call(path + 'status', undefined, { token })).status, 200);
     assert.equal(JSON.parse((await call(path + 'status', undefined, { token })).body).ownerKey, registration.ownerKey);
     assert.equal((await call(path + 'register', { ...registration, ownerKey: 'a'.repeat(64) }, { origin, token })).status, 400);
@@ -166,6 +195,10 @@ test('native enrollment authenticates the account and advertises host capability
     const identity = { roomId: opened.roomId, generation: opened.generation };
     const polled = await call('/v1/relay/host/poll', identity, { token: host });
     assert.equal(polled.status, 200); assert.equal(polled.capability, '1');
+    const events = [{ eventKey: 'd'.repeat(64), kind: 'offer-received', participants: [generationParticipant(accountPushHash(42), identity.generation)] }];
+    assert.equal((await call('/v1/relay/host/inbox', { ...identity, events }, { token })).status, 401);
+    assert.equal((await call('/v1/relay/host/inbox', { ...identity, events: [{ ...events[0], body: 'private' }] }, { token: host })).status, 400);
+    assert.equal((await call('/v1/relay/host/inbox', { ...identity, events }, { token: host })).status, 200);
     assert.equal((await call('/v1/relay/host/poll', identity, { token: host, headers: { 'x-tpv-background-turn': 'invalid' } })).status, 200);
   } finally { await relay.stop(); }
 });

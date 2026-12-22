@@ -73,6 +73,18 @@ test('MySQL background alerts preserve account isolation and exact turn digests'
     assert.equal(results.filter(Boolean).length, 1);
     const receipt = results.find(Boolean);
     assert.ok(receipt);
+    assert.equal(receipt.ownerKey, sha256('tpv-private-songbook-owner-v1:' + alice.account.id));
+    const directed: PushEvent = { ...turn, eventKey: sha256('directed'), kind: 'offer-received' };
+    const dj: PushEvent = { ...turn, eventKey: sha256('dj alert'), kind: 'dj-alert' };
+    assert.deepEqual(await push.recipients(directed, '', now), []);
+    assert.deepEqual(await push.recipients(dj, '', now), []);
+    assert.ok(await push.register(alice.session, { ...alice.registration, songRequests: true, djAlerts: false }, now));
+    assert.deepEqual(await push.recipients(directed, '', now), [installation]);
+    assert.deepEqual(await push.recipients(dj, '', now), []);
+    assert.ok(await push.claim(installation, directed, now));
+    assert.equal(await push.claim(installation, directed, now), null);
+    assert.ok(await push.register(alice.session, { ...alice.registration, songRequests: true, djAlerts: true }, now));
+    assert.deepEqual(await push.recipients(dj, '', now), [installation]);
     assert.equal(await push.stillEligible(installation, receipt.tokenHash, turn, now), true);
     const nextTurn = { ...turn, eventKey: sha256('next turn') };
     assert.equal(await push.claim(installation, nextTurn, now + 1_000), null);

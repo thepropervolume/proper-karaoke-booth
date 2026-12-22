@@ -1,4 +1,4 @@
-import type { BackgroundTurn, PushAlertKind, PushDelivery, PushRegistration } from '../domain/background-alerts';
+import type { BackgroundInboxEvent, BackgroundTurn, PushAlertKind, PushDelivery, PushRegistration } from '../domain/background-alerts';
 import { BACKGROUND_ALERT_TTL_SECONDS } from '../domain/background-alerts';
 import { favoritePushEvent, generationParticipant, sha256 } from './push-identifiers';
 
@@ -14,7 +14,7 @@ export interface BackgroundPushStore {
   discard(installationHash: string, tokenHash: string): Promise<void>;
 }
 export type PushProvider = (delivery: PushDelivery) => Promise<'sent' | 'gone'>;
-type Observed = { room: PushRoom; deadline: number; turn: string | null; admitted: Set<string> };
+type Observed = { room: PushRoom; deadline: number; turn: string | null; admitted: Set<string>; inbox: Map<string, Set<string>> };
 type Pending = { event: PushEvent; deadline: number };
 const MAX_ROOMS = 250, MAX_PENDING = 500, PAGE = 128;
 
@@ -38,9 +38,23 @@ export class BackgroundAlerts {
     const participants = turn?.participants.filter(participant => admitted.has(participant)).sort() ?? [];
     const scopedEvent = turn ? sha256('tpv-push-event-v1:' + key + ':' + turn.event) : null;
     const turnKey = scopedEvent && participants.length ? [scopedEvent, ...participants].join(',') : null;
-    this.rooms.set(key, { room, deadline, turn: turnKey, admitted });
+    this.rooms.set(key, { room, deadline, turn: turnKey, admitted, inbox: prior?.inbox ?? new Map() });
     if (!prior) this.enqueue({ event: { room, kind: 'favorite-room', eventKey: favoritePushEvent(room.roomId, room.generation), participants: [] }, deadline });
     if (scopedEvent && turnKey && prior?.turn !== turnKey) this.enqueue({ event: { room, kind: 'my-turn', eventKey: scopedEvent, participants }, deadline });
+  }
+  observeInbox(room: PushRoom, events: readonly BackgroundInboxEvent[]): void {
+    const seen = this.rooms.get(room.roomId + ':' + room.generation), now = this.now();
+    if (this.stopped || !seen || now >= seen.deadline || room.expiresAt <= now) return;
+    for (const event of events) {
+      if (this.pending.length >= MAX_PENDING) break;
+      const prior = seen.inbox.get(event.eventKey) ?? new Set<string>();
+      const participants = event.participants.filter(participant => seen.admitted.has(participant) && !prior.has(participant));
+      if (!participants.length) continue;
+      participants.forEach(participant => prior.add(participant));
+      seen.inbox.set(event.eventKey, prior);
+      while (seen.inbox.size > 1000) seen.inbox.delete(seen.inbox.keys().next().value!);
+      this.enqueue({ event: { ...event, room, participants }, deadline: Math.min(seen.deadline, room.expiresAt) });
+    }
   }
 
   // Only the relay's successful authenticated guest join can authorize this target.
@@ -95,9 +109,9 @@ export class BackgroundAlerts {
           const recipient = await this.store.claim(installation, item.event, this.now());
           if (!recipient || !this.current(item) || !await this.verify(item.event.room).catch(() => false) ||
               !await this.store.stillEligible(installation, recipient.tokenHash, item.event, this.now()) || !this.current(item)) return;
-          const { platform, deviceToken, kind, eventKey } = recipient;
+          const { platform, deviceToken, kind, eventKey, ownerKey } = recipient;
           try {
-            if (await this.provider({ platform, deviceToken, kind, eventKey }) === 'gone')
+            if (await this.provider({ platform, deviceToken, kind, eventKey, ...(ownerKey ? { ownerKey } : {}) }) === 'gone')
               await this.store.discard(installation, recipient.tokenHash);
           } catch { /* Provider delivery is best effort and independent of live karaoke. */ }
         }));

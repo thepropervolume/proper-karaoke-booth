@@ -3,13 +3,13 @@ import type { PushRegistration } from '../domain/background-alerts';
 import type { BackgroundPushStore, PushEvent, PushRecipient } from './background-alerts';
 import { accountPushHash, pushConsentOwner, sha256 } from './push-identifiers';
 
-type Device = RowDataPacket & { installationHash: string; tokenHash: string; deviceToken: string; platform: 'ios' | 'android' };
-const DEVICE_COLUMNS = 'd.installation_hash AS installationHash,d.token_hash AS tokenHash,d.device_token AS deviceToken,d.platform';
+type Device = RowDataPacket & { installationHash: string; tokenHash: string; deviceToken: string; platform: 'ios' | 'android'; accountId: number };
+const DEVICE_COLUMNS = 'd.installation_hash AS installationHash,d.token_hash AS tokenHash,d.device_token AS deviceToken,d.platform,d.account_id AS accountId';
 
 function eligibility(event: PushEvent) {
   return event.kind === 'favorite-room'
     ? { clause: `d.favorite_rooms=1 AND JSON_CONTAINS(IF(JSON_VALID(b.data_json), b.data_json, '{}'), JSON_OBJECT('slug', ?), '$.favoriteRooms')=1`, values: [event.room.slug] }
-    : { clause: `d.my_turn=1 AND SHA2(CONCAT(CAST('tpv-push-participant-v1:' AS BINARY), CAST(? AS BINARY), CAST(':' AS BINARY), CAST(d.account_hash AS BINARY)), 256) IN (${event.participants.map(() => '?').join(',')})`,
+    : { clause: `${event.kind === 'my-turn' ? 'd.my_turn' : event.kind === 'dj-alert' || event.kind === 'system' ? 'd.dj_alerts' : 'd.song_requests'}=1 AND SHA2(CONCAT(CAST('tpv-push-participant-v1:' AS BINARY), CAST(? AS BINARY), CAST(':' AS BINARY), CAST(d.account_hash AS BINARY)), 256) IN (${event.participants.map(() => '?').join(',')})`,
       values: [event.room.generation, ...event.participants] };
 }
 const joined = 'FROM booth_push_devices d INNER JOIN booth_account_sessions s ON s.token_hash=d.session_hash AND s.account_id=d.account_id LEFT JOIN booth_account_songbooks b ON b.account_id=d.account_id';
@@ -18,7 +18,7 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
   private lastCleanup = 0;
   constructor(private readonly pool: Pool) {}
   async check() {
-    await this.pool.execute(`SELECT ${DEVICE_COLUMNS},d.account_id,d.account_hash,d.favorite_rooms,d.my_turn,d.session_hash,d.updated_at FROM booth_push_devices d LIMIT 0`);
+    await this.pool.execute(`SELECT ${DEVICE_COLUMNS},d.account_hash,d.favorite_rooms,d.my_turn,d.song_requests,d.dj_alerts,d.session_hash,d.updated_at FROM booth_push_devices d LIMIT 0`);
     await this.pool.execute('SELECT installation_hash,event_key,kind,expires_at FROM booth_push_receipts LIMIT 0');
     await this.pool.execute('SELECT data_json FROM booth_account_songbooks LIMIT 0');
     const [rows] = await this.pool.execute<(RowDataPacket & { tableName: string; referenced: string })[]>(`
@@ -54,14 +54,14 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
         const [count] = await connection.execute<(RowDataPacket & { total: number })[]>(
           'SELECT COUNT(*) AS total FROM booth_push_devices WHERE account_id=?', [accountId]);
         if (Number(count[0].total) >= 8) { await connection.rollback(); return false; }
-        await connection.execute(`INSERT INTO booth_push_devices (installation_hash,token_hash,account_id,session_hash,account_hash,platform,device_token,favorite_rooms,my_turn,updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?)`, [installation, tokenHash, accountId, sessionHash, accountPushHash(accountId),
-          registration.platform, registration.deviceToken, registration.favoriteRooms, registration.myTurn, now]);
+        await connection.execute(`INSERT INTO booth_push_devices (installation_hash,token_hash,account_id,session_hash,account_hash,platform,device_token,favorite_rooms,my_turn,song_requests,dj_alerts,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, [installation, tokenHash, accountId, sessionHash, accountPushHash(accountId),
+          registration.platform, registration.deviceToken, registration.favoriteRooms, registration.myTurn, registration.songRequests === true, registration.djAlerts === true, now]);
       } else {
         await connection.execute('DELETE FROM booth_push_devices WHERE token_hash=? AND installation_hash<>?', [tokenHash, installation]);
-        await connection.execute(`UPDATE booth_push_devices SET token_hash=?,session_hash=?,platform=?,device_token=?,favorite_rooms=?,my_turn=?,updated_at=?
+        await connection.execute(`UPDATE booth_push_devices SET token_hash=?,session_hash=?,platform=?,device_token=?,favorite_rooms=?,my_turn=?,song_requests=?,dj_alerts=?,updated_at=?
           WHERE installation_hash=? AND account_id=?`, [tokenHash, sessionHash, registration.platform, registration.deviceToken,
-          registration.favoriteRooms, registration.myTurn, now, installation, accountId]);
+          registration.favoriteRooms, registration.myTurn, registration.songRequests === true, registration.djAlerts === true, now, installation, accountId]);
       }
       await connection.commit(); return true;
     } catch (error) { await connection.rollback(); throw error; }
@@ -74,7 +74,7 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
   }
 
   async recipients(event: PushEvent, after: string, now: number): Promise<string[]> {
-    if (event.kind === 'my-turn' && !event.participants.length) return [];
+    if (event.kind !== 'favorite-room' && !event.participants.length) return [];
     if (now - this.lastCleanup > 60_000) {
       this.lastCleanup = now;
       await this.pool.execute('DELETE FROM booth_push_receipts WHERE expires_at<=? LIMIT 1000', [now]);
@@ -106,7 +106,8 @@ export class MySqlBackgroundPushStore implements BackgroundPushStore {
       await connection.execute('INSERT INTO booth_push_receipts (installation_hash,event_key,kind,expires_at) VALUES (?,?,?,?)',
         [installationHash, event.eventKey, event.kind, now + 24 * 60 * 60_000]);
       await connection.commit();
-      return { ...rows[0], kind: event.kind, eventKey: event.eventKey };
+      const { accountId, ...device } = rows[0];
+      return { ...device, kind: event.kind, eventKey: event.eventKey, ownerKey: sha256('tpv-private-songbook-owner-v1:' + accountId) };
     } catch (error) {
       await connection.rollback();
       if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_DUP_ENTRY') return null;
