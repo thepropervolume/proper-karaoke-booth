@@ -25,8 +25,7 @@ export function useSingerDrawerSwipe(workspace: React.RefObject<HTMLElement | nu
     const cancel = () => { start = undefined; };
     const touchStart = (event: TouchEvent) => {
       cancel();
-      if (event.touches.length !== 1 || (event.target instanceof Element && event.target.closest(gestureExcluded)) ||
-          document.activeElement?.matches('input,textarea,select,[contenteditable="true"]')) return;
+      if (event.touches.length !== 1 || (event.target instanceof Element && event.target.closest(gestureExcluded))) return;
       const touch = event.touches[0];
       if (touch.clientX <= EDGE_WIDTH || touch.clientX >= window.innerWidth - EDGE_WIDTH)
         start = { x: touch.clientX, y: touch.clientY, id: touch.identifier, at: performance.now() };

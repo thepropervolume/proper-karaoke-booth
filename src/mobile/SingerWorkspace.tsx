@@ -997,6 +997,7 @@ export function SingerWorkspace({
   const accountName = connectName || 'Guest';
   const heading = titles[tab];
   const label = roomName || room?.slug || 'Your Room';
+  const catalogRoomLabel = snapshot?.roomBrand || label;
   const lockScreen = useSingerLiveActivity(roomLive && !kiosk,
     !!room && joined && !kiosk && retainedActivityRoom === room.number, label, playing, turn, turnMinutes);
   const haptics = useSingerHaptics(!kiosk, guest, turn, roomLive);
@@ -1359,7 +1360,7 @@ export function SingerWorkspace({
             searchBox.current?.focus();
           }}><IonIcon icon={closeCircle} aria-hidden="true" /></button>}
         </form>
-        <p className="singer-search-scope mobile-quiet">{joined ? 'Room catalog · ' + (room?.slug && label !== room.slug ? label + ' (' + room.slug + ')' : label) : 'Public catalogs · Browse and save songs'}</p>
+        <p className="singer-search-scope mobile-quiet">{joined ? 'Room catalog · ' + (room?.slug && catalogRoomLabel !== room.slug ? catalogRoomLabel + ' (' + room.slug + ')' : catalogRoomLabel) : 'Public catalogs · Browse and save songs'}</p>
         <SingerNotificationInvitation controller={notifications} />
         {!joined && !online && <p role="status">You’re offline. Your saved playlists are still available.</p>}
         {!queryReady && (joined || canBrowseKaraokeNerds) && <div className="singer-browse-libraries" aria-label="Browse a library" role="group">
