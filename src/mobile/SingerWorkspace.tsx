@@ -345,23 +345,31 @@ export function SingerWorkspace({
       roomRules?.acceptedAt === null ||
       (tab !== 'room' && tab !== 'library' && !(roomLive && tab === 'queue')),
   });
-  const historyScope = accountBook.receipt?.ownerKey ? 'account-' + accountBook.receipt.ownerKey : '';
-  const deviceHistory = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : historyScope, room?.id);
+  const pendingHistoryScope = account && accountBook.tokenProof ? 'pending-' + accountBook.tokenProof : '';
+  const historyScope = accountBook.receipt?.ownerKey ? 'account-' + accountBook.receipt.ownerKey : pendingHistoryScope;
+  const deviceHistory = useSingerHistory(kiosk || account && !historyScope ? null : snapshot, requestNames.current, kiosk ? '' : historyScope, room?.id);
   const legacyHistory = useMemo(() => account ? getPerformances(account.email) : [], [account?.email]);
-  const history = account ? accountBook.data.history : deviceHistory;
+  const pendingHistory = useMemo(() => historyScope !== pendingHistoryScope && pendingHistoryScope ? getPerformances(pendingHistoryScope) : [],
+    [historyScope, pendingHistoryScope]);
+  const accountHistory = useMemo(() => {
+    const combined = new Map(accountBook.data.history.map(item => [item.key, item]));
+    for (const item of [...pendingHistory, ...deviceHistory]) if (!combined.has(item.key)) combined.set(item.key, item);
+    return [...combined.values()].sort((a, b) => b.observedAt - a.observedAt).slice(0, 200);
+  }, [accountBook.data.history, deviceHistory, pendingHistory]);
+  const history = account ? accountHistory : deviceHistory;
   const historySyncing = useRef('');
-  const historyKeys = account ? history.map(item => item.key).join('|') : '';
+  const historyKeys = account ? accountBook.data.history.map(item => item.key).join('|') : '';
   useEffect(() => {
-    if (!account || !accountBook.ready || !deviceHistory.length) return;
+    if (!account || !accountBook.ready || !accountBook.receipt) return;
     const known = new Set(accountBook.data.history.map(item => item.key));
     const oldest = accountBook.data.history.length >= 200 ? Math.min(...accountBook.data.history.map(item => item.observedAt)) : 0;
-    const missing = deviceHistory.filter(item => !known.has(item.key) && item.observedAt >= oldest);
+    const missing = accountHistory.filter(item => !known.has(item.key) && item.observedAt >= oldest);
     if (!missing.length) { historySyncing.current = ''; return; }
     const identity = account.email + ':' + historyScope + ':' + missing.map(item => item.key).join('|');
     if (historySyncing.current === identity) return;
     historySyncing.current = identity;
-    void accountBook.apply({ type: 'history', entries: missing }).catch(error => setBookFeedback(error.message));
-  }, [account?.email, accountBook.ready, deviceHistory, historyKeys, historyScope]);
+    void accountBook.apply({ type: 'history', entries: missing }).catch(error => { historySyncing.current = ''; setBookFeedback(error.message); });
+  }, [account?.email, accountBook.ready, accountBook.receipt, accountHistory, historyKeys, historyScope]);
   const visibleBook: SingerSongbook = { ...book.data, playlists: store.profile.playlists, history: [...history] };
   const connectName = account ? account.name : name ?? store.profile.displayName;
   const rememberedJoinRules = sheet?.kind === 'join' && remembersRoomRules(sheetValue);
@@ -1498,7 +1506,7 @@ export function SingerWorkspace({
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
-            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); }
+            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); if (pendingHistoryScope) putPerformances(pendingHistoryScope, []); }
             onAccountSessionEnded(token);
             setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
               'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
