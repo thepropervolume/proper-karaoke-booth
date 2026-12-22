@@ -1660,7 +1660,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 .singer-song-details dt { color: var(--muted); }
 .singer-song-details dd { margin: 0; overflow-wrap: anywhere; text-align: end; }
-.singer-request-adjustments { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.4rem), 1fr)); gap: .65rem; margin: .75rem 0; }
+.singer-request-adjustments { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .65rem; margin: .75rem 0; }
 .singer-request-adjustments > div { display: grid; gap: .3rem; min-inline-size: 0; }
 .singer-adjustment-label { font-size: .94rem; color: var(--text); font-weight: 700; }
 .singer-adjustment-stepper { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: .25rem; align-items: center; }
