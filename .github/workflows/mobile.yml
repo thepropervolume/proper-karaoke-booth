@@ -88,7 +88,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   ios:
-    # The desktop job completes first; use a separate ephemeral registration.
+    # The desktop completes first; register a separate ephemeral runner with --no-default-labels and this job label.
     if: >-
       ${{
       !inputs.apple_dedicated_runner ||
@@ -98,7 +98,7 @@ jobs:
        github.workflow_ref == format('{0}/.github/workflows/release.yml@refs/heads/{1}', github.repository, github.event.repository.default_branch) &&
        inputs.commit == github.sha)
       }}
-    runs-on: ${{ inputs.apple_dedicated_runner && fromJSON(format('["self-hosted","macOS","ARM64","tpv-booth-release-arm64-{0}-{1}-ios"]', github.run_id, github.run_attempt)) || inputs.apple_hosted_fallback && 'macos-26' || 'xcode-27' }}
+    runs-on: ${{ inputs.apple_dedicated_runner && format('tpv-booth-release-arm64-{0}-{1}-ios', github.run_id, github.run_attempt) || inputs.apple_hosted_fallback && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 35
     outputs:
       stage-attempt: ${{ steps.upload.outputs.attempt }}
