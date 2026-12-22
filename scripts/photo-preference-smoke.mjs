@@ -68,6 +68,39 @@ const env = { ...process.env, TPV_QA_PROFILE: profile, TPV_QA_ENTRY: join(repo, 
 delete env.ELECTRON_RUN_AS_NODE;
 let app;
 const screenshot = (host, name) => host.screenshot({ path: join(output, name + '.png') });
+const nativeScreenshot = async name => {
+  const compact = await app.evaluate(async ({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/'));
+    return (await window.webContents.capturePage()).toPNG().toString('base64');
+  });
+  await writeFile(join(output, name + '.png'), Buffer.from(compact, 'base64'));
+};
+const resizeHost = async (host, width, height, hostZoom) => {
+  await app.evaluate(({ BrowserWindow }, { width, height }) => BrowserWindow.getAllWindows()
+    .find(window => window.webContents.getURL().includes('/renderer/')).setContentSize(width, height), { width, height });
+  await host.evaluate(zoom => window.tpv.saveSettings({ hostZoom: zoom }), hostZoom);
+  await host.waitForFunction(({ width, hostZoom }) => Math.abs(window.innerWidth - width / (hostZoom / 100)) < 5, { width, hostZoom });
+};
+const nextPaint = host => host.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+const verifyNoticePlacement = async host => {
+  const value = await host.evaluate(() => {
+    const stack = document.querySelector('.photo-review-notices'), main = document.querySelector('.main-panel');
+    const nav = document.querySelector('.sidebar'), transport = document.querySelector('.host-playback-rail');
+    const rect = element => { const { left, right, top, bottom } = element.getBoundingClientRect(); return { left, right, top, bottom }; };
+    const stackRect = rect(stack), mainRect = rect(main);
+    const navRect = rect(nav), transportRect = rect(transport);
+    const intersects = (first, second) => first.left < second.right && first.right > second.left && first.top < second.bottom && first.bottom > second.top;
+    const icon = stack.querySelector('.host-notice > svg').getBoundingClientRect();
+    const action = stack.querySelector('.host-notice__primary').firstElementChild.getBoundingClientRect();
+    return { stackRect, mainRect, navRect, transportRect,
+      correct: stackRect.left >= mainRect.left + 11 && stackRect.right <= mainRect.right - 11 &&
+        stackRect.top >= mainRect.top + 11 && stackRect.bottom <= mainRect.bottom - 11 &&
+        !intersects(stackRect, navRect) && !intersects(stackRect, transportRect) &&
+        action.left - icon.right <= 15 };
+  });
+  assert.equal(value.correct, true, JSON.stringify(value));
+};
+
 async function launch() {
   app = await electron.launch({ executablePath: require('electron'), args: [bootstrap, `--user-data-dir=${profile}`, '--mute-audio'],
     cwd: repo, env, timeout: 30000 });
@@ -112,9 +145,18 @@ try {
   await dialog.getByRole('radio', { name: 'Allow live photos', exact: true }).waitFor();
   assert.equal(await dialog.getByRole('radio', { name: 'Allow live photos', exact: true }).isChecked(), true);
   await screenshot(host, 'preferences-day-live');
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/')).setContentSize(780, 600));
-  await host.evaluate(() => window.tpv.saveSettings({ hostZoom: 140 }));
-  await host.waitForFunction(() => window.innerWidth < 600);
+  await resizeHost(host, 780, 600, 140);
+  const verifyPreferenceSpacing = async () => {
+    const gap = await host.evaluate(() => {
+      const search = document.querySelector('.settings-search').getBoundingClientRect();
+      const body = document.querySelector('.settings-groups').getBoundingClientRect();
+      const actions = document.querySelector('.settings-actions').getBoundingClientRect();
+      return [body.top - search.bottom, actions.top - body.bottom];
+    });
+    assert.ok(gap.every(distance => distance >= 9), JSON.stringify(gap));
+  };
+  await verifyPreferenceSpacing();
+  await nativeScreenshot('preferences-day-live-compact-top');
   await dialog.locator('.settings-groups').evaluate(element => { element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight - 22); });
   await host.waitForFunction(() => {
     const input = document.querySelector('input[name="photo-display-preference"]:checked');
@@ -123,14 +165,10 @@ try {
     const radio = input.getBoundingClientRect(), panel = body.getBoundingClientRect();
     return panel.top <= radio.top && radio.bottom <= panel.bottom;
   });
-  await host.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const compact = await app.evaluate(async ({ BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/'));
-    return (await window.webContents.capturePage()).toPNG().toString('base64');
-  });
-  await writeFile(join(output, 'preferences-day-live-compact.png'), Buffer.from(compact, 'base64'));
-  await host.evaluate(() => window.tpv.saveSettings({ hostZoom: 100 }));
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/renderer/')).setContentSize(1424, 815));
+  await nextPaint(host);
+  await verifyPreferenceSpacing();
+  await nativeScreenshot('preferences-day-live-compact');
+  await resizeHost(host, 1424, 815, 100);
   await dialog.getByRole('radio', { name: 'Review before display', exact: true }).check();
   await dialog.getByRole('button', { name: 'Save preferences', exact: true }).click();
   await verifyMode(host, true); await dialog.waitFor({ state: 'hidden' });
@@ -175,11 +213,29 @@ try {
   };
   await button(host, 'Library').click();
   const firstCommand = await submit(first);
-  const alerts = host.locator('.host-notices');
+  const alerts = host.locator('.photo-review-notices');
   await alerts.getByRole('region', { name: 'Photo from QA Singer One' }).waitFor();
   await submit(second);
   await alerts.getByRole('region', { name: 'Photo from QA Singer Two' }).waitFor();
+  await verifyNoticePlacement(host);
   await screenshot(host, 'two-pending-notices-night');
+  await resizeHost(host, 780, 600, 140);
+  // Every existing workspace action remains clickable while two alerts are present.
+  for (const name of ['Requests', 'Singers', 'Live Queue', 'Library']) {
+    await host.locator(`.nav-item[aria-label="${name}"]`).click();
+    assert.equal(await host.locator(`.nav-item[aria-label="${name}"]`).getAttribute('aria-current'), 'page');
+  }
+  await host.evaluate(() => {
+    // The compact stacked workspace has a sticky transport. Scroll its main
+    // cell into the visible region, just as a host scrolling to the library.
+    const stack = document.querySelector('.photo-review-notices').getBoundingClientRect();
+    const rail = document.querySelector('.host-playback-rail').getBoundingClientRect();
+    const app = document.querySelector('.app');
+    app.scrollTop += Math.max(0, stack.bottom - rail.top + 12);
+  });
+  await nextPaint(host);
+  await verifyNoticePlacement(host);
+  await nativeScreenshot('two-pending-notices-night-compact');
   await alerts.getByRole('button', { name: 'Dismiss Photo from QA Singer One', exact: true }).click();
   assert.equal((await privateState(host)).pending.length, 2);
   assert.equal(await alerts.getByRole('region', { name: 'Photo from QA Singer One' }).count(), 0);
@@ -187,6 +243,7 @@ try {
   assert.equal(await alerts.getByRole('region', { name: 'Photo from QA Singer One' }).count(), 0);
   await alerts.getByRole('button', { name: 'Review Photos', exact: true }).click();
   await host.getByRole('heading', { name: 'Photo Review', exact: true }).waitFor();
+  await resizeHost(host, 1424, 815, 100);
   await mode(host, false).click();
   await verifyMode(host, false);
   const after = await privateState(host);

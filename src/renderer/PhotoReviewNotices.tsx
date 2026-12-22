@@ -16,8 +16,10 @@ export function PhotoReviewNotices({ pending, onReview }: {
     });
   }, [pending]);
 
-  return <>{pending.filter(photo => !dismissed.has(photo.id)).map(photo =>
+  const visible = pending.filter(photo => !dismissed.has(photo.id));
+  if (!visible.length) return null;
+  return <aside className="photo-review-notices" aria-label="Photo review notifications">{visible.map(photo =>
     <HostNotice key={photo.id} title="Photo waiting for review" label={`Photo from ${photo.singer}`}
       message={`${photo.singer} submitted a photo.`} action={{ label: 'Review Photos', run: onReview }}
-      onDismiss={() => setDismissed(current => new Set([...current, photo.id]))} />)}</>;
+      onDismiss={() => setDismissed(current => new Set([...current, photo.id]))} />)}</aside>;
 }

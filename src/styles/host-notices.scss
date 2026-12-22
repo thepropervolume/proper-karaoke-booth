@@ -1,3 +1,38 @@
+// The photo stack occupies the main workspace grid cell, independent of its
+// contents and scroll position. Existing general-purpose alerts retain their position.
+.photo-review-notices {
+  grid-column: 3;
+  grid-row: 2;
+  align-self: end;
+  justify-self: start;
+  z-index: 3;
+  width: min(24rem, calc(100% - 24px));
+  min-height: 0;
+  max-height: calc(100% - 24px);
+  margin: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.photo-review-notices > .host-notice { flex: none; }
+.photo-review-notices .host-notice__primary {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  justify-items: start;
+}
+.app[data-library-hidden] > .photo-review-notices { grid-column: 3 / -1; }
+@media (max-width: 850px) {
+  .app > .photo-review-notices { grid-column: 1; grid-row: 3; }
+  .app[data-library-hidden]:not([data-right-hidden]) > .photo-review-notices { grid-column: 1; grid-row: 4; }
+  .photo-review-notices .host-notice__primary {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    column-gap: 8px;
+    align-items: start;
+  }
+  .photo-review-notices .host-notice__primary > strong { grid-column: 1 / -1; }
+}
 .host-notices {
   position: fixed;
   bottom: 12px;
