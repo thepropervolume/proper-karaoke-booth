@@ -1548,7 +1548,8 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-song-screen {
   --song-action-height: max(48px, 3.25rem);
 }
-.singer-song-screen .singer-screen-heading { flex-wrap: nowrap; }
+.singer-song-screen .singer-screen-heading { flex-wrap: wrap; }
+.singer-song-screen .singer-brand-action { margin-inline-start: auto; }
 .singer-song-screen .singer-screen-heading h1 { min-inline-size: 0; font-size: 1.9rem; line-height: 1.12; }
 .singer-song-screen .singer-screen-heading h1:focus { outline: none; }
 .singer-sheet-scroll { --background: var(--bg); --color: var(--text); }
@@ -1732,3 +1733,5 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-drawer-section { margin-block-end: 1.25rem; }
 .singer-drawer-section h3 { margin: 0 0 .65rem; color: var(--muted); font-size: .95rem; overflow-wrap: anywhere; }
 .singer-drawer-section .singer-invite-actions { margin-block-start: .6rem; }
+
+.singer-workspace[data-keyboard="true"] .singer-workspace-dock { display: none; }

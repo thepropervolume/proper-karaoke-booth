@@ -1089,6 +1089,27 @@ export function SingerWorkspace({
   const lastUpdated = guest?.lastUpdatedAt ? new Date(guest.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
   const closePlayer = () => goBack({ tab: 'queue', playlist: null, sheet: null });
   const songSelected = sheet?.kind === 'song' && !revokedSongSheet;
+  const [softKeyboard, setSoftKeyboard] = useState(false);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let baseline = viewport.height;
+    let width = viewport.width;
+    const update = () => {
+      const editing = !!document.activeElement?.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]),textarea,[contenteditable="true"]');
+      if (Math.abs(viewport.width - width) > 80) { width = viewport.width; baseline = viewport.height; }
+      if (!editing) baseline = Math.max(viewport.height, baseline);
+      setSoftKeyboard(editing && baseline - viewport.height > 120);
+    };
+    viewport.addEventListener('resize', update);
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', update);
+    };
+  }, []);
   const showTabs = !kiosk;
   useSingerDrawerSwipe(workspace, !!kiosk || !!drawer || connecting || saving || !!sheet && sheet.kind !== 'song', openDrawer);
   const selectedTab = tab === 'room' || tab === 'queue' || tab === 'playing' ? joined ? 'queue' : 'room' : tab;
@@ -1170,7 +1191,7 @@ export function SingerWorkspace({
     </>;
   }
 
-  return <div className={'mobile-app singer-workspace'  + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs}>
+  return <div className={'mobile-app singer-workspace'  + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs} data-keyboard={softKeyboard}>
     <main className={'singer-workspace-main' + (tab === 'profile' ? ' singer-account-main' : '') +
       (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
       onScroll={event => { if (scrollKey) scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop); }}>
