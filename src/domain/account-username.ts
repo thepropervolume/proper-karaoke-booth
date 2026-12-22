@@ -4,4 +4,3 @@ export function canonicalAccountUsername(input: unknown): string | null {
   const username = input.trim();
   return /^[A-Za-z0-9][A-Za-z0-9._-]{1,28}[A-Za-z0-9]$/.test(username) ? username.toLowerCase() : null;
 }
-
