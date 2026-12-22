@@ -1119,6 +1119,15 @@ const showAdvance = new ShowAdvance(reason => {
     if (failed) { error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.'; recordingFailed = true; }
     else if (media && !mediaPresent) { error = 'The prepared KaraFun recording is missing. Retry its preparation in Sources, then press Play.'; recordingFailed = true; }
     if (recordingFailed) recovery = recoveryForMedia(version.id);
+  } else if (version?.localFormat === 'tpvkit') {
+    const kit = kitRecording(version);
+    const preparation = kit && queuedTpvKits.status(kit);
+    ready = preparation?.phase === 'ready';
+    if (preparation?.phase === 'failed' || !kit) {
+      error = preparation?.phase === 'failed' ? kitPreparationError(preparation.error) : 'The saved TPV Kit is unavailable. Relink it to try again.';
+      recovery = recoveryForMedia(version.id);
+      recordingFailed = true;
+    }
   } else if (version?.source?.provider === 'partytyme') {
     const failed = partyTymeHost?.status().find(item=>item.versionId===version.id&&item.phase==='failed');
     if (failed) { error = failed.message || 'Party Tyme preparation failed. Retry in Sources.'; recordingFailed = true; }
@@ -1134,15 +1143,6 @@ const showAdvance = new ShowAdvance(reason => {
     ready = preparation?.phase === 'ready';
     if (preparation?.phase === 'failed') {
       error = cloudPreparationError(preparation.error);
-      recovery = recoveryForMedia(version.id);
-      recordingFailed = true;
-    }
-  } else if (version?.localFormat === 'tpvkit') {
-    const kit = kitRecording(version);
-    const preparation = kit && queuedTpvKits.status(kit);
-    ready = preparation?.phase === 'ready';
-    if (preparation?.phase === 'failed' || !kit) {
-      error = preparation?.phase === 'failed' ? kitPreparationError(preparation.error) : 'The saved TPV Kit is unavailable. Relink it to try again.';
       recovery = recoveryForMedia(version.id);
       recordingFailed = true;
     }
