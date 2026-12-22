@@ -7,7 +7,7 @@ import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-p
 import { MobileDeviceSessions } from './mobile-device-sessions';
 import { parsePublicProfileSafetyAction } from '../domain/public-profile-safety';
 import { PublicProfileSafetyError, type PublicProfileSafety } from './public-profile-safety';
-import { isSongbookPublicId, parseSongbookMutation, type PublicSingerProfile, type SingerSongbook,
+import { isSongbookPublicId, parseSongbookMutation, withoutSpotifyArtists, type PublicSingerProfile, type SingerSongbook,
   type SongbookReceipt, type SongbookSaveResult } from '../domain/singer-songbook';
 
 const MINUTE = 60_000;
@@ -221,12 +221,15 @@ export class MobileAccounts {
       if (!this.songbookAvailable || !this.store.getSongbook || !this.store.saveSongbook) return fault(503, 'SONGBOOK_UNAVAILABLE');
       if (!take('booth-songbook-owner:' + method + ':' + owner.id, 120)) return fault(429, 'RATE_LIMITED');
       const ownerKey = hash('tpv-private-songbook-owner-v1:' + owner.id);
-      if (method === 'GET') return reply(200, { ...await this.store.getSongbook(owner.id), ownerKey });
+      if (method === 'GET') {
+        const receipt = await this.store.getSongbook(owner.id);
+        return reply(200, { ...receipt, data: withoutSpotifyArtists(receipt.data), ownerKey });
+      }
       const mutation = parseSongbookMutation(body);
       if (!mutation) return fault(400, 'INVALID_SONGBOOK');
       const result = await this.store.saveSongbook(tokenHash, mutation.expectedRevision, mutation.data, mutation.operationId, this.now);
       if (result.kind === 'unauthorized') return fault(401, 'UNAUTHORIZED');
-      const songbook = { ...result.songbook, ownerKey };
+      const songbook = { ...result.songbook, data: withoutSpotifyArtists(result.songbook.data), ownerKey };
       return result.kind === 'saved' ? reply(200, songbook) :
         reply(409, { error: 'SONGBOOK_CONFLICT', songbook });
     }

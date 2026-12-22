@@ -32,7 +32,7 @@ try {
     if (url.pathname.startsWith('/v1/mobile/account/')) {
       const action = url.pathname.slice('/v1/mobile/account/'.length);
       if (action === 'status') return send(200, { enabled: true, capabilities: supported ? { songbook: true } : {} });
-      if (action === 'spotify/status') return supported ? send(200, { enabled: false }) : send(404, { error: 'NOT_FOUND' });
+      if (action === 'spotify/v2/status') return supported ? send(200, { enabled: false, saved: null }) : send(404, { error: 'NOT_FOUND' });
       if (request.headers().authorization !== 'Bearer ' + token) return send(401, { error: 'UNAUTHORIZED' });
       if (action === 'session') return send(200, { account });
       if (action === 'profile') return send(200, { profile: { pronouns: '', bio: '', avatar: null } });

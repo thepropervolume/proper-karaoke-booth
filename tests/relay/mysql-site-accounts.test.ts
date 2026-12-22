@@ -64,6 +64,7 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     await store.saveProfileDetails(owner.id, details);
     await store.saveProfileDetails(linked.id, details);
     const openData: SingerSongbook = { ...EMPTY_SONGBOOK, favoriteArtists: ['Example artist'],
+      spotifyArtists: [{ id: 'a'.repeat(22), name: 'Legacy private artist' }],
       visibility: { publicProfile: true, artists: true, history: false, playlists: [] } };
     const firstOperation = randomUUID(), competingOperation = randomUUID();
     const concurrent = await Promise.all([
@@ -74,6 +75,24 @@ test('MySQL binds a website identity and spends its code atomically', { skip: !e
     assert.equal(concurrent.filter(value => value.kind === 'conflict').length, 1);
     const currentSongbook = await store.getSongbook(owner.id);
     assert.equal(currentSongbook.revision, 1);
+    const readRaw = async () => {
+      const [rows] = await pool.execute<(RowDataPacket & { dataJson: string; operationsJson: string })[]>(
+        'SELECT data_json AS dataJson,operations_json AS operationsJson FROM booth_account_songbooks WHERE account_id=?', [owner.id]);
+      return rows[0];
+    };
+    assert.deepEqual(currentSongbook.data.spotifyArtists, []);
+    const written = await readRaw();
+    assert.deepEqual(JSON.parse(written.dataJson).spotifyArtists, []);
+    // Simulate a valid row written by the old deployed Songbook implementation.
+    await pool.execute('UPDATE booth_account_songbooks SET data_json=? WHERE account_id=?', [JSON.stringify(openData), owner.id]);
+    assert.deepEqual(await store.getSongbook(owner.id), currentSongbook);
+    const schema = await readFile(new URL('../../deploy/queue-relay/booth-accounts.sql', import.meta.url), 'utf8');
+    for (let run = 0; run < 2; run++)
+      for (const statement of schema.split(';').map(row => row.trim()).filter(Boolean)) await pool.query(statement);
+    const migrated = await readRaw();
+    assert.deepEqual(JSON.parse(migrated.dataJson), currentSongbook.data);
+    assert.equal(migrated.operationsJson, written.operationsJson);
+    assert.deepEqual(await store.getSongbook(owner.id), currentSongbook);
     assert.ok(currentSongbook.publicSlug);
     const publicSlug = currentSongbook.publicSlug;
     const safety = new MySqlPublicProfileSafety(pool);

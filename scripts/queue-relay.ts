@@ -14,7 +14,7 @@ import { relayAdminActivityConfig } from '../src/relay/admin-activity';
 import { LocalShowPresence } from '../src/relay/local-presence';
 import { SpotifyArtistImports } from '../src/relay/spotify-artists';
 import { SPOTIFY_NATIVE_CLIENT_ID } from '../src/domain/spotify-artists';
-import { spotifyGatewayProvider } from '../src/relay/spotify-artists-gateway';
+import { spotifyGatewayNativeProvider, spotifyGatewayProvider } from '../src/relay/spotify-artists-gateway';
 import { BackgroundAlerts } from '../src/relay/background-alerts';
 import { gatewayPushProvider } from '../src/relay/background-push-provider';
 import { MySqlBackgroundPushStore } from '../src/relay/mysql-background-alerts';
@@ -143,8 +143,9 @@ async function main(): Promise<void> {
     let spotifyArtists: SpotifyArtistImports | undefined;
     if (mobile && process.env.TPV_SPOTIFY_ARTISTS === 'yes') {
       try {
+        const credential = privateValue(process.env.TPV_SPOTIFY_ARTISTS_TOKEN_FILE);
         spotifyArtists = new SpotifyArtistImports(process.env.TPV_SPOTIFY_CLIENT_ID ?? '', publicOrigin,
-          spotifyGatewayProvider(privateValue(process.env.TPV_SPOTIFY_ARTISTS_TOKEN_FILE)));
+          spotifyGatewayProvider(credential), Date.now, spotifyGatewayNativeProvider(credential));
       } catch {
         console.error('Spotify artist import disabled: verify private configuration.');
       }

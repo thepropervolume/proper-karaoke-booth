@@ -55,6 +55,18 @@ CREATE TABLE IF NOT EXISTS booth_account_songbooks (
     FOREIGN KEY (account_id) REFERENCES booth_accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
 
+-- Retire the old provider data field without changing account revisions,
+-- idempotency receipts, visibility, or the rest of the private Songbook.
+-- This content-only migration is safe to rerun. Invalid JSON is left intact
+-- for recovery rather than replaced with an empty account Songbook.
+UPDATE booth_account_songbooks
+SET data_json=JSON_SET(data_json,'$.spotifyArtists',JSON_ARRAY())
+WHERE CASE WHEN JSON_VALID(data_json) THEN
+    JSON_CONTAINS_PATH(data_json,'one','$.spotifyArtists') AND
+    NOT (JSON_TYPE(JSON_EXTRACT(data_json,'$.spotifyArtists'))='ARRAY' AND
+         JSON_LENGTH(JSON_EXTRACT(data_json,'$.spotifyArtists'))=0)
+    ELSE FALSE END;
+
 -- Optional, separate public-profile moderation. Private Songbook access does not require these tables.
 CREATE TABLE IF NOT EXISTS booth_public_profile_reviews (
     account_id INT UNSIGNED NOT NULL PRIMARY KEY,

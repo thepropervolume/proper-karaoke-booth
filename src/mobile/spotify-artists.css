@@ -19,6 +19,7 @@
 }
 .spotify-attribution img { display: block; inline-size: 90px; block-size: auto; }
 .spotify-artists-card .spotify-artist-list { display: grid; gap: .3rem; padding: 0; list-style: none; }
+.spotify-removal { display: grid; gap: .65rem; }
 .spotify-artist-list li a {
   display: flex;
   min-block-size: 44px;

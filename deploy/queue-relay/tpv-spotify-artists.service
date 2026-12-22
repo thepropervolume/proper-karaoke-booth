@@ -43,6 +43,8 @@ LockPersonality=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 LimitNOFILE=128
+LimitCORE=0
+MemorySwapMax=0
 TasksMax=24
 MemoryMax=160M
 

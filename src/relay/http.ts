@@ -26,7 +26,7 @@ import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
 import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
-import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID, SPOTIFY_NATIVE_CALLBACK_PATH } from '../domain/spotify-artists';
+import { SPOTIFY_ACCESS_TOKEN, SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID, SPOTIFY_NATIVE_CALLBACK_PATH } from '../domain/spotify-artists';
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
 import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_INBOX_MEMBERSHIP_HEADER, BACKGROUND_TURN_HEADER,
   parseBackgroundInboxEvents, parseBackgroundInboxMembership, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
@@ -50,7 +50,7 @@ const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
 const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|username|delete|songbook|public-safety|public\/[A-Za-z0-9_-]{43}|public-name\/[a-z0-9._-]{3,30}|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
 const PUSH_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/push\/(status|register|unregister)$/;
-const SPOTIFY_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/spotify\/(status|start|result|cancel)$/;
+const SPOTIFY_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/spotify\/(?:(status|start|result|cancel)|v2\/(status|start|result|cancel|save|disconnect|native-result))$/;
 const NATIVE_ACCOUNT_ORIGINS = new Set(['capacitor://localhost', 'https://localhost']);
 const SCREEN_ROUTE = /^\/([a-z0-9-]+)\/screen(?:\/(frame))?$/;
 const SCREEN_PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Singer display</title><style>html,body{margin:0;height:100%;background:#000;color:white;font:18px system-ui}img{width:100%;height:100%;object-fit:contain}p{position:fixed;inset:40% 1rem auto;text-align:center}</style><img alt="Live singer display" hidden><p>Waiting for the singer display. Audio plays at the venue.</p><script src="/v1/screen-viewer.js" defer></script></html>';
@@ -270,7 +270,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         respond(response, 200, { ok: true }); return;
       }
       if (spotifyRoute) {
-        const action = spotifyRoute[1];
+        const legacy = spotifyRoute[1];
+        const action = spotifyRoute[2];
         if (nativeAccount) {
           response.setHeader('Access-Control-Allow-Origin', sourceOrigin!);
           response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -281,51 +282,89 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
           return;
         }
-        if (action === 'status' && request.method === 'GET') {
-          const enabled = !!(options.spotifyArtists && options.mobileAccounts);
-          const token = bearer(request);
-          // Capacitor's native HTTP transport uses the canonical queue Origin as
-          // well. The capability is only a client hint after account verification.
-          const nativeAuth = !!(enabled && options.spotifyNativeAuth && token &&
-            await options.mobileAccounts!.coHostAccountKey(token));
-          respond(response, 200, { enabled, ...(nativeAuth ? { nativeAuth: true } : {}) });
+        // Old apps would put Spotify data into the general offline Songbook.
+        if (legacy === 'status' && request.method === 'GET') {
+          respond(response, 200, { enabled: false });
           return;
         }
-        if (action === 'status' || request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
-        if (!options.spotifyArtists || !options.mobileAccounts) throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
-        if (!nativeAccount && sourceOrigin !== origin.origin) throw new HttpError(403, 'ORIGIN_REQUIRED');
+        if (legacy) throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
+        if (request.method !== (action === 'status' ? 'GET' : 'POST')) throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        if (!options.mobileAccounts) throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
+        if (request.method === 'POST' && !nativeAccount && sourceOrigin !== origin.origin) throw new HttpError(403, 'ORIGIN_REQUIRED');
         const token = bearer(request);
         if (!token) throw new HttpError(401, 'UNAUTHORIZED');
-        if (!limits.take('spotify:' + client, 180)) throw new HttpError(429, 'RATE_LIMITED');
+        if (!limits.take((action === 'disconnect' ? 'spotify-disconnect-ip:' : 'spotify:') + client, 180))
+          throw new HttpError(429, 'RATE_LIMITED');
         const accountKey = await options.mobileAccounts.coHostAccountKey(token);
         if (!accountKey) throw new HttpError(401, 'UNAUTHORIZED');
         const owner = spotifyFlowBinding(accountKey, token);
-        if (!limits.take('spotify-account:' + accountKey, 120) ||
+        const imports = options.spotifyArtists;
+        if (action === 'status') {
+          const importEpoch = imports?.epoch(accountKey);
+          respond(response, 200, { enabled: !!importEpoch,
+            ...(importEpoch ? { importEpoch } : {}),
+            ...(importEpoch && imports?.nativeAvailable && options.spotifyNativeAuth ? { nativeAuth: true } : {}),
+            // Disablement or a process restart necessarily drops all volatile lists.
+            saved: imports?.list(accountKey) ?? null });
+          return;
+        }
+        if (!imports && action !== 'disconnect') throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
+        if (!limits.take((action === 'disconnect' ? 'spotify-disconnect-account:' : 'spotify-account:') + accountKey, 120) ||
             action === 'start' && !limits.take('spotify-start:' + accountKey, 5, 60 * 60_000)) throw new HttpError(429, 'RATE_LIMITED');
-        const input = await readJson(request, 512, bodyTimeout);
+        const input = await readJson(request, action === 'native-result' ? 8192 : 512, bodyTimeout);
         if (controller.signal.aborted) return;
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_REQUEST');
+        if (await options.mobileAccounts.coHostAccountKey(token) !== accountKey) throw new HttpError(401, 'UNAUTHORIZED');
+        if (controller.signal.aborted) return;
+        const fields = Object.keys(input).sort().join(',');
+        if (action === 'disconnect') {
+          if (fields) throw new HttpError(400, 'INVALID_REQUEST');
+          imports?.disconnect(accountKey);
+          respond(response, 200, { ok: true });
+          return;
+        }
         if (action === 'start') {
-          if (Object.keys(input).length !== 0) throw new HttpError(400, 'INVALID_REQUEST');
-          const started = options.spotifyArtists.start(owner);
+          const { kind, importEpoch } = input as { kind?: unknown; importEpoch?: unknown };
+          if (fields !== 'importEpoch,kind' || kind !== 'browser' && kind !== 'native' ||
+              typeof importEpoch !== 'string' || !SPOTIFY_FLOW_ID.test(importEpoch)) throw new HttpError(400, 'INVALID_REQUEST');
+          if (kind === 'native' && (!options.spotifyNativeAuth || !imports?.nativeAvailable)) throw new HttpError(503, 'SPOTIFY_UNAVAILABLE');
+          if (!imports!.permitsStart(accountKey, importEpoch)) throw new HttpError(409, 'SPOTIFY_IMPORT_EXPIRED');
+          const started = imports!.start(owner, accountKey, kind);
           if (!started) throw new HttpError(429, 'RATE_LIMITED');
           respond(response, 200, started);
           return;
         }
-        const flowId = (input as { flowId?: unknown }).flowId;
-        if (Object.keys(input).length !== 1 || typeof flowId !== 'string' || !SPOTIFY_FLOW_ID.test(flowId))
+        const { flowId, accessToken } = input as { flowId?: unknown; accessToken?: unknown };
+        if (typeof flowId !== 'string' || !SPOTIFY_FLOW_ID.test(flowId) ||
+            fields !== (action === 'native-result' ? 'accessToken,flowId' : 'flowId'))
           throw new HttpError(400, 'INVALID_REQUEST');
         if (action === 'cancel') {
-          // Idempotent cancellation does not disclose another session's flow existence.
-          options.spotifyArtists.cancel(owner, flowId);
+          imports!.cancel(owner, flowId);
           respond(response, 200, { ok: true });
           return;
         }
-        const result = await options.spotifyArtists.result(owner, flowId);
+        if (action === 'save') {
+          const saved = imports!.save(accountKey, owner, flowId);
+          if (!saved) throw new HttpError(409, 'SPOTIFY_IMPORT_EXPIRED');
+          respond(response, 200, saved);
+          return;
+        }
+        if (action === 'native-result' && (!options.spotifyNativeAuth || !imports!.nativeAvailable ||
+            typeof accessToken !== 'string' || !SPOTIFY_ACCESS_TOKEN.test(accessToken))) throw new HttpError(400, 'INVALID_REQUEST');
+        const result = action === 'native-result'
+          ? await imports!.nativeResult(owner, flowId, accessToken as string)
+          : await imports!.result(owner, flowId, accountKey);
         if (controller.signal.aborted) return;
         if (!result) throw new HttpError(404, 'SPOTIFY_IMPORT_EXPIRED');
-        if (await options.mobileAccounts.coHostAccountKey(token) !== accountKey) throw new HttpError(401, 'UNAUTHORIZED');
-        respond(response, 200, result);
+        if (await options.mobileAccounts.coHostAccountKey(token) !== accountKey) {
+          imports!.cancelSession(accountKey, owner);
+          throw new HttpError(401, 'UNAUTHORIZED');
+        }
+        // A disconnect may occur during the account check above. Fetch the
+        // current status again without reusing a late provider result.
+        const current = imports!.peek(owner, flowId, accountKey);
+        if (!current) throw new HttpError(404, 'SPOTIFY_IMPORT_EXPIRED');
+        respond(response, 200, action === 'native-result' && current.status === 'ready' ? { status: 'ready' } : current);
         return;
       }
       if (accountRoute) {
@@ -367,7 +406,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
             action === 'public-safety' ? 8192 : 4096;
           const input = method === 'POST' ? await readJson(request, bodyLimit, bodyTimeout) : undefined;
           if (controller.signal.aborted) return;
+          const spotifyAccount = options.spotifyArtists && token && method === 'POST' && (action === 'delete' || action === 'logout')
+            ? await options.mobileAccounts.coHostAccountKey(token) : undefined;
           const result = await options.mobileAccounts.handle(action, method, input, token, client, (key, limit, period) => limits.take(key, limit, period));
+          if (spotifyAccount && token && result.status === 200) {
+            if (action === 'delete') options.spotifyArtists!.disconnect(spotifyAccount);
+            else options.spotifyArtists!.cancelSession(spotifyAccount, spotifyFlowBinding(spotifyAccount, token));
+          }
           if (method === 'POST' && result.status === 200 && ['username','profile','name','songbook','public-safety','delete'].includes(action))
             profileDirectory.invalidate();
           respond(response, result.status, result.body);

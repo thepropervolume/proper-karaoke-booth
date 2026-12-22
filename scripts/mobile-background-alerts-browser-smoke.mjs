@@ -71,7 +71,7 @@ try {
           if (action === 'songbook' && signed) return reply(200, {
             revision: 0, data, publicSlug: null, publicPlaylists: [], receiptHistoryStartRevision: 0, ownerKey: key,
           });
-          if (action === 'spotify/status') return reply(200, { enabled: false });
+          if (action === 'spotify/v2/status') return reply(200, { enabled: false, saved: null });
           if (action === 'status') return reply(200, { enabled: true, capabilities: { songbook: true } });
           if (action === 'push/status' && signed) return reply(200, { enabled: true, platforms: ['android'], ownerKey: key });
           if (action === 'push/register' && signed) {

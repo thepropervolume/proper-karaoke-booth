@@ -43,6 +43,10 @@ export const EMPTY_SONGBOOK: SingerSongbook = {
   format: 1, playlists: [], history: [], preferences: [], favoriteArtists: [], spotifyArtists: [], favoriteRooms: [],
   visibility: { publicProfile: false, artists: false, history: false, playlists: [] },
 };
+/** Keep the legacy wire field, while provider-derived artists live outside Songbook storage. */
+export function withoutSpotifyArtists(data: SingerSongbook): SingerSongbook {
+  return data.spotifyArtists.length ? { ...data, spotifyArtists: [] } : data;
+}
 export type SongbookReceipt = {
   revision: number;
   data: SingerSongbook;
@@ -61,6 +65,12 @@ export type PublicSingerProfile = {
 };
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+/** Target storage cleanup independently of unrelated malformed document fields. */
+export function scrubLegacySpotifyField(value: unknown): unknown {
+  return record(value) && Object.hasOwn(value, 'spotifyArtists') &&
+    !(Array.isArray(value.spotifyArtists) && value.spotifyArtists.length === 0)
+    ? { ...value, spotifyArtists: [] } : value;
+}
 const keysOnly = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).every(key => keys.includes(key));
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const text = (value: unknown, max: number, empty = false): value is string => typeof value === 'string' &&
@@ -158,7 +168,7 @@ export function parseSingerSongbook(value: unknown): SingerSongbook | null {
       typeof visible.publicProfile !== 'boolean' || typeof visible.artists !== 'boolean' || typeof visible.history !== 'boolean' || (visible.avatar !== undefined && visible.avatar !== true)) return null;
   const visiblePlaylists = uniqueArray(visible.playlists, MAX_PLAYLISTS, item => id(item) ? item : null, item => item);
   if (!visiblePlaylists) return null;
-  const result: SingerSongbook = { format: 1, playlists, history, preferences, favoriteArtists, spotifyArtists, favoriteRooms,
+  const result: SingerSongbook = { format: 1, playlists, history, preferences, favoriteArtists, spotifyArtists: [], favoriteRooms,
     visibility: { publicProfile: visible.publicProfile, artists: visible.artists, history: visible.history, ...(visible.avatar === true && { avatar: true as const }),
       playlists: visiblePlaylists.filter(playlistId => playlists.some(playlist => playlist.id === playlistId)) } };
   // Keep normalized stored data and its full owner receipt under the mobile wire budget.

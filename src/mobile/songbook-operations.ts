@@ -1,5 +1,5 @@
 import type { SongbookPreference, SongbookRecording, SongbookPerformance, SingerSongbook, SongbookReceipt } from '../domain/singer-songbook';
-import { EMPTY_SONGBOOK, parseSingerSongbook, songbookRecordingIdentity } from '../domain/singer-songbook';
+import { EMPTY_SONGBOOK, parseSingerSongbook, songbookRecordingIdentity, withoutSpotifyArtists } from '../domain/singer-songbook';
 import { starredPlaylist, updateSingerProfile, type SingerProfile, type SingerProfileAction } from './singer-profile';
 
 export type FavoriteRoom = { slug: string; name: string };
@@ -117,7 +117,8 @@ export function applySongbookOperation(data: SingerSongbook, operation: Songbook
       if (operation.selected) next.favoriteArtists.push(name);
       break;
     }
-    case 'spotify-artists': next.spotifyArtists = operation.artists; break;
+    // Legacy queued imports can never populate the account Songbook again.
+    case 'spotify-artists': break;
     case 'room':
       next.favoriteRooms = next.favoriteRooms.filter(room => room.slug !== operation.room.slug);
       if (operation.selected) next.favoriteRooms.push(operation.room);
@@ -139,7 +140,7 @@ export function applySongbookOperation(data: SingerSongbook, operation: Songbook
 
 export function materializeSongbook(cache: SongbookCache, name: string): SingerSongbook {
   return cache.pending.reduce((data, pending) => applySongbookOperation(data, pending.operation, name),
-    cache.receipt?.data ?? structuredClone(EMPTY_SONGBOOK));
+    cache.receipt ? withoutSpotifyArtists(cache.receipt.data) : structuredClone(EMPTY_SONGBOOK));
 }
 
 export function findSongPreference(data: SingerSongbook, recording: SongbookRecording): SongbookPreference | undefined {
@@ -149,8 +150,9 @@ export function findSongPreference(data: SingerSongbook, recording: SongbookReco
 
 export function mergeSongbookReceipt(cache: SongbookCache, receipt: SongbookReceipt, acknowledged?: string): SongbookCache {
   const acknowledgedOperation = cache.pending.find(item => item.id === acknowledged)?.operation;
-  return { ...cache, format: 1, receipt: !cache.receipt || receipt.revision >= cache.receipt.revision ? receipt : cache.receipt,
-    pending: acknowledged ? cache.pending.filter(operation => operation.id !== acknowledged) : cache.pending,
+  const confirmed = !cache.receipt || receipt.revision >= cache.receipt.revision ? receipt : cache.receipt;
+  return { ...cache, format: 1, receipt: { ...confirmed, data: withoutSpotifyArtists(confirmed.data) },
+    pending: cache.pending.filter(operation => operation.id !== acknowledged && operation.operation.type !== 'spotify-artists'),
     ...(acknowledgedOperation?.type === 'import' && acknowledgedOperation.deviceSignature
       ? { deviceImportSignature: acknowledgedOperation.deviceSignature } : {}) };
 }

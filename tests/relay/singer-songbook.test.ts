@@ -20,10 +20,11 @@ const fixture = (): SingerSongbook => ({
   visibility: { publicProfile: true, artists: true, history: true, playlists: ['public-list'] },
 });
 
-test('songbook round trips bounded existing recording identities and separately stored artist lists', () => {
+test('songbook round trips bounded existing recording identities and discards legacy provider artists', () => {
   const data = fixture(), operationId = randomUUID();
-  assert.deepEqual(parseSingerSongbook(data), data);
-  assert.deepEqual(parseSongbookMutation({ operationId, expectedRevision: 0, data }), { operationId, expectedRevision: 0, data });
+  const sanitized = { ...data, spotifyArtists: [] };
+  assert.deepEqual(parseSingerSongbook(data), sanitized);
+  assert.deepEqual(parseSongbookMutation({ operationId, expectedRevision: 0, data }), { operationId, expectedRevision: 0, data: sanitized });
   assert.equal(parseSongbookMutation({ operationId, expectedRevision: -1, data }), null);
   assert.equal(parseSongbookMutation({ operationId: 'sender-selected-name', expectedRevision: 0, data }), null);
   assert.equal(parseSongbookMutation({ operationId, expectedRevision: 0, accountId: 100, data }), null);
@@ -55,6 +56,11 @@ test('publication exposes only opted-in descriptive fields and rotates a revoked
   const owner = songbookReceipt(first);
   assert.ok(owner.publicSlug);
   assert.deepEqual(parseSongbookReceipt(owner), owner);
+  assert.deepEqual(owner.data.spotifyArtists, []);
+  const legacyState = { ...first, data: fixture() };
+  assert.deepEqual(songbookReceipt(legacyState), owner, 'A historical owner receipt never returns imported provider artists.');
+  assert.deepEqual(readStoredSongbook({ revision: first.revision, dataJson: JSON.stringify(legacyState.data),
+    publicSlug: first.publicSlug, operationsJson: JSON.stringify(first.operations) }), first);
   const shared = publicSongbookProfile(first, 'Singer', 'Public bio');
   assert.ok(shared);
   assert.deepEqual(parsePublicSingerProfile(shared), shared);

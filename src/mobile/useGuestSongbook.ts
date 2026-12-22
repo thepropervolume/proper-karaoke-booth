@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
-import { EMPTY_SONGBOOK, parseSingerSongbook } from '../domain/singer-songbook';
+import { EMPTY_SONGBOOK, parseSingerSongbook, scrubLegacySpotifyField } from '../domain/singer-songbook';
 import { applySongbookOperation, type SongbookOperation } from './songbook-operations';
 
 const key = 'tpv-guest-songbook-extras-v1';
 function load() {
-  try { return parseSingerSongbook(JSON.parse(localStorage.getItem(key) ?? 'null')) ?? structuredClone(EMPTY_SONGBOOK); }
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const scrubbed = scrubLegacySpotifyField(stored);
+    if (scrubbed !== stored) localStorage.setItem(key, JSON.stringify(scrubbed));
+    return parseSingerSongbook(scrubbed) ?? structuredClone(EMPTY_SONGBOOK);
+  }
   catch { return structuredClone(EMPTY_SONGBOOK); }
 }
 

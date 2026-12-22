@@ -493,6 +493,7 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
     songbookEnabled: true,
     async getSongbook(accountId: number) { return songbookReceipt(rows.get(accountId) ?? readStoredSongbook()); },
     async saveSongbook(tokenHash: string, expectedRevision: number, data: SingerSongbook, operationId: string, now: () => number): Promise<SongbookSaveResult> {
+      assert.deepEqual(data.spotifyArtists, [], 'Legacy clients cannot pass imported provider artists to the account store.');
       const caller = await memory.session(tokenHash, now());
       if (!caller) return { kind: 'unauthorized' };
       const current = rows.get(caller.id) ?? readStoredSongbook();
@@ -573,9 +574,13 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
     const saved = await call('songbook', proof, firstPayload);
     assert.equal(saved.status, 200);
     assert.equal(saved.body.revision, 1);
+    assert.deepEqual((saved.body.data as SingerSongbook).spotifyArtists, []);
     const slug = saved.body.publicSlug as string;
     assert.equal((await call('songbook', second)).body.revision, 0);
-    assert.equal((await call('songbook', proof, { ...firstPayload, operationId: randomUUID() })).status, 409);
+    const conflict = await call('songbook', proof, { ...firstPayload, operationId: randomUUID() });
+    assert.equal(conflict.status, 409);
+    assert.deepEqual((conflict.body.songbook as { data: SingerSongbook }).data.spotifyArtists, []);
+    assert.deepEqual((await call('songbook', proof)).body, saved.body);
     assert.equal((await call('public/' + slug)).status, 404, 'Unreviewed draft is not public.');
     approved = publicProfileDigest((await store.publicSongbook(slug))!);
     const publicView = await call('public/' + slug);
@@ -596,6 +601,7 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
       data: { ...data, visibility: { ...data.visibility, publicProfile: false } } });
     assert.equal(revoked.status, 200);
     assert.equal(revoked.body.publicSlug, null);
+    assert.deepEqual((revoked.body.data as SingerSongbook).spotifyArtists, []);
     // Replay a lost receipt after another operation. It cannot republish or overwrite that later change.
     assert.deepEqual(await call('songbook', proof, firstPayload), revoked);
     assert.equal((await call('public/' + slug)).status, 404);
