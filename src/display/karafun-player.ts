@@ -1,10 +1,11 @@
+import { MAX_TPVKIT_STEMS, TPVKIT_ENCODED_STEM_BYTES, TPVKIT_ENCODED_TOTAL_BYTES, TPVKIT_DECODED_TOTAL_BYTES, TPVKIT_SAMPLE_RATE } from '../domain/tpvkit-playback';
 import { AudioOutputRouter, type AudioRoute } from './audio-output';
 import { DEFAULT_KARAFUN_MIX, validStemVolume, type KaraFunStemRole, type KaraFunMix, type KaraFunStemVolumes } from '../domain/karafun-mix';
 
 export type { KaraFunStemRole, KaraFunMix } from '../domain/karafun-mix';
 export type KaraFunStemSource = { id: number; role: KaraFunStemRole; src: string; voice?: string | null };
 export type KaraFunPlaybackInput = {
-  generation: string; stems: readonly KaraFunStemSource[]; durationSeconds: number;
+  generation: string; kind?: 'karafun' | 'tpvkit'; stems: readonly KaraFunStemSource[]; durationSeconds: number;
   position?: number; volume: number; outputId: string; mix?: Partial<KaraFunMix>; stemVolumes?: KaraFunStemVolumes;
 };
 export type KaraFunPlayerSnapshot = {
@@ -43,7 +44,7 @@ export class KaraFunPlayerError extends Error {
 }
 
 const DEFAULT_MIX = DEFAULT_KARAFUN_MIX;
-const MAX_ENCODED_BYTES = 32 * 1024 * 1024;
+const MAX_ENCODED_BYTES = TPVKIT_ENCODED_STEM_BYTES;
 const level = (value: number) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
 const replaced = () => new DOMException('The prepared performance was replaced.', 'AbortError');
 
@@ -105,7 +106,7 @@ export class KaraFunPlayer {
   };
 
   constructor(private readonly options: KaraFunPlayerOptions) {
-    this.maximumDecodedBytes = options.maximumDecodedBytes ?? 512 * 1024 * 1024;
+    this.maximumDecodedBytes = options.maximumDecodedBytes ?? TPVKIT_DECODED_TOTAL_BYTES;
     if (!Number.isSafeInteger(this.maximumDecodedBytes) || this.maximumDecodedBytes < 1 || this.maximumDecodedBytes > 1024 ** 3)
       throw new Error('Invalid decoded-audio budget.');
     this.output = new AudioOutputRouter(options.listOutputs ?? (async () => {
@@ -116,7 +117,7 @@ export class KaraFunPlayer {
 
   private ensureContext(): KaraFunAudioContext {
     if (!this.context) {
-      this.context = this.options.createContext?.() ?? new AudioContext() as unknown as KaraFunAudioContext;
+      this.context = this.options.createContext?.() ?? new AudioContext({ sampleRate: TPVKIT_SAMPLE_RATE }) as unknown as KaraFunAudioContext;
       this.master = this.context.createGain();
       this.master.gain.value = 0;
       this.master.connect(this.context.destination);
@@ -146,20 +147,22 @@ export class KaraFunPlayer {
 
   async load(input: KaraFunPlaybackInput): Promise<void> {
     if (!input || typeof input.generation !== 'string' || !input.generation || input.generation.length > 500 ||
-        !Array.isArray(input.stems) || !input.stems.length || input.stems.length > 12 ||
+        !Array.isArray(input.stems) || !input.stems.length || input.stems.length > (input.kind === 'tpvkit' ? MAX_TPVKIT_STEMS : 12) ||
         !Number.isFinite(input.durationSeconds) || input.durationSeconds <= 0 || input.durationSeconds > 3600 ||
         typeof input.outputId !== 'string' || input.outputId.length > 4096 || !Number.isFinite(input.volume) ||
         (input.position !== undefined && (!Number.isFinite(input.position) || input.position < 0)))
-      throw new Error('Invalid native KaraFun playback preparation.');
+      throw new Error(input?.kind === 'tpvkit' ? 'Invalid native TPV Kit playback preparation.' : 'Invalid native KaraFun playback preparation.');
     const ids = new Set<number>();
     for (const stem of input.stems) {
       if (!stem || !Number.isSafeInteger(stem.id) || stem.id < 0 || stem.id > 255 || ids.has(stem.id) ||
           !Object.hasOwn(DEFAULT_MIX, stem.role) || typeof stem.src !== 'string' || !stem.src || stem.src.length > 8192 || /[\x00-\x1f\x7f]/.test(stem.src))
-        throw new Error('Invalid prepared KaraFun stem.');
+        throw new Error(input.kind === 'tpvkit' ? 'Invalid prepared TPV Kit stem.' : 'Invalid prepared KaraFun stem.');
+      if (input.kind === 'tpvkit' && (stem.id >= input.stems.length || stem.src !== `tpv-media://tpvkit-stem/${encodeURIComponent(input.generation)}/${stem.id}`))
+        throw new Error('Invalid prepared TPV Kit stem.');
       ids.add(stem.id);
     }
     this.validateStemVolumes(ids, input.stemVolumes ?? {});
-    const signature = JSON.stringify([input.durationSeconds, input.stems.map(({ id, role, src }) => [id, role, src])]);
+    const signature = JSON.stringify([input.kind ?? 'karafun', input.durationSeconds, input.stems.map(({ id, role, src }) => [id, role, src])]);
     if (this.current?.generation === input.generation) {
       if (this.current.signature !== signature) throw new Error('A playback generation cannot change its prepared recording.');
       this.setVolume(input.generation, input.volume);
@@ -186,7 +189,7 @@ export class KaraFunPlayer {
         const bytes = await (this.options.fetchAudio ?? fetchAudio)(stem.src, controller.signal);
         if (epoch !== this.epoch || controller.signal.aborted) throw replaced();
         encodedBytes += bytes.byteLength;
-        if (!bytes.byteLength || bytes.byteLength > MAX_ENCODED_BYTES || encodedBytes > 64 * 1024 * 1024)
+        if (!bytes.byteLength || bytes.byteLength > MAX_ENCODED_BYTES || encodedBytes > TPVKIT_ENCODED_TOTAL_BYTES)
           throw new KaraFunPlayerError('requires-premix', 'This recording needs a prepared fixed audio mix.');
         const buffer = await context.decodeAudioData(bytes);
         if (epoch !== this.epoch || controller.signal.aborted) throw replaced();
@@ -216,7 +219,7 @@ export class KaraFunPlayer {
       if (epoch !== this.epoch || controller.signal.aborted) throw replaced();
       current.stems = []; current.ready = false; current.status = 'error';
       this.muted = true; this.applyVolume(); this.stopNodes();
-      const failure = error instanceof KaraFunPlayerError ? error : new KaraFunPlayerError('decode', 'Prepared KaraFun audio could not be read or decoded.');
+      const failure = error instanceof KaraFunPlayerError ? error : new KaraFunPlayerError('decode', input.kind === 'tpvkit' ? 'Prepared TPV Kit audio could not be read or decoded.' : 'Prepared KaraFun audio could not be read or decoded.');
       this.options.onEvent({ type: 'error', generation: current.generation, position: current.savedPosition, code: failure.code, message: failure.message });
       throw failure;
     }
@@ -285,7 +288,7 @@ export class KaraFunPlayer {
   private validateStemVolumes(ids: ReadonlySet<number>, volumes: KaraFunStemVolumes): void {
     if (!volumes || typeof volumes !== 'object' || Array.isArray(volumes) ||
         Object.entries(volumes).some(([id, value]) => !/^(?:0|[1-9]\d{0,2})$/.test(id) || !ids.has(Number(id)) || !validStemVolume(value)))
-      throw new Error('Invalid prepared KaraFun channel volumes.');
+      throw new Error('Invalid prepared audio channel volumes.');
   }
   setStemVolumes(generation: string, volumes: KaraFunStemVolumes): void {
     const current = this.matches(generation);

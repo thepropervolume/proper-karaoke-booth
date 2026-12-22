@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { QueuedCloudMedia, type CloudRecording, type PreparedCloudMedia } from '../../src/main/queued-cloud-media';
+import { QueuedCloudMedia, QueuedMediaPreparation, type CloudRecording, type PreparedCloudMedia } from '../../src/main/queued-cloud-media';
 
 const revision = '0'.repeat(64);
 const drive: CloudRecording = { versionId: 'drive', source: { provider: 'google-drive', contentRevision: revision,
@@ -71,5 +71,22 @@ test('removing an FTP candidate clears its in-flight preparation before deleting
   assert.equal(queue.status(ftp), undefined);
   assert.deepEqual(loads.map(load => load.id), ['ftp', 'drive']);
   assert.equal(reports.length, 0);
+  await queue.close();
+});
+
+
+test('native kit preparation can release stale ready assets before refreshing', async () => {
+  const recording = { versionId: 'kit', fingerprint: 'old' };
+  let calls = 0;
+  const queue = new QueuedMediaPreparation(async () => ({ attempt: ++calls }), () => {}, () => {},
+    (item: typeof recording) => JSON.stringify([item.versionId, item.fingerprint]), () => 'kit');
+  const signal = new AbortController().signal;
+  queue.reconcile([recording]);
+  assert.deepEqual(await queue.forPlayback(recording, signal), { attempt: 1 });
+  assert.deepEqual(queue.readyValues(), [{ attempt: 1 }]);
+  queue.invalidate(recording);
+  assert.deepEqual(queue.readyValues(), []);
+  assert.deepEqual(await queue.forPlayback(recording, signal, true), { attempt: 2 });
+  assert.deepEqual(queue.readyValues(), [{ attempt: 2 }]);
   await queue.close();
 });

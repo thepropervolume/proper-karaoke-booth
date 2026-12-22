@@ -8,6 +8,7 @@ export type GuestSongMetadata = {
   djCode?: string; brand?: string; trackNumber?: string; catalogNumber?: string; durationSeconds?: number;
   bpm?: number; musicalKey?: string; dateAdded?: string; releaseDate?: string; uploadDate?: string;
   channelName?: string; language?: string; genre?: string; releaseYear?: number; isDuet?: boolean; explicit?: boolean;
+  requestAdjustmentsUnavailable?: true;
 };
 
 export const PROVIDER_RECORDING_METADATA = {
@@ -36,6 +37,7 @@ export function projectSongMetadata(value: unknown): GuestSongMetadata | undefin
     if (date !== undefined) fields[name] = date;
   }
   for (const name of ['isDuet', 'explicit'] as const) if (typeof raw[name] === 'boolean') fields[name] = raw[name];
+  if (raw.requestAdjustmentsUnavailable === true) fields.requestAdjustmentsUnavailable = true;
   return Object.keys(fields).length ? fields : undefined;
 }
 

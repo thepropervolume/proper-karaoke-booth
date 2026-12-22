@@ -16,7 +16,15 @@ KaraBooth saves the current show as you work and reopens it on launch. Use **Fil
 
 Find the rotating local `karabooth.log` in **Preferences → Advanced Settings → External Configuration**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 
-Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. Use **Window → Panels → Choose Visible Panels…** to change several panels without reopening the editor. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
+Use **File** to import videos, KaraStudio kits, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. Use **Window → Panels → Choose Visible Panels…** to change several panels without reopening the editor. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
+
+## KaraStudio TPV Kits
+
+Use **File → Import Songs** and select `.tpvkit` files, or import their containing folder including subfolders. KaraBooth reads the kit's title, artist, timed lyrics and authored audio stems. Filename metadata still supplies the DJ code and track number. A kit is a Filesystem recording in the Song Library, and singers can request it from Live Queue.
+
+When a kit enters the queue, KaraBooth prepares its individual audio channels in the background using FFmpeg and FFprobe. Start the turn through the usual playback controls. Use **Vocal Mix** to adjust each named channel or reset to the kit's original levels. Play, pause, seek and restart use one synchronized audio clock. The singer display follows the kit's timed lyrics and words, or its CD+G graphics when included without editable lyrics. Supported image and video backgrounds are also shown.
+
+Keep the original kit accessible. If a cloud folder has only an online copy, allow it to sync. If you replaced the kit, choose **Relink File** and explicitly confirm the revised recording. The original files stay in your library folder. Prepared audio is temporary profile-owned cache data. A kit supports up to 24 channels subject to the audio memory limits, and key/tempo adjustments are unavailable for this playback format. KaraStudio custom fonts and title animations are not reproduced by the native player.
 
 ## App Updates
 

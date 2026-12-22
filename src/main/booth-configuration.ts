@@ -2,7 +2,7 @@ import { validTrackDate } from '../domain/latest-tracks';
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, fstatSync, linkSync, lstatSync, openSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
-import type { ShowState, Version } from '../domain';
+import { validLocalKitMetadata, type ShowState, type Version } from '../domain';
 import { parseSettings, type Settings } from '../domain/settings';
 import { parseShortcuts, type Shortcuts } from '../domain/shortcuts';
 import { mediaPathKey, type StoredMedia } from './store';
@@ -38,15 +38,17 @@ function parseRecording(value: unknown): LocalRecording {
       media.sourcePath !== undefined && !path(media.sourcePath) ||
       !text(version.title, 500) || !version.title.trim() || !text(version.artist, 500) ||
       typeof version.rating !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(version.rating) ||
-      version.source !== undefined || version.removedFromLibrary !== undefined || version.discoveryOrigin !== undefined ||
+      version.source !== undefined || version.removedFromLibrary !== undefined || version.discoveryOrigin !== undefined || !validLocalKitMetadata(version) ||
+      (version.localFormat === 'tpvkit' && (dropbox || win32.extname(media.path).toLowerCase() !== '.tpvkit')) ||
       !['djCode', 'trackNumber', 'metadataTemplate'].every(key => version[key] === undefined || text(version[key], 1000)) ||
       version.metadataFields !== undefined && !validCapturedMetadata(version.metadataFields) ||
       version.hostAnnotations !== undefined && !hostAnnotations ||
       !['metadataAmbiguous', 'isDuet'].every(key => version[key] === undefined || typeof version[key] === 'boolean'))
     throw new Error('Invalid local recording in configuration.');
-  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet, releaseDate, localAddedDate } = version as Version;
+  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet, releaseDate, localAddedDate, localFormat, localDurationSeconds } = version as Version;
   return { version: { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataAmbiguous, isDuet,
     ...(releaseDate ? { releaseDate } : {}), ...(localAddedDate ? { localAddedDate } : {}),
+    ...(localFormat ? { localFormat, localDurationSeconds } : {}),
     ...(metadataFields ? { metadataFields: metadataFields.map(field => ({ ...field })) } : {}),
     ...(hostAnnotations ? { hostAnnotations } : {}) },
     media: { id, path: media.path, fingerprint: media.fingerprint, sourcePath: media.sourcePath as string | undefined, ...(dropbox ? { dropbox } : {}) } };

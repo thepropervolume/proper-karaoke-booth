@@ -1,6 +1,7 @@
 import { validAdditionalSingers } from '../domain/performers';
 import { isSongInvitationMode, MAX_SONG_OFFERS } from '../domain/song-offers';
 import { validTrackDate } from '../domain/latest-tracks';
+import { validLocalKitMetadata } from '../domain';
 import { validStreamingSource } from '../domain/streaming-source';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
@@ -67,7 +68,7 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
         ['clean', 'explicit', 'unrated', 'uncertain'].includes(String(version.rating)) && (version.isDuet === undefined || typeof version.isDuet === 'boolean') &&
         (version.source === undefined || validStreamingSource(version.source)) &&
         validTrackDate(version.releaseDate) && validTrackDate(version.localAddedDate) &&
-        (version.source === undefined || version.localAddedDate === undefined) &&
+        (version.source === undefined || version.localAddedDate === undefined) && validLocalKitMetadata(version) &&
         (version.hostAnnotations === undefined || version.source === undefined && !!parseHostSongAnnotations(version.hostAnnotations)) &&
         (version.removedFromLibrary === undefined || version.removedFromLibrary === true && version.source === undefined) &&
         (version.discoveryOrigin === undefined || version.discoveryOrigin === 'karaokenerds' && record(version.source) && version.source.provider === 'youtube'))) return false;

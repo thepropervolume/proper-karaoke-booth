@@ -16,6 +16,8 @@ Seeking a paused performance keeps it paused. Only the current generation may ac
 
 A staged Singa song has a **Start Singa Turn** control. Its recording plays in the official browser player, with a separate **Complete Turn**, **Skip Turn** and **Return to Queue** workflow. Confirm that the browser is silent before marking the turn finished. Singa controls its own audio output, effects and timeline, so the normal Booth playback controls are unavailable during this turn. [Singa browser turns](host-workspace.md#singa-browser-turns)
 
+Native TPV Kits use the same transport and timeline. Open **Vocal Mix** while playing a kit to control separate named audio stems and restore the authored levels. Synchronized lyrics, CD+G graphics and supported backgrounds follow playback and seeking. Key and tempo controls indicate that adjustments are unavailable for native kits. [Import TPV Kits](host-workspace.md#karastudio-tpv-kits)
+
 Imported MP4s and permanently downloaded YouTube videos use the same local player and host timeline. The separate embedded preview remains outside the show transport. Output routing, real-device audio/lyric synchronization and recovery on physical show hardware still require verification.
 
 The singer video fits within the window viewport with preserved aspect ratio and no page scrolling, including portrait and 4:3 videos. Optional branding and singer captions overlay the picture; they do not add height. The viewport regression checks three video shapes across four large, small and portrait window sizes.

@@ -37,7 +37,7 @@ function resultValue(field: LibraryResultField, row: SongResult, file: string | 
     case 'title': return row.title;
     case 'artist': return row.artist;
     case 'source': return RESULT_PROVIDER_LABELS[row.resultProvider];
-    case 'duration': return libraryDuration(capturedMetadataValue(row.metadataFields, 'duration')) ?? metadata?.durationSeconds ?? row.durationSeconds;
+    case 'duration': return row.localDurationSeconds ?? libraryDuration(capturedMetadataValue(row.metadataFields, 'duration')) ?? metadata?.durationSeconds ?? row.durationSeconds;
     case 'code': return djCodeForLibraryResult(row, metadata);
     case 'brand': return brandForLibraryResult(row, metadata);
     case 'trackNumber': return trackNumberForLibraryResult(row, metadata);

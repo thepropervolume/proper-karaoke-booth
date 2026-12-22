@@ -14,7 +14,7 @@ function proposal(version: Version, media: PreviewMedia, templates: readonly str
   if (version.source || version.removedFromLibrary) return null;
   const stored = media(version.id);
   const path = stored?.sourcePath ?? stored?.path;
-  if (!path || !/\.mp4$/i.test(path)) return null;
+  if (!path || !(version.localFormat === 'tpvkit' ? /\.tpvkit$/i.test(path) : /\.mp4$/i.test(path))) return null;
   const parsed = metadataFromPath(path, templates, fallback);
   if (!parsed.matchedTemplate || !parsed.title.trim() || parsed.title.length > 500 || parsed.artist.length > 500) return null;
   // A template can capture a subset of the metadata. Preserve the previously

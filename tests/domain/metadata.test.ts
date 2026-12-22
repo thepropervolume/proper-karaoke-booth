@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { metadataFromFilename } from '../../src/domain/metadata';
+import { metadataFromFilename, metadataFromPath } from '../../src/domain/metadata';
 import { applyCommand, createInitialState, type Command } from '../../src/domain/index';
 
 test('filename formats and incomplete names are interpreted predictably', () => {
@@ -9,6 +9,28 @@ test('filename formats and incomplete names are interpreted predictably', () => 
   assert.deepEqual(metadataFromFilename('Artist - Song', 'filename'), { artist: '', title: 'Artist - Song' });
   assert.deepEqual(metadataFromFilename('Song', 'artist-title'), { artist: '', title: 'Song' });
   assert.deepEqual(metadataFromFilename('Artist - ', 'artist-title'), { artist: '', title: 'Artist -' });
+});
+
+test('TPV Kit filename metadata uses the same DJ and track templates as video files', () => {
+  const template = '{djCode}-{trackNumber} - {artist} - {title}';
+  assert.deepEqual(metadataFromPath('PVOL-275 - Artist - Song.TPVKIT', [template], 'filename'),
+    metadataFromPath('PVOL-275 - Artist - Song.mp4', [template], 'filename'));
+  assert.equal(metadataFromPath('Artist - Song.tpvkit', [], 'artist-title').title, 'Song');
+});
+
+test('a valid TPV Kit version is local and its manifest duration survives metadata edits', () => {
+  let state = createInitialState('show', 'epoch'); let n = 0;
+  const send = (command: Command) => {
+    const result = applyCommand(state, { commandId: `${++n}`, showId: 'show', hostEpoch: 'epoch', expectedRevision: state.revision, actor: { role: 'host', id: 'host' }, command });
+    state = result.state; return result.outcome;
+  };
+  assert.equal(send({ type: 'addVersion', version: { id: 'kit', title: 'Signal Check', artist: '', rating: 'unrated', localFormat: 'tpvkit', localDurationSeconds: 32.5 } }).ok, true);
+  assert.equal(send({ type: 'editVersion', id: 'kit', title: 'New title', artist: '' }).ok, true);
+  assert.equal(state.versions[0].localFormat, 'tpvkit'); assert.equal(state.versions[0].localDurationSeconds, 32.5);
+  const base = { id: 'bad', title: 'Bad', artist: '', rating: 'unrated' as const, localFormat: 'tpvkit' as const };
+  assert.equal(send({ type: 'addVersion', version: base }).ok, false);
+  assert.equal(send({ type: 'addVersion', version: { ...base, localDurationSeconds: 3601 } }).ok, false);
+  assert.equal(send({ type: 'addVersion', version: { ...base, localDurationSeconds: 1, source: { provider: 'youtube', videoId: 'abcdefghijk' } } }).ok, false);
 });
 
 test('host metadata edits persist in state, validate input and are not allowed to singers', () => {

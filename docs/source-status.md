@@ -4,7 +4,7 @@ KaraBooth searches enabled local files and playable online catalogs together. Co
 
 | Source | What works in KaraBooth | What you need |
 | --- | --- | --- |
-| Filesystem | Import MP4 files and folders. Import paired MP3/CD+G, single-pair CD+G ZIP archives and supported LRC/audio pairs as playable local videos. | Source media must be readable. Timed-lyric conversion uses FFmpeg, and LRC conversion also uses FFprobe. [Import guide](cdg-import.md) |
+| Filesystem | Import MP4 files, KaraStudio TPV Kits with native timed lyrics and individual stems, and folders. Import paired MP3/CD+G, single-pair CD+G ZIP archives and supported LRC/audio pairs as playable local videos. | Source media must be readable. Native TPV Kit preparation uses FFmpeg and FFprobe. Timed-lyric conversion uses FFmpeg, and LRC conversion also uses FFprobe. [Import guide](cdg-import.md) |
 | Google Drive | Index folders and nested shared shortcuts from Google Drive for desktop. Read and verify upcoming requests through the mounted drive. | Windows or macOS with a mounted Drive in Stream files mode and read access. [Host setup](host-workspace.md#google-drive-folders) |
 | FTP / SFTP | Index MP4s recursively using SFTP, explicit FTPS or FTP. Download and cache upcoming requests. | Server read access, system credential storage, and a verified host key for SFTP or trusted certificate for FTPS. [Host setup](host-workspace.md#ftp-ftps-and-sftp-folders) |
 | Dropbox | Use the browser to connect a Dropbox account, choose a cloud folder and search and queue its MP4s. KaraBooth prepares verified temporary copies for upcoming requests. | Read access to the folder and an internet connection. [Host setup](host-workspace.md#dropbox-cloud-folders) |

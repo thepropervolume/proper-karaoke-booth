@@ -37,6 +37,20 @@ test('configuration retains preferences and local metadata and merges identical 
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('portable configuration preserves TPV Kit source format and duration', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'karabooth-kit-config-'));
+  try {
+    const version: Version = { id: 'kit', title: 'Signal Check', artist: 'Fixture', rating: 'unrated', localFormat: 'tpvkit', localDurationSeconds: 45.5 };
+    const media = { id: version.id, path: join(directory, 'fixture.TPVKIT'), fingerprint: 'a'.repeat(64) };
+    const bundle = makeConfiguration(DEFAULT_SETTINGS, DEFAULT_SHORTCUTS, [version], () => media);
+    const restored = mergeConfiguration(createInitialState('show', 'host'), parseConfiguration(bundle), () => undefined);
+    assert.equal(restored.state.versions[0].localFormat, 'tpvkit'); assert.equal(restored.state.versions[0].localDurationSeconds, 45.5);
+    assert.equal(restored.media[0].path, media.path);
+    assert.throws(() => parseConfiguration({ ...bundle, localRecordings: [{ version: { ...version, localDurationSeconds: 0 }, media }] }), /invalid local/i);
+    assert.throws(() => parseConfiguration({ ...bundle, localRecordings: [{ version, media: { ...media, path: join(directory, 'fixture.mp4') } }] }), /invalid local/i);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('QRs only share a live public room and validated custom destinations', () => {
   const online: InternetSessionStatus = {
     available: true, state: 'online', suggestedSlug: 'test-show', slug: 'test-show',

@@ -555,7 +555,7 @@ export class SingerClient {
       return false;
     }
     if (adjustments !== undefined) {
-      if (!snapshot.requestAdjustments || !supportsSingerRequestAdjustments(song.source)) {
+      if (!snapshot.requestAdjustments || !supportsSingerRequestAdjustments(song.source, song.metadata?.requestAdjustmentsUnavailable)) {
         this.emit(listener, { message: 'Key and tempo changes are unavailable for this recording.' });
         return false;
       }
