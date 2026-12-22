@@ -1096,6 +1096,12 @@ try {
   }
   await singer.locator('.singer-workspace-dock .singer-now-mini').waitFor();
   await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-320.png') });
+  const compactRequest = laterDetails.getByRole('button', { name: 'Request for a singer', exact: true });
+  await compactRequest.scrollIntoViewIfNeeded();
+  const [requestBounds, dockBounds] = await Promise.all([compactRequest.boundingBox(), singer.locator('.singer-workspace-dock').boundingBox()]);
+  assert.ok(requestBounds && dockBounds && requestBounds.y + requestBounds.height <= dockBounds.y + 1,
+    'The last song action scrolls completely clear of the fixed mini-player and navigation at 320px.');
+  await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-320-scrolled.png') });
   await singer.setViewportSize(originalViewport);
   assert.equal(await exactButton('Remember Key & Speed').count(), 0);
   await singer.getByText('Key and tempo remembered.', { exact: true }).waitFor();
