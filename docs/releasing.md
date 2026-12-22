@@ -44,6 +44,8 @@ If a failure occurs after GitHub publishes the beta, preserve the existing tag a
 
 To update gallery content for the current hosted version, use **Refresh screenshots for an existing Booth release** with the published source SHA from its `release-manifest.json`. It updates the gallery and existing GitHub release body. The restricted Linode gallery commands must be installed before using either publication workflow.
 
+The stable 1.1.0 downloads presentation uses **Year in Review** in its rendered notes summary and omits the outdated annual-summary screenshot from the displayed gallery. The renderer still validates all 12 original images before applying that version-scoped display correction. Keep the original notes, gallery manifest, image files and source identity unchanged when refreshing these pages; other releases and beta retain their original presentation.
+
 CI uses `BOOTH_RELEASE_SSH_KEY` and the pinned `BOOTH_RELEASE_KNOWN_HOST`. The key authorizes restricted uploads and publication. The regular channel uploads mobile artifacts directly to Linode. See the [server runbook](../deploy/booth-downloads/README.md) for operation and recovery.
 
 ## What the downloads contain

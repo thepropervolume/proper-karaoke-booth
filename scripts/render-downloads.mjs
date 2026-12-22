@@ -94,6 +94,7 @@ function releaseHistory(earlierVersions, currentVersion) {
 }
 
 const NOTES_NAME = 'RELEASE_NOTES.md';
+const legacyAnnualSummaryScreenshot = 'screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png';
 const MAX_NOTES_BYTES = 64 * 1024;
 const MAX_RELEASE_MANIFEST_BYTES = 256 * 1024;
 const escapeHtml = text => text.replace(/[&<>"']/g, token => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[token]);
@@ -189,6 +190,10 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
   const version = releaseVersion(manifest.version);
   const assets = manifestRecords(manifest, version);
   const beta = manifest.channel === 'beta';
+  // Keep the published capture set intact; this correction affects display only.
+  const displayedGallery = !beta && version === '1.1.0' && gallery?.product === 'booth' && gallery.version === version
+    ? { ...gallery, screenshots: gallery.screenshots.filter(image => image.file !== legacyAnnualSummaryScreenshot) }
+    : gallery;
   const githubAssets = manifest.hosting === 'github';
   assert.ok(beta || manifest.hosting === undefined, 'GitHub-hosted preview assets require a beta release.');
   assert.ok(manifest.hosting === undefined || githubAssets, 'Unknown beta asset hosting.');
@@ -224,7 +229,8 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
   const receipts = [...assets.keys()].filter(file => !featured.has(file) && !['SHA256SUMS.txt', 'release-manifest.json'].includes(file)).sort();
   const changelogCard = item => {
     const published = notes.get(item);
-    const summary = (published ? notesSummary(published) : '') || (historicalHighlights[item] ?
+    const displayedNotes = !beta && item === '1.1.0' ? published?.replaceAll('Karaoke Wrapped', 'Year in Review') : published;
+    const summary = (displayedNotes ? notesSummary(displayedNotes) : '') || (historicalHighlights[item] ?
       `<ul>${historicalHighlights[item].map(text => `<li>${escapeHtml(text)}</li>`).join('')}</ul>` : '');
     const hasNotes = published !== undefined || (!notes.has(item) && item === version && assets.has(NOTES_NAME));
     const url = versionPage ? `./${NOTES_NAME}` : `./v${item}/${hasNotes ? NOTES_NAME : ''}`;
@@ -296,7 +302,7 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
       </ul>
     </details>
     ${changes}
-    ${renderScreenshotGallery(gallery, beta)}
+    ${renderScreenshotGallery(displayedGallery, beta)}
     ${history.length ? `<section class="card history"><h2>Earlier versions</h2><ul>${history.map(earlier => `<li><a href="./v${earlier}/">Version ${earlier}</a></li>`).join('')}</ul></section>` : ''}
     ${archived.length ? `<section class="card history"><h2>Archived release history</h2><p>Installers are retained for the five most recent versions.</p><ul>${archived.map(earlier => `<li><a href="./archive/v${earlier}/">Version ${earlier}</a></li>`).join('')}</ul></section>` : ''}
     <footer class="release-footer">
