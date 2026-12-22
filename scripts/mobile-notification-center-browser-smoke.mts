@@ -28,10 +28,18 @@ const events = [
 ];
 function Demo(){
  const [owner,setOwner]=useState('e'.repeat(64)),[sample,setSample]=useState(events.slice(1)),[tab,setTab]=useState('Catalog');
- const [joined,setJoined]=useState(true);
- const inbox=useSingerInbox({ownerKey:owner,accountToken:owner.slice(0,43),accountPresent:true,joined,roomKey:'test-room:gen1',
+ const [joined,setJoined]=useState(true),[signedIn,setSignedIn]=useState(true),[roomKey,setRoomKey]=useState('test-room:gen1');
+ const roomNotice={id:'1'.repeat(64),kind:'dj-alert',body:'Room-only notice',createdAt:Date.now()};
+ const newNotice={id:'2'.repeat(64),kind:'system',body:'A new room message',createdAt:Date.now()};
+ const accountNotice={id:'3'.repeat(64),kind:'dj-alert',body:'Signed-in room notice',createdAt:Date.now()};
+ const inbox=useSingerInbox({ownerKey:signedIn?owner:undefined,accountToken:signedIn?owner.slice(0,43):undefined,accountPresent:signedIn,joined,roomKey,
    snapshot:joined?{showId:'test-show',hostEpoch:'epoch',singerId:'singer-a',singerName:'Taylor',revision:2,catalog:[],catalogNextOffset:null,requests:[],singerInbox:sample}:null,enabled:true});
- Object.assign(window,{demo(){setSample(events);},newOwner(){setOwner('f'.repeat(64));setJoined(false);},oldOwner(){setOwner('e'.repeat(64));setJoined(true);}});
+ Object.assign(window,{demo(){setSample(events);},newOwner(){setOwner('f'.repeat(64));setJoined(false);},oldOwner(){setOwner('e'.repeat(64));setJoined(true);},
+   enterGuest(){setSignedIn(false);setJoined(false);setTab('Catalog');setRoomKey('anonymous:gen2');},
+   joinGuest(){setJoined(true);setSample([roomNotice]);},
+   signInWhileJoined(){setOwner('9'.repeat(64));setSignedIn(true);setSample([roomNotice,newNotice]);},
+   leaveGuestRoom(){setJoined(false);},
+   joinAsAccount(){setRoomKey('signed-in:gen3');setJoined(true);setSample([accountNotice]);}});
  return <main style={{minHeight:'100%',maxWidth:'32rem',margin:'0 auto',padding:'1rem'}}>
    <header className="singer-screen-heading"><h1>{tab}</h1>
     <button type="button" style={{position:'relative',marginInlineStart:'auto',width:48,height:48,border:'none',background:'transparent'}} onClick={()=>{inbox.dismissToast();setTab('Notifications')}} aria-label={'Notifications, '+inbox.unreadCount+' unread'}>
@@ -102,5 +110,29 @@ try {
   await toastPage.getByRole('button',{name:'Dismiss notification'}).waitFor({state:'hidden'});
   await toastPage.getByRole('button',{name:'Notifications, 3 unread'}).waitFor();
   await toastPage.close();
-  console.log('PASS 320x700 toast, 390x844 inbox, badge/read persistence, account switch and return, no page errors.');
+  const guestPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  guestPage.on('pageerror', error => errors.push(error.message));
+  await guestPage.route('**/*', route => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
+  await guestPage.goto(base + '/release/mobile-notification-inbox/index.html');
+  await guestPage.getByRole('button',{name:'Notifications, 3 unread'}).waitFor();
+  await guestPage.evaluate(()=>(window as any).enterGuest());
+  await guestPage.getByRole('button',{name:'Notifications, 0 unread'}).waitFor();
+  await guestPage.evaluate(()=>(window as any).joinGuest());
+  await guestPage.getByRole('button',{name:'Notifications, 1 unread'}).waitFor();
+  await guestPage.evaluate(()=>(window as any).signInWhileJoined());
+  await guestPage.getByRole('button',{name:'Notifications, 2 unread'}).waitFor();
+  await guestPage.getByRole('button',{name:'Notifications, 2 unread'}).click();
+  await guestPage.getByText('Room notifications are available on this device.').waitFor();
+  await guestPage.getByText('Room-only notice', {exact:true}).waitFor();
+  await guestPage.getByText('A new room message', {exact:true}).waitFor();
+  await guestPage.screenshot({path:resolve(evidence,'room-scoped-inbox-after-sign-in-390.png')});
+  await guestPage.evaluate(()=>(window as any).leaveGuestRoom());
+  await guestPage.getByText('No notifications yet',{exact:true}).waitFor();
+  await guestPage.evaluate(()=>(window as any).joinAsAccount());
+  await guestPage.locator('.singer-inbox-list').getByText('Signed-in room notice',{exact:true}).waitFor();
+  assert.equal(await guestPage.getByText('Room-only notice',{exact:true}).count(),0);
+  assert.equal(await guestPage.getByText('A new room message',{exact:true}).count(),0);
+  assert.deepEqual(errors, []);
+  await guestPage.close();
+  console.log('PASS 320x700 toast, 390x844 inbox, badge/read persistence, account switch and return, room-scoped guest sign-in and clean account rejoin, no page errors.');
 } finally { await browser.close(); await server.close(); }
