@@ -202,12 +202,14 @@ export async function createShowSnapshot(source: DatabaseSync, destination: stri
       // private copy to a standalone file before validation and publication.
       const mode = copy.prepare('PRAGMA journal_mode = DELETE').get();
       if (mode?.journal_mode !== 'delete') throw new Error('Could not make the backup a standalone database.');
-      if (hooks.omitModeration && copy.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'remote_moderation_reports'").get()) {
-        // Session files can be shared. Compact the copy to remove private rows even from free pages.
+      if (hooks.omitModeration) {
+        // Session files can be shared. Remove moderation and private inbox tables, then compact even if they were already absent to eliminate their old free pages.
         copy.exec(`DROP TABLE IF EXISTS remote_moderation_blocks;
           DROP TABLE IF EXISTS remote_moderation_receipts;
           DROP TABLE IF EXISTS remote_moderation_reports;
           DROP TABLE IF EXISTS remote_moderation_photos;
+          DROP TABLE IF EXISTS remote_singer_inbox;
+          DROP TABLE IF EXISTS remote_dj_alert_receipts;
           VACUUM;`);
       }
       inspectShowSnapshot(copy);

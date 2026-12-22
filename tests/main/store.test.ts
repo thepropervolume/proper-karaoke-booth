@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../../src/main/store';
+import { RemoteSingerInbox } from '../../src/main/remote-singer-inbox';
 import { migrateShowSchema } from '../../src/main/schema-migrations';
 import { inspectShowSnapshot } from '../../src/main/show-snapshots';
 import { normalizeMissingRequest } from '../../src/domain/missing-request';
@@ -112,6 +113,80 @@ test('deleting an inactive singer persists and preserves shared history, other p
     assert.deepEqual(collections.playlists.map(playlist => playlist.id), [KJ_PICKS_ID, retained.id]);
     assert.equal(store.media(version.id)?.path, '/synthetic/example.mp4');
   } finally { store?.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('roster deletion removes recipient and actor inbox records but preserves unrelated current messages', () => {
+  const database = new DatabaseSync(':memory:');
+  migrateShowSchema(database);
+  const store = new Store<ShowState>(database);
+  try {
+    const state = createInitialState('show-inbox-delete', 'epoch-inbox-delete');
+    state.singers.push({ id: 'singer-deleted', name: 'Deleted singer', archived: true }, { id: 'singer-retained', name: 'Retained singer' });
+    store.save(state);
+    const now = Date.now(), inbox = new RemoteSingerInbox(database, now);
+    inbox.record('room-fixture', 'singer-deleted', 'system', 'Private recipient notice', 'recipient', now);
+    inbox.record('room-fixture', 'singer-retained', 'offer-received', 'Deleted singer sent a song', 'actor', now,
+      { singerId: 'singer-deleted', accountHash: 'a'.repeat(64), name: 'Deleted singer', message: 'sent a song' });
+    inbox.record('another-room', 'singer-retained', 'offer-declined', 'Anonymous deleted singer declined', 'anonymous', now,
+      { singerId: 'singer-deleted' });
+    inbox.record('room-fixture', 'singer-retained', 'offer-accepted', 'Unattributed old private actor', 'old', now);
+    inbox.record('room-fixture', 'singer-retained', 'offer-received', 'A different singer sent a song', 'unrelated', now,
+      { singerId: 'other-singer' });
+    inbox.directAlert('room-fixture', 'command-fixture', 'Shared DJ alert', null, ['singer-retained', 'singer-deleted'], now);
+    const result = applyCommand(state, { commandId: 'delete-inbox-fixture', showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
+      actor: { role: 'host', id: 'host' }, command: { type: 'deleteSinger', singerId: 'singer-deleted' } });
+    assert.ok(result.outcome.ok);
+    store.deleteSinger(result.state, 'singer-deleted');
+    const rows = database.prepare('SELECT singer_id,body,actor_singer_id,actor_account_hash FROM remote_singer_inbox ORDER BY body').all();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map(row => row.body), ['A different singer sent a song', 'Shared DJ alert']);
+    assert.equal(rows.every(row => row.singer_id === 'singer-retained'), true);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM remote_dj_alert_receipts').get()?.count, 1, 'Private retry receipt stays valid.');
+    assert.equal(store.load()?.singers.length, 1);
+  } finally { store.close(); }
+});
+
+test('legacy unbound inbox events omit old private actor names after a roster deletion', () => {
+  const database = new DatabaseSync(':memory:');
+  migrateShowSchema(database);
+  database.exec(`CREATE TABLE remote_singer_inbox (
+    room_key TEXT NOT NULL, singer_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL,
+    body TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(room_key,singer_id,id))`);
+  const store = new Store<ShowState>(database);
+  try {
+    const state = createInitialState('show-inbox-legacy', 'epoch-inbox-legacy');
+    state.singers.push({ id: 'deleted-singer', name: 'Old name', archived: true }, { id: 'retained-singer', name: 'Another' });
+    store.save(state);
+    const write = database.prepare('INSERT INTO remote_singer_inbox VALUES (?, ?, ?, ?, ?, ?)');
+    write.run('room', 'retained-singer', 'old-offer', 'offer-received', 'Old name requested a song', Date.now());
+    write.run('room', 'retained-singer', 'fresh-alert', 'dj-alert', 'DJ reminder', Date.now());
+    write.run('room', 'deleted-singer', 'recipient', 'system', 'Recipient message', Date.now());
+    const result = applyCommand(state, { commandId: 'delete-old-fixture', showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
+      actor: { role: 'host', id: 'host' }, command: { type: 'deleteSinger', singerId: 'deleted-singer' } });
+    assert.ok(result.outcome.ok);
+    store.deleteSinger(result.state, 'deleted-singer');
+    assert.deepEqual(database.prepare('SELECT id FROM remote_singer_inbox').all().map(row => row.id), ['fresh-alert']);
+  } finally { store.close(); }
+});
+
+test('expired private inbox and alert receipts are physically pruned on reading and on host database open', () => {
+  const database = new DatabaseSync(':memory:');
+  migrateShowSchema(database);
+  const now = Date.now(), age = 7 * 24 * 60 * 60_000;
+  const oldInbox = new RemoteSingerInbox(database, now - age - 1);
+  oldInbox.directAlert('old-room', 'old-command', 'Expired private text', 'singer', ['singer'], now - age - 1);
+  assert.equal(database.prepare('SELECT COUNT(*) AS count FROM remote_singer_inbox').get()?.count, 1);
+  const store = new Store<ShowState>(database); // no remote room opened
+  try {
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM remote_singer_inbox').get()?.count, 0);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM remote_dj_alert_receipts').get()?.count, 0);
+    const inbox = new RemoteSingerInbox(database, now);
+    inbox.directAlert('room', 'command-id', 'Private text', 'singer', ['singer'], now);
+    assert.equal(inbox.forSinger('room', 'singer', now + age).length, 1);
+    assert.deepEqual(inbox.forSinger('room', 'singer', now + age + 1), []);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM remote_singer_inbox').get()?.count, 0);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM remote_dj_alert_receipts').get()?.count, 0);
+  } finally { store.close(); }
 });
 
 test('removing an audience member during playback neither interrupts the turn nor restores their points on completion', () => {

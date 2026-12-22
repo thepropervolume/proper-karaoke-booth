@@ -132,7 +132,7 @@ export class RemoteQueue {
       CREATE TABLE IF NOT EXISTS remote_missing_song_owners (request_id TEXT PRIMARY KEY, guest_id TEXT NOT NULL, singer_id TEXT NOT NULL, show_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS song_queue_history (identity TEXT PRIMARY KEY NOT NULL);`);
     this.moderation = new RemoteModerationStore(db);
-    this.singerInbox = new RemoteSingerInbox(db);
+    this.singerInbox = new RemoteSingerInbox(db, this.now());
     this.selectState = db.prepare('SELECT value FROM show_state WHERE id = 1');
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='missing_song_request_reviews'").get()) {
       // Return only authenticated ownership matches, even when two singers use
@@ -495,7 +495,7 @@ export class RemoteQueue {
     const action = safe(message), body = safe(actorName + ' ' + action);
     const accountHash = this.singerIdentity(state.showId, actorId)?.accountHash;
     if (body) this.singerInbox.record(this.moderationRoom(state, scope), recipient, kind, body, seed, this.now(),
-      accountHash && validSongOfferLabel(actorName, 100) && action ? { singerId: actorId, accountHash, name: actorName, message: action } : undefined);
+      { singerId: actorId, ...(accountHash && validSongOfferLabel(actorName, 100) && action && { accountHash, name: actorName, message: action }) });
   }
   /** Private, generation-scoped next-turn digests for negotiated background delivery. */
   backgroundTurn(generation: string, scope: string): BackgroundTurn | null {

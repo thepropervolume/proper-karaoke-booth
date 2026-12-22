@@ -1224,6 +1224,11 @@ test('private room inbox records committed offers and exact response, replays on
     assert.deepEqual(service.notifications(outsider.session), []);
     assert.throws(() => service.notifications(target.session));
     assert.equal((s.db.prepare('SELECT COUNT(*) AS count FROM remote_singer_inbox WHERE singer_id=?').get(target.singerId) as { count: number }).count, 4);
+    const anonymous = service.join(invite, 'join-anonymous', secret(), 'Anonymous', s.read().revision, scope);
+    assert.ok(service.changeSongOffer(anonymous.session, { ...command, expectedRevision: s.read().revision, commandId: 'anonymous-offer' }, scope).ok);
+    const anonymousActor = s.db.prepare('SELECT actor_singer_id,actor_account_hash,actor_name FROM remote_singer_inbox WHERE actor_singer_id=?').get(anonymous.singerId);
+    assert.deepEqual({ ...anonymousActor }, { actor_singer_id: anonymous.singerId, actor_account_hash: null, actor_name: null });
+    assert.ok(service.snapshot(target.session, scope, profileGeneration, true).profileLinks?.inboxActors?.every(actor => actor.name !== 'Anonymous'));
     assert.throws(() => s.service().notifications(target.session, scope), /Guest access denied/);
   } finally { s.db.close(); }
 });
