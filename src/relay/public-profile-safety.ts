@@ -66,8 +66,9 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
   constructor(private readonly pool: Pool) {}
   private get columns() { return candidateColumns + (this.usernamesEnabled ? ',u.username' : ''); }
   private get tables() { return candidateTables + (this.usernamesEnabled ? ' LEFT JOIN booth_account_usernames u ON u.account_id=a.id' : ''); }
-  async check(): Promise<boolean> {
+  async check(requireUsernames = false): Promise<boolean> {
     this.usernamesEnabled = await checkAccountUsernames(this.pool).catch(() => false);
+    if (requireUsernames && !this.usernamesEnabled) return false;
     await this.pool.execute('SELECT account_id,consent_version,approved_hash,suspended FROM booth_public_profile_reviews LIMIT 0');
     await this.pool.execute('SELECT actor_id,subject_id,block_id,display_name FROM booth_public_profile_blocks LIMIT 0');
     await this.pool.execute('SELECT reporter_id,request_id,report_id,subject_id,slug,content_hash,fingerprint,reason,details,snapshot_json,created_at,resolved_at FROM booth_public_profile_reports LIMIT 0');
@@ -212,7 +213,7 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
   async reviewCandidate(accountId: number) {
     const found = await this.candidate(this.pool, accountId);
     if (!found || !found.profile) return null;
-    return { accountId, state: publication(found), digest: found.digest, profile: found.profile };
+    return { accountId, state: publication(found), consent: found.consent, suspended: found.suspended, digest: found.digest, profile: found.profile };
   }
   async reviewDecision(accountId: number, decision: 'approve' | 'suspend' | 'resume', digest?: string): Promise<void> {
     const db = await this.pool.getConnection();
@@ -252,14 +253,15 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
     return rows;
   }
   async reportEvidence(receipt: string) {
-    const [rows] = await this.pool.execute<(RowDataPacket & { accountId: number; contentHash: string; reason: string; details: string; snapshot: string; createdAt: number })[]>(`
-      SELECT subject_id AS accountId,content_hash AS contentHash,reason,details,snapshot_json AS snapshot,created_at AS createdAt
+    const [rows] = await this.pool.execute<(RowDataPacket & { accountId: number; contentHash: string; reason: string; details: string; snapshot: string; createdAt: number; resolvedAt: number | null })[]>(`
+      SELECT subject_id AS accountId,content_hash AS contentHash,reason,details,snapshot_json AS snapshot,created_at AS createdAt,resolved_at AS resolvedAt
       FROM booth_public_profile_reports WHERE report_id=?`, [receipt]);
     const row = rows[0];
     if (!row) return null;
     const profile = parsePublicSingerProfile(JSON.parse(row.snapshot));
     if (!profile || publicProfileDigest(profile) !== row.contentHash) throw new Error('Stored report evidence is invalid.');
-    return { receipt, accountId: row.accountId, contentHash: row.contentHash, reason: row.reason, details: row.details, createdAt: row.createdAt, profile };
+    return { receipt, accountId: row.accountId, contentHash: row.contentHash, reason: row.reason, details: row.details,
+      createdAt: row.createdAt, resolvedAt: row.resolvedAt, profile };
   }
   async resolveReport(receipt: string, now: number): Promise<void> {
     await this.pool.execute('UPDATE booth_public_profile_reports SET resolved_at=COALESCE(resolved_at,?) WHERE report_id=?', [now, receipt]);
