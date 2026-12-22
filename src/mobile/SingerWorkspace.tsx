@@ -63,7 +63,7 @@ import { SingerAccountDeletion } from './SingerAccountDeletion';
 import { SingerVibeSetting, type SingerVibe, type SingerAppearance } from './SingerVibe';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 import { saveAccountName, type MobileAccount, type SignedInAccount } from './account';
-import { useSingerNavigation, type SingerDrawer, type SingerScreen } from './singer-navigation';
+import { useAndroidSingerBack, useSingerNavigation, type SingerDrawer, type SingerScreen } from './singer-navigation';
 import { supportsSingerRequestAdjustments, TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
 import '@fontsource/nunito-sans/latin-400.css';
 import '@fontsource/nunito-sans/latin-500.css';
@@ -255,7 +255,7 @@ export function SingerWorkspace({
   const [saving, setSaving] = useState(false);
   const lastPlaylist = useRef<string | null>(null);
   const dashboardSeen = useRef(0);
-  const { route, navigate, goBack } = useSingerNavigation<Sheet>(() => null, !!kiosk, destination => {
+  const { route, navigate, goBack, canGoBack } = useSingerNavigation<Sheet>(() => null, !!kiosk, destination => {
     if (destination.tab === 'playlists') lastPlaylist.current = destination.playlist;
     setSheetValue(destination.sheet?.kind === 'name' ? connectName : '');
     setRulesAgreed(false);
@@ -263,6 +263,17 @@ export function SingerWorkspace({
     setJoinUnavailable(false);
   });
   const { tab, playlist, sheet, drawer } = route;
+  const notificationOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (sheet || drawer || !notificationOpener.current) return;
+    const opener = notificationOpener.current;
+    notificationOpener.current = null;
+    const frame = requestAnimationFrame(() => {
+      const target = opener.isConnected ? opener : roomActionButton.current;
+      (target?.shadowRoot?.querySelector<HTMLElement>('button') ?? target)?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sheet, drawer]);
   const activeTab = useRef(tab);
   activeTab.current = tab;
   useEffect(() => { setRequestKey(undefined); setRequestTempo(undefined); setSongbookFeedback(''); setAdjustmentFeedback(null); }, [sheet]);
@@ -908,6 +919,12 @@ export function SingerWorkspace({
     goBack({ ...route, sheet: null });
   }
 
+  useAndroidSingerBack(!kiosk && !notificationInvitationBlocked && (!!sheet || !!drawer || canGoBack), () => {
+    if (drawer) closeDrawer();
+    else if (sheet) dismissSheet();
+    else if (canGoBack) goBack({ ...route, sheet: null });
+  });
+
   async function saveSheet() {
     const value = sheetValue.trim();
     if (!value || !sheet) return;
@@ -1199,8 +1216,9 @@ export function SingerWorkspace({
       </section>;
   }
 
-  function openNotifications() {
+  function openNotifications(opener?: HTMLElement) {
     if (saving || connecting || sheet?.kind === 'notifications') return;
+    notificationOpener.current = opener instanceof HTMLElement ? opener : roomActionButton.current;
     openSheet({ kind: 'notifications' });
   }
 
@@ -1513,7 +1531,7 @@ export function SingerWorkspace({
           </IonItem>
           {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} appearance={appearance} onAppearanceChange={onAppearanceChange} />}
           <IonItem className="singer-settings-row" button detail detailIcon={chevronForwardOutline} lines="none"
-            aria-haspopup="dialog" onClick={openNotifications}>
+            aria-haspopup="dialog" onClick={event => openNotifications(event.currentTarget)}>
             <IonIcon icon={notificationsOutline} slot="start" aria-hidden="true" /><IonLabel>Notifications</IonLabel>
             {inbox.unreadCount > 0 && <IonNote slot="end">{inbox.unreadCount} unread</IonNote>}
           </IonItem>
@@ -1720,7 +1738,7 @@ export function SingerWorkspace({
             <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => {
               lastPlaylist.current = null; changeTab('playlists');
             }}><IonIcon icon={albumsOutline} slot="start" aria-hidden="true" /><IonLabel>My Playlists</IonLabel></IonItem>
-            <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={openNotifications}>
+            <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={event => openNotifications(event.currentTarget)}>
               <IonIcon icon={notificationsOutline} slot="start" aria-hidden="true" /><IonLabel>Notifications</IonLabel>
               {inbox.unreadCount > 0 && <IonNote slot="end">{inbox.unreadCount} unread</IonNote>}
             </IonItem>
