@@ -317,13 +317,13 @@ try {
     try {
       await tab(page, 'Rooms').waitFor();
       // A bookmarked controller route never grants access to an ordinary singer.
-      await assertTabs(page, ['Rooms', 'Playlists', 'Account', 'Search']);
+      await assertTabs(page, ['Rooms', 'My Music', 'Account', 'Catalog']);
       await joinRoom(page, platform === 'web');
-      await assertTabs(page, ['Queue', 'Playlists', 'Account', 'Search']);
+      await assertTabs(page, ['Queue', 'My Music', 'Account', 'Catalog']);
       assert.deepEqual(await commands(page), []);
       await publish(page, 'ready');
       await tab(page, 'Playback').waitFor();
-      await assertTabs(page, ['Playback', 'Queue', 'Playlists', 'Account', 'Search']);
+      await assertTabs(page, ['Playback', 'Queue', 'My Music', 'Account', 'Catalog']);
       const tabWidths = await nav(page).getByRole('tab').evaluateAll(els => els.map(el => {
         const rect = el.getBoundingClientRect();
         return { width: rect.width, height: rect.height, left: rect.left, right: rect.right };
@@ -397,7 +397,7 @@ try {
       await tab(page, 'Playback').waitFor({ state: 'detached' });
       assert.equal(await tab(page, 'Queue').getAttribute('aria-selected'), 'true');
       assert.equal(await page.getByText('Next on Stage', { exact: true }).count(), 0);
-      await assertTabs(page, ['Queue', 'Playlists', 'Account', 'Search']);
+      await assertTabs(page, ['Queue', 'My Music', 'Account', 'Catalog']);
       assert.deepEqual(await commands(page), beforeRevocation);
       checks.push(`${platform}: reconnecting disables commands, and revocation closes the editor and returns to the guest queue.`);
     } finally {

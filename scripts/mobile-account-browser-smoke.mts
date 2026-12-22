@@ -276,8 +276,8 @@ try {
   await page.goBack();
   await editor.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'Account', exact: true }).waitFor();
-  await page.getByRole('tab', { name: 'Search', exact: true }).click();
-  await page.getByRole('heading', { name: 'Search', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Catalog', exact: true }).click();
+  await page.getByRole('heading', { name: 'Catalog', exact: true }).waitFor();
   await accountTab();
   await profileToggle.click();
   assert.equal(await bio.inputValue(), 'Retained across tabs', 'The unsaved editor survives a tab switch.');

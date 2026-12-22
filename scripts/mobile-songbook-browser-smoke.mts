@@ -242,8 +242,8 @@ try {
 
   await publicDialog.getByRole('button', { name: /Pink Pony Club/ }).click();
   await visitor.page.getByRole('button', { name: 'Join a Room to Queue' }).waitFor();
-  await page.getByRole('tab', { name: 'Playlists' }).click();
-  await page.getByRole('heading', { name: 'My Songbook' }).waitFor();
+  await page.getByRole('tab', { name: 'My Music' }).click();
+  await page.getByRole('heading', { name: 'Account Sync' }).waitFor();
   await page.getByRole('region', { name: 'Karaoke Wrapped' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'karaoke-wrapped-390.png') });
   await page.setViewportSize({ width: 320, height: 700 });
