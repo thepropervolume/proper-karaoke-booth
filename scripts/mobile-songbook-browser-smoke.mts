@@ -23,7 +23,8 @@ data.playlists = [{ id: 'weekend-playlist', name: 'Friday Favorites', recordings
   source: 'karaokenerds', recordingKey: 'youtube:TestSong123' }] }];
 data.history = [{ key: 'show:test', title: 'Good Luck, Babe!', artist: 'Chappell Roan', observedAt: Date.now(), source: 'karaokenerds', recordingId: 'youtube:TestSong456' }];
 let state = advanceSongbook(readStoredSongbook(), data, randomUUID());
-const currentPublic = () => parsePublicSingerProfile(publicSongbookProfile(state, account.name, 'Karaoke fan'));
+const username = 'taylor-test';
+const currentPublic = () => { const profile = publicSongbookProfile(state, account.name, 'Karaoke fan'); return profile && parsePublicSingerProfile({ ...profile, username }); };
 const currentHash = () => { const profile = currentPublic(); return profile ? publicProfileDigest(profile) : ''; };
 let failCloud = false, conflictOnce = false;
 const browser = await chromium.launch({ executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
@@ -39,10 +40,14 @@ try {
         const action = url.pathname.slice('/v1/mobile/account/'.length);
         const authorization = request.headers().authorization;
         const other = authorization === 'Bearer ' + viewerToken;
-        if (action.startsWith('public/')) {
-          const profile = currentPublic();
-          return profile?.slug === action.slice('public/'.length) && consent && approvedHash === currentHash() && !(other && blocked)
-            ? send(200, { profile, contentHash: approvedHash, ...(authorization === 'Bearer ' + token && { ownProfile: true }) })
+        if (action.startsWith('public/') || action.startsWith('public-name/')) {
+          const published = currentPublic();
+          if (!published) return send(404, { error: 'PROFILE_UNAVAILABLE' });
+          const { username, ...profile } = published;
+          const byUsername = action.startsWith('public-name/');
+          return (byUsername ? username === action.slice('public-name/'.length) : profile.slug === action.slice('public/'.length))
+            && consent && approvedHash === currentHash() && !(other && blocked)
+            ? send(200, { profile, username, contentHash: approvedHash, ...(authorization === 'Bearer ' + token && { ownProfile: true }) })
             : send(404, { error: 'PROFILE_UNAVAILABLE' });
         }
         if (action === 'status') return send(200, { enabled: true, capabilities: { songbook: true, publicProfiles: true } });
@@ -53,6 +58,7 @@ try {
         }
         if (authorization !== 'Bearer ' + token && !other) return send(401, { error: 'UNAUTHORIZED' });
         if (action === 'session') return send(200, { account: other ? viewer : account });
+        if (action === 'username') return send(200, other ? { username: viewer.email, custom: false } : { username, custom: true });
         if (action === 'profile') return send(200, { profile: { pronouns: '', bio: 'Karaoke fan', avatar: null } });
         if (action === 'public-safety') {
           if (request.method() === 'GET') return send(200, { consent: !other && consent,
@@ -166,6 +172,13 @@ try {
   const footerBounds = await footer.boundingBox(), dockBounds = await dock.boundingBox();
   assert.ok(footerBounds && dockBounds && dockBounds.y - (footerBounds.y + footerBounds.height) >= 16, 'Account footer has breathing room above the dock.');
   await page.setViewportSize({ width: 390, height: 844 });
+  const lookup = sharing.getByRole('textbox', { name: 'Username, public profile or playlist link' });
+  await lookup.fill('@Taylor-Test');
+  await lookup.evaluate(element => element.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: resolve(evidence, 'mobile-public-username-lookup-390.png') });
+  await sharing.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.locator('.singer-community-public').getByText('@taylor-test', { exact: true }).waitFor();
+  await page.locator('ion-modal[aria-label="Public Profile"]').getByRole('button', { name: 'Close', exact: true }).click();
   const slug = songbookReceipt(state).publicSlug!;
   const publicId = songbookReceipt(state).publicPlaylists[0].publicId;
   const visitor = await context(false);
@@ -176,6 +189,7 @@ try {
   await publicDialog.getByText('Good Luck, Babe!', { exact: true }).waitFor();
   assert.equal(await visitor.page.getByText(account.email, { exact: true }).count(), 0);
   await visitor.page.waitForTimeout(380);
+  await publicDialog.getByText('@taylor-test', { exact: true }).waitFor();
   await visitor.page.screenshot({ path: resolve(evidence, 'shared-public-profile-390.png') });
   await visitor.page.reload();
   await publicDialog.getByRole('heading', { name: 'Taylor Test' }).waitFor();
@@ -195,7 +209,7 @@ try {
   const reportPanel = reporter.page.locator('.singer-community-public');
   await reportPanel.getByRole('heading', { name: 'Taylor Test' }).waitFor();
   await reportPanel.getByRole('button', { name: 'Sign In to Report or Block' }).click();
-  await reporter.page.getByRole('textbox', { name: 'Email address' }).fill(viewer.email);
+  await reporter.page.getByRole('textbox', { name: 'Username or email address' }).fill(viewer.email);
   await reporter.page.getByLabel('Password', { exact: true }).fill('DisposablePassword123');
   await reporter.page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await reportPanel.getByRole('heading', { name: 'Taylor Test' }).waitFor();

@@ -83,8 +83,10 @@
   color: var(--accent);
 }
 .singer-profile-editor .singer-profile-remove { color: var(--danger); }
-.singer-profile-field { inline-size: 100%; padding-block-start: .8rem; border-block-start: 1px solid var(--line); }
-.singer-profile-field input:not([type]) { min-block-size: 50px; margin-block-end: 0; font-size: 1.0625rem; }
+.singer-profile-field { display: grid; gap: .5rem; inline-size: 100%; padding-block-start: .8rem; border-block-start: 1px solid var(--line); }
+.singer-profile-field input:not([type]), .singer-profile-field textarea { min-block-size: 50px; margin-block-end: 0; font-size: 1.0625rem; }
+.singer-profile-field textarea { resize: vertical; }
+.singer-profile-field span { font-size: .9rem; line-height: 1.4; }
 .singer-profile-editor-actions { display: grid; justify-items: center; gap: .3rem; inline-size: 100%; }
 .singer-profile-editor-actions ion-button { justify-self: stretch; }
 .singer-profile-editor p { margin: 0; }

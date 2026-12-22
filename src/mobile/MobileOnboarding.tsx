@@ -155,7 +155,7 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
     creating ? 'Create Account' : 'Sign In';
   const description = priorLink ? (linkPassword === 'reset' ? 'Choose a password with at least 12 characters.' :
     linkPassword === 'verify' ? 'Enter the password you chose to finish creating your account.' : 'Checking your account…') :
-    creating ? 'Use at least 12 characters for your password.' : 'Use your Booth or Proper Volume email and password.';
+    creating ? 'Use at least 12 characters for your password. Your email is your initial username.' : 'Sign in with your username or email address and password.';
 
   return <main className="intro-shell intro-auth" aria-labelledby="auth-heading">
     <IonButton shape="round" className="intro-back" type="button" aria-label="Back" disabled={busy} onClick={goBack}>
@@ -171,9 +171,9 @@ export function AccountAccess({ onBack, onGuest, onSignedIn, initialLink }: {
         <IonButton shape="round" className="intro-primary" type="submit" disabled={busy}>Continue</IonButton>
       </> : <>
         <div className="intro-field">
-          <label className="intro-field-label" htmlFor={emailId}>Email address</label>
-          <input id={emailId} name="email" type="email" inputMode="email" autoComplete="username"
-            autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Email address" maxLength={254}
+          <label className="intro-field-label" htmlFor={emailId}>{creating ? 'Email address' : 'Username or email address'}</label>
+          <input id={emailId} name="email" type={creating ? 'email' : 'text'} inputMode={creating ? 'email' : 'text'} autoComplete="username"
+            autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={creating ? 'Email address' : 'Username or email address'} maxLength={254}
             required disabled={busy} onChange={() => setMessage('')} />
         </div>
         {creating && <div className="intro-field">

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { IonIcon } from '@ionic/react';
 import { chevronDownOutline, chevronForwardOutline, musicalNotesOutline, starOutline } from 'ionicons/icons';
 import { isSongbookPublicId, parsePublicSingerProfile, type PublicSingerProfile, type SingerSongbook } from '../domain/singer-songbook';
+import { canonicalAccountUsername } from '../domain/account-username';
 import type { Song } from '../remote/client';
 import type { OpenSingerSong } from './SingerRoomActions';
 import { mobileJson, MOBILE_ORIGIN, MobileHttpError } from './api';
@@ -129,6 +130,7 @@ export function PublicProfileSettings({ book, safety, openProfile }: { book: Acc
   const [message, setMessage] = useState('');
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
   const { data, receipt } = book;
   const state = safety.status;
   const confirmed = state?.publication === 'published' && !book.pending && data.visibility.publicProfile && receipt?.data.visibility.publicProfile ? receipt.publicSlug : null;
@@ -151,7 +153,7 @@ export function PublicProfileSettings({ book, safety, openProfile }: { book: Acc
   }
   return <section className="singer-community-panel" aria-label="Public profile sharing">
     <h2 className="singer-subheading">Public Profile</h2>
-    <p className="mobile-quiet">Choose what others can see using your public link. Your email, private songbook and Spotify listening data are never included.</p>
+    <p className="mobile-quiet">Choose what others can see using your public link or custom username. Your email, private songbook and Spotify listening data are never included.</p>
     {safety.unavailable && <p role="status">Public profile sharing is currently unavailable. Your private Songbook is still available.</p>}
     {!state && !safety.unavailable && <p role="status">Checking public profile availability…</p>}
     {state && !state.consent && state.publication !== 'suspended' && <div className="singer-community-panel">
@@ -189,12 +191,23 @@ export function PublicProfileSettings({ book, safety, openProfile }: { book: Acc
     </section>}
     <h3 className="singer-community-open-heading">Open a Shared Link</h3>
     <form className="singer-community-inline" onSubmit={event => {
-      event.preventDefault(); const link = parsePublicProfileLink(input);
-      if (link) { setInput(''); setMessage(''); openProfile(link); }
-      else setMessage('Enter a valid KaraBooth public profile or playlist link.');
+      event.preventDefault();
+      if (lookingUp) return;
+      const link = parsePublicProfileLink(input);
+      if (link) { setInput(''); setMessage(''); openProfile(link); return; }
+      const username = canonicalAccountUsername(input.trim().replace(/^@/, ''));
+      if (!username) { setMessage('Enter a valid public username, profile link or playlist link.'); return; }
+      setLookingUp(true); setMessage('');
+      void safety.lookupUsername(username).then(slug => {
+        setInput(''); openProfile({ slug });
+      }).catch(error => {
+        setMessage(error instanceof MobileHttpError && error.status === 503
+          ? 'Public username lookup is temporarily unavailable.' : 'No available public profile for that username.');
+      }).finally(() => setLookingUp(false));
     }}>
-      <input value={input} onChange={event => setInput(event.target.value)} aria-label="Public profile or playlist link" placeholder="Public profile or playlist link" autoCapitalize="none" autoComplete="off" />
-      <button className="singer-secondary-action" type="submit" disabled={!input.trim()}>Open</button>
+      <input value={input} onChange={event => setInput(event.target.value)} aria-label="Username, public profile or playlist link"
+        placeholder="Username or shared link" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" disabled={lookingUp} />
+      <button className="singer-secondary-action" type="submit" disabled={!input.trim() || lookingUp}>{lookingUp ? 'Opening…' : 'Open'}</button>
     </form>
     {message && <p role="alert">{message}</p>}
   </section>;
@@ -265,7 +278,9 @@ export function PublicSingerPage({ link, onOpenSong, token, onSignIn, onSafetyCh
       const digest = (result as { contentHash?: unknown } | null)?.contentHash;
       if (!found || found.slug !== link.slug || !isPublicProfileContentHash(digest)) throw new Error('The public profile could not be verified.');
       setOwnProfile((result as { ownProfile?: unknown }).ownProfile === true);
-      setContentHash(digest); setProfile(found); setStatus('');
+      const username = (result as { username?: unknown }).username;
+      setContentHash(digest); setProfile({ ...found,
+        ...(typeof username === 'string' && canonicalAccountUsername(username) === username && { username }) }); setStatus('');
     }).catch(() => { if (!controller.signal.aborted) setStatus('This profile is private, unavailable or no longer shared.'); });
     return () => controller.abort();
   }, [link.slug, link.playlist, token, retry]);
@@ -309,7 +324,7 @@ export function PublicSingerPage({ link, onOpenSong, token, onSignIn, onSafetyCh
       : !profile ? <><p role="status">{status}</p>{status !== 'Loading public profile…' && <button type="button" className="singer-secondary-action" onClick={() => setRetry(value => value + 1)}>Try Again</button>}</> : <>
       <div className="singer-community-public-identity">
         <span className="singer-profile-portrait">{profile.avatar ? <img src={profile.avatar} alt="" /> : <span aria-hidden="true">{profile.name.trim().split(/\s+/).slice(0, 2).map(value => Array.from(value)[0]).join('').toUpperCase()}</span>}</span>
-        <div><h2>{profile.name}</h2>{profile.bio && <p>{profile.bio}</p>}</div>
+        <div><h2>{profile.name}</h2>{profile.username && <p>@{profile.username}</p>}{profile.bio && <p>{profile.bio}</p>}</div>
       </div>
       {profile.favoriteArtists.length > 0 && <><h3>Favorite Artists</h3><ul className="singer-community-artists">{profile.favoriteArtists.map(artist => <li key={artist}>{artist}</li>)}</ul></>}
       {profile.playlists.length > 0 && <><h3>Playlists</h3>{profile.playlists.map(playlist => <section className="singer-community-panel" key={playlist.id}>

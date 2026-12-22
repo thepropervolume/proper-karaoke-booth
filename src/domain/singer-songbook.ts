@@ -1,5 +1,6 @@
 import { isGuestRecordingId, isGuestSource } from './guest-sources';
 import { parseSingerProfileDetails } from './singer-profile-details';
+import { canonicalAccountUsername } from './account-username';
 import type { SourceId } from './settings';
 import { isRecordingKey, type RecordingKey } from './song-rating';
 import { isTrackAdjustmentValue } from '../shared/track-adjustments';
@@ -54,7 +55,7 @@ export type SongbookSaveResult = { kind: 'saved' | 'conflict'; songbook: Songboo
 export type SongbookMutation = { operationId: string; expectedRevision: number; data: SingerSongbook };
 export type PublicSongbookTrack = { title: string; artist: string };
 export type PublicSingerProfile = {
-  slug: string; name: string; bio: string; favoriteArtists: string[]; avatar?: string;
+  slug: string; name: string; bio: string; favoriteArtists: string[]; avatar?: string; username?: string;
   history: PublicSongbookTrack[];
   playlists: { id: string; name: string; tracks: PublicSongbookTrack[] }[];
 };
@@ -197,13 +198,15 @@ function parsePublicPlaylist(value: unknown): PublicSingerProfile['playlists'][n
   return tracks.every(track => track !== null) ? { id: value.id, name: value.name.trim(), tracks } : null;
 }
 export function parsePublicSingerProfile(value: unknown): PublicSingerProfile | null {
-  if (!record(value) || !keysOnly(value, ['slug', 'name', 'bio', 'favoriteArtists', 'history', 'playlists', 'avatar']) ||
+  if (!record(value) || !keysOnly(value, ['slug', 'name', 'bio', 'favoriteArtists', 'history', 'playlists', 'avatar', 'username']) ||
       !isSongbookPublicId(value.slug) || !text(value.name, 120) || !text(value.bio, 320, true) ||
+      (value.username !== undefined && canonicalAccountUsername(value.username) !== value.username) ||
       !Array.isArray(value.history) || value.history.length > MAX_HISTORY ||
       (value.avatar !== undefined && (typeof value.avatar !== 'string' || !parseSingerProfileDetails({ pronouns: '', bio: '', avatar: value.avatar })))) return null;
   const favoriteArtists = uniqueArray(value.favoriteArtists, MAX_FAVORITE_ARTISTS, artistName, item => item.toLowerCase());
   const playlists = uniqueArray(value.playlists, MAX_PLAYLISTS, parsePublicPlaylist, item => item.id);
   const history = value.history.map(publicTrack);
   return favoriteArtists && playlists && history.every(track => track !== null)
-    ? { slug: value.slug, name: value.name.trim(), bio: value.bio.trim(), favoriteArtists, playlists, history, ...(typeof value.avatar === 'string' && { avatar: value.avatar }) } : null;
+    ? { slug: value.slug, name: value.name.trim(), bio: value.bio.trim(), favoriteArtists, playlists, history,
+      ...(typeof value.avatar === 'string' && { avatar: value.avatar }), ...(typeof value.username === 'string' && { username: value.username }) } : null;
 }

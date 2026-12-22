@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { parsePublicProfileSafetyStatus, type PublicProfileSafetyAction, type PublicProfileSafetyStatus } from '../domain/public-profile-safety';
+import { isPublicProfileContentHash, parsePublicProfileSafetyStatus, type PublicProfileSafetyAction, type PublicProfileSafetyStatus } from '../domain/public-profile-safety';
 import { mobileJson } from './api';
+import { canonicalAccountUsername } from '../domain/account-username';
+import { parsePublicSingerProfile } from '../domain/singer-songbook';
 
 export const PUBLIC_SAFETY_PATH = '/v1/mobile/account/public-safety';
 
@@ -37,7 +39,16 @@ export function usePublicProfileSafety(token: string | undefined, revision?: num
     if (currentToken.current !== token || !(response as { ok?: unknown })?.ok) throw new Error('The safety service could not confirm your changes.');
     refresh();
   };
+  const lookupUsername = async (username: string): Promise<string> => {
+    if (!token || currentToken.current !== token || canonicalAccountUsername(username) !== username) throw new Error('Invalid public username.');
+    const response = await mobileJson('/v1/mobile/account/public-name/' + encodeURIComponent(username), undefined, { token }) as
+      { profile?: unknown; contentHash?: unknown; username?: unknown } | null;
+    const profile = parsePublicSingerProfile(response?.profile);
+    if (currentToken.current !== token || !profile || response?.username !== username || !isPublicProfileContentHash(response?.contentHash))
+      throw new Error('Public profile not found.');
+    return profile.slug;
+  };
   const visible = token && result?.token === token && result.revision === revision ? result : undefined;
-  return { status: visible?.status, unavailable: visible?.unavailable === true, refresh, mutate };
+  return { status: visible?.status, unavailable: visible?.unavailable === true, refresh, mutate, lookupUsername };
 }
 export type PublicProfileSafetyView = ReturnType<typeof usePublicProfileSafety>;

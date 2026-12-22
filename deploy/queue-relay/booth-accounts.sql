@@ -7,6 +7,15 @@ CREATE TABLE IF NOT EXISTS booth_accounts (
     password_hash VARCHAR(164) CHARACTER SET ascii COLLATE ascii_bin NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
 
+-- Custom usernames are canonical lowercase handles, unique across accounts.
+-- Without a row, the required sign-in username is the account's existing email.
+CREATE TABLE IF NOT EXISTS booth_account_usernames (
+    account_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    username VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    FOREIGN KEY (account_id) REFERENCES booth_accounts(id) ON DELETE CASCADE,
+    CHECK (username REGEXP '^[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]$')
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+
 CREATE TABLE IF NOT EXISTS booth_account_links (
     token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
     email VARCHAR(254) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

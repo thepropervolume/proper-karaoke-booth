@@ -294,7 +294,7 @@ try {
   const authButton = (name: string) => login.getByRole('button', { name, exact: true });
   await login.goto(origin + '/app/');
   await authButton('Sign In / Create Account').click();
-  const email = login.getByRole('textbox', { name: 'Email address', exact: true });
+  const email = login.getByRole('textbox', { name: 'Username or email address', exact: true });
   const passwordField = login.getByLabel('Password', { exact: true });
   await passwordField.waitFor();
   assert.equal(await email.getAttribute('autocomplete'), 'username');

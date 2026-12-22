@@ -3,8 +3,10 @@ import type { Pool, PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql
 import { parsePublicSingerProfile, type PublicSingerProfile } from '../domain/singer-songbook';
 import { PUBLIC_PROFILE_RULES_VERSION, type PublicProfileSafetyAction, type PublicProfileSafetyStatus } from '../domain/public-profile-safety';
 import { publicSongbookProfile, readStoredSongbook, type StoredSongbookRow } from './songbook';
+import { checkAccountUsernames } from './mysql-account-usernames';
+import { canonicalAccountUsername } from '../domain/account-username';
 
-type CandidateRow = RowDataPacket & Partial<StoredSongbookRow> & { accountId: number; name: string; bio: string | null; avatar: string | null;
+type CandidateRow = RowDataPacket & Partial<StoredSongbookRow> & { accountId: number; name: string; bio: string | null; avatar: string | null; username?: string | null;
   consentVersion: string | null; approvedHash: string | null; suspended: number | null };
 type Candidate = { accountId: number; consent: boolean; suspended: boolean; approvedHash: string | null; profile: PublicSingerProfile | null; digest: string | null };
 type Database = Pool | PoolConnection;
@@ -25,7 +27,7 @@ export function publicProfileDigest(profile: PublicSingerProfile): string {
 function candidate(row: CandidateRow): Candidate {
   const projected = row.dataJson == null ? null : publicSongbookProfile(readStoredSongbook(row as StoredSongbookRow), row.name, row.bio ?? '', row.avatar);
   // Validate even the public projection before it can enter review or public responses.
-  const profile = projected && parsePublicSingerProfile(projected);
+  const profile = projected && parsePublicSingerProfile({ ...projected, ...(row.username && { username: row.username }) });
   return { accountId: row.accountId, consent: row.consentVersion === PUBLIC_PROFILE_RULES_VERSION,
     suspended: row.suspended === 1, approvedHash: row.approvedHash, profile, digest: profile ? publicProfileDigest(profile) : null };
 }
@@ -40,15 +42,32 @@ function publication(value: Candidate): PublicProfileSafetyStatus['publication']
 }
 
 export interface PublicProfileSafety {
-  readPublic(slug: string, viewer?: number): Promise<{ profile: PublicSingerProfile; contentHash: string; ownProfile?: true } | null>;
+  readPublic(slug: string, viewer?: number): Promise<PublicProfileResponse | null>;
+  readPublicByUsername?(username: string, viewer?: number): Promise<PublicProfileResponse | null>;
+  reference?(ownerId: number): Promise<string | undefined>;
   status(ownerId: number): Promise<PublicProfileSafetyStatus>;
   mutate(ownerId: number, tokenHash: string, input: PublicProfileSafetyAction, now: () => number): Promise<{ receipt?: string }>;
 }
 
+type PublicProfileResponse = { profile: PublicSingerProfile; contentHash: string; ownProfile?: true; username?: string };
+
+function publicResponse(found: Candidate | null, viewer?: number): PublicProfileResponse | null {
+  if (!published(found)) return null;
+  // Keep the legacy public profile shape strict. The separately reviewed
+  // username is advertised alongside it for clients that know about handles.
+  const { username, ...profile } = found.profile;
+  return { profile, contentHash: found.digest, ...(username && { username }),
+    ...(found.accountId === viewer ? { ownProfile: true as const } : {}) };
+}
+
 /** Durable account-bound publication, moderation, and public-profile blocks. No public reviewer transport. */
 export class MySqlPublicProfileSafety implements PublicProfileSafety {
+  private usernamesEnabled = false;
   constructor(private readonly pool: Pool) {}
+  private get columns() { return candidateColumns + (this.usernamesEnabled ? ',u.username' : ''); }
+  private get tables() { return candidateTables + (this.usernamesEnabled ? ' LEFT JOIN booth_account_usernames u ON u.account_id=a.id' : ''); }
   async check(): Promise<boolean> {
+    this.usernamesEnabled = await checkAccountUsernames(this.pool).catch(() => false);
     await this.pool.execute('SELECT account_id,consent_version,approved_hash,suspended FROM booth_public_profile_reviews LIMIT 0');
     await this.pool.execute('SELECT actor_id,subject_id,block_id,display_name FROM booth_public_profile_blocks LIMIT 0');
     await this.pool.execute('SELECT reporter_id,request_id,report_id,subject_id,slug,content_hash,fingerprint,reason,details,snapshot_json,created_at,resolved_at FROM booth_public_profile_reports LIMIT 0');
@@ -75,7 +94,7 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
   }
   private async candidate(db: Database, key: number | string, lock = false): Promise<Candidate | null> {
     const where = typeof key === 'number' ? 'a.id=?' : 's.public_slug=?';
-    const [rows] = await db.execute<CandidateRow[]>(`SELECT ${candidateColumns} ${candidateTables} WHERE ${where}${lock ? ' FOR UPDATE' : ''}`, [key]);
+    const [rows] = await db.execute<CandidateRow[]>(`SELECT ${this.columns} ${this.tables} WHERE ${where}${lock ? ' FOR UPDATE' : ''}`, [key]);
     const row = rows[0];
     return row && (typeof key === 'number' || row.publicSlug === key) ? candidate(row) : null;
   }
@@ -85,18 +104,30 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
       WHERE (actor_id=? AND subject_id=?) OR (actor_id=? AND subject_id=?) LIMIT 1`, [a, b, b, a]);
     return !!rows.length;
   }
-  async readPublic(slug: string, viewer?: number): Promise<{ profile: PublicSingerProfile; contentHash: string; ownProfile?: true } | null> {
+  async readPublic(slug: string, viewer?: number): Promise<PublicProfileResponse | null> {
     // Use one query for the published content and block decision, so a changed block
     // cannot race a second read of the account/profile/songbook publication state.
     if (viewer === undefined) {
       const found = await this.candidate(this.pool, slug);
-      return published(found) ? { profile: found.profile, contentHash: found.digest } : null;
+      return publicResponse(found);
     }
-    const [rows] = await this.pool.execute<CandidateRow[]>(`SELECT ${candidateColumns} ${candidateTables} WHERE s.public_slug=? AND NOT EXISTS
+    const [rows] = await this.pool.execute<CandidateRow[]>(`SELECT ${this.columns} ${this.tables} WHERE s.public_slug=? AND NOT EXISTS
       (SELECT 1 FROM booth_public_profile_blocks b WHERE (b.actor_id=? AND b.subject_id=a.id) OR
         (b.actor_id=a.id AND b.subject_id=?))`, [slug, viewer, viewer]);
     const found = rows[0]?.publicSlug === slug ? candidate(rows[0]) : null;
-    return published(found) ? { profile: found.profile, contentHash: found.digest, ...(found.accountId === viewer ? { ownProfile: true as const } : {}) } : null;
+    return publicResponse(found, viewer);
+  }
+  async readPublicByUsername(username: string, viewer?: number): Promise<PublicProfileResponse | null> {
+    if (!this.usernamesEnabled || canonicalAccountUsername(username) !== username) return null;
+    const [rows] = await this.pool.execute<CandidateRow[]>(`SELECT ${this.columns} ${this.tables} WHERE u.username=?${viewer === undefined ? '' :
+      ' AND NOT EXISTS (SELECT 1 FROM booth_public_profile_blocks b WHERE (b.actor_id=? AND b.subject_id=a.id) OR (b.actor_id=a.id AND b.subject_id=?))'}`,
+    viewer === undefined ? [username] : [username, viewer, viewer]);
+    const found = rows[0]?.username === username ? candidate(rows[0]) : null;
+    return publicResponse(found, viewer);
+  }
+  async reference(ownerId: number): Promise<string | undefined> {
+    const found = await this.candidate(this.pool, ownerId);
+    return published(found) ? found.profile.slug : undefined;
   }
   async status(ownerId: number, db: Database = this.pool): Promise<PublicProfileSafetyStatus> {
     const found = await this.candidate(db, ownerId);
@@ -165,7 +196,7 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
 
   /** Restricted operator-only candidate scan. Caller reviews actual projected content before approving. */
   async reviewQueue(after: number) {
-    const [rows] = await this.pool.execute<CandidateRow[]>(`SELECT ${candidateColumns} ${candidateTables}
+    const [rows] = await this.pool.execute<CandidateRow[]>(`SELECT ${this.columns} ${this.tables}
       WHERE a.id>? AND s.public_slug IS NOT NULL ORDER BY a.id LIMIT 50`, [after]);
     return { next: rows.at(-1)?.accountId ?? null, candidates: rows.map(candidate)
       .filter(row => row.consent && row.profile && !row.suspended && !published(row))

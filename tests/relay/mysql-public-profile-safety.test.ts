@@ -100,6 +100,7 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     for (const grant of [
       'SELECT (id,name) ON ' + database + '.booth_accounts',
       'SELECT (account_id,bio,avatar) ON ' + database + '.booth_account_profiles',
+      'SELECT (account_id,username) ON ' + database + '.booth_account_usernames',
       'SELECT (account_id,revision,data_json,public_slug,operations_json) ON ' + database + '.booth_account_songbooks',
       'SELECT ON ' + database + '.booth_public_profile_reviews',
       'INSERT (account_id,suspended), UPDATE (approved_hash,suspended) ON ' + database + '.booth_public_profile_reviews',
@@ -109,12 +110,13 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     reviewerPool = createPool({ ...opts, database, user: reviewerName, password: reviewerPassword });
     const accounts = new MySqlMobileAccountStore(pool), safety = new MySqlPublicProfileSafety(pool);
     const reviewer = new MySqlPublicProfileSafety(reviewerPool);
-    await accounts.check(); assert.ok(accounts.songbookEnabled); assert.ok(await safety.check()); assert.ok(await reviewer.check());
+    await accounts.check(); assert.ok(accounts.songbookEnabled); assert.ok(accounts.usernamesEnabled); assert.ok(await safety.check()); assert.ok(await reviewer.check());
     for (const attempt of [
       'SELECT email,password_hash FROM booth_accounts',
       'SELECT token_hash FROM booth_account_sessions',
       'UPDATE booth_accounts SET name=name WHERE 1=0',
       'UPDATE booth_account_profiles SET bio=bio WHERE 1=0',
+      'UPDATE booth_account_usernames SET username=username WHERE 1=0',
       'UPDATE booth_account_songbooks SET data_json=data_json WHERE 1=0',
       'UPDATE booth_public_profile_reviews SET consent_version=consent_version WHERE 1=0',
     ]) await assert.rejects(reviewerPool.query(attempt), /denied/i);
@@ -126,6 +128,12 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
       return { account, session };
     }));
     const owner = author.account.id, visitor = viewer.account.id;
+    assert.equal(await accounts.username(owner), null);
+    assert.equal(await accounts.saveUsername(author.session.tokenHash, 'author-test', () => now), 'saved');
+    assert.equal(await accounts.saveUsername(viewer.session.tokenHash, 'author-test', () => now), 'taken');
+    assert.equal((await accounts.accountByUsername('author-test'))?.id, owner);
+    assert.equal(await safety.readPublicByUsername('author-test'), null, 'Private custom handles are not discoverable.');
+    assert.equal(await safety.reference(owner), undefined);
     const authorMutate = (input: Parameters<typeof safety.mutate>[2]) => safety.mutate(owner, author.session.tokenHash, input, () => now);
     const visitorMutate = (input: Parameters<typeof safety.mutate>[2]) => safety.mutate(visitor, viewer.session.tokenHash, input, () => now);
     const data: SingerSongbook = { ...EMPTY_SONGBOOK, favoriteArtists: ['Example Artist'], favoriteRooms: [{ slug: 'favorite-room', name: 'Private room' }],
@@ -144,6 +152,10 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
       return draft.digest;
     }
     const firstDigest = await approve();
+    assert.equal((await safety.readPublicByUsername('author-test'))?.username, 'author-test');
+    assert.equal((await safety.readPublicByUsername('author-test'))?.profile.username, undefined);
+    assert.equal(await safety.reference(owner), firstSlug);
+    assert.equal(await safety.readPublicByUsername('author@example.test'), null, 'Email defaults are never public lookups.');
     assert.equal((await safety.readPublic(firstSlug))?.contentHash, firstDigest);
     assert.equal((await safety.readPublic(firstSlug, owner))?.ownProfile, true);
     await accounts.saveSongbook(author.session.tokenHash, 1, { ...data, favoriteRooms: [] }, randomUUID(), () => now);
@@ -166,6 +178,7 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     const block = (await safety.status(visitor)).blocked[0];
     assert.ok(block);
     assert.equal(await safety.readPublic(firstSlug, visitor), null);
+    assert.equal(await safety.readPublicByUsername('author-test', visitor), null);
     assert.ok(await safety.readPublic(firstSlug));
     await accounts.saveSongbook(viewer.session.tokenHash, 0, { ...EMPTY_SONGBOOK,
       visibility: { ...EMPTY_SONGBOOK.visibility, publicProfile: true } }, randomUUID(), () => now);
@@ -199,12 +212,19 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     assert.equal(await reviewer.pruneResolvedReports(now + 91 * 24 * 60 * 60_000), 1);
     assert.equal(await reviewer.reportEvidence(accepted.receipt), null);
     await visitorMutate({ action: 'unblock', id: (await safety.status(visitor)).blocked[0].id });
+    assert.equal(await accounts.saveUsername(author.session.tokenHash, 'author-renamed', () => now), 'saved');
+    assert.equal(await safety.readPublicByUsername('author-test'), null);
+    assert.equal(await safety.readPublicByUsername('author-renamed'), null, 'Changed handle is reviewed before publication.');
+    assert.equal(await safety.readPublic(secondSlug), null);
+    await approve();
+    assert.equal((await safety.readPublicByUsername('author-renamed'))?.contentHash, (await safety.readPublic(secondSlug))?.contentHash);
     const finalPublic = await safety.readPublic(secondSlug);
     assert.ok(finalPublic);
     const unresolved = await visitorMutate({ ...report, slug: secondSlug, contentHash: finalPublic.contentHash, requestId: randomUUID() });
     assert.ok(unresolved.receipt);
     await visitorMutate({ action: 'block', slug: secondSlug });
     assert.equal(await accounts.deleteAccount(author.session.tokenHash, () => now), true);
+    assert.equal(await accounts.accountByUsername('author-renamed'), null);
     assert.equal(await reviewer.reportEvidence(unresolved.receipt), null);
     assert.equal(await safety.readPublic(secondSlug), null);
     assert.equal(await reviewer.reportEvidence(accepted.receipt), null);

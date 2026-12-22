@@ -264,6 +264,23 @@ existing schema-scoped runtime grant covers the new table. Keep the existing
 secrets and take a private backup before upgrading. Check that an authenticated
 session can read and update only its own profile.
 
+The additive `booth_account_usernames` table stores only explicitly selected
+custom handles, unique across accounts and normalized to lowercase. Existing
+and new accounts without a handle use their canonical email as their private
+username; migration does not copy it into a publicly searchable field. Apply
+the reviewed idempotent `booth-accounts.sql` and verify the runtime's existing
+CRUD grant covers the new table before enabling username editing.
+Authenticated GET/POST `/v1/mobile/account/username` reads or updates only the
+signed-in account's handle; setting the account's own email removes the custom
+handle. Password authentication accepts handles or email and preserves
+the existing email-verification rules. A legacy schema retains email sign-in.
+Custom handles remain undiscoverable until the exact profile is approved for
+publication. The custom handle is included in the reviewed projection digest;
+an edit makes an earlier approval stale. `GET /v1/mobile/account/public-name/<handle>`
+applies the same publication and account block policy as lookup by opaque slug.
+No account email is exposed by that lookup. Rollback preserves the custom handle
+table; an earlier server may accept email sign-in only.
+
 One-time setup on Linode III:
 
 1. Keep the existing relay secrets and install the reviewed `booth-accounts.sql`
@@ -405,7 +422,8 @@ privacy/rules publication, and disposable tests below are verified.
 
 Use a private Linux operator account and separate local MySQL principal
 `tpv_public_profile_reviewer`. Grant only the necessary account ID/name,
-profile bio/photo and Songbook projection source columns, safety-table reads,
+profile bio/photo, Songbook projection source columns and the custom username
+(`SELECT (account_id,username)` on `booth_account_usernames`), safety-table reads,
 review approval/suspension writes and report resolution/retention writes.
 The reviewer only locks the review row, so the account, profile, and Songbook
 tables need column-scoped SELECT privileges. Review writes can be limited to
