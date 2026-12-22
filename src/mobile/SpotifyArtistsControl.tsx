@@ -66,6 +66,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
   const [busy, setBusy] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectPending, setDisconnectPending] = useState(false);
+  const [disconnectConfirmed, setDisconnectConfirmed] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState(false);
   const [nativeAllowed, setNativeAllowed] = useState(false);
@@ -126,6 +127,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       setNativeAllowed(status.enabled && status.nativeAuth === true);
       const list = parseSpotifySavedList(status.saved);
       if (pendingIntent(keyRef.current)) { void disconnect(); return; }
+      if (list && list.expiresAt > Date.now()) setDisconnectConfirmed(false);
       setSaved(keyRef.current && list && list.expiresAt > Date.now() ? list : null);
     } catch (error) {
       if (!request.signal.aborted && generation.current === epoch && tokenRef.current === token && foreground.current) {
@@ -152,6 +154,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     pending.current = true;
     rememberIntent(keyRef.current, true);
     setDisconnectPending(true);
+    setDisconnectConfirmed(false);
     setDisconnecting(true);
     message('');
     const request = new AbortController();
@@ -163,11 +166,10 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       pending.current = false;
       rememberIntent(keyRef.current, false);
       setDisconnectPending(false);
-      message('Imported Spotify data removed from your KaraBooth account.');
+      setDisconnectConfirmed(true);
       void refresh();
     } catch {
-      if (!request.signal.aborted && tokenRef.current === token)
-        message('Spotify data is hidden on this device. Account removal is awaiting confirmation. Reconnect to retry.', true);
+      // Keep removal pending until the account service confirms it.
     } finally {
       if (disconnectRequest.current === request) disconnectRequest.current = null;
       if (tokenRef.current === token && !request.signal.aborted) setDisconnecting(false);
@@ -186,6 +188,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     saving.current = false;
     setActionBusy(false);
     setDisconnecting(false);
+    setDisconnectConfirmed(false);
     message('');
     foreground.current = !document.hidden;
     pending.current = pendingIntent(keyRef.current);
@@ -309,6 +312,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     const controller = new AbortController();
     action.current = controller;
     setActionBusy(true);
+    setDisconnectConfirmed(false);
     message('');
     const valid = () => !controller.signal.aborted && tokenRef.current === token && !pending.current;
     try {
@@ -413,11 +417,16 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void saveImport()}>Save private Spotify list</button>
       <button type="button" className="singer-text-action" disabled={busy} onClick={cancel}>Cancel import</button>
     </>}
-    <button type="button" className="singer-destructive-action" disabled={disconnecting} onClick={() => void disconnect()}>
-      {disconnectPending ? 'Retry Spotify Data Removal' : 'Disconnect Spotify and Remove Data'}</button>
-    <p className="mobile-quiet">Disconnect here to remove your imported data from your account. To revoke permission at Spotify, open Manage Spotify App Access and remove KaraBooth there.</p>
-    <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">Manage Spotify App Access</a>
-    {disconnectPending && !note && <p role="status">Waiting for account removal confirmation.</p>}
     {note && <p role={error ? 'alert' : 'status'}>{note}</p>}
+    <div className="spotify-removal" role="group" aria-label="Spotify data removal">
+      {disconnectPending && <p role={disconnecting ? 'status' : 'alert'}>Spotify data is hidden on this device. {disconnecting
+        ? 'Waiting for account removal confirmation.'
+        : 'Account removal is awaiting confirmation. Reconnect to retry.'}</p>}
+      {disconnectConfirmed && <p role="status">Spotify data removed from your KaraBooth account.</p>}
+      <button type="button" className={disconnectConfirmed ? 'singer-text-action' : 'singer-destructive-action'} disabled={disconnecting} onClick={() => void disconnect()}>
+        {disconnectPending ? 'Retry Spotify Data Removal' : disconnectConfirmed ? 'Repeat Data Removal' : 'Disconnect Spotify and Remove Data'}</button>
+    </div>
+    <p className="mobile-quiet">To revoke permission at Spotify, open Manage Spotify App Access and remove KaraBooth there.</p>
+    <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">Manage Spotify App Access</a>
   </section>;
 }
