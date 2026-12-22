@@ -1,0 +1,62 @@
+/* Keep notification rows in the same compact list rhythm as Account settings. */
+.singer-notification-center { display: grid; gap: 1rem; min-inline-size: 0; padding-block-end: 1rem; }
+.singer-inbox-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
+.singer-inbox-toolbar p { margin: 0; color: var(--muted); }
+.singer-inbox-read-all, .singer-inbox-queue {
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: .55rem .85rem;
+  border: none; border-radius: .85rem; background: var(--panel-raised); color: var(--accent); min-block-size: 44px;
+  font-weight: 700;
+}
+.singer-inbox-empty {
+  display: grid; justify-items: center; text-align: center; gap: .65rem; padding: 2rem 1rem;
+  background: var(--panel); border-radius: 1rem; border: 1px solid var(--line);
+}
+.singer-inbox-empty ion-icon { font-size: 2rem; color: var(--accent); }
+.singer-inbox-empty h3 { margin: 0; font-size: 1.15rem; }
+.singer-inbox-empty p { margin: 0; color: var(--muted); max-inline-size: 28rem; }
+.singer-inbox-list { list-style: none; padding: 0; margin: 0; background: var(--panel); border-radius: .95rem; border: 1px solid var(--line); }
+.singer-inbox-list li + li { border-block-start: 1px solid var(--line); }
+.singer-inbox-item {
+  display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) .5rem; gap: .7rem; align-items: start;
+  width: 100%; text-align: start; border: 0; padding: .9rem .8rem; border-radius: .7rem;
+  background: transparent; color: var(--text);
+}
+.singer-inbox-item[data-unread='true'] { background: var(--panel-selected); }
+.singer-inbox-icon { display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; color: var(--accent);
+  border-radius: .65rem; background: var(--panel-raised); }
+.singer-inbox-icon ion-icon { font-size: 1.35rem; }
+.singer-inbox-content { display: grid; gap: .35rem; overflow-wrap: anywhere; }
+.singer-inbox-content strong { font-size: 1rem; font-weight: 800; }
+.singer-inbox-content > span { font-size: .95rem; line-height: 1.42; }
+.singer-inbox-content time { color: var(--muted); font-size: .82rem; }
+.singer-inbox-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); margin-block-start: .35rem; }
+.singer-inbox-queue { width: 100%; text-align: center; }
+.singer-notification-badge {
+  position: absolute; inset-block-start: 1px; inset-inline-end: 0; min-inline-size: 1.25rem; min-block-size: 1.25rem;
+  display: grid; place-items: center; padding: .13rem .25rem; border-radius: 999px; color: #fff; background: #c91c3d;
+  font-size: .72rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; border: 1px solid var(--bg);
+  pointer-events: none;
+}
+.singer-notification-toast {
+  position: fixed; z-index: 30000; inset-block-start: calc(var(--ion-safe-area-top, env(safe-area-inset-top)) + .75rem);
+  inset-inline: .75rem; max-inline-size: 30rem; margin-inline: auto;
+  display: grid; grid-template-columns: 1.65rem minmax(0,1fr) 2.75rem; gap: .6rem; align-items: start;
+  padding: .9rem .7rem .65rem .85rem; border-radius: 1rem; border: 1px solid var(--line-strong);
+  background: var(--panel-raised); box-shadow: var(--shadow); color: var(--text);
+}
+.singer-notification-toast > ion-icon { color: var(--accent); font-size: 1.5rem; margin-block-start: .15rem; }
+.singer-notification-toast-content { min-inline-size: 0; overflow-wrap: anywhere; }
+.singer-notification-toast-content strong { font-weight: 800; font-size: 1.03rem; }
+.singer-notification-toast-content p { margin: .3rem 0 .2rem; color: var(--text); line-height: 1.4; }
+.singer-notification-toast-content button { text-align: start; padding-inline: 0; min-block-size: 44px; background: transparent; border: 0; color: var(--accent); font-weight: 700; }
+.singer-notification-toast-close { display: grid; place-items: center; border: 0; background: var(--panel); border-radius: 50%; padding: 0; margin: -.15rem 0 0; }
+.singer-notification-toast-close ion-icon { font-size: 1.35rem; }
+@media (max-width: 359px) {
+  .singer-inbox-item { grid-template-columns: 1.9rem minmax(0,1fr) .5rem; gap: .6rem; padding-inline: .6rem; }
+  .singer-inbox-icon { inline-size: 1.9rem; block-size: 1.9rem; }
+  .singer-inbox-icon ion-icon { font-size: 1.12rem; }
+}
+@media (forced-colors: active) {
+  .singer-inbox-dot { background: Highlight; }
+  .singer-notification-badge { background: Highlight; color: HighlightText; }
+}

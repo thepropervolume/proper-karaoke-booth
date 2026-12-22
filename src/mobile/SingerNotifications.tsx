@@ -7,7 +7,8 @@ import { roomSlug, type DiscoveredRoom } from './discovery';
 import { lookupInternetSingerRoom, InternetSessionEnded } from '../remote/internet-transport';
 import { mobileFetch } from './api';
 import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker,
-  FavoriteRoomNoticeTracker, type FavoriteRoom, type SingerNoticeInvitation, type SingerNoticePreferences } from './singer-notifications';
+  FavoriteRoomNoticeTracker, type FavoriteRoom, type SingerNoticeInvitation, type SingerNoticePreferences,
+  type SingerNoticeDetail } from './singer-notifications';
 import './singer-notifications.css';
 
 type DisplayPermission = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
@@ -57,9 +58,10 @@ type SingerNotificationInput = {
   enabled: boolean;
   invitationBlocked?: boolean;
   favoriteRooms?: readonly FavoriteRoom[];
+  onNotice?: (notice: SingerNoticeDetail) => void;
 };
 
-export function useSingerNotifications({ snapshot, nearby, joined, enabled, invitationBlocked = false, favoriteRooms = [] }: SingerNotificationInput) {
+export function useSingerNotifications({ snapshot, nearby, joined, enabled, invitationBlocked = false, favoriteRooms = [], onNotice }: SingerNotificationInput) {
   const [preferences, setPreferences] = useState(readPreferences);
   const [permissionState, setPermission] = useState<DevicePermission>(usable() ? 'checking' : 'unavailable');
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
@@ -117,8 +119,16 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled, invi
   }, []);
 
   useEffect(() => {
-    const alerts = tracker.observe({ snapshot, nearby, joined, active: enabled && visible },
-      { ...preferences, enabled: preferences.enabled && permissionState === 'granted' });
+    // A device permission controls OS presentation, not the app's private notification center.
+    const deviceEnabled = preferences.enabled && permissionState === 'granted';
+    const observed = tracker.observeDetailed({ snapshot, nearby, joined, active: enabled && visible }, onNotice
+      ? { ...preferences, enabled: true, nearby: true, ready: true, turn: preferences.turn || 1 }
+      : { ...preferences, enabled: deviceEnabled });
+    for (const notice of observed) onNotice?.(notice);
+    const alerts = observed.filter(notice => deviceEnabled &&
+      (notice.kind !== 'nearby-room' || preferences.nearby) &&
+      (notice.kind !== 'request-ready' || preferences.ready) &&
+      (notice.kind !== 'my-turn' || !!preferences.turn && (notice.position ?? Infinity) <= preferences.turn));
     if (!alerts.length) return;
     void permission().then(state => {
       const current = scheduleState.current;
@@ -126,14 +136,14 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled, invi
           !current.visible || current.destination !== destination || current.preferences !== preferences || document.visibilityState !== 'visible') return;
       const notifications = alerts.map(alert => {
         counter.current = (counter.current + 1) % 1_000_000_000;
-        return { ...alert, id: counter.current + 1 };
+        return { title: alert.title, body: alert.body, id: counter.current + 1 };
       });
       return localNotifications.schedule({ notifications });
     }).catch(() => {});
-  }, [snapshot, nearby, joined, enabled, visible, preferences, permissionState, destination, tracker]);
+  }, [snapshot, nearby, joined, enabled, visible, preferences, permissionState, destination, tracker, onNotice]);
 
-  const favoriteAlerts = enabled && visible && !joined && preferences.enabled && preferences.favoriteRooms === true &&
-    permissionState === 'granted';
+  const favoriteDeviceAlerts = preferences.enabled && preferences.favoriteRooms === true && permissionState === 'granted';
+  const favoriteAlerts = enabled && visible && !joined && (!!onNotice || favoriteDeviceAlerts);
   useEffect(() => {
     favoriteTracker.reset();
     if (!favoriteAlerts) return;
@@ -157,20 +167,22 @@ export function useSingerNotifications({ snapshot, nearby, joined, enabled, invi
           instance = null;
         }
         if (!active || document.visibilityState !== 'visible') return;
-        const notice = favoriteTracker.observe({ ...favorite, instance });
-        if (!notice || await permission() !== 'granted') continue;
+        const notice = favoriteTracker.observeDetailed({ ...favorite, instance });
+        if (!notice) continue;
+        onNotice?.(notice);
+        if (!favoriteDeviceAlerts || await permission() !== 'granted') continue;
         if (!active || document.visibilityState !== 'visible' || !scheduleState.current.enabled ||
             !scheduleState.current.preferences.enabled || !scheduleState.current.preferences.favoriteRooms ||
             scheduleState.current.destination !== 'nearby') continue;
         counter.current = (counter.current + 1) % 1_000_000_000;
-        try { await localNotifications.schedule({ notifications: [{ ...notice, id: counter.current + 1 }] }); }
+        try { await localNotifications.schedule({ notifications: [{ title: notice.title, body: notice.body, id: counter.current + 1 }] }); }
         catch { /* Device alerts are best effort. */ }
       }
       if (active) timer = setTimeout(() => void scan(), 120_000);
     }
     void scan();
     return () => { active = false; if (timer) clearTimeout(timer); };
-  }, [favoriteAlerts, favoriteSignature, favoriteTracker]);
+  }, [favoriteAlerts, favoriteDeviceAlerts, favoriteSignature, favoriteTracker, onNotice]);
 
   async function enableDeviceAlerts(): Promise<void> {
     if (!usable() || prompting) return;

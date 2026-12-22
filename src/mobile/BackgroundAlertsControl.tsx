@@ -6,6 +6,7 @@ import { listenForNativeAppState } from './native-room-invite';
 import { isPushDeviceToken, isPushPlatform, PUSH_INSTALLATION, type PushChoices, type PushPlatform } from '../domain/background-alerts';
 
 type ReceivePermission = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied';
+export type NativePushNotification = { data?: unknown };
 interface PushPlugin {
   checkPermissions(): Promise<{ receive: ReceivePermission }>;
   requestPermissions(): Promise<{ receive: ReceivePermission }>;
@@ -14,8 +15,11 @@ interface PushPlugin {
   createChannel(options: { id: string; name: string; importance: 4; visibility: 0 }): Promise<void>;
   addListener(event: 'registration', listener: (token: { value: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'registrationError', listener: () => void): Promise<PluginListenerHandle>;
+  addListener(event: 'pushNotificationReceived', listener: (notification: NativePushNotification) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'pushNotificationActionPerformed', listener: (event: { notification: NativePushNotification }) => void): Promise<PluginListenerHandle>;
+  getDeliveredNotifications(): Promise<{ notifications: NativePushNotification[] }>;
 }
-const push = registerPlugin<PushPlugin>('PushNotifications');
+export const push = registerPlugin<PushPlugin>('PushNotifications');
 const androidConfig = registerPlugin<{ status(): Promise<{ configured: boolean }> }>('TPVBackgroundPush');
 const route = '/v1/mobile/account/push/';
 const installationKey = 'tpv-background-push-installation-v1', choicesKey = 'tpv-background-push-consent-v1';
