@@ -47,6 +47,7 @@ test('real prepared TPV Kit audio is independently playable, preserves channel/r
   try {
     const archive = await fixture(root), original = await readFile(archive), { fingerprint } = await fingerprintMedia(archive);
     const prepared = await cache.prepare(archive, fingerprint, signal());
+    assert.equal(cache.hasEntries(), true);
     assert.equal(prepared.source.fingerprint, fingerprint);
     assert.deepEqual(prepared.metadata.lyrics, manifest.lyrics);
     assert.deepEqual(prepared.stems.map(({ id, index, role, voice, volume, channels, sampleRate, contentType }) =>
@@ -77,6 +78,7 @@ test('real prepared TPV Kit audio is independently playable, preserves channel/r
     assert.notEqual(repaired.stems[1].path, prepared.stems[1].path);
     assert.deepEqual(await readFile(archive), original);
     await cache.prune([]);
+    assert.equal(cache.hasEntries(), false);
     assert.deepEqual(await readdir(cacheDirectory), []);
   } finally { await cache.close(); await rm(root, { recursive: true, force: true }); }
 });

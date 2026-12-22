@@ -273,6 +273,8 @@ export class TpvKitMediaCache {
 
   setRetained(prepared: readonly PreparedTpvKit[]): void { this.retained = new Set(prepared); }
 
+  hasEntries(): boolean { return this.entries.size > 0; }
+
   /** Release evicted/unrequested queue entries. In-flight preparation must
    * separately be cancelled by its owner before calling this method. */
   prune(retain: readonly PreparedTpvKit[]): Promise<void> {

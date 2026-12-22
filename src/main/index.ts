@@ -5315,7 +5315,7 @@ app.on('before-quit', event => {
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
   const dropboxPending = dropboxCloud?.hasShutdownWork() ?? false;
-  const managedPending = queuedCloudMedia.hasWork() || queuedTpvKits.hasWork() || queuedTpvKits.readyValues().length > 0 || !!activeTpvKit || (managedLibrary?.hasWork() ?? false);
+  const managedPending = queuedCloudMedia.hasWork() || queuedTpvKits.hasWork() || tpvKitCache?.hasEntries() === true || !!activeTpvKit || (managedLibrary?.hasWork() ?? false);
   const cloudPreparationShutdown = queuedCloudMedia.close();
   const kitShutdown = queuedTpvKits.close().then(() => tpvKitCache?.close());
   const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), cloudPreparationShutdown, kitShutdown,
