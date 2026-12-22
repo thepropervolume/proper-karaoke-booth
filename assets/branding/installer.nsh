@@ -85,6 +85,7 @@ FunctionEnd
 
 Function ShowBoothSetupOptions
   Call LoadBoothSetupOptions
+  StrCpy $R0 "unavailable"
   ${If} ${UAC_IsInnerInstance}
     !insertmacro UAC_AsUser_Call Function ReadBoothPrivacyChoice ${UAC_SYNCREGISTERS}
   ${Else}
@@ -253,6 +254,7 @@ FunctionEnd
   ${AndIf} $boothPrivacyChoice != $boothPrivacyInitial
     StrCpy $R1 $boothPrivacyInitial
     StrCpy $R2 $boothPrivacyChoice
+    StrCpy $R0 "not-run"
     ${If} ${UAC_IsInnerInstance}
       !insertmacro UAC_AsUser_Call Function WriteBoothPrivacyChoice ${UAC_SYNCREGISTERS}|${UAC_SYNCINSTDIR}
     ${Else}
