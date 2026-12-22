@@ -14,6 +14,7 @@ import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
+import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../../src/domain/singer-inbox';
 import { ROOM_PROFILE_LINKS_HEADER, ROOM_PROFILE_LINKS_HOST_HEADER } from '../../src/domain/room-profile-links';
 import { parseGuestSnapshot } from '../../src/remote/guest-response';
 import { parseSongOfferBoard } from '../../src/domain/song-offers';
@@ -111,13 +112,13 @@ test('negotiated real host room profile references follow verified accounts, con
       const identity = await (await call('/v1/relay/host/open', { slug: 'profile-room', openId: randomUUID() }, { token })).json()
         .then(({ roomId, generation }) => ({ roomId, generation }));
       const room = new RemoteRelayScope(authority, {}, undefined, () => identity), invitation = room.createInvitation(60_000);
-      const modern = { [ROOM_PROFILE_LINKS_HOST_HEADER]: '1', [ROOM_MODERATION_HOST_HEADER]: '1', [ROOM_RULES_HOST_HEADER]: '1' };
-      const guestModern = { [ROOM_PROFILE_LINKS_HEADER]: '1', 'x-tpv-guest-rotation': '1', 'x-tpv-song-offers': '1' };
+      const modern = { [ROOM_PROFILE_LINKS_HOST_HEADER]: '1', [SINGER_INBOX_HOST_HEADER]: '1', [ROOM_MODERATION_HOST_HEADER]: '1', [ROOM_RULES_HOST_HEADER]: '1' };
+      const guestModern = { [ROOM_PROFILE_LINKS_HEADER]: '1', [SINGER_INBOX_HEADER]: '1', 'x-tpv-guest-rotation': '1', 'x-tpv-song-offers': '1' };
       const poll = (hostHeaders: Record<string, string | string[]> = modern, owner = token) =>
         call('/v1/relay/host/poll', identity, { token: owner, headers: hostHeaders });
       const endpoint = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
       const forward = async (op: string, body: unknown, session?: string, guestHeaders: Record<string, string> = guestModern,
-        hostHeaders = modern, expectProfiles = false, spoof = false) => {
+        hostHeaders: Record<string, string> = modern, expectProfiles = false, spoof = false) => {
         const pending = call(endpoint + op, body, { origin, token: session, headers: guestHeaders });
         const { requests } = await (await poll(hostHeaders)).json() as { requests: InternetGuestCall[] };
         assert.equal(requests.length, 1);
@@ -157,6 +158,7 @@ test('negotiated real host room profile references follow verified accounts, con
       const snapshot = parseGuestSnapshot(await forward('snapshot', {}, replay.session, guestModern, modern, true));
       assert.equal(snapshot.singerProfileSlug, slug);
       assert.equal(snapshot.roomBrand, 'Fixture DJ and Karaoke');
+      assert.ok(Array.isArray(snapshot.singerInbox));
       const command = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
         expectedRevision: store.load()!.revision, versionId: 'version-example' };
       await forward('request', { command }, replay.session);
@@ -171,8 +173,16 @@ test('negotiated real host room profile references follow verified accounts, con
       const legacy = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, { 'x-tpv-guest-rotation': '1' }, modern));
       assert.equal(legacy.stage?.queue[0].performers, undefined);
       assert.equal(legacy.roomBrand, undefined);
+      assert.equal(legacy.singerInbox, undefined);
       const oldHost = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, {}));
       assert.equal(oldHost.roomBrand, undefined);
+      assert.equal(oldHost.singerInbox, undefined);
+      const inboxOnly = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, { [SINGER_INBOX_HOST_HEADER]: '1' }));
+      assert.ok(Array.isArray(inboxOnly.singerInbox));
+      assert.equal(inboxOnly.roomBrand, undefined);
+      const profileOnly = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, { [ROOM_PROFILE_LINKS_HOST_HEADER]: '1' }, true));
+      assert.equal(profileOnly.singerInbox, undefined);
+      assert.equal(profileOnly.roomBrand, 'Fixture DJ and Karaoke');
       assert.equal(oldHost.stage?.queue[0].performers, undefined);
       assert.equal((await call(endpoint + 'snapshot', { profileLinks: true }, { origin, token: viewer.session })).status, 400);
       assert.equal((await poll()).status, 200);
