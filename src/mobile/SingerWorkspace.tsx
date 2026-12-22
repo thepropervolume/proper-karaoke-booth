@@ -1532,7 +1532,7 @@ export function SingerWorkspace({
           <SingerSettingsDisclosure title="Room Tips">
             <ul className="singer-room-tips-list">
               <li>When you’re in a room, tap the microphone in the header to open Room &amp; Account.</li>
-              <li>Use Search to find a song and send it to the host.</li>
+              <li>Use Catalog to find a song and send it to the host.</li>
               <li>Use Queue to see who’s singing and where your request stands.</li>
             </ul>
           </SingerSettingsDisclosure>
