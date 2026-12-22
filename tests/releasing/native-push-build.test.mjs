@@ -98,3 +98,14 @@ test('Only the iOS App Release target gains the production push entitlement', as
   assert.match(production, /applinks:queue\.thepropervolume\.com/);
   assert.match(production, /webcredentials:thepropervolume\.com/);
 });
+
+test('iOS project object IDs are unique and Spotify has its own Sources build file', async () => {
+  const project = await readFile('mobile/ios/App/App.xcodeproj/project.pbxproj', 'utf8');
+  const definitions = [...project.matchAll(/^\t\t([0-9A-F]{24})\s*(?:\/\*.*?\*\/\s*)?=\s*\{/gm)].map(match => match[1]);
+  assert.ok(definitions.length > 0);
+  assert.equal(new Set(definitions).size, definitions.length);
+  const buildFile = project.match(/([0-9A-F]{24}) \/\* TPVSpotifyArtistsPlugin\.swift in Sources \*\/ = \{isa = PBXBuildFile;/);
+  assert.ok(buildFile);
+  const sources = project.match(/\/\* Begin PBXSourcesBuildPhase section \*\/([\s\S]*?)\/\* End PBXSourcesBuildPhase section \*\//)?.[1];
+  assert.ok(sources?.includes(`${buildFile[1]} /* TPVSpotifyArtistsPlugin.swift in Sources */,`));
+});
