@@ -388,8 +388,8 @@ export function SongbookDiscovery({ data, songs, onOpenSong, onSearchArtist }: {
       </ul></>}
       {artists.length > 0 && <div className="singer-community-actions">{artists.map(artist => <button type="button" className="singer-secondary-action" key={artist} onClick={() => onSearchArtist(artist)}>Find songs by {artist}</button>)}</div>}
     </section>}
-    {data.history.length > 0 && <section className="singer-community-panel singer-wrapped" aria-label="Karaoke Wrapped">
-      <div className="singer-section-heading"><h2 className="singer-subheading"><IonIcon icon={starOutline} aria-hidden="true" /> Karaoke Wrapped</h2>
+    {data.history.length > 0 && <section className="singer-community-panel singer-wrapped" aria-label="Year in Review">
+      <div className="singer-section-heading"><h2 className="singer-subheading"><IonIcon icon={starOutline} aria-hidden="true" /> Year in Review</h2>
         <select aria-label="Performance year" value={selectedYear} onChange={event => setSelectedYear(Number(event.target.value))}>{years.map(value => <option key={value}>{value}</option>)}</select></div>
       <div className="singer-wrapped-totals"><div><strong>{summary.performances}</strong><span>{summary.performances === 1 ? 'Performance' : 'Performances'}</span></div><div><strong>{summary.uniqueSongs}</strong><span>{summary.uniqueSongs === 1 ? 'Different song' : 'Different songs'}</span></div></div>
       {summary.topArtist && <p><strong>Top Artist</strong> {summary.topArtist.name} · {summary.topArtist.count} {summary.topArtist.count === 1 ? 'performance' : 'performances'}</p>}

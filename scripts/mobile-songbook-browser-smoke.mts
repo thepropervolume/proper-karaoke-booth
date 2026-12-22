@@ -244,10 +244,10 @@ try {
   await visitor.page.getByRole('button', { name: 'Join a Room to Queue' }).waitFor();
   await page.getByRole('tab', { name: 'My Music' }).click();
   await page.getByRole('heading', { name: 'Account Sync' }).waitFor();
-  await page.getByRole('region', { name: 'Karaoke Wrapped' }).scrollIntoViewIfNeeded();
+  await page.getByRole('region', { name: 'Year in Review' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'karaoke-wrapped-390.png') });
   await page.setViewportSize({ width: 320, height: 700 });
-  const wrapped = page.getByRole('region', { name: 'Karaoke Wrapped' });
+  const wrapped = page.getByRole('region', { name: 'Year in Review' });
   await wrapped.scrollIntoViewIfNeeded();
   await page.locator('.singer-workspace-main').evaluate(element => element.scrollTop = element.scrollHeight);
   assert.ok(await wrapped.evaluate(element => element.scrollWidth <= element.clientWidth));

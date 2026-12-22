@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
 import { SpotifyArtistImports, spotifyFlowBinding } from '../../src/relay/spotify-artists';
 import { createSpotifyGateway, spotifyGatewayProvider, spotifyProvider } from '../../src/relay/spotify-artists-gateway';
-import { SPOTIFY_CALLBACK_PATH, parseSpotifyArtists } from '../../src/domain/spotify-artists';
+import { SPOTIFY_CALLBACK_PATH, SPOTIFY_NATIVE_CALLBACK_PATH, parseSpotifyArtists } from '../../src/domain/spotify-artists';
 import { MobileAccounts, SITE_ONLY_PASSWORD, type AccountStore } from '../../src/relay/mobile-accounts';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayStore } from '../../src/relay/store';
@@ -166,10 +166,11 @@ test('public relay allows only the dedicated query callback and keeps imports se
   const imports = new SpotifyArtistImports(clientId, origin, async () => { calls++; return artists; });
   const db = new DatabaseSync(':memory:');
   const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }));
-  const relay = await startQueueRelayService({ publicOrigin: origin,
+  const options = { publicOrigin: origin,
     owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update('owner').digest('hex') }],
-    broker, port: 0, mobileAccounts: accounts, spotifyArtists: imports, mobileEnabled: true,
-    staticHandler: async () => false, closeDependencies: () => db.close() });
+    broker, port: 0, mobileAccounts: accounts, spotifyArtists: imports, spotifyNativeAuth: false, mobileEnabled: true,
+    staticHandler: async () => false, closeDependencies: () => db.close() };
+  const relay = await startQueueRelayService(options);
   const path = '/v1/mobile/account/spotify/';
   function call(route: string, body?: unknown, options: { token?: string; origin?: string; method?: string } = {}) {
     return new Promise<{ status: number | undefined; body: string; location: string | undefined; allow: string | undefined }>((resolve, reject) => {
@@ -188,6 +189,15 @@ test('public relay allows only the dedicated query callback and keeps imports se
   }
   try {
     assert.deepEqual(JSON.parse((await call(path + 'status')).body), { enabled: true });
+    assert.deepEqual(JSON.parse((await call(path + 'status', undefined, { origin: 'capacitor://localhost', token: first })).body),
+      { enabled: true });
+    assert.equal((await call(SPOTIFY_NATIVE_CALLBACK_PATH + '?code=native-fake')).status, 404);
+    options.spotifyNativeAuth = true;
+    assert.deepEqual(JSON.parse((await call(path + 'status', undefined, { origin, token: first })).body), { enabled: true, nativeAuth: true });
+    assert.deepEqual(JSON.parse((await call(path + 'status', undefined, { origin: 'capacitor://localhost', token: first })).body),
+      { enabled: true, nativeAuth: true });
+    assert.deepEqual(JSON.parse((await call(path + 'status', undefined, { origin: 'https://localhost', token: 'Z'.repeat(43) })).body),
+      { enabled: true });
     assert.equal((await call(path + 'start', {}, { origin })).status, 401);
     assert.equal((await call(path + 'start', {}, { origin: 'https://evil.example', token: first })).status, 403);
     assert.equal((await call('/v1/mobile/account/session?code=fake', undefined, { token: first })).status, 400);
@@ -196,6 +206,16 @@ test('public relay allows only the dedicated query callback and keeps imports se
     assert.equal(preflight.allow, 'capacitor://localhost');
     const start = JSON.parse((await call(path + 'start', {}, { origin: 'capacitor://localhost', token: first })).body);
     const state = new URL(start.authorizationUrl).searchParams.get('state');
+    // A code that accidentally reaches the native browser fallback must be discarded,
+    // never consumed by the separate server-owned import or exposed in a response.
+    const nativeCallback = await call(SPOTIFY_NATIVE_CALLBACK_PATH + '?state=' + state + '&code=native-fake');
+    assert.equal(nativeCallback.status, 303);
+    assert.equal(nativeCallback.location, SPOTIFY_NATIVE_CALLBACK_PATH);
+    assert.equal(nativeCallback.body, '');
+    assert.equal((await call(SPOTIFY_NATIVE_CALLBACK_PATH)).status, 200);
+    assert.equal((await call(SPOTIFY_NATIVE_CALLBACK_PATH + '/other?code=fake')).status, 400);
+    assert.equal((await call(SPOTIFY_NATIVE_CALLBACK_PATH, {}, { origin })).status, 405);
+    assert.equal(calls, 0);
     assert.equal((await call(SPOTIFY_CALLBACK_PATH + '?state=' + 'x'.repeat(43) + '&code=fake')).status, 400);
     const callback = await call(SPOTIFY_CALLBACK_PATH + '?state=' + state + '&code=fake');
     assert.equal(callback.status, 303);
@@ -208,6 +228,8 @@ test('public relay allows only the dedicated query callback and keeps imports se
     });
     assert.equal(calls, 1);
     valid = false;
+    assert.deepEqual(JSON.parse((await call(path + 'status', undefined, { origin: 'https://localhost', token: first })).body),
+      { enabled: true });
     assert.equal((await call(path + 'result', { flowId: start.flowId }, { origin, token: first })).status, 401);
   } finally { await relay.stop(); }
 });

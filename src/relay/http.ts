@@ -26,7 +26,7 @@ import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
 import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
-import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID } from '../domain/spotify-artists';
+import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID, SPOTIFY_NATIVE_CALLBACK_PATH } from '../domain/spotify-artists';
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
 import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_INBOX_MEMBERSHIP_HEADER, BACKGROUND_TURN_HEADER,
   parseBackgroundInboxEvents, parseBackgroundInboxMembership, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
@@ -42,7 +42,7 @@ export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
   trustProxy?: boolean; rateNow?: () => number; bodyTimeoutMs?: number; onFailure?: () => void; isReady?: () => boolean;
   mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence; spotifyArtists?: SpotifyArtistImports;
-  backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
+  spotifyNativeAuth?: boolean; backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
 const POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen|inbox)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
@@ -150,9 +150,11 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const viewerHost = !!screenOrigin && requestHost === screenOrigin.host;
       const spotifyCallback = !viewerHost && !!request.url &&
         (request.url === SPOTIFY_CALLBACK_PATH || request.url.startsWith(SPOTIFY_CALLBACK_PATH + '?'));
+      const spotifyNativeCallback = !viewerHost && !!request.url &&
+        (request.url === SPOTIFY_NATIVE_CALLBACK_PATH || request.url.startsWith(SPOTIFY_NATIVE_CALLBACK_PATH + '?'));
       if (headerCount(request, 'host') !== 1 || requestHost !== origin.host && !viewerHost || !request.url ||
           request.url.length > 2048 || !request.url.startsWith('/') || request.url.startsWith('//') ||
-          (spotifyCallback ? /[#\\\x00-\x20\x7f]/ : /[?#%\\\x00-\x20\x7f]/).test(request.url)) throw new HttpError(400, 'INVALID_REQUEST');
+          (spotifyCallback || spotifyNativeCallback ? /[#\\\x00-\x20\x7f]/ : /[?#%\\\x00-\x20\x7f]/).test(request.url)) throw new HttpError(400, 'INVALID_REQUEST');
       const spotifyRoute = !viewerHost && SPOTIFY_ACCOUNT_ROUTE.exec(request.url);
       const accountRoute = !viewerHost && MOBILE_ACCOUNT_ROUTE.exec(request.url);
       const pushRoute = !viewerHost && PUSH_ACCOUNT_ROUTE.exec(request.url);
@@ -196,6 +198,20 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         respond(response, 200, action === 'heartbeat' ? localPresence.heartbeat(token) : localPresence.close(token)); return;
       }
       if (!limits.take('global', 12_000) || !limits.take('ip:' + client, 6_000)) throw new HttpError(429, 'RATE_LIMITED');
+      if (spotifyNativeCallback) {
+        if (!options.spotifyNativeAuth || !options.spotifyArtists || !options.mobileAccounts) throw new HttpError(404, 'NOT_FOUND');
+        if (request.method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        if (!limits.take('spotify-callback:' + client, 30)) throw new HttpError(429, 'RATE_LIMITED');
+        // Only the signed app's own PKCE flow can process this callback. When a browser
+        // cannot hand off to the app, discard the query without accepting any code.
+        if (path !== SPOTIFY_NATIVE_CALLBACK_PATH) {
+          response.writeHead(303, { Location: SPOTIFY_NATIVE_CALLBACK_PATH, 'Cache-Control': 'no-store',
+            'Content-Security-Policy': POLICY, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }).end();
+          return;
+        }
+        respond(response, 200, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to KaraBooth</title><main><h1>Return to KaraBooth</h1><p>If the app could not finish authorization, cancel the import and choose the browser option.</p></main></html>', true);
+        return;
+      }
       if (spotifyCallback) {
         if (!options.spotifyArtists || !options.mobileAccounts) throw new HttpError(404, 'NOT_FOUND');
         if (request.method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
@@ -266,7 +282,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           return;
         }
         if (action === 'status' && request.method === 'GET') {
-          respond(response, 200, { enabled: !!(options.spotifyArtists && options.mobileAccounts) });
+          const enabled = !!(options.spotifyArtists && options.mobileAccounts);
+          const token = bearer(request);
+          // Capacitor's native HTTP transport uses the canonical queue Origin as
+          // well. The capability is only a client hint after account verification.
+          const nativeAuth = !!(enabled && options.spotifyNativeAuth && token &&
+            await options.mobileAccounts!.coHostAccountKey(token));
+          respond(response, 200, { enabled, ...(nativeAuth ? { nativeAuth: true } : {}) });
           return;
         }
         if (action === 'status' || request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');

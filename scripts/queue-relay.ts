@@ -13,6 +13,7 @@ import { createSiteAccountAuthority } from '../src/relay/site-account-proof';
 import { relayAdminActivityConfig } from '../src/relay/admin-activity';
 import { LocalShowPresence } from '../src/relay/local-presence';
 import { SpotifyArtistImports } from '../src/relay/spotify-artists';
+import { SPOTIFY_NATIVE_CLIENT_ID } from '../src/domain/spotify-artists';
 import { spotifyGatewayProvider } from '../src/relay/spotify-artists-gateway';
 import { BackgroundAlerts } from '../src/relay/background-alerts';
 import { gatewayPushProvider } from '../src/relay/background-push-provider';
@@ -166,7 +167,9 @@ async function main(): Promise<void> {
     }
     const service = await startQueueRelayService({ publicOrigin, screenOrigin, owners: parsed.owners as RelayOwner[], broker, staticHandler, trustProxy: true,
       port: Number(rawPort), adminActivity, localPresence, closeDependencies,
-      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists, backgroundAlerts, backgroundAlertPlatforms,
+      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists,
+      spotifyNativeAuth: process.env.TPV_SPOTIFY_NATIVE_AUTH === 'yes' && process.env.TPV_SPOTIFY_CLIENT_ID === SPOTIFY_NATIVE_CLIENT_ID,
+      backgroundAlerts, backgroundAlertPlatforms,
       onAdminActivityFailure: () => console.error('Queue administration activity listener unavailable.'),
       onFailure: () => { process.exitCode = 1; console.error('Queue relay stopped unexpectedly.'); } });
     started = true;

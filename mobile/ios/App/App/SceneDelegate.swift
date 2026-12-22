@@ -29,7 +29,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
 
         launch?.attach(to: window)
-        SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+        // A callback delivered during a cold launch has no in-memory PKCE operation.
+        let spotifyCallback = connectionOptions.userActivities.contains {
+            $0.webpageURL.map(TPVSpotifyArtistsPlugin.isCallback) ?? false
+        } || connectionOptions.urlContexts.contains { TPVSpotifyArtistsPlugin.isCallback($0.url) }
+        if !spotifyCallback {
+            SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+        }
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
@@ -41,10 +47,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
+        let remaining = URLContexts.filter { !TPVSpotifyArtistsPlugin.receive($0.url) }
+        if !remaining.isEmpty { SceneDelegateProxy.shared.scene(scene, openURLContexts: remaining) }
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if let url = userActivity.webpageURL, TPVSpotifyArtistsPlugin.receive(url) { return }
         SceneDelegateProxy.shared.scene(scene, continue: userActivity)
     }
 }
