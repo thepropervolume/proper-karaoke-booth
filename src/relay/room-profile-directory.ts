@@ -8,16 +8,18 @@ import type { RoomIdentity } from './protocol';
 type PublicLookup = (owner: number, viewer?: number) => Promise<string | undefined>;
 type RoomBindings = { expires: number; participants: Map<string, number> };
 const ROOM_TTL = 12 * 60 * 60_000;
-const CACHE_TTL = 5_000;
+const CACHE_TTL = 15_000;
 const MAX_ROOMS = 250;
 const MAX_PARTICIPANTS = 200;
 const MAX_CACHE = 1600;
+const MAX_CONCURRENT_LOOKUPS = 12;
 
 /** No public slug or account key comes from a guest. The host supplies a private
  * generation participant proven by its current queue authority, and the relay
  * resolves only verified admissions against current publication and block rules.
  */
 export class RoomProfileDirectory {
+  private inFlight = 0;
   private readonly rooms = new Map<string, RoomBindings>();
   private readonly cache = new Map<string, { expires: number; result: Promise<string | undefined> }>();
   constructor(private readonly lookup: PublicLookup, private readonly now = Date.now) {}
@@ -46,8 +48,11 @@ export class RoomProfileDirectory {
     const now = this.now(), cached = this.cache.get(key);
     if (cached && cached.expires > now) return cached.result;
     for (const [id, item] of this.cache) if (item.expires <= now) this.cache.delete(id);
-    if (this.cache.size >= MAX_CACHE) return Promise.resolve(undefined);
-    const result = this.lookup(owner, viewer).then(slug => isProfileSlug(slug) ? slug : undefined, () => undefined);
+    if (this.cache.size >= MAX_CACHE || this.inFlight >= MAX_CONCURRENT_LOOKUPS) return Promise.resolve(undefined);
+    this.inFlight++;
+    const result = Promise.resolve().then(() => this.lookup(owner, viewer))
+      .then(slug => isProfileSlug(slug) ? slug : undefined, () => undefined)
+      .finally(() => { this.inFlight--; });
     this.cache.set(key, { expires: now + CACHE_TTL, result });
     return result;
   }
