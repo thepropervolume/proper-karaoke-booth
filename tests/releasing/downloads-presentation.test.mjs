@@ -114,7 +114,8 @@ test('the page CLI uses verified current and retained notes, escapes raw HTML, a
 
 const annualSummaryImage = 'screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png';
 const annualSummaryNotes = '## Singer companion\n- Karaoke Wrapped summarizes recorded performance history by year.';
-const galleryFile = new URL('../../docs/screenshots/screenshots.json', import.meta.url);
+const galleryFile = new URL('../fixtures/release-gallery-1.1.0/screenshots.json', import.meta.url);
+const annualSourceCommit = '80683f3f457b30a0787781a46ac6a48a68fd3e22';
 const annualManifest = sourceCommit => ({
   version: '1.1.0', tag: 'v1.1.0', sourceCommit,
   artifacts: [{ file: 'RELEASE_NOTES.md', bytes: Buffer.byteLength(annualSummaryNotes),
@@ -123,6 +124,8 @@ const annualManifest = sourceCommit => ({
 
 test('1.1.0 display correction preserves original notes, gallery and release identity', async () => {
   const gallery = JSON.parse(await readFile(galleryFile, 'utf8'));
+  assert.equal(gallery.version, '1.1.0');
+  assert.equal(gallery.sourceCommit, annualSourceCommit);
   assert.equal(gallery.screenshots.length, 12);
   assert.equal(gallery.screenshots.filter(image => image.file === annualSummaryImage).length, 1);
   const released = annualManifest(gallery.sourceCommit);
@@ -185,7 +188,7 @@ test('the CLI validates all 12 originals before omitting the old annual-summary 
   await mkdir(galleryDirectory, { recursive: true });
   await writeFile(join(galleryDirectory, 'screenshots.json'), galleryBytes);
   for (const image of gallery.screenshots) {
-    await copyFile(new URL('../../docs/screenshots/' + image.file, import.meta.url), join(galleryDirectory, image.file));
+    await copyFile(new URL(image.file, galleryFile), join(galleryDirectory, image.file));
   }
   const input = join(directory, 'release-manifest.json'), notesFile = join(directory, 'RELEASE_NOTES.md');
   await writeFile(input, JSON.stringify(annualManifest(gallery.sourceCommit)));
