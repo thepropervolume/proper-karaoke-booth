@@ -92,9 +92,14 @@ const verifyNoticePlacement = async host => {
     const intersects = (first, second) => first.left < second.right && first.right > second.left && first.top < second.bottom && first.bottom > second.top;
     const icon = stack.querySelector('.host-notice > svg').getBoundingClientRect();
     const action = stack.querySelector('.host-notice__primary').firstElementChild.getBoundingClientRect();
-    return { stackRect, mainRect, navRect, transportRect,
+    const compact = window.innerWidth <= 850;
+    const queue = document.querySelector('.host-queue-panel');
+    const queueRect = rect(queue);
+    const clearMain = compact ? stackRect.top >= mainRect.bottom + 11 && queueRect.top >= stackRect.bottom + 11
+      : stackRect.top >= mainRect.top + 11 && stackRect.bottom <= mainRect.bottom - 11;
+    return { stackRect, mainRect, navRect, transportRect, queueRect, grid: getComputedStyle(document.querySelector('.app')).gridTemplateRows, stackRow: getComputedStyle(stack).gridRow, queueRow: getComputedStyle(queue).gridRow,
       correct: stackRect.left >= mainRect.left + 11 && stackRect.right <= mainRect.right - 11 &&
-        stackRect.top >= mainRect.top + 11 && stackRect.bottom <= mainRect.bottom - 11 &&
+        clearMain &&
         !intersects(stackRect, navRect) && !intersects(stackRect, transportRect) &&
         action.left - icon.right <= 15 };
   });
@@ -190,7 +195,7 @@ try {
     assert.equal(joined.status, 200, JSON.stringify(joined.body));
     return joined.body;
   };
-  const first = await joinGuest('QA Singer One'), second = await joinGuest('QA Singer Two');
+  const first = await joinGuest('QA Singer One'), second = await joinGuest('QA Singer Two'), third = await joinGuest('QA Singer Three');
   const snapshot = async guest => {
     const value = await api('/api/v1/snapshot', {}, guest.session, headers);
     assert.equal(value.status, 200);
@@ -220,14 +225,15 @@ try {
   await verifyNoticePlacement(host);
   await screenshot(host, 'two-pending-notices-night');
   await resizeHost(host, 780, 600, 140);
-  // Every existing workspace action remains clickable while two alerts are present.
+  await alerts.getByRole('region', { name: '2 photos waiting for review', exact: true }).waitFor();
+  assert.equal(await alerts.locator('.host-notice').count(), 1);
+  // Navigation remains clickable with two pending photos, and the summary
+  // occupies its own compact row below the main workspace.
   for (const name of ['Requests', 'Singers', 'Live Queue', 'Library']) {
     await host.locator(`.nav-item[aria-label="${name}"]`).click();
     assert.equal(await host.locator(`.nav-item[aria-label="${name}"]`).getAttribute('aria-current'), 'page');
   }
   await host.evaluate(() => {
-    // The compact stacked workspace has a sticky transport. Scroll its main
-    // cell into the visible region, just as a host scrolling to the library.
     const stack = document.querySelector('.photo-review-notices').getBoundingClientRect();
     const rail = document.querySelector('.host-playback-rail').getBoundingClientRect();
     const app = document.querySelector('.app');
@@ -235,19 +241,38 @@ try {
   });
   await nextPaint(host);
   await verifyNoticePlacement(host);
+  const controls = host.getByRole('group', { name: 'Song Library controls', exact: true });
+  const filter = controls.getByRole('button', { name: 'Filter Sources', exact: true });
+  assert.ok(await host.getByRole('heading', { name: /^Song Library/ }).isVisible());
+  for (const label of ['Sort songs', 'Filter songs']) {
+    const input = controls.getByRole('combobox', { name: label });
+    assert.ok(await input.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === element;
+    }));
+  }
+  await filter.click();
+  await host.keyboard.press('Escape');
+  await nextPaint(host);
+  await verifyNoticePlacement(host);
   await nativeScreenshot('two-pending-notices-night-compact');
-  await alerts.getByRole('button', { name: 'Dismiss Photo from QA Singer One', exact: true }).click();
+  await alerts.getByRole('button', { name: 'Dismiss 2 photos waiting for review', exact: true }).click();
   assert.equal((await privateState(host)).pending.length, 2);
-  assert.equal(await alerts.getByRole('region', { name: 'Photo from QA Singer One' }).count(), 0);
+  await alerts.waitFor({ state: 'hidden' });
   assert.equal((await api('/api/v1/photo', { command: firstCommand }, first.session)).body.ok, true);
-  assert.equal(await alerts.getByRole('region', { name: 'Photo from QA Singer One' }).count(), 0);
+  assert.equal(await alerts.count(), 0);
+  await submit(third);
+  await alerts.getByRole('region', { name: '1 photo waiting for review', exact: true }).waitFor();
+  await host.waitForFunction(() => Array.from(document.querySelectorAll('[aria-live="polite"]'))
+    .some(element => element.textContent.includes('QA Singer Three submitted a photo for review.')));
+  assert.equal((await privateState(host)).pending.length, 3);
   await alerts.getByRole('button', { name: 'Review Photos', exact: true }).click();
   await host.getByRole('heading', { name: 'Photo Review', exact: true }).waitFor();
   await resizeHost(host, 1424, 815, 100);
   await mode(host, false).click();
   await verifyMode(host, false);
   const after = await privateState(host);
-  assert.equal(after.pending.length, 2); assert.equal(after.showing, false); assert.equal(after.presenting, false);
+  assert.equal(after.pending.length, 3); assert.equal(after.showing, false); assert.equal(after.presenting, false);
   assert.equal((await snapshot(first)).photoLive, true);
   await screenshot(host, 'live-allowed-pending-review-night');
 
@@ -261,7 +286,7 @@ try {
   await host.getByRole('button', { name: 'Mark resolved: Singer · QA Singer Two', exact: true }).click();
   await host.getByText('Resolved', { exact: true }).waitFor();
   assert.equal(await reports(host).count(), 1);
-  await alerts.getByRole('button', { name: 'Dismiss Photo from QA Singer Two', exact: true }).click();
+  await alerts.getByRole('button', { name: 'Dismiss Photo from QA Singer Three', exact: true }).click();
   await screenshot(host, 'resolved-report-night');
 
   await app.close(); app = undefined;
@@ -271,7 +296,7 @@ try {
   assert.equal(await mode(host, false).isChecked(), true);
   assert.equal((await privateState(host)).pending.length, 0);
   await reports(host).waitFor({ timeout: 8000 });
-  console.log('PASS: disposable pre-existing settings, synchronized photo selectors and disk persistence across restart, two actual guest submissions and dismiss/retry, conditional reports with real guest report and resolution. TLS loopback only.');
+  console.log('PASS: disposable pre-existing settings, synchronized photo selectors and disk persistence across restart, three actual guest submissions including a new receipt after compact group dismissal, no duplicate retry, conditional reports with real guest report and resolution. TLS loopback only.');
 } finally {
   if (app) await app.close().catch(() => {});
   const actual = await realpath(temp);

@@ -24,14 +24,30 @@
 }
 .app[data-library-hidden] > .photo-review-notices { grid-column: 3 / -1; }
 @media (max-width: 850px) {
-  .app > .photo-review-notices { grid-column: 1; grid-row: 3; }
-  .app[data-library-hidden]:not([data-right-hidden]) > .photo-review-notices { grid-column: 1; grid-row: 4; }
-  .photo-review-notices .host-notice__primary {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    column-gap: 8px;
-    align-items: start;
+  // Reserve a dedicated compact row beneath the main panel. This prevents
+  // persistent notices from hiding the heading, filters or any transport control.
+  .app:has(> .photo-review-notices) {
+    grid-template-rows: max-content var(--stacked-sidebar-row) var(--stacked-library-row) max-content var(--stacked-right-row) max-content;
   }
-  .photo-review-notices .host-notice__primary > strong { grid-column: 1 / -1; }
+  .app:has(> .photo-review-notices) > .host-queue-panel,
+  .app[data-library-hidden]:has(> .photo-review-notices) > .host-queue-panel { grid-row: 5; }
+  .app:has(> .photo-review-notices) > .host-playback-rail { grid-row: 6; }
+  .app > .photo-review-notices,
+  .app[data-library-hidden] > .photo-review-notices {
+    grid-column: 1;
+    grid-row: 4;
+    align-self: start;
+    justify-self: stretch;
+    width: auto;
+    max-height: none;
+  }
+  .photo-review-notices .host-notice__primary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px 12px;
+  }
 }
 .host-notices {
   position: fixed;
