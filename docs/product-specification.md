@@ -966,7 +966,7 @@ Maintain the accepted desktop structure: a host workspace and persistent player,
 
 **0.10.38 CLI upgrades:** With an authenticated connection to the running desktop, `karabooth-cli upgrade` checks the signed feed, waits for verified download, and requests the same normal installer handoff for the desktop and its bundled CLI. Active or paused karaoke, rooms and imports must finish before the desktop exits. The command returns the selected version and acceptance status. The installed CLI version can be checked after the installer completes.
 
-**Analytics:** Preferences → Updates & Support → Analytics hosts the existing off-by-default local show activity opt-in and links to the details of how the relay processes this signal. The setting applies immediately on this installation. See [Analytics](internet-sessions.md#analytics).
+**Analytics:** Preferences → Updates & Support → Analytics hosts the off-by-default local show activity opt-in and links to the details of how the relay processes this signal. Windows Setup offers the same consent choice for the installing account’s default profile under Privacy. Silent updates preserve it. Changes in Preferences apply immediately on this installation. See [Analytics](internet-sessions.md#analytics).
 
 **Update checks:** Help → Check for Updates gives the host a manual check in every update mode, including Do Nothing. Notify me on startup shows a notice in the host window when Booth finds a verified update. Download and Install and Download Only show download status in Preferences → Updates & Support. Download and Install prepares the update for a normal quit, and Download Only leaves it ready for the host to install.
 
