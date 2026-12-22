@@ -80,7 +80,7 @@ import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/gues
 import { karaFunAccountReady, karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
-import { parseDjDirectAlert } from '../domain/singer-inbox';
+import { DjAlertDispatcher, type DjAlertRoom } from './dj-direct-alerts';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
 import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
@@ -4740,29 +4740,21 @@ else {
   ipcMain.handle('host:remote-invite', (event, ttl: unknown) => { guardHost(event.sender.id); return remoteHost.createInvitation(ttl); });
   ipcMain.handle('host:remote-revoke-invites', event => { guardHost(event.sender.id); return remoteHost.revokeInvitations(); });
   ipcMain.handle('host:remote-revoke-guest', (event, singerId: unknown) => { guardHost(event.sender.id); return remoteHost.revokeGuest(singerId); });
+  const djAlerts = new DjAlertDispatcher(() => {
+    const localHost = remoteHost, local = localHost.status(), onlineHost = internetQueue, online = onlineHost?.status();
+    const rooms: DjAlertRoom[] = [];
+    if (local.room === 'open' && local.roomId) rooms.push({ key: 'lan:' + local.roomId, label: 'LAN', available: true,
+      guests: local.guests, send: alert => localHost.sendDjAlert(alert) });
+    const onlineKey = onlineHost?.djAlertRoomKey();
+    if (onlineHost && onlineKey && online) rooms.push({ key: onlineKey, label: 'Internet', available: !!online.joinUrl,
+      guests: online.guests, send: alert => onlineHost.sendDjAlert(alert) });
+    return rooms;
+  });
   ipcMain.handle('host:dj-alert-recipients', event => {
-    guardHost(event.sender.id);
-    const local = remoteHost.status(), online = internetQueue?.status();
-    const recipients = new Map<string, { singerId: string; name: string; roomLabel: string }>();
-    for (const singer of local.room === 'open' ? local.guests : [])
-      recipients.set(singer.singerId, { singerId: singer.singerId, name: singer.name, roomLabel: 'LAN' });
-    for (const singer of online?.joinUrl ? online.guests : []) {
-      const previous = recipients.get(singer.singerId);
-      recipients.set(singer.singerId, { singerId: singer.singerId, name: singer.name, roomLabel: previous ? 'LAN and Internet' : 'Internet' });
-    }
-    return [...recipients.values()];
+    guardHost(event.sender.id); return djAlerts.context();
   });
   ipcMain.handle('host:send-dj-alert', (event, input: unknown) => {
-    guardHost(event.sender.id);
-    const alert = parseDjDirectAlert(input);
-    if (!alert) throw new Error('Enter a valid DJ message of up to 300 characters.');
-    const local = remoteHost.status(), online = internetQueue?.status();
-    const eligible = (guests: readonly { singerId: string }[]) => guests.some(guest => !alert.target || guest.singerId === alert.target);
-    let recipients = 0;
-    if (local.room === 'open' && eligible(local.guests)) recipients += remoteHost.sendDjAlert(alert);
-    if (online?.joinUrl && eligible(online.guests)) recipients += internetQueue!.sendDjAlert(alert);
-    if (!recipients) throw new Error('No matching singers have joined an available room.');
-    return { recipients };
+    guardHost(event.sender.id); return djAlerts.send(input);
   });
   ipcMain.handle('host:desktop-update-status', event => {
     guardHost(event.sender.id);

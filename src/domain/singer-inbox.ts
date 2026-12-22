@@ -11,7 +11,12 @@ export type SingerInboxKind = SingerInboxHostKind | 'my-turn' | 'favorite-room' 
 export type SingerInboxActor = { name: string; profileSlug: string; message: string };
 export type SingerInboxEvent = { id: string; kind: SingerInboxHostKind; body: string; createdAt: number; actor?: SingerInboxActor };
 export type DjDirectAlert = { commandId: string; target: string | null; body: string };
-export type DjDirectAlertReceipt = { recipients: number };
+export type DjAlertRecipient = { singerId: string; name: string; roomLabel: string };
+export type DjDirectAlertContext = { contextId: string; recipients: DjAlertRecipient[] };
+export type DjDirectAlertDispatch = DjDirectAlert & { contextId: string };
+export type DjDirectAlertRoomReceipt = { roomLabel: string; status: 'persisted'; recipients: number } |
+  { roomLabel: string; status: 'failed'; message: string; retryable: boolean };
+export type DjDirectAlertReceipt = { rooms: DjDirectAlertRoomReceipt[] };
 
 export const isSingerInboxHostKind = (value: unknown): value is SingerInboxHostKind =>
   HOST_KINDS.some(kind => kind === value);

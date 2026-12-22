@@ -735,6 +735,9 @@ export class InternetQueueClient {
     if (this.state !== 'online' || !this.admissionEnabled || !this.scope) throw new Error('Live Queue is unavailable.');
     return this.scope.sendDjAlert(input);
   }
+  djAlertRoomKey(): string | null {
+    return this.currentRoom ? 'internet:' + this.currentRoom.roomId + ':' + this.currentRoom.generation : null;
+  }
   private async closeKnownRoom(room: Room, connection: Connection): Promise<void> {
     const signal = AbortSignal.timeout(5000);
     const payload = { roomId: room.roomId, generation: room.generation };

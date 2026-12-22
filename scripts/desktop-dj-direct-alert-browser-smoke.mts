@@ -19,9 +19,17 @@ import '../../src/styles/tooltip.scss';
 import {DjDirectAlertButton} from '../../src/renderer/DjDirectAlerts';
 import {Icon} from '../../src/renderer/Icon';
 const sent: unknown[]=[];
+const models=[{singerId:'demo-singer-1',name:'Taylor',roomLabel:'LAN'},{singerId:'demo-singer-2',name:'Taylor',roomLabel:'Internet'}];
+let context=0;
 Object.assign(window,{sent});
-const bridge={recipients:async()=>[{singerId:'demo-singer-1',name:'Taylor',roomLabel:'LAN'},{singerId:'demo-singer-2',name:'Taylor',roomLabel:'Internet'}],
- send:async(input:any)=>{sent.push(input);if(sent.length===1)throw new Error('Temporary network interruption. Try again.');return {recipients:input.target?1:2}}};
+const bridge={recipients:()=>new Promise(resolve=>{Object.assign(window,{resolveRecipients:()=>resolve({contextId:'fixture-'+ ++context,recipients:models})});}),
+ send:async(input:any)=>{
+   sent.push(input);
+   const local={roomLabel:'LAN',status:'persisted',recipients:1};
+   const internet={roomLabel:'Internet',status:'persisted',recipients:1};
+   if(sent.length===1)return {rooms:[local,{roomLabel:'Internet',status:'failed',retryable:true,message:'Too many alerts were sent. Try again shortly.'}]};
+   return {rooms:input.target?[input.target==='demo-singer-1'?local:internet]:[local,internet]};
+ }};
 createRoot(document.getElementById('root')!).render(<div className="app"><header className="topbar"><div className="topbar__identity"><h1>Friday Night Karaoke</h1></div><div className="topbar__status">Player ready</div><div className="topbar__actions"><DjDirectAlertButton bridge={bridge}/><button className="icon-button" aria-label="Preferences"><Icon name="settings"/></button></div></header></div>);
 `);
 const server=await createServer({configFile:false,root:resolve('.'),server:{host:'127.0.0.1',port:0,strictPort:true}});
@@ -35,25 +43,62 @@ try{
  await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort());
  await page.goto(base+'/release/desktop-dj-direct-alert/index.html');
  await page.getByRole('button',{name:'DJ Direct Alerts'}).click();
+ await page.waitForFunction(()=>typeof (window as any).resolveRecipients==='function');
+ await page.evaluate(()=>(window as any).resolveRecipients());
  await page.getByRole('option',{name:'Taylor · LAN'}).waitFor({state:'attached'});
  await page.getByRole('option',{name:'Taylor · Internet'}).waitFor({state:'attached'});
+ await page.waitForFunction(()=>document.activeElement?.tagName==='SELECT');
  await page.getByLabel('Message').fill('Our next round starts at 8 PM. Get your songs ready!');
  await page.screenshot({path:resolve(evidence,'all-night-1000.png')});
  await page.getByRole('button',{name:'Send Alert'}).click();
- await page.getByRole('alert').waitFor();
- await page.getByRole('button',{name:'Send Alert'}).click();
+ await page.getByText('Too many alerts were sent. Try again shortly.').waitFor();
+ assert.equal(await page.getByText('Saved for 1 recipient.',{exact:false}).count(),1);
+ assert.equal(await page.getByLabel('Message').isDisabled(),true);
+ // Electron's browser zoom reduces the CSS viewport at the same native window
+ // size: a 780×600 window at 140% has approximately 557×429 CSS pixels.
+ await page.setViewportSize({width:557,height:429});
+ await page.getByRole('button',{name:'Retry Failed Rooms'}).scrollIntoViewIfNeeded();
+ assert.equal(await page.evaluate(()=>{
+   const receipt=document.querySelector('.dj-alert-receipts')!.getBoundingClientRect(), footer=document.querySelector('.dj-direct-alert-dialog .settings-actions')!.getBoundingClientRect();
+   const retry=document.querySelector('.dj-direct-alert-dialog button[type=submit]')!.getBoundingClientRect();
+   return receipt.bottom <= footer.top && retry.bottom <= innerHeight && retry.top >= 0;
+ }),true);
+ await page.getByRole('button',{name:'Retry Failed Rooms'}).click();
  await page.getByText('Alert saved for 2 room recipients.').waitFor();
  const sent=await page.evaluate(()=> (window as any).sent);
  assert.equal(sent.length,2);assert.equal(sent[0].commandId,sent[1].commandId);assert.equal(sent[0].target,null);
+ assert.equal(sent[0].contextId,sent[1].contextId);
  await page.getByRole('button',{name:'Close'}).click();
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='DJ Direct Alerts');
  await page.evaluate(()=>document.documentElement.dataset.theme='day');
  await page.setViewportSize({width:780,height:600});
  await page.getByRole('button',{name:'DJ Direct Alerts'}).click();
- await page.getByLabel('Send to').selectOption('demo-singer-1');
  await page.getByLabel('Message').fill('Taylor, your next song is ready.');
+ await page.evaluate(()=>(window as any).resolveRecipients());
+ await page.getByRole('option',{name:'Taylor · LAN'}).waitFor({state:'attached'});
+ assert.equal(await page.evaluate(()=>document.activeElement?.tagName),'TEXTAREA');
+ await page.getByLabel('Send to').selectOption('demo-singer-1');
  await page.screenshot({path:resolve(evidence,'individual-day-780.png')});
  await page.getByRole('button',{name:'Send Alert'}).click();
  await page.getByText('Alert saved for 1 room recipient.').waitFor();
  assert.equal(await page.evaluate(()=> (window as any).sent[2].target),'demo-singer-1');
+ await page.getByRole('button',{name:'Close'}).click();
+ await page.getByRole('button',{name:'DJ Direct Alerts'}).click();
+ await page.keyboard.press('Escape');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='DJ Direct Alerts');
+ await page.getByRole('button',{name:'DJ Direct Alerts'}).click();
+ await page.getByRole('button',{name:'Cancel'}).click();
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='DJ Direct Alerts');
+ const compact=await browser.newPage({viewport:{width:557,height:429},deviceScaleFactor:1.4});
+ await compact.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort());
+ await compact.goto(base+'/release/desktop-dj-direct-alert/index.html');
+ await compact.getByRole('button',{name:'DJ Direct Alerts'}).click();
+ await compact.waitForFunction(()=>typeof (window as any).resolveRecipients==='function');
+ await compact.evaluate(()=>(window as any).resolveRecipients());
+ await compact.getByLabel('Message').fill('Our next round starts at 8 PM. Get your songs ready!');
+ await compact.getByRole('button',{name:'Send Alert'}).click();
+ await compact.getByRole('button',{name:'Retry Failed Rooms'}).scrollIntoViewIfNeeded();
+ await compact.screenshot({path:resolve(evidence,'partial-night-780-140.png')});
+ await compact.close();
  assert.deepEqual(errors,[]);console.log('PASS all/individual alert, recoverable failure keeps same receipt key, Day/Night actual dialog screenshots.');
 }finally{await browser.close();await server.close();}
