@@ -11,6 +11,10 @@ Var boothInstallCli
 Var boothEnableApi
 Var boothCliCheckbox
 Var boothApiCheckbox
+Var boothOptionsHeadingFont
+Var boothPrivacyInitial
+Var boothPrivacyChoice
+Var boothPrivacyCheckbox
 !endif
 
 !macro customHeader
@@ -39,23 +43,92 @@ Function LoadBoothSetupOptions
   ${EndIf}
 FunctionEnd
 
+; The consent record belongs to the Windows account using Setup, regardless
+; of the installation scope. Only recognize the format written by KaraBooth.
+; An unreadable or unfamiliar existing record must be changed in Preferences.
+Function ReadBoothPrivacyChoice
+  StrCpy $R0 "unavailable"
+  ReadEnvStr $R1 "APPDATA"
+  ${If} $R1 == ""
+    Return
+  ${EndIf}
+  StrCpy $R1 "$R1\proper-karaoke-booth\local-show-presence.json"
+  ${IfNot} ${FileExists} "$R1"
+    StrCpy $R0 ${BST_UNCHECKED}
+    Return
+  ${EndIf}
+  ClearErrors
+  FileOpen $R2 "$R1" r
+  ${If} ${Errors}
+    Return
+  ${EndIf}
+  StrCpy $R3 ""
+  StrCpy $R4 ""
+  FileRead $R2 $R3 256
+  FileRead $R2 $R4 1
+  FileClose $R2
+  ${If} $R4 == ""
+    ${If} $R3 == '{"version":1,"enabled":true}$\n'
+      StrCpy $R0 ${BST_CHECKED}
+    ${ElseIf} $R3 == '{"version":1,"enabled":false}$\n'
+      StrCpy $R0 ${BST_UNCHECKED}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function WriteBoothPrivacyChoice
+  ; The installed CLI uses the same validated consent writer as Preferences.
+  ; $R1/$R2 are the observed and chosen states from the interactive page.
+  nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\karabooth-cli.exe" --setup-local-show-activity $R1 $R2'
+  Pop $R0
+FunctionEnd
+
 Function ShowBoothSetupOptions
   Call LoadBoothSetupOptions
+  ${If} ${UAC_IsInnerInstance}
+    !insertmacro UAC_AsUser_Call Function ReadBoothPrivacyChoice ${UAC_SYNCREGISTERS}
+  ${Else}
+    Call ReadBoothPrivacyChoice
+  ${EndIf}
+  StrCpy $boothPrivacyInitial $R0
+  StrCpy $boothPrivacyChoice $R0
   !insertmacro MUI_HEADER_TEXT "KaraBooth Setup Options" "Choose how to access KaraBooth from this computer."
   nsDialogs::Create 1018
   Pop $0
   ${If} $0 == error
     Abort
   ${EndIf}
-  ${NSD_CreateCheckbox} 0 0 100% 14u "Add karabooth-cli to PATH"
+  ${If} $boothOptionsHeadingFont == ""
+    CreateFont $boothOptionsHeadingFont "$(^Font)" "$(^FontSize)" "700"
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 11u "Command Line Utility"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
+  ${NSD_CreateCheckbox} 0 13u 100% 13u "&Add karabooth-cli to PATH"
   Pop $boothCliCheckbox
   ${NSD_SetState} $boothCliCheckbox $boothInstallCli
-  ${NSD_CreateLabel} 12u 17u 90% 23u "Run karabooth-cli from a new terminal after setup."
+  ${NSD_CreateLabel} 12u 28u 90% 11u "Run karabooth-cli from a new terminal after setup."
   Pop $0
-  ${NSD_CreateCheckbox} 0 47u 100% 14u "Enable the local API for new profiles"
+  ${NSD_CreateLabel} 0 45u 100% 11u "Local API"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
+  ${NSD_CreateCheckbox} 0 58u 100% 13u "&Enable the local API for new profiles"
   Pop $boothApiCheckbox
   ${NSD_SetState} $boothApiCheckbox $boothEnableApi
-  ${NSD_CreateLabel} 12u 64u 90% 38u "Allow authenticated status and settings commands from this computer. Existing profiles keep their settings. You can change this later in Preferences."
+  ${NSD_CreateLabel} 12u 73u 90% 18u "Allow authenticated commands from this computer. Existing profiles keep their settings."
+  Pop $0
+  ${NSD_CreateLabel} 0 97u 100% 11u "Privacy"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
+  ${NSD_CreateCheckbox} 0 110u 100% 13u "&Share local show activity"
+  Pop $boothPrivacyCheckbox
+  ${If} $boothPrivacyInitial == "unavailable"
+    EnableWindow $boothPrivacyCheckbox 0
+    ${NSD_CreateLabel} 12u 125u 90% 15u "Existing preference unavailable. Change it in Preferences."
+  ${Else}
+    ${NSD_SetState} $boothPrivacyCheckbox $boothPrivacyInitial
+    ${NSD_CreateLabel} 12u 125u 90% 15u "Send a private activity signal to TPV. No song or singer names."
+  ${EndIf}
   Pop $0
   nsDialogs::Show
 FunctionEnd
@@ -63,6 +136,9 @@ FunctionEnd
 Function SaveBoothSetupOptions
   ${NSD_GetState} $boothCliCheckbox $boothInstallCli
   ${NSD_GetState} $boothApiCheckbox $boothEnableApi
+  ${If} $boothPrivacyInitial != "unavailable"
+    ${NSD_GetState} $boothPrivacyCheckbox $boothPrivacyChoice
+  ${EndIf}
 FunctionEnd
 !endif
 !macroend
@@ -168,6 +244,22 @@ FunctionEnd
     ${If} $0 != "0"
       DetailPrint "KaraBooth was installed, but the CLI could not be added to PATH."
       MessageBox MB_OK|MB_ICONEXCLAMATION "The CLI could not be added to PATH. Use Preferences > Local API and CLI to set up the command for your account." /SD IDOK
+    ${EndIf}
+  ${EndIf}
+  ; Silent upgrades and pages left unchanged never modify a user's consent.
+  ${IfNot} ${Silent}
+  ${AndIf} $boothPrivacyInitial != ""
+  ${AndIf} $boothPrivacyInitial != "unavailable"
+  ${AndIf} $boothPrivacyChoice != $boothPrivacyInitial
+    StrCpy $R1 $boothPrivacyInitial
+    StrCpy $R2 $boothPrivacyChoice
+    ${If} ${UAC_IsInnerInstance}
+      !insertmacro UAC_AsUser_Call Function WriteBoothPrivacyChoice ${UAC_SYNCREGISTERS}|${UAC_SYNCINSTDIR}
+    ${Else}
+      Call WriteBoothPrivacyChoice
+    ${EndIf}
+    ${If} $R0 != "0"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "KaraBooth was installed, but your privacy choice could not be saved. Review Share local show activity in Preferences > Updates & Support > Analytics." /SD IDOK
     ${EndIf}
   ${EndIf}
 !macroend
