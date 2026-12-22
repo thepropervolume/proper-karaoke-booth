@@ -14,6 +14,7 @@ import { createRelayGuestHandler } from '../../src/main/remote-relay-http';
 import { createSingerStaticHandler } from '../../src/main/remote-static';
 import { Store } from '../../src/main/store';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../../src/shared/track-adjustments';
+import { ROOM_PROFILE_LINKS_HEADER } from '../../src/domain/room-profile-links';
 
 const cert = readFileSync('tests/fixtures/tls/test-only.crt'), key = readFileSync('tests/fixtures/tls/test-only.key');
 const origin = 'https://test-room.trycloudflare.com', host = new URL(origin).host;
@@ -28,7 +29,7 @@ test('real relay guest router enforces scope, origin, authorization and durable 
   const store = new Store<ShowState>(':memory:');
   let state = createInitialState('show-00001', 'epoch-0001');
   state.versions.push({ id: 'version-clean', title: 'Song', artist: 'Artist', rating: 'clean' }); store.save(state);
-  const queue = store.openRemoteQueue(() => DEFAULT_SETTINGS, value => { state = value; });
+  const queue = store.openRemoteQueue(() => ({ ...DEFAULT_SETTINGS, boothName: '  Example DJ  ' }), value => { state = value; });
   const lanInvite = queue.createInvitation(60000), lan = queue.join(lanInvite, 'lan-join-0001', secret(), 'Lan Singer', 0);
   let guestUpdates = 0, missingUpdates = 0;
   const relay = new RemoteRelayScope(queue, { guests: () => { guestUpdates++; }, missing: () => { missingUpdates++; } });
@@ -71,6 +72,10 @@ test('real relay guest router enforces scope, origin, authorization and durable 
     assert.throws(() => queue.snapshot(session));
     const legacy = JSON.parse((await call('/api/v1/snapshot', {}, auth)).text);
     assert.equal(legacy.requestAdjustments, undefined);
+    assert.equal(legacy.roomBrand, undefined);
+    const branded = JSON.parse((await call('/api/v1/snapshot', {}, { ...auth, [ROOM_PROFILE_LINKS_HEADER]: '1' })).text);
+    assert.equal(branded.roomBrand, 'Example DJ');
+    assert.equal(branded.profileLinks, undefined);
     const snap = JSON.parse((await call('/api/v1/snapshot', {}, { ...auth, [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1' })).text);
     assert.equal(snap.requestAdjustments, true);
     const song = { commandId: 'relay-command-1', showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision,

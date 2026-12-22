@@ -1,4 +1,4 @@
-import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_TURN_HEADER, encodeBackgroundTurn } from '../domain/background-alerts';
+import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_INBOX_MEMBERSHIP_HEADER, BACKGROUND_TURN_HEADER, encodeBackgroundTurn } from '../domain/background-alerts';
 import { SINGER_INBOX_HOST_HEADER } from '../domain/singer-inbox';
 /** Outbound, host-authenticated relay client. It never opens a listener or proxies URLs. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -234,7 +234,7 @@ class RelayFailure extends Error {
 async function post(fetcher: Fetcher, config: Connection | null, operation: 'open' | 'poll' | 'reply' | 'close' | 'screen' | 'access' | 'inbox', payload: unknown,
   signal: AbortSignal, timeoutMs: number, maxResponse = MAX_POLL, coHostMode?: 'open' | 'closed',
   roomModerationEnabled = false, emailProofs: readonly string[] = [], backgroundTurn?: string,
-  negotiatedBackgroundAlerts?: (enabled: boolean, inbox: boolean) => void): Promise<unknown> {
+  negotiatedBackgroundAlerts?: (enabled: boolean, inbox: boolean, membership: boolean) => void): Promise<unknown> {
   const controller = new AbortController();
   let rejectAbort!: (reason: Error) => void;
   const cancelled = new Promise<never>((_, reject) => { rejectAbort = reject; });
@@ -260,7 +260,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
       if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); throw new RelayFailure(true); }
       if (!response.ok) { void response.body?.cancel().catch(() => {}); throw new RelayFailure(response.status === 429 || response.status >= 500, response.status); }
       if (operation === 'poll') negotiatedBackgroundAlerts?.(response.headers.get(BACKGROUND_ALERTS_HEADER) === '1',
-        response.headers.get(BACKGROUND_INBOX_HEADER) === '1');
+        response.headers.get(BACKGROUND_INBOX_HEADER) === '1', response.headers.get(BACKGROUND_INBOX_MEMBERSHIP_HEADER) === '1');
       if (response.status === 204) return null;
       if (!response.body || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') || Number(response.headers.get('content-length') ?? 0) > maxResponse) throw new RelayFailure(false);
       const reader = response.body.getReader(), parts: Uint8Array[] = []; let size = 0;
@@ -331,6 +331,7 @@ export class InternetQueueClient {
   private automatic: { connection: Connection; expiresAt: number; deviceProof?: string } | undefined;
   private currentRoom: Room | undefined;
   private scope: RemoteRelayScope | undefined;
+  private publishBackgroundInbox?: () => void;
   private admissionEnabled = true;
   private invitation = '';
   private invitationCreated = 0;
@@ -366,6 +367,7 @@ export class InternetQueueClient {
     if (!this.options.coHost || !this.scope || this.state !== 'online') throw new Error('The room is unavailable.');
     this.admissionEnabled = enabled;
     this.changed();
+    this.publishBackgroundInbox?.();
   }
   changeCoHost(input: import('../domain/cohost').CoHostChange): void {
     if ('email' in input) {
@@ -502,7 +504,10 @@ export class InternetQueueClient {
     if (!this.closeScope()) throw new RelayFailure(false);
     try {
       this.admissionEnabled = true;
-      this.scope = new RemoteRelayScope(this.options.coordinator.getAuthority(), { guests: () => this.changed(), missing: this.options.onMissingRequest },
+      this.scope = new RemoteRelayScope(this.options.coordinator.getAuthority(), { guests: () => {
+        this.changed();
+        this.publishBackgroundInbox?.();
+      }, missing: this.options.onMissingRequest },
         this.options.coHost, () => this.currentRoom);
     } catch { throw new ShowRecoveryError(); }
     const value = await post(this.options.fetch ?? fetch, this.config, 'open', this.pendingOpen, controller.signal, 10000);
@@ -629,7 +634,29 @@ export class InternetQueueClient {
       }).finally(() => { tasks.delete(task); });
       tasks.add(task);
     };
-    let retry = 0, backgroundAlerts = false, backgroundInbox = false, inboxPublishing = false;
+    let retry = 0, backgroundAlerts = false, backgroundInbox = false, inboxMembership = false;
+    let inboxPublishing = false, inboxDirty = false, membershipSequence = 0;
+    const publishInbox = () => {
+      if (!this.live(controller, epoch) || !backgroundInbox || !this.currentRoom || !this.config || !this.scope) return;
+      inboxDirty = true;
+      if (inboxPublishing) return;
+      const current = this.currentRoom, scope = this.scope, config = this.config;
+      inboxDirty = false;
+      try {
+        const events = this.admissionEnabled ? scope.backgroundInbox(current.generation) : [];
+        if (!inboxMembership && !events.length) return;
+        const membership = inboxMembership ? { sequence: ++membershipSequence,
+          participants: this.admissionEnabled ? scope.backgroundInboxParticipants(current.generation) : [] } : undefined;
+        inboxPublishing = true;
+        void post(this.options.fetch ?? fetch, config, 'inbox', {
+          roomId: current.roomId, generation: current.generation, events, ...(membership && { membership }),
+        }, controller.signal, 8000).catch(() => {}).finally(() => {
+          inboxPublishing = false;
+          if (inboxDirty) publishInbox();
+        });
+      } catch { /* Alert publication is independent of the live room. */ }
+    };
+    this.publishBackgroundInbox = publishInbox;
     while (this.live(controller, epoch)) {
       try {
         if (!this.currentRoom || !this.scope || !this.config || this.currentRoom.expiresAt <= Date.now()) throw new RelayFailure(false);
@@ -639,20 +666,12 @@ export class InternetQueueClient {
           try { backgroundTurn = encodeBackgroundTurn(this.admissionEnabled ? scope.backgroundTurn(current.generation) : null); }
           catch { backgroundTurn = 'none'; }
         }
-        if (backgroundInbox && !inboxPublishing && this.admissionEnabled) {
-          try {
-            const events = scope.backgroundInbox(current.generation);
-            if (events.length) {
-              inboxPublishing = true;
-              void post(this.options.fetch ?? fetch, config, 'inbox', { roomId: current.roomId, generation: current.generation, events },
-                controller.signal, 8000).catch(() => {}).finally(() => { inboxPublishing = false; });
-            }
-          } catch { /* Alert publication is independent of the live room. */ }
-        }
+        publishInbox();
         const value = await post(this.options.fetch ?? fetch, config, 'poll', { roomId: current.roomId, generation: current.generation }, controller.signal, 25000,
           MAX_POLL, this.options.coHost ? (this.admissionEnabled ? 'open' : 'closed') : undefined, !!this.scope.authority.roomModeration,
-          this.options.coHost?.permanent.emailProofs(current), backgroundTurn, (enabled, inbox) => {
+          this.options.coHost?.permanent.emailProofs(current), backgroundTurn, (enabled, inbox, membership) => {
             backgroundAlerts = enabled; backgroundInbox = enabled && inbox;
+            inboxMembership = membership;
           });
         if (!this.live(controller, epoch)) return;
         const batch = calls(value, current), responses: InternetGuestReply[] = [];

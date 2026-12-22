@@ -112,6 +112,7 @@ export class RemoteQueue {
   private readonly savedLibraryOrders = new Map<SourceId | undefined, SavedLibraryOrder>();
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
   private readonly invitationClients = new Map<string, { showId: string; hostEpoch: string; scope: string; seenAt: number }>();
+  private readonly lateInboxBindings = new Map<string, Map<string, number>>();
   constructor(private readonly db: DatabaseSync, private readonly settings: () => RemoteQueueSettings,
     private readonly onCommitted: (state: ShowState) => void, private readonly now: () => number = Date.now,
     private readonly assertAuthority: (cleanup?: boolean) => void = () => {},
@@ -426,9 +427,10 @@ export class RemoteQueue {
   }
   coHostSinger(token: string, scope: string): string { return this.authenticate(token, scope).singerId; }
   /** Only the authenticated relay supplies this account key. A room token alone cannot assert it. */
-  bindVerifiedAccount(token: string, scope: string, accountKey: string): void {
+  bindVerifiedAccount(token: string, scope: string, accountKey: string): boolean {
     if (!isCoHostAccountKey(accountKey)) throw denied();
     const accountHash = digest('remote-singer-account:' + accountKey);
+    let boundSinger: string | undefined;
     const changed = this.transaction(() => {
       const guest = this.authenticate(token, scope), state = this.state();
       const singer = state.singers.find(item => item.id === guest.singerId)!;
@@ -438,11 +440,21 @@ export class RemoteQueue {
       this.moderation.linkAccount(guest.showId, guest.singerId, this.moderationKeys(guest.showId, guest.singerId)[0], 'account:' + accountHash);
       this.updateSingerIdentity(guest.showId, guest.singerId, { deviceHash: null, accountHash });
       singer.accountLinked = true;
+      boundSinger = guest.singerId;
       state.revision++;
       this.save(state);
       return state;
     });
+    if (changed && boundSinger && scope) {
+      const cutoffs = this.lateInboxBindings.get(scope) ?? new Map<string, number>();
+      const now = this.now();
+      for (const [id, cutoff] of cutoffs) if (cutoff <= now - 120_000) cutoffs.delete(id);
+      // No pre-bind anonymous event may alert the newly linked account.
+      cutoffs.set(boundSinger, now);
+      this.lateInboxBindings.set(scope, cutoffs);
+    }
     if (changed) this.onCommitted(changed);
+    return !!changed;
   }
   /** Host-only bounded list. Guest access expires with the private resume credential. */
   listGuests(scope = ''): { singerId: string; name: string }[] {
@@ -459,11 +471,20 @@ export class RemoteQueue {
     const { guest, state } = this.authorizedState(token, scope);
     return this.singerInbox.forSinger(this.moderationRoom(state, scope), guest.singerId, this.now());
   }
+  backgroundInboxParticipants(generation: string, scope: string): string[] {
+    const state = this.state();
+    return [...new Set(this.listGuests(scope).flatMap(guest => {
+      const accountHash = this.singerIdentity(state.showId, guest.singerId)?.accountHash;
+      return accountHash ? [generationParticipant(accountHash, generation)] : [];
+    }))].sort();
+  }
   backgroundInbox(generation: string, scope: string): BackgroundInboxEvent[] {
     const state = this.state(), admitted = new Set(this.listGuests(scope).map(guest => guest.singerId));
     const grouped = new Map<string, BackgroundInboxEvent>();
+    const cutoffs = this.lateInboxBindings.get(scope);
     for (const row of this.singerInbox.recent(this.moderationRoom(state, scope), this.now())) {
       if (!admitted.has(row.singerId)) continue;
+      if (row.createdAt <= (cutoffs?.get(row.singerId) ?? -1)) continue;
       const accountHash = this.singerIdentity(state.showId, row.singerId)?.accountHash;
       if (!accountHash) continue;
       const participant = generationParticipant(accountHash, generation);
@@ -556,6 +577,7 @@ export class RemoteQueue {
   revokeInvitations(scope = ''): void { this.db.prepare("UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_invitation_scopes WHERE token_hash = remote_invitations.token_hash), '') = ?").run(this.state().showId, scope); }
   /** Host-only: permanently close this room and all guest/resume credentials. */
   closeRoom(scope = ''): void {
+    this.lateInboxBindings.delete(scope);
     const showId = this.state(true).showId;
     for (const [singerId, guest] of this.recentGuests) {
       if (guest.showId === showId && guest.scope === scope) this.recentGuests.delete(singerId);
@@ -602,7 +624,7 @@ export class RemoteQueue {
     } catch { return undefined; }
   }
 
-  snapshot(token: unknown, scope = '', profileGeneration?: string, includeInbox = false) {
+  snapshot(token: unknown, scope = '', profileGeneration?: string, includeInbox = false, includeRoomBrand = false) {
     const { guest, state } = this.authorizedState(token, scope);
     const preferences = this.settings();
     const sources = this.remoteCatalog?.sources();
@@ -637,7 +659,8 @@ export class RemoteQueue {
         return participant ? [{ eventId: actor.eventId, name: actor.name, message: actor.message, participant }] : [];
       });
     }
-    if (profiles && isBoothName(preferences.boothName)) profiles.metadata.boothName = preferences.boothName;
+    const brand = preferences.boothName?.trim();
+    if (profiles && isBoothName(brand)) profiles.metadata.boothName = brand;
     const stage = this.stageTelemetry ? this.guestStage(state, preferences, visible, guest, profiles) : null;
     const photoCapability: Pick<GuestSnapshot, 'photoEnabled' | 'photoReviewRequired' | 'photoLive'> = this.onPhoto
       ? { photoEnabled: true, ...(preferences.photoReviewRequired === false ? { photoLive: true } : { photoReviewRequired: true }) }
@@ -647,6 +670,7 @@ export class RemoteQueue {
     this.recentGuests.set(guest.singerId, { showId: state.showId, scope, seenAt: now });
     if (this.recentGuests.size > MAX_TRACKED_CONNECTIONS) this.recentGuests.delete(this.recentGuests.keys().next().value!);
     return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision, singerId: guest.singerId, singerName,
+      ...(includeRoomBrand && isBoothName(brand) ? { roomBrand: brand } : {}),
       ...(stage ? { stage } : {}), ...(profiles ? { profileLinks: profiles.metadata } : {}),
       unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: now,
       catalog: catalog.items, catalogNextOffset: catalog.nextOffset, catalogOrder: catalog.order, catalogVersion: catalog.version, requestAdjustments: true as const,

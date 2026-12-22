@@ -12,6 +12,7 @@ import { isRelaySecret } from '../relay/protocol';
 import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
 import type { GuestSnapshot } from '../remote/client';
 import { SINGER_INBOX_HEADER } from '../domain/singer-inbox';
+import { ROOM_PROFILE_LINKS_HEADER } from '../domain/room-profile-links';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
   Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' |
@@ -95,11 +96,12 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (roomRulesVersion !== undefined && !isRoomRulesVersion(roomRulesVersion)) throw new Error();
           const roomRules = request.headers[ROOM_RULES_CLIENT_HEADER] === '1'
             ? authority.guestRoomRules?.(bearer, undefined, roomRulesVersion) : undefined;
-          const hostSnapshot: GuestSnapshot = authority.snapshot(bearer);
-          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, catalogSourceFilter, photoReviewRequired, photoLive,
+          const hostSnapshot: GuestSnapshot = authority.snapshot(bearer, undefined, undefined, false, request.headers[ROOM_PROFILE_LINKS_HEADER] === '1');
+          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, catalogSourceFilter, photoReviewRequired, photoLive, roomBrand,
             songInvitationsEnabled: _invitationCapability, ...snapshot } = hostSnapshot;
           const livePhotos = photoLive && request.headers[PHOTO_LIVE_HEADER] === '1';
           result = { ...snapshot,
+            ...(roomBrand && request.headers[ROOM_PROFILE_LINKS_HEADER] === '1' ? { roomBrand } : {}),
             ...(authority.notifications && request.headers[SINGER_INBOX_HEADER] === '1' ? { singerInbox: authority.notifications(bearer) } : {}),
             ...(roomRules ? { roomRules } : {}),
             ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),

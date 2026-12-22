@@ -39,16 +39,20 @@ export function useSingerInbox(input: InboxInput) {
     input.snapshot.showId, input.snapshot.hostEpoch, input.snapshot.singerId]);
   // A stale snapshot does not erase the last confirmed identity. A switched room is fenced.
   else if (input.roomKey && roomIdentity.current && JSON.parse(roomIdentity.current)[1] !== input.roomKey) roomIdentity.current = '';
-  const identity = inboxIdentity(input, roomIdentity.current);
   const roomAccount = useRef<{ room: string; token?: string; owner?: string } | undefined>(undefined);
   if (!roomIdentity.current) roomAccount.current = undefined;
   else if (roomAccount.current?.room !== roomIdentity.current) {
     roomAccount.current = { room: roomIdentity.current, token: input.accountToken, owner: input.ownerKey };
   }
   const boundRoom = roomAccount.current;
-  const roomAccountCurrent = !!boundRoom && (boundRoom.token === input.accountToken ||
+  // A room entered anonymously remains an installation-scoped inbox until
+  // a new authenticated admission. Signing in must not copy those notices
+  // to an account, nor make them disappear from the active room.
+  const roomScoped = !!input.accountPresent && !!boundRoom && !boundRoom.token && !boundRoom.owner;
+  const identity = roomScoped && input.enabled ? roomIdentity.current : inboxIdentity(input, roomIdentity.current);
+  const roomAccountCurrent = !!boundRoom && (roomScoped || boundRoom.token === input.accountToken ||
     (!!boundRoom.owner && boundRoom.owner === input.ownerKey));
-  if (roomAccountCurrent && boundRoom && input.ownerKey) boundRoom.owner = input.ownerKey;
+  if (roomAccountCurrent && !roomScoped && boundRoom && input.ownerKey) boundRoom.owner = input.ownerKey;
   const context = useRef({ ...input, identity, roomAccountCurrent });
   context.current = { ...input, identity, roomAccountCurrent };
   const [scope, setScope] = useState<Scope | null>(null);
@@ -150,7 +154,7 @@ export function useSingerInbox(input: InboxInput) {
 
   useEffect(() => {
     const owner = input.ownerKey;
-    if (!identity || !owner || !SINGER_INBOX_ID.test(owner) || !Capacitor.isNativePlatform() ||
+    if (!identity.startsWith('account:') || !owner || !SINGER_INBOX_ID.test(owner) || !Capacitor.isNativePlatform() ||
         !Capacitor.isPluginAvailable('PushNotifications')) return;
     let stopped = false;
     const deliver = (event: NativePushNotification) => {
@@ -195,7 +199,7 @@ export function useSingerInbox(input: InboxInput) {
     const timer = window.setTimeout(dismissToast, 9_000);
     return () => window.clearTimeout(timer);
   }, [shownToast?.id, dismissToast]);
-  return { notices, unreadCount: notices.filter(notice => notice.readAt === null).length,
+  return { notices, unreadCount: notices.filter(notice => notice.readAt === null).length, roomScoped,
     markRead, dismissToast, toast: shownToast, capture, clearDeletedAccount };
 }
 
@@ -219,8 +223,9 @@ export function SingerNotificationBadge({ count }: { count: number }) {
 export function SingerNotificationCenter({ controller, onOpenQueue, onOpenProfile }: {
   controller: SingerInboxController; onOpenQueue?: () => void; onOpenProfile?: (slug: string) => void;
 }) {
-  const { notices, unreadCount, markRead } = controller;
+  const { notices, unreadCount, markRead, roomScoped } = controller;
   return <section className="singer-notification-center" aria-label="Notifications">
+    {roomScoped && <p className="mobile-quiet">Room notifications are available on this device.</p>}
     <div className="singer-inbox-toolbar">
       <p>{unreadCount ? unreadCount + (unreadCount === 1 ? ' unread notification' : ' unread notifications') : 'You’re all caught up.'}</p>
       {!!unreadCount && <button type="button" className="singer-inbox-read-all" onClick={() => markRead()}>

@@ -28,7 +28,8 @@ import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
 import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID } from '../domain/spotify-artists';
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
-import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_TURN_HEADER, parseBackgroundInboxEvents, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
+import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_INBOX_MEMBERSHIP_HEADER, BACKGROUND_TURN_HEADER,
+  parseBackgroundInboxEvents, parseBackgroundInboxMembership, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
 import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../domain/singer-inbox';
 import type { BackgroundAlerts } from './background-alerts';
 import { pushConsentOwner, sha256 } from './push-identifiers';
@@ -461,14 +462,16 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (host[1] === 'inbox') {
           if (!options.backgroundAlerts) throw new HttpError(404, 'NOT_FOUND');
           if (!input || typeof input !== 'object' || Array.isArray(input) ||
-              Object.keys(input).sort().join(',') !== 'events,generation,roomId') throw new HttpError(400, 'INVALID_INBOX_EVENTS');
+              !['events,generation,roomId', 'events,generation,membership,roomId'].includes(Object.keys(input).sort().join(',')))
+            throw new HttpError(400, 'INVALID_INBOX_EVENTS');
           const value = input as Record<string, unknown>;
           const identity = parseRoomIdentity({ roomId: value.roomId, generation: value.generation });
           const events = parseBackgroundInboxEvents(value.events);
-          if (!identity || !events) throw new HttpError(400, 'INVALID_INBOX_EVENTS');
+          const membership = Object.hasOwn(value, 'membership') ? parseBackgroundInboxMembership(value.membership) : undefined;
+          if (!identity || !events || membership === null) throw new HttpError(400, 'INVALID_INBOX_EVENTS');
           const lease = await options.broker.screenLease(ownerId, identity);
           if (controller.signal.aborted) return;
-          options.backgroundAlerts.observeInbox(lease, events);
+          options.backgroundAlerts.observeInbox(lease, events, membership);
           respond(response, 200, { ok: true }); return;
         }
         if (host[1] === 'screen') {
@@ -538,6 +541,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (options.backgroundAlerts) {
           response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
           response.setHeader(BACKGROUND_INBOX_HEADER, '1');
+          response.setHeader(BACKGROUND_INBOX_MEMBERSHIP_HEADER, '1');
         }
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
@@ -619,8 +623,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       if (result.status === 200 && profileOwner !== undefined) profileDirectory.admit(roomIdentity, profileOwner);
       const withProfileLinks = (body: typeof result.body) => body && includeProfileLinks && result.privateProfileLinks
         ? profileDirectory.project(roomIdentity, parsed.operation, body, result.privateProfileLinks) : body;
-      if (result.status === 200 && parsed.operation === 'join' && typeof parsed.payload.accountKey === 'string')
-        options.backgroundAlerts?.admit(roomIdentity, parsed.payload.accountKey);
+      if (result.status === 200 && (parsed.operation === 'join' || parsed.operation === 'cohost') && typeof parsed.payload.accountKey === 'string')
+        options.backgroundAlerts?.admit(roomIdentity, parsed.payload.accountKey, parsed.operation === 'cohost');
       // Earlier native apps strictly validate the fields they negotiated.
       const includeSources = request.headers[GUEST_CATALOG_HEADER] === GUEST_CATALOG_WITH_SOURCES;
       const includeRotation = request.headers[GUEST_ROTATION_HEADER] === '1';

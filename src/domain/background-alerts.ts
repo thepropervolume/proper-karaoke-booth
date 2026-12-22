@@ -1,6 +1,7 @@
 export const BACKGROUND_ALERTS_HEADER = 'x-tpv-background-alerts';
 export const BACKGROUND_TURN_HEADER = 'x-tpv-background-turn';
 export const BACKGROUND_INBOX_HEADER = 'x-tpv-background-inbox';
+export const BACKGROUND_INBOX_MEMBERSHIP_HEADER = 'x-tpv-background-inbox-membership';
 export const BACKGROUND_ALERT_TTL_SECONDS = 45;
 export const PUSH_INSTALLATION = /^[A-Za-z0-9_-]{43}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -14,6 +15,7 @@ export type PushRegistration = PushChoices & { installationId: string; ownerKey:
 export type BackgroundTurn = { event: string; participants: string[] };
 export type PushDelivery = { platform: PushPlatform; deviceToken: string; kind: PushAlertKind; eventKey: string; ownerKey?: string };
 export type BackgroundInboxEvent = { eventKey: string; kind: InboxPushKind; participants: string[] };
+export type BackgroundInboxMembership = { sequence: number; participants: string[] };
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export const isPushPlatform = (value: unknown): value is PushPlatform => value === 'ios' || value === 'android';
@@ -56,6 +58,15 @@ export function parseBackgroundInboxEvents(value: unknown): BackgroundInboxEvent
     output.push({ eventKey: item.eventKey, kind: item.kind, participants: item.participants });
   }
   return output;
+}
+
+export function parseBackgroundInboxMembership(value: unknown): BackgroundInboxMembership | null {
+  if (!record(value) || Object.keys(value).sort().join(',') !== 'participants,sequence' ||
+      !Number.isSafeInteger(value.sequence) || (value.sequence as number) < 1 ||
+      !Array.isArray(value.participants) || value.participants.length > 200 ||
+      value.participants.some(participant => typeof participant !== 'string' || !DIGEST.test(participant)) ||
+      new Set(value.participants).size !== value.participants.length) return null;
+  return { sequence: value.sequence as number, participants: value.participants };
 }
 
 /** Only a host's negotiated heartbeat can describe the next request; no titles, ids or names travel here. */

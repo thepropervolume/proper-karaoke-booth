@@ -89,11 +89,11 @@ export class RemoteSingerInbox {
       AND actor_singer_id IS NOT NULL AND actor_name IS NOT NULL AND actor_message IS NOT NULL
       ORDER BY created_at DESC,rowid DESC LIMIT ?`).all(room, singerId, now - RETENTION_MS, MAX_SINGER_INBOX_EVENTS) as LinkedActor[];
   }
-  recent(room: string, now: number): { id: string; kind: SingerInboxHostKind; singerId: string }[] {
+  recent(room: string, now: number): { id: string; kind: SingerInboxHostKind; singerId: string; createdAt: number }[] {
     this.prune(now);
-    return this.db.prepare(`SELECT id, kind, singer_id AS singerId FROM remote_singer_inbox
+    return this.db.prepare(`SELECT id, kind, singer_id AS singerId, created_at AS createdAt FROM remote_singer_inbox
       WHERE room_key=? AND created_at>? ORDER BY created_at DESC, rowid DESC LIMIT 500`)
-      .all(room, now - 120_000) as { id: string; kind: SingerInboxHostKind; singerId: string }[];
+      .all(room, now - 120_000) as { id: string; kind: SingerInboxHostKind; singerId: string; createdAt: number }[];
   }
 
   directAlert(room: string, commandId: string, body: string, target: string | null, recipients: readonly string[], now: number): number {

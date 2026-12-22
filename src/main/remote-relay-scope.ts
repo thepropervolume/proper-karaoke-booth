@@ -28,6 +28,7 @@ export class RemoteRelayScope {
   sendDjAlert(input: unknown) { this.requireActive(); return this.queue.sendDjAlert(input, this.scope); }
   backgroundTurn(generation: string) { this.requireActive(); return this.queue.backgroundTurn(generation, this.scope); }
   backgroundInbox(generation: string) { this.requireActive(); return this.queue.backgroundInbox(generation, this.scope); }
+  backgroundInboxParticipants(generation: string) { this.requireActive(); return this.queue.backgroundInboxParticipants(generation, this.scope); }
   /** Synchronously blocks access first; persistent revocation can be retried if it fails. */
   close(): void {
     this.active = false;
@@ -41,8 +42,10 @@ export class RemoteRelayScope {
     },
     coHost: async (token: string, input: Record<string, unknown>, profiles?: string) => {
       this.requireActive();
+      if (isCoHostAccountKey(input.accountKey) && this.queue.bindVerifiedAccount(token, this.scope, input.accountKey)) {
+        this.changed(this.notify.guests);
+      }
       if (!this.coHosts || !this.coHost) return Promise.resolve({ role: 'guest' } as const);
-      if (isCoHostAccountKey(input.accountKey)) this.queue.bindVerifiedAccount(token, this.scope, input.accountKey);
       const reply = await this.coHosts.invoke(token, input, this.coHost.operate);
       const generation = profiles && this.room?.()?.generation;
       const profileLinks = generation && reply.role !== 'guest' && this.queue.coHostProfileMetadata(token, this.scope, generation, reply.show.singers);
@@ -60,7 +63,7 @@ export class RemoteRelayScope {
       this.requireActive();
       return this.queue.guestRoomRules(session, this.scope, acceptedVersion);
     },
-    snapshot: (session: unknown, _scope?: string, profiles?: string, includeInbox = false) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope, profiles ? this.room?.()?.generation : undefined, includeInbox), songOffersEnabled: true, songInvitationsEnabled: true as const }; },
+    snapshot: (session: unknown, _scope?: string, profiles?: string, includeInbox = false, includeRoomBrand = false) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope, profiles ? this.room?.()?.generation : undefined, includeInbox, includeRoomBrand), songOffersEnabled: true, songInvitationsEnabled: true as const }; },
     notifications: (session: unknown) => { this.requireActive(); return this.queue.notifications(session, this.scope); },
     catalog: (session: unknown, offset = 0, limit = 50, query = '', _scope?: string, source?: SourceId) => {
       this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope, source);

@@ -78,6 +78,8 @@ When a public search finds no matches, choose **Request a Custom Song** to open 
 
 On your first successful join, KaraBooth shows where to find the room menu. Tap the microphone to open it, or choose **Got it** to dismiss the tip. You can read it again with the Catalog and Queue tips under **Account → Room Tips**.
 
+If you sign in while already joined as a guest, that room's notification history stays on this device. New account-level background alerts require a verified account binding to the room. To see room notifications in your account inbox, leave and rejoin while signed in.
+
 **Cast Photo** requires a compatible host. Choose a JPEG or PNG, then tap **Send for Review** to send it to the host. When the host enables live photos, you can also choose **Show on Screen** to send it directly to the singer display. KaraBooth confirms a live cast and awards any points after the display confirms it showed the photo. Internet rooms need the matching relay for this option.
 
 The app's Notifications center collects room alerts and song request updates while you use the app. Tap an unread item to mark it read, or choose **Mark All Read**. New notifications appear in a banner and unread count. Compatible updated room hosts provide confirmed singer-request responses and DJ Direct Alerts. Older hosts can still show incoming pending song requests. The center keeps signed-in accounts' histories separate on this device. Guest room alerts are scoped to the current singer and room session. Background alerts can add a general notice to the center when the provider identifies the current account and event. The room can supply the full details when you reconnect.
