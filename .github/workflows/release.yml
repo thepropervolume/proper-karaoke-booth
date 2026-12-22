@@ -12,6 +12,10 @@ on:
         description: Use GitHub's macOS 26 images for the Apple release jobs
         type: boolean
         default: false
+      apple_dedicated_runner:
+        description: Use dedicated ephemeral Apple silicon runners for desktop and iOS Simulator (see generated job labels)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -72,6 +76,7 @@ jobs:
     uses: ./.github/workflows/release-build.yml
     with:
       platform: mac
+      apple_dedicated_runner: ${{ github.event_name == 'workflow_dispatch' && inputs.apple_dedicated_runner }}
       runner: ${{ (needs.plan.outputs.beta_tag != '' || github.event_name == 'workflow_dispatch' && inputs.apple_hosted_fallback) && 'macos-26' || 'xcode-27' }}
       commit: ${{ needs.plan.outputs.commit }}
       github_assets: ${{ needs.plan.outputs.beta_assets == 'github' }}
@@ -115,6 +120,7 @@ jobs:
     uses: ./.github/workflows/mobile.yml
     with:
       commit: ${{ needs.plan.outputs.commit }}
+      apple_dedicated_runner: ${{ github.event_name == 'workflow_dispatch' && inputs.apple_dedicated_runner }}
       apple_hosted_fallback: ${{ needs.plan.outputs.beta_tag != '' || github.event_name == 'workflow_dispatch' && inputs.apple_hosted_fallback }}
       github_assets: ${{ needs.plan.outputs.beta_assets == 'github' }}
     secrets:
