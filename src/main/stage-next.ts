@@ -8,12 +8,13 @@ export function stageNextApproved(state: ShowState, settings: Settings, now = Da
   const eligible = (request: ShowState['requests'][number]) => requestSingersAvailable(state, request, now) &&
     isVersionAllowed(state, request.versionId, settings) && (!!state.playback || ready(request.versionId));
   const staged = state.requests.find(request => request.id === state.stagedRequestId && request.status === 'staged');
-  if (staged && (state.playback || ready(staged.versionId))) return state;
+  const retired = !!staged && state.versions.find(version => version.id === staged.versionId)?.source?.provider === 'singa';
+  if (staged && !retired && (state.playback || ready(staged.versionId))) return state;
   const next = orderedFuture(state, settings.rotationMode, now).find(request =>
     request.status === 'accepted' && request.playbackDeferredAt === undefined && eligible(request));
   // Keep the existing turn when nobody can go ahead. This also lets a manual
   // Play attempt report that the song is preparing instead of losing staging.
-  if (staged && !next) return state;
+  if (staged && !retired && !next) return state;
   let candidate = state;
   if (staged) {
     const released = applyCommand(candidate, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch,

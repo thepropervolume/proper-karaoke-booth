@@ -9,7 +9,7 @@ export type DropboxSource = { provider: 'dropbox'; fileId: string; folderId: str
 export type StreamingSource = YouTubeSource | KaraFunSource | PartyTymeSource | SingaSource | DropboxSource | ManagedLibrarySource;
 
 /**
- * The host supplies an ordinary Singa song share link. Retain the exact public
+ * Validate legacy saved Singa song share links. Retain the exact public
  * song-page path and discard tracking parameters and fragments. The raw path
  * is checked before URL parsing can normalize dot segments or backslashes.
  */
@@ -29,7 +29,7 @@ export function normalizeSingaSongUrl(input: unknown): string | null {
   } catch { return null; }
 }
 
-/** Only canonical, token-free host links may enter a saved show. */
+/** Only canonical, token-free links are valid legacy saved metadata. */
 export function isSingaSource(value: unknown): value is SingaSource {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const source = value as Record<string, unknown>;

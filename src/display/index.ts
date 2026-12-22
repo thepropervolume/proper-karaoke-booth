@@ -423,7 +423,7 @@ window.tpvDisplay.subscribe(async (view) => {
     nativeRecovery = null; nativeLoading = null; nativePlayer.stop(); stopNativeVisuals();
     output.invalidate(videoOutput(video)); video.removeAttribute('src'); video.load();
     waiting.hidden = Boolean(intermission);
-    if (waitingMessage) waitingMessage.textContent = view.externalPlayback ? 'Singa — lyrics in the browser player' : 'Ready for the next singer';
+    if (waitingMessage) waitingMessage.textContent = view.externalPlayback ? 'Waiting for the host to resolve the interrupted turn' : 'Ready for the next singer';
     caption.textContent = view.externalPlayback ? [view.externalPlayback.singer, view.externalPlayback.title].filter(Boolean).join(' · ') : '';
     // invalidate() mutes and pauses synchronously before this acknowledgement.
     if (previousGeneration) window.tpvDisplay.event({ type: 'silenced', generation: previousGeneration });
