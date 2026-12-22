@@ -342,8 +342,8 @@ class ReleaseDisplayPolicyTest(unittest.TestCase):
         self.assertEqual(manifest, original)
         self.assertIn("Karaoke Wrapped", existing["body"])
 
-    def run_normal_sync(self, existing, *, retired=(), bad_hash=False):
-        versions = ["1.1.1", "1.1.0"] if retired else ["1.1.0"]
+    def run_normal_sync(self, existing, *, retired=(), bad_hash=False, expected_version=None):
+        versions = sorted({"1.1.1", *retired}, key=mirror.numeric, reverse=True) if retired else ["1.1.0"]
         releases = {f"v{version}": {"id": 23 + index, "body": self.existing_body(), "draft": False, "immutable": False}
                     for index, version in enumerate(versions)} if existing else {}
         original_releases = copy.deepcopy(releases)
@@ -381,10 +381,10 @@ class ReleaseDisplayPolicyTest(unittest.TestCase):
             api.get.side_effect = lambda path, **_: published[path.rsplit("/", 1)[-1]]
             if bad_hash:
                 with self.assertRaisesRegex(ValueError, "checksum"):
-                    mirror.sync("booth", True, None, None, "fixture-token")
+                    mirror.sync("booth", True, expected_version, self.original_commit if expected_version else None, "fixture-token")
                 api.write.assert_not_called()
             else:
-                mirror.sync("booth", True, None, None, "fixture-token")
+                mirror.sync("booth", True, expected_version, self.original_commit if expected_version else None, "fixture-token")
             writes = [call.args for call in api.write.call_args_list]
         self.assertEqual(releases, original_releases)
         return published, writes
@@ -408,13 +408,33 @@ class ReleaseDisplayPolicyTest(unittest.TestCase):
     def test_normal_sync_rejects_hidden_asset_tamper_before_any_write(self):
         self.run_normal_sync(True, bad_hash=True)
 
-    def test_normal_sync_leaves_archived_and_other_version_copy_unchanged(self):
+    def test_normal_sync_corrects_archived_1_1_0_wording_without_loading_its_gallery(self):
         published, writes = self.run_normal_sync(True, retired={"1.1.0"})
-        self.assertIn("Karaoke Wrapped", published["v1.1.0"]["body"])
-        self.assertNotIn("Year in Review", published["v1.1.0"]["body"])
+        self.assertNotIn("Karaoke Wrapped", published["v1.1.0"]["body"])
+        self.assertIn("Year in Review", published["v1.1.0"]["body"])
         self.assertIn(mirror.ARCHIVED, published["v1.1.0"]["body"])
+        self.assertEqual(published["v1.1.0"]["body"].count("<img "), 1, "Existing archive gallery stays untouched")
+        self.assertFalse(any("/screenshots/1.1.0/" in url for url in self.requested))
         self.assertIn("Karaoke Wrapped", published["v1.1.1"]["body"])
         self.assertEqual(published["v1.1.1"]["body"].count("<img "), 12)
+
+    def test_recreated_archive_corrects_only_1_1_0_wording_and_preserves_release_identity(self):
+        for version in ("1.1.0", "1.0.0"):
+            with self.subTest(version=version):
+                self.requested.clear()
+                published, writes = self.run_normal_sync(False, retired={version}, expected_version=version)
+                body = published[f"v{version}"]["body"]
+                self.assertIn(mirror.ARCHIVED, body)
+                self.assertNotIn(mirror.GALLERY_START, body)
+                self.assertNotIn("<img ", body)
+                self.assertFalse(any(f"/screenshots/{version}/" in url for url in self.requested))
+                self.assertIn("Year in Review" if version == "1.1.0" else "Karaoke Wrapped", body)
+                self.assertNotIn("Karaoke Wrapped" if version == "1.1.0" else "Year in Review", body)
+                payload = next(payload for method, path, payload in writes if payload.get("tag_name") == f"v{version}")
+                self.assertEqual(set(payload), {"tag_name", "target_commitish", "name", "body", "draft", "prerelease", "make_latest"})
+                self.assertEqual(payload["target_commitish"], self.original_commit)
+                self.assertFalse(payload["draft"])
+                self.assertNotIn("assets", payload)
 
     def test_load_release_preserves_raw_notes_and_manifest_identity(self):
         page = SITE + "/booth/v1.1.0/"

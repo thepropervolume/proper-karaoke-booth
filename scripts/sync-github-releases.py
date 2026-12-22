@@ -475,7 +475,7 @@ def sync(product, apply, expected_version, expected_commit, token):
             body = release_body(existing.get("body") if existing else None, notes, block)
             if not archived:
                 body = with_gallery(body, load_gallery(product, version, commit))
-                body = display_release_body(product, version, body)
+            body = display_release_body(product, version, body)
             target = api.tag_commit(tag)
             if (target and target != commit) or (existing and not target):
                 raise ValueError(f"Existing {tag} does not point to the verified source commit.")
