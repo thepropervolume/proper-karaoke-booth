@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { parseSingerProfileDetails } from '../domain/singer-profile-details';
 import {
   EMPTY_SONGBOOK, isSongbookOperationId, isSongbookPublicId, isSongbookRevision, parseSingerSongbook,
-  MAX_SONGBOOK_REVISION, SONGBOOK_RECEIPT_LIMIT, type PublicSingerProfile, type SingerSongbook, type SongbookReceipt,
+  MAX_SONGBOOK_REVISION, SONGBOOK_RECEIPT_LIMIT, withoutSpotifyArtists, type PublicSingerProfile, type SingerSongbook, type SongbookReceipt,
 } from '../domain/singer-songbook';
 
 type StoredSongbook = {
@@ -35,7 +35,7 @@ function publicPlaylistId(slug: string, playlistId: string): string {
 }
 
 export function songbookReceipt(state: StoredSongbook): SongbookReceipt {
-  return { revision: state.revision, data: state.data, publicSlug: state.publicSlug,
+  return { revision: state.revision, data: withoutSpotifyArtists(state.data), publicSlug: state.publicSlug,
     publicPlaylists: state.publicSlug ? state.data.visibility.playlists.map(playlistId =>
       ({ playlistId, publicId: publicPlaylistId(state.publicSlug!, playlistId) })) : [],
     // Earliest expectedRevision for which a committed operation can still be recognized.
@@ -44,7 +44,7 @@ export function songbookReceipt(state: StoredSongbook): SongbookReceipt {
 
 export function advanceSongbook(state: StoredSongbook, data: SingerSongbook, operationId: string): StoredSongbook {
   if (state.revision >= MAX_SONGBOOK_REVISION) throw new Error('Songbook revision limit reached.');
-  return { revision: state.revision + 1, data,
+  return { revision: state.revision + 1, data: withoutSpotifyArtists(data),
     publicSlug: data.visibility.publicProfile ? state.publicSlug ?? randomBytes(32).toString('base64url') : null,
     operations: [...state.operations, operationId].slice(-SONGBOOK_RECEIPT_LIMIT) };
 }

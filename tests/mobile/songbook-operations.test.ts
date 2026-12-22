@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { EMPTY_SONGBOOK, parseSingerSongbook, type SongbookReceipt } from '../../src/domain/singer-songbook';
 import { applySongbookOperation, coalescePreferences, devicePlaylists, emptySongbookCache, differentSongbookOwner, findSongPreference, materializeSongbook, mergeSongbookReceipt, missingDevicePlaylists, offlinePlaylistView, requiresPendingReview, type PendingSongbookOperation } from '../../src/mobile/songbook-operations';
 import { recommendRoomSongs, songbookStats } from '../../src/mobile/songbook-insights';
+import { scrubSongbookCache } from '../../src/mobile/songbook-cache-storage';
 
 const recording = { title: 'Good Luck, Babe!', artist: 'Chappell Roan', source: 'karaokenerds' as const, recordingKey: 'youtube:Abc12345678' as const };
 const apply = (data: typeof EMPTY_SONGBOOK, operation: Parameters<typeof applySongbookOperation>[1]) => applySongbookOperation(data, operation, 'Test Singer');
@@ -84,12 +85,30 @@ test('statistics and suggestions use manually chosen artists and confirmed karao
   data.spotifyArtists = [{ id: 'a'.repeat(22), name: 'Spotify Only Artist' }];
   data.history = [{ key: 'show:req1', title: recording.title, artist: recording.artist, observedAt },
     { key: 'show:req2', title: recording.title, artist: recording.artist, observedAt }];
-  assert.ok(parseSingerSongbook(data));
+  assert.deepEqual(parseSingerSongbook(data)?.spotifyArtists, []);
   assert.deepEqual(songbookStats(data.history, 2026), { performances: 2, uniqueSongs: 1,
     topArtist: { name: 'Chappell Roan', count: 2 }, topSong: { name: recording.title, count: 2 } });
   const songs = [{ ...recording, id: 'known' }, { id: 'recommend', title: 'Pink Pony Club', artist: 'Chappell Roan' },
     { id: 'private-import', title: 'Track', artist: 'Spotify Only Artist' }];
   assert.deepEqual(recommendRoomSongs(data, songs).map(song => song.id), ['recommend']);
+});
+
+test('legacy cached Spotify imports and attempted operations are scrubbed without losing unrelated work', () => {
+  const artists = [{ id: 'a'.repeat(22), name: 'Legacy imported name' }];
+  const data = { ...structuredClone(EMPTY_SONGBOOK), spotifyArtists: artists, favoriteArtists: ['Manual artist'] };
+  const unrelated: PendingSongbookOperation = { id: 'manual', operation: { type: 'artist', name: 'Other favorite', selected: true }, firstAttempt: 2 };
+  const legacy: PendingSongbookOperation = { id: 'provider', operation: { type: 'spotify-artists', artists }, firstAttempt: 1 };
+  const original = { ...emptySongbookCache(), receipt: receipt(4, data), pending: [legacy, unrelated],
+    deviceImportSignature: 'b'.repeat(64), tokenProof: 'a'.repeat(64) };
+  const cleaned = { ...original, receipt: receipt(4, { ...data, spotifyArtists: [] }), pending: [unrelated] };
+  assert.deepEqual(scrubSongbookCache(original), cleaned);
+  assert.equal(scrubSongbookCache(cleaned), cleaned);
+  assert.deepEqual(materializeSongbook(original, 'Singer').spotifyArtists, []);
+  assert.deepEqual(apply(data, legacy.operation).spotifyArtists, []);
+  assert.deepEqual(mergeSongbookReceipt(original, original.receipt), cleaned);
+  const unreadable = { unrecognized: true, receipt: { data: { spotifyArtists: ['malformed'], unknown: 'keep' } }, pending: [legacy, null] };
+  assert.deepEqual(scrubSongbookCache(unreadable), { unrecognized: true,
+    receipt: { data: { spotifyArtists: [], unknown: 'keep' } }, pending: [null] });
 });
 
 test('a recreated account cannot replay a previous account generation’s device cache', () => {
