@@ -1078,6 +1078,25 @@ try {
   assert.ok(keyBounds && tempoBounds && Math.abs(keyBounds.y - tempoBounds.y) <= 1 &&
     tempoBounds.x >= keyBounds.x + keyBounds.width, 'Key and Tempo use the same row on a standard phone.');
   await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-390.png') });
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await keyGroup.scrollIntoViewIfNeeded();
+  const [compactKey, compactTempo] = await Promise.all([keyGroup.boundingBox(), tempoGroup.boundingBox()]);
+  assert.ok(compactKey && compactTempo && Math.abs(compactKey.y - compactTempo.y) <= 1 &&
+    compactTempo.x >= compactKey.x + compactKey.width, 'Key and Tempo use the same row at 320px with normal text.');
+  for (const group of [keyGroup, tempoGroup]) {
+    const fits = await group.evaluate(element => {
+      const steppers = element.querySelector('.singer-adjustment-stepper')!;
+      const [minus, output, plus] = Array.from(steppers.children).map(child => child.getBoundingClientRect());
+      const bounds = element.getBoundingClientRect();
+      return minus.width >= 44 && plus.width >= 44 && minus.height >= 44 && plus.height >= 44 &&
+        minus.left >= bounds.left && plus.right <= bounds.right + 1 && output.left >= minus.right &&
+        output.right <= plus.left && steppers.scrollWidth <= steppers.clientWidth + 1;
+    });
+    assert.ok(fits, 'Both compact adjustment controls retain 44px targets, independent readable values and no horizontal overflow.');
+  }
+  await singer.locator('.singer-workspace-dock .singer-now-mini').waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-320.png') });
+  await singer.setViewportSize(originalViewport);
   assert.equal(await exactButton('Remember Key & Speed').count(), 0);
   await singer.getByText('Key and tempo remembered.', { exact: true }).waitFor();
   await exactButton('Back to Catalog').click();

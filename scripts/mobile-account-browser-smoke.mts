@@ -238,6 +238,7 @@ try {
   assert.equal(usernames.get(existing.email), 'quiet-singer');
   await bio.fill('I like a duet.');
   await usernameField.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
   await page.screenshot({ path: resolve(evidence, 'mobile-username-editor-390.png') });
   if (!useWebKit) {
     await page.setViewportSize({ width: 320, height: 700 });
@@ -365,7 +366,7 @@ try {
   await confirmation.fill('DELETE');
   deletionStatus = 200;
   await button('Permanently Delete').click();
-  await page.getByText('Booth account deleted.', { exact: true }).waitFor();
+  await page.getByRole('main').getByText('Booth account deleted.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), null);
   assert(!profiles.has(existing.email));
   assert.equal(calls.filter(operation => operation === 'delete').length, 3);
