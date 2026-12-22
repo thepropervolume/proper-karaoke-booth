@@ -96,6 +96,6 @@ export function SingerSideDrawer({ side, title, dismiss, children }: {
         <IonIcon icon={closeOutline} aria-hidden="true" />
       </button>
     </header>
-    {children}
+    <div className="singer-side-drawer-body">{children}</div>
   </dialog>;
 }

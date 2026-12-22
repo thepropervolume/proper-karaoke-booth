@@ -14,13 +14,14 @@
 .singer-inbox-empty ion-icon { font-size: 2rem; color: var(--accent); }
 .singer-inbox-empty h3 { margin: 0; font-size: 1.15rem; }
 .singer-inbox-empty p { margin: 0; color: var(--muted); max-inline-size: 28rem; }
-.singer-inbox-list { list-style: none; padding: 0; margin: 0; background: var(--panel); border-radius: .95rem; border: 1px solid var(--line); }
+.singer-inbox-list { list-style: none; padding: 0; margin: 0; background: var(--panel); border-radius: .95rem; border: 1px solid var(--line); overflow: hidden; }
 .singer-inbox-list li + li { border-block-start: 1px solid var(--line); }
 .singer-inbox-item {
   display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) .5rem; gap: .7rem; align-items: start;
-  width: 100%; text-align: start; border: 0; padding: .9rem .8rem; border-radius: .7rem;
+  width: 100%; text-align: start; border: 0; padding: .9rem .8rem; border-radius: 0;
   background: transparent; color: var(--text);
 }
+.singer-inbox-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .singer-inbox-item[data-unread='true'] { background: var(--panel-selected); }
 .singer-inbox-icon { display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; color: var(--accent);
   border-radius: .65rem; background: var(--panel-raised); }
