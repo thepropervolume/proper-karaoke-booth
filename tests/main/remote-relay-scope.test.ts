@@ -45,6 +45,25 @@ test('a verified late account can bind even when co-host controls are unavailabl
   } finally { scope.close(); f.store.close(); }
 });
 
+test('same-device authenticated rejoin keeps the singer while excluding pre-bind anonymous alerts from account pushes', async () => {
+  const f = fixture(), scope = new RemoteRelayScope(f.queue);
+  try {
+    const invite = scope.createInvitation(60_000), generation = 'same-room-generation';
+    const deviceProof = secret(), accountKey = 'a'.repeat(64);
+    const guest = scope.authority.join(invite, 'guest-first-join', secret(), 'Returning Singer', f.state().revision, undefined, { deviceProof });
+    scope.sendDjAlert({ commandId: 'before-rejoin', body: 'Anonymous room notice', target: guest.singerId });
+    const linked = scope.authority.join(invite, 'guest-account-join', secret(), 'Returning Singer', f.state().revision,
+      undefined, { deviceProof, accountKey });
+    assert.equal(linked.singerId, guest.singerId);
+    assert.deepEqual(scope.backgroundInboxParticipants(generation), [generationParticipant(sha256('remote-singer-account:' + accountKey), generation)]);
+    assert.equal(scope.authority.notifications(linked.session).length, 1);
+    assert.deepEqual(scope.backgroundInbox(generation), []);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    scope.sendDjAlert({ commandId: 'after-rejoin', body: 'Signed-in room notice', target: linked.singerId });
+    assert.equal(scope.backgroundInbox(generation).length, 1);
+  } finally { scope.close(); f.store.close(); }
+});
+
 test('relay and LAN credentials are isolated while sharing one show authority', () => {
   const f = fixture();
   try {

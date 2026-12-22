@@ -333,6 +333,7 @@ export class RemoteQueue {
     };
     let committed: ShowState | undefined;
     let superseded: string[] = [];
+    let boundSinger: string | undefined;
     const result = this.transaction(() => {
       let state = this.state();
       const hash = digest(resumeSecret);
@@ -361,6 +362,7 @@ export class RemoteQueue {
       } else if (proof.accountHash && !retained.accountLinked) {
         this.moderation.linkAccount(state.showId, singerId, this.moderationKeys(state.showId, singerId)[0], 'account:' + proof.accountHash);
         state.singers.find(singer => singer.id === singerId)!.accountLinked = true;
+        boundSinger = singerId;
         state.revision++;
       }
       if (proof.deviceHash || proof.accountHash) this.updateSingerIdentity(state.showId, singerId, proof);
@@ -377,6 +379,7 @@ export class RemoteQueue {
       this.invitationClients.delete(singerId);
     }
     this.invitationClients.delete(result.singerId);
+    if (boundSinger) this.recordLateInboxBinding(scope, boundSinger);
     if (committed) this.onCommitted(committed);
     return result;
   }
@@ -426,6 +429,15 @@ export class RemoteQueue {
     return { ok: false, code: 'ROOM_RULES_REQUIRED', message: 'Accept the current room rules to share in this room.', revision: this.state().revision };
   }
   coHostSinger(token: string, scope: string): string { return this.authenticate(token, scope).singerId; }
+  private recordLateInboxBinding(scope: string, singerId: string): void {
+    if (!scope) return;
+    const cutoffs = this.lateInboxBindings.get(scope) ?? new Map<string, number>();
+    const now = this.now();
+    for (const [id, cutoff] of cutoffs) if (cutoff <= now - 120_000) cutoffs.delete(id);
+    // No pre-bind anonymous event may alert the newly linked account.
+    cutoffs.set(singerId, now);
+    this.lateInboxBindings.set(scope, cutoffs);
+  }
   /** Only the authenticated relay supplies this account key. A room token alone cannot assert it. */
   bindVerifiedAccount(token: string, scope: string, accountKey: string): boolean {
     if (!isCoHostAccountKey(accountKey)) throw denied();
@@ -445,14 +457,7 @@ export class RemoteQueue {
       this.save(state);
       return state;
     });
-    if (changed && boundSinger && scope) {
-      const cutoffs = this.lateInboxBindings.get(scope) ?? new Map<string, number>();
-      const now = this.now();
-      for (const [id, cutoff] of cutoffs) if (cutoff <= now - 120_000) cutoffs.delete(id);
-      // No pre-bind anonymous event may alert the newly linked account.
-      cutoffs.set(boundSinger, now);
-      this.lateInboxBindings.set(scope, cutoffs);
-    }
+    if (changed && boundSinger) this.recordLateInboxBinding(scope, boundSinger);
     if (changed) this.onCommitted(changed);
     return !!changed;
   }
