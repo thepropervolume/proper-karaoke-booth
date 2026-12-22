@@ -1,3 +1,6 @@
+import { lstat, readFile, realpath, unlink } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+
 /** Firebase client configuration is distinct from a private service-account
  * credential. Only validate the client configuration intended for this app. */
 export const firebaseProjectId = 'karabooth-mobile-karaoke';
@@ -32,4 +35,41 @@ export function validateAndroidPushResources(xml, expected) {
   };
   if (typeof xml !== 'string' || value('google_app_id') !== expected.appId || value('gcm_defaultSenderId') !== expected.senderId)
     throw new Error('The Release build did not generate the expected Firebase application and sender resources.');
+}
+
+// Google Services changed the task output directory in newer Gradle builds.
+// Keep the two verified release locations explicit; never search a full tree.
+const releaseResourceFiles = [
+  'app/build/generated/res/processReleaseGoogleServices/values/values.xml',
+  'app/build/generated/res/google-services/release/values/values.xml',
+];
+
+async function generatedReleaseResourceFiles(android) {
+  const root = await realpath(android);
+  const files = [];
+  for (const location of releaseResourceFiles) {
+    const target = join(root, location);
+    const info = await lstat(target).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!info) continue;
+    const actual = await realpath(target);
+    if (!info.isFile() || info.isSymbolicLink() || relative(root, actual).replaceAll('\\', '/') !== location)
+      throw new Error('Unsafe generated Firebase Release resource path.');
+    files.push({ target, size: info.size });
+  }
+  return files;
+}
+
+/** Clear only the known generated files immediately before the rerun, so an old
+ * valid resource file cannot be mistaken for output from this build. */
+export async function clearAndroidPushReleaseResources(android) {
+  for (const { target } of await generatedReleaseResourceFiles(android)) await unlink(target);
+}
+
+export async function verifyAndroidPushReleaseResources(android, expected) {
+  const files = await generatedReleaseResourceFiles(android);
+  if (files.length !== 1 || files[0].size > 256 * 1024)
+    throw new Error('Expected exactly one generated Firebase Release resource file from this build.');
+  validateAndroidPushResources(await readFile(files[0].target, 'utf8'), expected);
 }

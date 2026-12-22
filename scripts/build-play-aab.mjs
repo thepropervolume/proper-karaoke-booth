@@ -6,7 +6,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } fr
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { androidPushClient, validateAndroidPushResources } from './android-push-client.mjs';
+import { androidPushClient, clearAndroidPushReleaseResources, verifyAndroidPushReleaseResources } from './android-push-client.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sensitive = ['TPV_PLAY_KEYSTORE', 'TPV_PLAY_KEY_ALIAS', 'TPV_PLAY_STORE_PASSWORD', 'TPV_PLAY_KEY_PASSWORD'];
@@ -95,13 +95,10 @@ if (!args.length) {
     run(process.execPath, [join(repo, 'scripts/build-mobile.mjs')], repo);
     run(process.execPath, [join(repo, 'mobile/node_modules/@capacitor/cli/bin/capacitor'), 'sync', 'android'], join(repo, 'mobile'));
     const android = join(repo, 'mobile/android');
+    if (pushClient) await clearAndroidPushReleaseResources(android);
     if (process.platform === 'win32') run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'gradlew.bat bundleRelease --no-daemon --rerun-tasks'], android);
     else run('bash', ['gradlew', 'bundleRelease', '--no-daemon', '--rerun-tasks'], android);
-    if (pushClient) {
-      const resources = await readFile(join(android, 'app/build/generated/res/google-services/release/values/values.xml'), 'utf8')
-        .catch(() => { throw new Error('The configured Firebase Release resources were not generated.'); });
-      validateAndroidPushResources(resources, pushClient);
-    }
+    if (pushClient) await verifyAndroidPushReleaseResources(android, pushClient);
     if (capture('git', ['rev-parse', 'HEAD'], repo) !== commit || capture('git', ['status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude)mobile/android/app/capacitor.build.gradle', ':(exclude)mobile/android/capacitor.settings.gradle'], repo) || capture('git', ['diff', '--cached', '--name-only'], repo))
       throw new Error('Source changed during the build; refusing to sign.');
     const unsigned = join(android, 'app/build/outputs/bundle/release/app-release.aab');
