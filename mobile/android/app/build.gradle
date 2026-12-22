@@ -44,11 +44,12 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
+def servicesJSON = file('google-services.json')
+if (servicesJSON.exists()) {
+    if (!servicesJSON.isFile() || !servicesJSON.text.trim()) {
+        throw new GradleException("The configured Firebase client file is invalid.")
     }
-} catch(Exception e) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }
