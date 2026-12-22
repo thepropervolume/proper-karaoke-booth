@@ -91,6 +91,23 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
       const sql = await readFile(new URL('../../deploy/queue-relay/' + schema, import.meta.url), 'utf8');
       for (const statement of sql.split(';').map(row => row.trim()).filter(Boolean)) await pool.query(statement);
     }
+    // A unique index alone does not prove canonical username storage. Existing
+    // malformed migrations must disable aliases while preserving email accounts.
+    const usernameSchema = new MySqlMobileAccountStore(pool);
+    await usernameSchema.check();
+    assert.ok(usernameSchema.usernamesEnabled);
+    for (const wrong of [
+      'VARCHAR(30) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL',
+      'VARCHAR(31) CHARACTER SET ascii COLLATE ascii_bin NOT NULL',
+      'VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NULL',
+    ]) {
+      await pool.query('ALTER TABLE booth_account_usernames MODIFY username ' + wrong);
+      await usernameSchema.check();
+      assert.equal(usernameSchema.usernamesEnabled, false, 'Rejected username column: ' + wrong);
+    }
+    await pool.query('ALTER TABLE booth_account_usernames MODIFY username VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NOT NULL');
+    await usernameSchema.check();
+    assert.ok(usernameSchema.usernamesEnabled);
     // Match the production reviewer boundary: approved source columns are
     // readable, and only dedicated safety records are writable.
     const reviewerName = 'tpv_review_qa_' + randomUUID().replace(/-/g, '').slice(0, 12);
