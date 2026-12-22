@@ -1501,9 +1501,7 @@ export function SingerWorkspace({
           {onRetryAccount && <button type="button" onClick={onRetryAccount}>Try Again</button>}</p>}
         {!account && !accountStatus && onSignIn && <IonButton type="button" className="singer-ion-action" expand="block" shape="round" onClick={onSignIn}>Sign In / Create Account</IonButton>}
         {!kiosk && <FavoriteArtists data={visibleBook} apply={changeBook} onSearchArtist={searchArtist} disabled={!!account && !accountBook.ready} />}
-        {accountSession && !kiosk && <SpotifyArtistsControl token={accountSession.token} artists={accountBook.data.spotifyArtists}
-          syncReady={!!accountBook.receipt && accountBook.status === 'synced' && !accountBook.pending}
-          onImport={artists => accountBook.apply({ type: 'spotify-artists', artists })} onRemove={() => accountBook.apply({ type: 'spotify-artists', artists: [] })} />}
+        {accountSession && !kiosk && <SpotifyArtistsControl token={accountSession.token} ownerKey={accountBook.receipt?.ownerKey} />}
         {account && !kiosk && <PublicProfileSettings book={accountBook} safety={profileSafety} openProfile={openPublic} />}
         {account && accountBook.pending > 0 && <p role="status" className="mobile-quiet">{accountBook.pending} Songbook {accountBook.pending === 1 ? 'change' : 'changes'} awaiting sync.</p>}
         <h2 className="singer-subheading" id="singer-settings-heading">Settings</h2>
@@ -1563,7 +1561,7 @@ export function SingerWorkspace({
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
-            if (outcome === 'deleted') { inbox.clearDeletedAccount(); void clearDeletedSongbook(accountSession.account.email).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); if (pendingHistoryScope) putPerformances(pendingHistoryScope, []); }
+            if (outcome === 'deleted') { inbox.clearDeletedAccount(); void clearDeletedSongbook(accountSession.account.email, accountSession.token).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); if (pendingHistoryScope) putPerformances(pendingHistoryScope, []); }
             onAccountSessionEnded(token);
             setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
               'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');

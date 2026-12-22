@@ -1,10 +1,11 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { SPOTIFY_ARTIST_LIMIT, SPOTIFY_CLIENT_ID, SPOTIFY_SCOPE, parseSpotifyArtists } from '../domain/spotify-artists';
-import { SpotifyImportError, spotifyRedirectUri, type SpotifyImportProvider, type SpotifyImportErrorCode } from './spotify-artists';
+import { SPOTIFY_ARTIST_LIMIT, SPOTIFY_ACCESS_TOKEN, SPOTIFY_CLIENT_ID, SPOTIFY_SCOPE, parseSpotifyArtists, type SpotifyArtist } from '../domain/spotify-artists';
+import { SpotifyImportError, spotifyRedirectUri, type SpotifyImportProvider, type SpotifyNativeProvider, type SpotifyImportErrorCode } from './spotify-artists';
 
 export const SPOTIFY_GATEWAY_PORT = 8775;
 const SPOTIFY_GATEWAY_URL = 'http://127.0.0.1:' + SPOTIFY_GATEWAY_PORT + '/import';
+const SPOTIFY_GATEWAY_NATIVE_URL = 'http://127.0.0.1:' + SPOTIFY_GATEWAY_PORT + '/native-import';
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 const AUTH_CODE = /^[!-~]{1,1500}$/;
@@ -42,10 +43,29 @@ async function providerResponse(response: Response, max: number): Promise<unknow
     : response.status === 403 ? 'spotify-access-restricted' : 'spotify-unavailable');
 }
 
-/** The egress service has only these two fixed Spotify operations. */
+/** Only the fixed artist read is available using an SDK-supplied access token. */
+export function spotifyNativeProvider(fetcher: typeof fetch = fetch): SpotifyNativeProvider {
+  return async (accessToken, signal) => {
+    if (!SPOTIFY_ACCESS_TOKEN.test(accessToken) || signal?.aborted) throw new SpotifyImportError('spotify-unavailable');
+    const topArtistsUrl = new URL('https://api.spotify.com/v1/me/top/artists');
+    topArtistsUrl.search = new URLSearchParams({
+      time_range: 'medium_term', limit: String(SPOTIFY_ARTIST_LIMIT), offset: '0',
+    }).toString();
+    const top = await providerResponse(await fetcher(topArtistsUrl.href, {
+      method: 'GET', redirect: 'error', cache: 'no-store', signal: timeout(7_000, signal),
+      headers: { Accept: 'application/json', Authorization: 'Bearer ' + accessToken },
+    }), 256 * 1024) as { items?: unknown } | null;
+    const artists = parseSpotifyArtists(top?.items);
+    if (!artists) throw new SpotifyImportError('spotify-unavailable');
+    return artists;
+  };
+}
+
+/** The egress service has only the fixed Spotify code exchange and artist read. */
 export function spotifyProvider(clientId: string, origin: string, fetcher: typeof fetch = fetch): SpotifyImportProvider {
   if (!SPOTIFY_CLIENT_ID.test(clientId)) throw new Error('Invalid Spotify import configuration.');
   const redirectUri = spotifyRedirectUri(origin);
+  const readArtists = spotifyNativeProvider(fetcher);
   return async (code, verifier, signal) => {
     if (!AUTH_CODE.test(code) || !VERIFIER.test(verifier)) throw new SpotifyImportError('spotify-unavailable');
     const tokenResponse = await providerResponse(await fetcher('https://accounts.spotify.com/api/token', {
@@ -55,31 +75,29 @@ export function spotifyProvider(clientId: string, origin: string, fetcher: typeo
         code, redirect_uri: redirectUri, code_verifier: verifier }),
     }), 16 * 1024) as { access_token?: unknown; token_type?: unknown; scope?: unknown } | null;
     if (!tokenResponse || typeof tokenResponse.access_token !== 'string' ||
-        !/^[!-~]{1,4096}$/.test(tokenResponse.access_token) ||
+        !SPOTIFY_ACCESS_TOKEN.test(tokenResponse.access_token) ||
         typeof tokenResponse.token_type !== 'string' || tokenResponse.token_type.toLowerCase() !== 'bearer' ||
-        typeof tokenResponse.scope !== 'string' || !tokenResponse.scope.split(/\s+/).includes(SPOTIFY_SCOPE))
+        tokenResponse.scope !== SPOTIFY_SCOPE)
       throw new SpotifyImportError('spotify-access-restricted');
-    const topArtistsUrl = new URL('https://api.spotify.com/v1/me/top/artists');
-    topArtistsUrl.search = new URLSearchParams({
-      time_range: 'medium_term', limit: String(SPOTIFY_ARTIST_LIMIT), offset: '0',
-    }).toString();
-    const top = await providerResponse(await fetcher(topArtistsUrl.href, {
-      method: 'GET', redirect: 'error', cache: 'no-store', signal: timeout(7_000, signal),
-      headers: { Accept: 'application/json', Authorization: 'Bearer ' + tokenResponse.access_token },
-    }), 256 * 1024) as { items?: unknown } | null;
-    const artists = parseSpotifyArtists(top?.items);
-    if (!artists) throw new SpotifyImportError('spotify-unavailable');
-    return artists;
+    return readArtists(tokenResponse.access_token, signal);
   };
 }
 
 /** The public queue relay stays in its existing localhost-only network sandbox. */
 export function spotifyGatewayProvider(token: string, fetcher: typeof fetch = fetch): SpotifyImportProvider {
   if (!TOKEN_PATTERN.test(token)) throw new Error('Invalid Spotify gateway credential.');
-  return async (code, verifier, signal) => {
-    const response = await fetcher(SPOTIFY_GATEWAY_URL, { method: 'POST', redirect: 'error', cache: 'no-store',
+  return (code, verifier, signal) => gatewayRead(SPOTIFY_GATEWAY_URL, token, { code, verifier }, fetcher, signal);
+}
+
+export function spotifyGatewayNativeProvider(token: string, fetcher: typeof fetch = fetch): SpotifyNativeProvider {
+  if (!TOKEN_PATTERN.test(token)) throw new Error('Invalid Spotify gateway credential.');
+  return (accessToken, signal) => gatewayRead(SPOTIFY_GATEWAY_NATIVE_URL, token, { accessToken }, fetcher, signal);
+}
+
+async function gatewayRead(url: string, token: string, input: object, fetcher: typeof fetch, signal?: AbortSignal): Promise<SpotifyArtist[]> {
+    const response = await fetcher(url, { method: 'POST', redirect: 'error', cache: 'no-store',
       signal: timeout(18_000, signal), headers: { Accept: 'application/json', 'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token }, body: JSON.stringify({ code, verifier }) });
+        Authorization: 'Bearer ' + token }, body: JSON.stringify(input) });
     const value = await json(response, 32 * 1024) as { artists?: unknown; reason?: unknown } | null;
     if (!response.ok) {
       const reason = value?.reason;
@@ -88,7 +106,6 @@ export function spotifyGatewayProvider(token: string, fetcher: typeof fetch = fe
     const artists = parseSpotifyArtists(value?.artists);
     if (!artists) throw new SpotifyImportError('spotify-unavailable');
     return artists;
-  };
 }
 
 function countHeader(request: IncomingMessage, name: string) {
@@ -106,35 +123,42 @@ function respond(response: ServerResponse, status: number, body: unknown): void 
   response.end(bytes);
 }
 
-async function readRequest(request: IncomingMessage): Promise<{ code: string; verifier: string } | null> {
+async function readRequest(request: IncomingMessage, native: boolean): Promise<{ code: string; verifier: string } | { accessToken: string } | null> {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers['content-type'] ?? '') ||
       request.headers['content-encoding']) return null;
   const declared = request.headers['content-length'];
-  if (declared !== undefined && (!/^\d+$/.test(declared) || Number(declared) > 2048)) return null;
+  const max = native ? 8192 : 2048;
+  if (declared !== undefined && (!/^\d+$/.test(declared) || Number(declared) > max)) return null;
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of request) {
     bytes += chunk.length;
-    if (bytes > 2048) return null;
+    if (bytes > max) return null;
     chunks.push(chunk);
   }
   let body: unknown;
   try { body = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')); } catch { return null; }
-  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).sort().join(',') !== 'code,verifier') return null;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  if (native) {
+    const { accessToken } = body as Record<string, unknown>;
+    return Object.keys(body).join(',') === 'accessToken' && typeof accessToken === 'string' && SPOTIFY_ACCESS_TOKEN.test(accessToken) ? { accessToken } : null;
+  }
+  if (Object.keys(body).sort().join(',') !== 'code,verifier') return null;
   const { code, verifier } = body as Record<string, unknown>;
   return typeof code === 'string' && AUTH_CODE.test(code) && typeof verifier === 'string' && VERIFIER.test(verifier) ? { code, verifier } : null;
 }
 
-export function createSpotifyGateway(token: string, provider: SpotifyImportProvider) {
+export function createSpotifyGateway(token: string, provider: SpotifyImportProvider, nativeProvider?: SpotifyNativeProvider) {
   if (!TOKEN_PATTERN.test(token)) throw new Error('Invalid Spotify gateway credential.');
   let active = 0;
   const server = createServer(async (request, response) => {
     const authorization = request.headers.authorization;
     const listener = server.address();
     const localHost = listener && typeof listener !== 'string' ? '127.0.0.1:' + listener.port : '';
+    const native = request.url === '/native-import' && !!nativeProvider;
     if (!['127.0.0.1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '') ||
         countHeader(request, 'host') !== 1 || request.headers.host !== localHost ||
-        request.url !== '/import' || request.method !== 'POST' || request.headers.origin !== undefined) {
+        request.url !== '/import' && !native || request.method !== 'POST' || request.headers.origin !== undefined) {
       respond(response, 404, { reason: 'spotify-unavailable' });
       request.resume();
       return;
@@ -155,14 +179,16 @@ export function createSpotifyGateway(token: string, provider: SpotifyImportProvi
     const disconnected = () => { if (!response.writableEnded) controller.abort(); };
     response.once('close', disconnected);
     try {
-      const input = await readRequest(request);
+      const input = await readRequest(request, native);
       if (!input) {
         respond(response, 400, { reason: 'spotify-unavailable' });
         request.resume();
         return;
       }
       if (controller.signal.aborted) return;
-      const artists = parseSpotifyArtists(await provider(input.code, input.verifier, controller.signal));
+      const artists = parseSpotifyArtists(await ('accessToken' in input
+        ? nativeProvider!(input.accessToken, controller.signal)
+        : provider(input.code, input.verifier, controller.signal)));
       if (!artists) throw new SpotifyImportError('spotify-unavailable');
       respond(response, 200, { artists });
     } catch (error) {
