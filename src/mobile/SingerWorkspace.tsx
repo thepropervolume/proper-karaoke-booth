@@ -1,6 +1,7 @@
 import { BackgroundAlertsControl, useBackgroundAlerts } from './BackgroundAlertsControl';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import { Capacitor } from '@capacitor/core';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
 import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
   ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, openOutline, personOutline, pulseOutline,
@@ -1107,9 +1108,13 @@ export function SingerWorkspace({
     let width = viewport.width;
     const update = () => {
       const editing = !!document.activeElement?.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]),textarea,[contenteditable="true"]');
-      if (Math.abs(viewport.width - width) > 80) { width = viewport.width; baseline = viewport.height; }
-      if (!editing) baseline = Math.max(viewport.height, baseline);
-      setSoftKeyboard(editing && baseline - viewport.height > 120);
+      if (Math.abs(viewport.width - width) > 1 || !editing) {
+        width = viewport.width;
+        baseline = viewport.height;
+      }
+      const viewportGap = window.innerHeight - viewport.height;
+      const nativeGap = Capacitor.isNativePlatform() ? baseline - viewport.height : 0;
+      setSoftKeyboard(editing && Math.abs(viewport.scale - 1) < .02 && Math.max(viewportGap, nativeGap) > 120);
     };
     viewport.addEventListener('resize', update);
     document.addEventListener('focusin', update);
