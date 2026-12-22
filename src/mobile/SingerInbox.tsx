@@ -53,6 +53,7 @@ export function useSingerInbox(input: InboxInput) {
   context.current = { ...input, identity, roomAccountCurrent };
   const [scope, setScope] = useState<Scope | null>(null);
   const currentScope = useRef<Scope | null>(null);
+  const deletedIdentity = useRef('');
   const pending = useRef<{ identity: string; entries: InboxEntry[] }>({ identity: '', entries: [] });
   const [toast, setToast] = useState<{ identity: string; notice: InboxNotice } | null>(null);
   const [tracker] = useState(() => new OwnRequestNoticeTracker());
@@ -60,7 +61,7 @@ export function useSingerInbox(input: InboxInput) {
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const receive = useCallback((expected: string, entries: InboxEntry[]) => {
-    if (!alive.current || !expected || context.current.identity !== expected || !entries.length) return;
+    if (!alive.current || !expected || context.current.identity !== expected || deletedIdentity.current === expected || !entries.length) return;
     const current = currentScope.current;
     if (current?.identity !== expected) {
       if (pending.current.identity !== expected) pending.current = { identity: expected, entries: [] };
@@ -87,12 +88,13 @@ export function useSingerInbox(input: InboxInput) {
     let stopped = false;
     async function activate() {
       const key = await inboxDigest(identity);
-      if (stopped || !alive.current || context.current.identity !== identity) return;
+      if (stopped || !alive.current || context.current.identity !== identity || deletedIdentity.current === identity) return;
       let saved = loadInbox(key);
       // Session-bound local changes can move only after this same token resolves a verified owner.
       if (identity.startsWith('account:') && input.accountToken) {
         const previousKey = await inboxDigest('session:' + input.accountToken);
-        if (stopped || !alive.current || context.current.identity !== identity || context.current.accountToken !== input.accountToken) return;
+        if (stopped || !alive.current || context.current.identity !== identity || context.current.accountToken !== input.accountToken ||
+            deletedIdentity.current === identity) return;
         saved = mergeInbox(saved, loadInbox(previousKey));
         if (saveInbox(key, saved)) clearInboxStorage(previousKey);
       }
@@ -174,6 +176,17 @@ export function useSingerInbox(input: InboxInput) {
     const next = { ...current, inbox: readInbox(current.inbox, id) };
     currentScope.current = next; setScope(next); saveInbox(next.storageKey, next.inbox);
   }, []);
+  const clearDeletedAccount = useCallback(() => {
+    const current = context.current;
+    if (!current.accountPresent || !current.identity) return;
+    deletedIdentity.current = current.identity;
+    pending.current = { identity: '', entries: [] };
+    const saved = currentScope.current;
+    if (saved?.identity === current.identity) clearInboxStorage(saved.storageKey);
+    currentScope.current = null; setScope(null); setToast(null);
+    const namespaces = new Set([current.identity, ...(current.accountToken ? ['session:' + current.accountToken] : [])]);
+    for (const namespace of namespaces) void inboxDigest(namespace).then(clearInboxStorage).catch(() => {});
+  }, []);
   const dismissToast = useCallback(() => setToast(null), []);
   const shownToast = toast?.identity === identity ? toast.notice : null;
   useEffect(() => {
@@ -183,7 +196,7 @@ export function useSingerInbox(input: InboxInput) {
   }, [shownToast?.id, dismissToast]);
   const notices = scope?.identity === identity ? scope.inbox.notices : [];
   return { notices, unreadCount: notices.filter(notice => notice.readAt === null).length,
-    markRead, dismissToast, toast: shownToast, capture };
+    markRead, dismissToast, toast: shownToast, capture, clearDeletedAccount };
 }
 
 export type SingerInboxController = ReturnType<typeof useSingerInbox>;
