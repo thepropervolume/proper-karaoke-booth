@@ -113,6 +113,14 @@ verify_archive() {
     grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" "$scratch/signature.log" ||
     fail 'The archive does not have a valid signature for the configured Apple team.'
 
+  # The fresh distribution profile and actual signed executable must both
+  # authorize production APNs before Apple can receive the archive.
+  verify_push_profile "$app_bundle/embedded.mobileprovision" "$scratch/archive-app-profile"
+  codesign --display --entitlements :- "$app_bundle" >"$scratch/archive-app-entitlements.plist" 2>"$scratch/push-signing.log" &&
+    plutil -convert json -o "$scratch/archive-app-entitlements.json" "$scratch/archive-app-entitlements.plist" >>"$scratch/push-signing.log" 2>&1 &&
+    node scripts/ios-push-entitlements.mjs archive "$APPLE_TEAM_ID" "$scratch/archive-app-entitlements.json" "$scratch/archive-app-profile.json" ||
+    fail 'The signed App archive does not have the required production push and associated-domain entitlements.'
+
   local widget="$app_bundle/PlugIns/RoomLiveActivity.appex"
   if [[ "$widget_expected" == yes ]]; then
     local widget_plist="$widget/Info.plist"
@@ -128,9 +136,21 @@ verify_archive() {
       codesign --display --verbose=4 "$widget" >"$scratch/widget-signature.log" 2>&1 &&
       grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" "$scratch/widget-signature.log" ||
       fail 'The WidgetKit extension must be an arm64 iPhoneOS product signed by the configured Apple team.'
+    codesign --display --entitlements :- "$widget" >"$scratch/archive-widget-entitlements.plist" 2>"$scratch/widget-push-signing.log" &&
+      plutil -convert json -o "$scratch/archive-widget-entitlements.json" "$scratch/archive-widget-entitlements.plist" >>"$scratch/widget-push-signing.log" 2>&1 &&
+      node scripts/ios-push-entitlements.mjs widget "$APPLE_TEAM_ID" "$scratch/archive-widget-entitlements.json" ||
+      fail 'The WidgetKit extension unexpectedly acquired the App push entitlement.'
   elif [[ -e "$widget" || -L "$widget" ]]; then
     fail 'The signed archive unexpectedly includes the Live Activity extension.'
   fi
+}
+
+verify_push_profile() {
+  local profile="$1" decoded="$2"
+  security cms -D -i "$profile" -o "$decoded.plist" >"$scratch/push-profile.log" 2>&1 &&
+    plutil -extract Entitlements json -o "$decoded.json" "$decoded.plist" >>"$scratch/push-profile.log" 2>&1 &&
+    node scripts/ios-push-entitlements.mjs profile "$APPLE_TEAM_ID" "$decoded.json" ||
+    fail 'The fresh App Store provisioning profile is missing the production APNs entitlement.'
 }
 
 cleanup_upload() {
@@ -280,6 +300,7 @@ prepare_distribution_signing() {
     fail 'The temporary provisioning profile identity could not be read.'
   [[ "$manual_profile_uuid" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] ||
     fail 'The temporary provisioning profile UUID is invalid.'
+  verify_push_profile "$scratch/booth.mobileprovision" "$scratch/fresh-app-profile"
   if [[ "$widget_expected" == yes ]]; then
     manual_widget_profile_uuid="$(node -p 'require(process.argv[1]).widgetProfileUuid' "$scratch/provisioning.json" \
       2>>"$scratch/request.log")" || fail 'The WidgetKit provisioning profile identity could not be read.'
@@ -384,59 +405,46 @@ NODE
   if [[ -n "$marketing_version" ]]; then
     archive_args+=("MARKETING_VERSION=$version")
   fi
-  local signing_style=automatic manual_profile_name='' manual_profile_uuid='' manual_identity=''
+  local manual_profile_name='' manual_profile_uuid='' manual_identity=''
   local manual_widget_profile_name='' manual_widget_profile_uuid=''
   if [[ -n "$reusable_certificate_id" ]]; then
     printf '%s\n' 'Using the protected reusable App Store distribution identity for this iOS archive.'
-    signing_style=manual
-  elif ! xcodebuild "${archive_args[@]}" -archivePath "$archive" -derivedDataPath "$scratch/build" \
-    "${apple_auth[@]}" archive >"$scratch/archive.log" 2>&1; then
-    report_xcode_failure archive "$scratch/archive.log"
-    # Complete signing without a development device only when Xcode reports that specific hurdle.
-    grep -Eiq -- 'no devices (are registered|registered|available)|has no devices|there are no devices' \
-      "$scratch/archive.log" &&
-      grep -Eiq -- 'no profiles for|iphoneos.*provisioning profile.*not found|requires a provisioning profile' \
-        "$scratch/archive.log" || fail 'Xcode could not sign the archive.'
-    printf '%s\n' 'Trying manual App Store distribution signing for this iOS archive.'
-    signing_style=manual
+  else
+    printf '%s\n' 'Preparing a temporary App Store distribution identity and fresh production push profile.'
   fi
-  if [[ "$signing_style" == manual ]]; then
-    prepare_distribution_signing
-    archive="$scratch/BoothDistribution.xcarchive"
-    local manual_args=(TPV_TESTFLIGHT_SIGN_STYLE=Manual "TPV_TESTFLIGHT_SIGN_IDENTITY=$manual_identity"
-      "TPV_TESTFLIGHT_PROFILE_NAME=$manual_profile_name")
-    if [[ "$widget_expected" == yes ]]; then
-      manual_args+=("TPV_TESTFLIGHT_WIDGET_PROFILE_NAME=$manual_widget_profile_name")
-    fi
-    xcodebuild "${archive_args[@]}" "${manual_args[@]}" -archivePath "$archive" \
-      -derivedDataPath "$scratch/build-distribution" archive >"$scratch/archive-distribution.log" 2>&1 || {
-      report_xcode_failure archive "$scratch/archive-distribution.log"
-      fail 'Xcode could not sign the archive with the temporary distribution profile.'
-    }
-    verify_distribution_archive
+  prepare_distribution_signing
+  archive="$scratch/BoothDistribution.xcarchive"
+  local manual_args=(TPV_TESTFLIGHT_SIGN_STYLE=Manual "TPV_TESTFLIGHT_SIGN_IDENTITY=$manual_identity"
+    "TPV_TESTFLIGHT_PROFILE_NAME=$manual_profile_name")
+  if [[ "$widget_expected" == yes ]]; then
+    manual_args+=("TPV_TESTFLIGHT_WIDGET_PROFILE_NAME=$manual_widget_profile_name")
   fi
+  xcodebuild "${archive_args[@]}" "${manual_args[@]}" -archivePath "$archive" \
+    -derivedDataPath "$scratch/build-distribution" archive >"$scratch/archive-distribution.log" 2>&1 || {
+    report_xcode_failure archive "$scratch/archive-distribution.log"
+    fail 'Xcode could not sign the archive with the temporary distribution profile.'
+  }
+  verify_distribution_archive
   verify_archive "$archive"
 
   plutil -create xml1 "$export_options"
   plutil -insert method -string app-store-connect "$export_options"
   plutil -insert destination -string upload "$export_options"
-  plutil -insert signingStyle -string "$signing_style" "$export_options"
+  plutil -insert signingStyle -string manual "$export_options"
   plutil -insert teamID -string "$APPLE_TEAM_ID" "$export_options"
   plutil -insert manageAppVersionAndBuildNumber -bool NO "$export_options"
   plutil -insert uploadSymbols -bool YES "$export_options"
   plutil -insert testFlightInternalTestingOnly -bool "$internal_only" "$export_options"
-  if [[ "$signing_style" == manual ]]; then
-    {
-      plutil -insert signingCertificate -string "$manual_identity" "$export_options" &&
-        /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' "$export_options" &&
-        /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.thepropervolume.karaoke string $manual_profile_uuid" "$export_options"
-    } >"$scratch/export-options.log" 2>&1 ||
-      fail 'The manual iOS export could not be configured.'
-    if [[ "$widget_expected" == yes ]]; then
-      /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.thepropervolume.karaoke.liveactivity string $manual_widget_profile_uuid" \
-        "$export_options" >>"$scratch/export-options.log" 2>&1 ||
-        fail 'The manual iOS export is missing the WidgetKit provisioning profile.'
-    fi
+  {
+    plutil -insert signingCertificate -string "$manual_identity" "$export_options" &&
+      /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' "$export_options" &&
+      /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.thepropervolume.karaoke string $manual_profile_uuid" "$export_options"
+  } >"$scratch/export-options.log" 2>&1 ||
+    fail 'The manual iOS export could not be configured.'
+  if [[ "$widget_expected" == yes ]]; then
+    /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.thepropervolume.karaoke.liveactivity string $manual_widget_profile_uuid" \
+      "$export_options" >>"$scratch/export-options.log" 2>&1 ||
+      fail 'The manual iOS export is missing the WidgetKit provisioning profile.'
   fi
 
   xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$export_options" \

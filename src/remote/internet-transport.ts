@@ -1,3 +1,4 @@
+import { ROOM_PROFILE_LINKS_HEADER } from '../domain/room-profile-links';
 import { boundedGuestRequest } from './request-timeout';
 import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
@@ -13,6 +14,7 @@ import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestJoinC
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { projectCoHostReply } from '../domain/cohost';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
+import { SINGER_INBOX_HEADER } from '../domain/singer-inbox';
 
 export type InternetSingerRoom = { roomId: string; generation: string; slug: string; expiresAt: number; online: boolean };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -86,6 +88,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] = '1';
       }
       if (operation === 'snapshot') {
+        headers[SINGER_INBOX_HEADER] = '1';
         headers[ROOM_RULES_CLIENT_HEADER] = '1';
         headers[PHOTO_REVIEW_HEADER] = '1';
         headers[PHOTO_LIVE_HEADER] = '1';
@@ -95,6 +98,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
       }
       if (operation === 'snapshot' || operation === 'song-invitations') headers[SONG_INVITATIONS_HEADER] = '1';
+      if (['snapshot','song-offers','song-invitations','moderation','cohost'].includes(operation)) headers[ROOM_PROFILE_LINKS_HEADER] = '1';
       // WebKit sends Origin: null for no-referrer POSTs. Origin-only referrers preserve the relay's same-origin checks without sending the room page URL.
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',
         cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });

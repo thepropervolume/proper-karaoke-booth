@@ -11,6 +11,7 @@ import { RemoteQueue, type RemoteApplause, type RemotePhoto, type RemoteQueueLoc
 import type { RemoteCatalog } from './remote-catalog';
 import { migrateShowSchema } from './schema-migrations';
 import { openHostShowDatabase } from './show-upgrade';
+import { deleteStoredSingerInbox, pruneStoredSingerInbox } from './remote-singer-inbox';
 import { createShowSnapshot } from './show-snapshots';
 import { recordQueuedSongs, songSeenBefore } from './song-history';
 import { isLocalRecordingKey, validHeartVote, parseRecordingKeys, type LocalRecordingKey, type SongRating } from '../domain/song-rating';
@@ -51,6 +52,7 @@ export class Store<T> {
       // WAL keeps reads responsive; FULL asks SQLite to durably commit before
       // we acknowledge a show edit. Media bytes remain separate from this DB.
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+      pruneStoredSingerInbox(this.db);
       this.collections = new Collections(this.db, () => this.assertAuthority());
     } catch (error) { this.db.close(); throw error; }
   }
@@ -87,6 +89,7 @@ export class Store<T> {
       this.db.prepare('UPDATE remote_guests SET revoked = 1 WHERE singer_id = ?').run(singerId);
       this.db.prepare('UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE singer_id = ?)').run(singerId);
       this.db.prepare('DELETE FROM remote_missing_song_owners WHERE singer_id = ?').run(singerId);
+      deleteStoredSingerInbox(this.db, singerId);
       if (this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'remote_singer_identities' AND type = 'table'").get())
         this.db.prepare('DELETE FROM remote_singer_identities WHERE singer_id = ?').run(singerId);
       this.writeState(state);

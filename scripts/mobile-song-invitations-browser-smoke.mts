@@ -112,7 +112,7 @@ async function join(name: string) {
 }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function openSong(page: Page, title: string) {
-  await page.getByRole('tab', { name: 'Search' }).click();
+  await page.getByRole('tab', { name: 'Catalog' }).click();
   await page.getByRole('searchbox').fill(title);
   await button(page, 'Options for ' + title).click();
   await button(page, 'Invite to duet').waitFor();
@@ -147,7 +147,7 @@ try {
   assert.equal(read().singers.find(item => item.id === duet.singerId)?.name, 'Jamie');
   assert.equal(read().singers.find(item => item.id === duet.coSingerId)?.name, 'Alex');
 
-  await button(sender, 'Back to Search').click();
+  await button(sender, 'Back to Catalog').click();
   await openSong(sender, 'Tonight');
   await button(sender, 'Challenge a singer').click();
   await sender.getByRole('combobox', { name: 'Choose a singer' }).selectOption({ label: 'Jamie' });

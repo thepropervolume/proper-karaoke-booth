@@ -1,7 +1,7 @@
 import { createSign, timingSafeEqual } from 'node:crypto';
 import { connect } from 'node:http2';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { BACKGROUND_ALERT_TTL_SECONDS, parsePushDelivery, pushAlertMessage, type PushDelivery } from '../domain/background-alerts';
+import { BACKGROUND_ALERT_TTL_SECONDS, isInboxPushKind, parsePushDelivery, pushAlertMessage, type PushDelivery } from '../domain/background-alerts';
 import type { PushProvider } from './background-alerts';
 
 export const PUSH_GATEWAY_PORT = 8776;
@@ -43,9 +43,11 @@ async function boundedJson(response: Response, max = 16 * 1024): Promise<unknown
 
 /** FCM v1 alert payload lets the installed Android app/OS present while suspended. */
 export function fcmMessage(delivery: PushDelivery) {
+  const tag = isInboxPushKind(delivery.kind) ? delivery.eventKey : delivery.kind;
   return { message: { token: delivery.deviceToken, notification: pushAlertMessage(delivery.kind),
-    data: { kind: delivery.kind }, android: { ttl: BACKGROUND_ALERT_TTL_SECONDS + 's', priority: 'HIGH',
-      restricted_package_name: TOPIC, collapse_key: delivery.kind, notification: { tag: delivery.kind, channel_id: 'tpv-room-alerts' } } } };
+    data: { kind: delivery.kind, ...(delivery.ownerKey ? { eventKey: delivery.eventKey, ownerKey: delivery.ownerKey } : {}) },
+    android: { ttl: BACKGROUND_ALERT_TTL_SECONDS + 's', priority: 'HIGH',
+      restricted_package_name: TOPIC, collapse_key: tag, notification: { tag, channel_id: 'tpv-room-alerts' } } } };
 }
 
 export function fcmPushProvider(config: FcmConfig, fetcher: typeof fetch = fetch, now = Date.now): PushProvider {
@@ -90,7 +92,8 @@ export function fcmPushProvider(config: FcmConfig, fetcher: typeof fetch = fetch
 
 export type ApnsConfig = { teamId: string; keyId: string; privateKey: string; sandbox: boolean };
 export function apnsPayload(delivery: PushDelivery) {
-  return { aps: { alert: pushAlertMessage(delivery.kind), sound: 'default' }, kind: delivery.kind };
+  return { aps: { alert: pushAlertMessage(delivery.kind), sound: 'default' }, kind: delivery.kind,
+    ...(delivery.ownerKey ? { eventKey: delivery.eventKey, ownerKey: delivery.ownerKey } : {}) };
 }
 export function apnsPushProvider(config: ApnsConfig, connector = connect, now = Date.now): PushProvider {
   if (!/^[A-Z0-9]{10}$/.test(config.teamId) || !/^[A-Z0-9]{10}$/.test(config.keyId) || !config.privateKey.startsWith('-----BEGIN PRIVATE KEY-----')) throw error();
@@ -115,7 +118,7 @@ export function apnsPushProvider(config: ApnsConfig, connector = connect, now = 
       const stream = client.request({ ':method': 'POST', ':path': '/3/device/' + delivery.deviceToken,
         authorization: 'bearer ' + cached!.token, 'apns-push-type': 'alert', 'apns-topic': TOPIC,
         'apns-expiration': String(seconds + BACKGROUND_ALERT_TTL_SECONDS), 'apns-priority': '10',
-        'apns-collapse-id': delivery.kind, 'content-type': 'application/json' });
+        'apns-collapse-id': isInboxPushKind(delivery.kind) ? delivery.eventKey : delivery.kind, 'content-type': 'application/json' });
       stream.once('response', headers => { status = Number(headers[':status']); });
       stream.on('data', chunk => { bytes += chunk.length; if (bytes > 4096) finish(); });
       stream.once('error', () => finish());

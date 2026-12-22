@@ -28,7 +28,8 @@ function reviewHtml(path: string | undefined, profile: PublicSingerProfile, head
   const tracks = (rows: { title: string; artist: string }[]) => '<ul>' + rows.map(track => '<li>' + esc(track.title) + ' · ' + esc(track.artist) + '</li>').join('') + '</ul>';
   const html = '<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\';"><title>Private public profile review</title><style>body{font:16px system-ui;max-width:900px;margin:32px auto;padding:0 20px;line-height:1.5}img{max-width:320px;max-height:320px;object-fit:contain}code{overflow-wrap:anywhere}p{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>' +
     esc(heading) + '</h1><p>Exact review checksum: <code>' + esc(digest) + '</code></p><h2>' + esc(profile.name) + '</h2><p>' +
-    esc(profile.bio) + '</p>' + (profile.avatar ? '<img alt="Public profile photo" src="' + esc(profile.avatar) + '">' : '') +
+    esc(profile.bio) + '</p>' + (profile.username ? '<p>Public username: @' + esc(profile.username) + '</p>' : '') +
+    (profile.avatar ? '<img alt="Public profile photo" src="' + esc(profile.avatar) + '">' : '') +
     '<h2>Favorite Artists</h2><ul>' + profile.favoriteArtists.map(name => '<li>' + esc(name) + '</li>').join('') + '</ul><h2>Playlists</h2>' +
     profile.playlists.map(list => '<h3>' + esc(list.name) + '</h3>' + tracks(list.tracks)).join('') +
     '<h2>Performance History</h2>' + tracks(profile.history) + '</html>';

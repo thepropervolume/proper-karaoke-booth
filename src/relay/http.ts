@@ -1,4 +1,6 @@
 import { isRoomEmailAction } from '../domain/cohost';
+import { ROOM_PROFILE_LINKS_HEADER, ROOM_PROFILE_LINKS_HOST_HEADER } from '../domain/room-profile-links';
+import { RoomProfileDirectory } from './room-profile-directory';
 import { SONG_OFFERS_HEADER, SONG_INVITATIONS_HEADER, SONG_INVITATIONS_HOST_HEADER } from '../domain/song-offers';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
 import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
@@ -24,9 +26,11 @@ import { searchMobileCatalog } from './mobile-catalog';
 import { version as appVersion } from '../../package.json';
 import { InternetSingerScreens, SCREEN_FRAME_BYTES } from './singer-screen';
 import type { MobileAccounts } from './mobile-accounts';
-import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID } from '../domain/spotify-artists';
+import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID, SPOTIFY_NATIVE_CALLBACK_PATH } from '../domain/spotify-artists';
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
-import { BACKGROUND_ALERTS_HEADER, BACKGROUND_TURN_HEADER, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
+import { BACKGROUND_ALERTS_HEADER, BACKGROUND_INBOX_HEADER, BACKGROUND_INBOX_MEMBERSHIP_HEADER, BACKGROUND_TURN_HEADER,
+  parseBackgroundInboxEvents, parseBackgroundInboxMembership, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
+import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../domain/singer-inbox';
 import type { BackgroundAlerts } from './background-alerts';
 import { pushConsentOwner, sha256 } from './push-identifiers';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
@@ -38,13 +42,13 @@ export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
   trustProxy?: boolean; rateNow?: () => number; bodyTimeoutMs?: number; onFailure?: () => void; isReady?: () => boolean;
   mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence; spotifyArtists?: SpotifyArtistImports;
-  backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
+  spotifyNativeAuth?: boolean; backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
 const POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen)$/;
+const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen|inbox)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
-const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|delete|songbook|public-safety|public\/[A-Za-z0-9_-]{43}|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
+const MOBILE_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/(status|lookup|register|login|session|logout|profile|name|username|delete|songbook|public-safety|public\/[A-Za-z0-9_-]{43}|public-name\/[a-z0-9._-]{3,30}|link|link\/redeem|site\/(?:lookup|redeem)|device\/(?:remember|challenge|restore|forget)|password\/(?:lookup|login|register))$/;
 const PUSH_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/push\/(status|register|unregister)$/;
 const SPOTIFY_ACCOUNT_ROUTE = /^\/v1\/mobile\/account\/spotify\/(status|start|result|cancel)$/;
 const NATIVE_ACCOUNT_ORIGINS = new Set(['capacitor://localhost', 'https://localhost']);
@@ -116,6 +120,8 @@ export class RelayRateLimits {
 }
 
 export function createQueueRelayHandler(options: Options, getLocalPresence = () => options.localPresence) {
+  const profileDirectory = new RoomProfileDirectory((owner, viewer) =>
+    options.mobileAccounts?.publicProfileReference(owner, viewer) ?? Promise.resolve(undefined));
   const origin = new URL(options.publicOrigin);
   if (origin.protocol !== 'https:' || origin.origin !== options.publicOrigin || origin.username || origin.password || origin.port ||
       !Array.isArray(options.owners) || options.owners.length < 1 || options.owners.length > 100) throw new Error('Invalid relay configuration.');
@@ -144,9 +150,11 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const viewerHost = !!screenOrigin && requestHost === screenOrigin.host;
       const spotifyCallback = !viewerHost && !!request.url &&
         (request.url === SPOTIFY_CALLBACK_PATH || request.url.startsWith(SPOTIFY_CALLBACK_PATH + '?'));
+      const spotifyNativeCallback = !viewerHost && !!request.url &&
+        (request.url === SPOTIFY_NATIVE_CALLBACK_PATH || request.url.startsWith(SPOTIFY_NATIVE_CALLBACK_PATH + '?'));
       if (headerCount(request, 'host') !== 1 || requestHost !== origin.host && !viewerHost || !request.url ||
           request.url.length > 2048 || !request.url.startsWith('/') || request.url.startsWith('//') ||
-          (spotifyCallback ? /[#\\\x00-\x20\x7f]/ : /[?#%\\\x00-\x20\x7f]/).test(request.url)) throw new HttpError(400, 'INVALID_REQUEST');
+          (spotifyCallback || spotifyNativeCallback ? /[#\\\x00-\x20\x7f]/ : /[?#%\\\x00-\x20\x7f]/).test(request.url)) throw new HttpError(400, 'INVALID_REQUEST');
       const spotifyRoute = !viewerHost && SPOTIFY_ACCOUNT_ROUTE.exec(request.url);
       const accountRoute = !viewerHost && MOBILE_ACCOUNT_ROUTE.exec(request.url);
       const pushRoute = !viewerHost && PUSH_ACCOUNT_ROUTE.exec(request.url);
@@ -190,6 +198,20 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         respond(response, 200, action === 'heartbeat' ? localPresence.heartbeat(token) : localPresence.close(token)); return;
       }
       if (!limits.take('global', 12_000) || !limits.take('ip:' + client, 6_000)) throw new HttpError(429, 'RATE_LIMITED');
+      if (spotifyNativeCallback) {
+        if (!options.spotifyNativeAuth || !options.spotifyArtists || !options.mobileAccounts) throw new HttpError(404, 'NOT_FOUND');
+        if (request.method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        if (!limits.take('spotify-callback:' + client, 30)) throw new HttpError(429, 'RATE_LIMITED');
+        // Only the signed app's own PKCE flow can process this callback. When a browser
+        // cannot hand off to the app, discard the query without accepting any code.
+        if (path !== SPOTIFY_NATIVE_CALLBACK_PATH) {
+          response.writeHead(303, { Location: SPOTIFY_NATIVE_CALLBACK_PATH, 'Cache-Control': 'no-store',
+            'Content-Security-Policy': POLICY, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }).end();
+          return;
+        }
+        respond(response, 200, '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to KaraBooth</title><main><h1>Return to KaraBooth</h1><p>If the app could not finish authorization, cancel the import and choose the browser option.</p></main></html>', true);
+        return;
+      }
       if (spotifyCallback) {
         if (!options.spotifyArtists || !options.mobileAccounts) throw new HttpError(404, 'NOT_FOUND');
         if (request.method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
@@ -220,7 +242,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           const token = bearer(request);
           const accountKey = token && options.mobileAccounts ? await options.mobileAccounts.coHostAccountKey(token) : undefined;
           if (token && !accountKey) throw new HttpError(401, 'UNAUTHORIZED');
-          respond(response, 200, { enabled: !!platforms.length, platforms, ...(accountKey ? { ownerKey: pushConsentOwner(accountKey) } : {}) }); return;
+          respond(response, 200, { enabled: !!platforms.length, platforms,
+            ...(platforms.length ? { inboxEvents: true } : {}), ...(accountKey ? { ownerKey: pushConsentOwner(accountKey) } : {}) }); return;
         }
         if (action === 'status' || request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
         if (!platforms.length || !options.backgroundAlerts || !options.mobileAccounts) throw new HttpError(503, 'PUSH_UNAVAILABLE');
@@ -259,7 +282,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           return;
         }
         if (action === 'status' && request.method === 'GET') {
-          respond(response, 200, { enabled: !!(options.spotifyArtists && options.mobileAccounts) });
+          const enabled = !!(options.spotifyArtists && options.mobileAccounts);
+          const token = bearer(request);
+          // Capacitor's native HTTP transport uses the canonical queue Origin as
+          // well. The capability is only a client hint after account verification.
+          const nativeAuth = !!(enabled && options.spotifyNativeAuth && token &&
+            await options.mobileAccounts!.coHostAccountKey(token));
+          respond(response, 200, { enabled, ...(nativeAuth ? { nativeAuth: true } : {}) });
           return;
         }
         if (action === 'status' || request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
@@ -316,17 +345,18 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           const enabled = !!options.mobileAccounts;
           respond(response, 200, { enabled, capabilities: { deleteAccount: enabled,
             ...(options.mobileAccounts?.songbookAvailable && { songbook: true }),
-            ...(options.mobileAccounts?.publicProfilesAvailable && { publicProfiles: true }) } });
+            ...(options.mobileAccounts?.publicProfilesAvailable && { publicProfiles: true }),
+            ...(options.mobileAccounts?.usernamesAvailable && { usernames: true }) } });
           return;
         }
         if (!options.mobileAccounts) throw new HttpError(503, 'ACCOUNT_UNAVAILABLE');
         if (request.method === 'POST' && action !== 'site/lookup' && !nativeAccount && sourceOrigin !== origin.origin) throw new HttpError(403, 'ORIGIN_REQUIRED');
         const method = request.method ?? '';
         const token = bearer(request);
-        if ((action === 'profile' || action === 'songbook' || action === 'public-safety' || action === 'delete' && method === 'POST') && !token)
+        if ((action === 'profile' || action === 'username' || action === 'songbook' || action === 'public-safety' || action === 'delete' && method === 'POST') && !token)
           throw new HttpError(401, 'UNAUTHORIZED');
         const songbookWrite = action === 'songbook' && method === 'POST';
-        if (action.startsWith('public/') && method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        if ((action.startsWith('public/') || action.startsWith('public-name/')) && method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
         if (songbookWrite) {
           if (!options.mobileAccounts.songbookAvailable) throw new HttpError(503, 'SONGBOOK_UNAVAILABLE');
           if (songbookWriters >= 4 || !limits.take('songbook-body:' + client, 120)) throw new HttpError(429, 'RATE_LIMITED');
@@ -338,6 +368,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           const input = method === 'POST' ? await readJson(request, bodyLimit, bodyTimeout) : undefined;
           if (controller.signal.aborted) return;
           const result = await options.mobileAccounts.handle(action, method, input, token, client, (key, limit, period) => limits.take(key, limit, period));
+          if (method === 'POST' && result.status === 200 && ['username','profile','name','songbook','public-safety','delete'].includes(action))
+            profileDirectory.invalidate();
           respond(response, result.status, result.body);
         } finally { if (songbookWrite) songbookWriters--; }
         return;
@@ -446,8 +478,24 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (!ownerId && token && options.mobileEnabled) ownerId = mobile.authenticate(token);
         if (!token || !ownerId) { if (!limits.take('failed-host:' + client, 30)) throw new HttpError(429, 'RATE_LIMITED'); throw new HttpError(401, 'UNAUTHORIZED'); }
         if (!limits.take('owner:' + ownerId, 3_000) || host[1] === 'open' && !limits.take('open:' + ownerId, 120, 3_600_000)) throw new HttpError(429, 'RATE_LIMITED');
-        const input = await readJson(request, host[1] === 'reply' ? MAX_HOST_REPLY_BYTES : host[1] === 'screen' ? Math.ceil(SCREEN_FRAME_BYTES * 4 / 3) + 2048 : 8192, bodyTimeout);
+        const input = await readJson(request, host[1] === 'reply' ? MAX_HOST_REPLY_BYTES : host[1] === 'screen' ? Math.ceil(SCREEN_FRAME_BYTES * 4 / 3) + 2048 :
+          host[1] === 'inbox' ? 64 * 1024 : 8192, bodyTimeout);
         if (controller.signal.aborted) return;
+        if (host[1] === 'inbox') {
+          if (!options.backgroundAlerts) throw new HttpError(404, 'NOT_FOUND');
+          if (!input || typeof input !== 'object' || Array.isArray(input) ||
+              !['events,generation,roomId', 'events,generation,membership,roomId'].includes(Object.keys(input).sort().join(',')))
+            throw new HttpError(400, 'INVALID_INBOX_EVENTS');
+          const value = input as Record<string, unknown>;
+          const identity = parseRoomIdentity({ roomId: value.roomId, generation: value.generation });
+          const events = parseBackgroundInboxEvents(value.events);
+          const membership = Object.hasOwn(value, 'membership') ? parseBackgroundInboxMembership(value.membership) : undefined;
+          if (!identity || !events || membership === null) throw new HttpError(400, 'INVALID_INBOX_EVENTS');
+          const lease = await options.broker.screenLease(ownerId, identity);
+          if (controller.signal.aborted) return;
+          options.backgroundAlerts.observeInbox(lease, events, membership);
+          respond(response, 200, { ok: true }); return;
+        }
         if (host[1] === 'screen') {
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_SCREEN');
           const value = input as Record<string, unknown>;
@@ -475,7 +523,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         }
         if (host[1] === 'reply') { respond(response, 200, await options.broker.reply(ownerId, input)); return; }
         const identity = parseRoomIdentity(input); if (!identity) throw new HttpError(400, 'INVALID_ROOM');
-        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); options.backgroundAlerts?.close(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
+        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); profileDirectory.close(identity); options.backgroundAlerts?.close(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
         const mode = request.headers['x-tpv-cohost-mode'];
         if (mode !== undefined && (headerCount(request, 'x-tpv-cohost-mode') !== 1 || mode !== 'open' && mode !== 'closed'))
           throw new HttpError(400, 'INVALID_COHOST_MODE');
@@ -496,6 +544,12 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const songInvitations = request.headers[SONG_INVITATIONS_HOST_HEADER];
         if (songInvitations !== undefined && (headerCount(request, SONG_INVITATIONS_HOST_HEADER) !== 1 || songInvitations !== '1'))
           throw new HttpError(400, 'INVALID_SONG_INVITATIONS_CAPABILITY');
+        const singerInbox = request.headers[SINGER_INBOX_HOST_HEADER];
+        if (singerInbox !== undefined && (headerCount(request, SINGER_INBOX_HOST_HEADER) !== 1 || singerInbox !== '1'))
+          throw new HttpError(400, 'INVALID_SINGER_INBOX_CAPABILITY');
+        const profileLinks = request.headers[ROOM_PROFILE_LINKS_HOST_HEADER];
+        if (profileLinks !== undefined && (headerCount(request, ROOM_PROFILE_LINKS_HOST_HEADER) !== 1 || profileLinks !== '1'))
+          throw new HttpError(400, 'INVALID_PROFILE_LINKS_CAPABILITY');
         const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
@@ -505,8 +559,12 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1', options.backgroundAlerts ? lease => {
             if (coHostMode === 'closed') options.backgroundAlerts?.pause(identity);
             else options.backgroundAlerts?.observe(lease, turn);
-          } : undefined);
-        if (options.backgroundAlerts) response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
+          } : undefined, singerInbox === '1', profileLinks === '1');
+        if (options.backgroundAlerts) {
+          response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
+          response.setHeader(BACKGROUND_INBOX_HEADER, '1');
+          response.setHeader(BACKGROUND_INBOX_MEMBERSHIP_HEADER, '1');
+        }
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
       }
@@ -527,13 +585,14 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       finally { if (photo) photoReaders--; }
       const roomIdentity = { roomId: guest[1], generation: guest[2] };
       let verifiedEmailProof: string | undefined;
+      let profileOwner: number | undefined;
       if (guest[3] === 'cohost') {
         if (!token || !input || typeof input !== 'object' || Array.isArray(input) ||
             Object.keys(input).some(key => key !== 'command')) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
         const proof = request.headers['x-tpv-cohost-account'];
         const account = options.mobileEnabled && isRelaySecret(proof) && headerCount(request, 'x-tpv-cohost-account') === 1
           ? await options.mobileAccounts?.roomAccount(proof) : undefined;
-        if (account) input = { ...input, accountKey: account.accountKey };
+        if (account) { input = { ...input, accountKey: account.accountKey }; profileOwner = account.accountId; }
         if (account?.verifiedEmail) verifiedEmailProof = coHostEmailProof(roomIdentity, account.verifiedEmail);
       } else if (guest[3] === 'account-contact') {
         if (!token || !input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 ||
@@ -546,6 +605,9 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
       const includeSongInvitations = request.headers[SONG_INVITATIONS_HEADER] === '1' && headerCount(request, SONG_INVITATIONS_HEADER) === 1;
+      const includeSingerInbox = parsed.operation === 'snapshot' && request.headers[SINGER_INBOX_HEADER] === '1' &&
+        headerCount(request, SINGER_INBOX_HEADER) === 1;
+      if (includeSingerInbox) parsed.payload.singerInbox = true;
       if (parsed.operation === 'song-invitations' && !includeSongInvitations) throw new HttpError(404, 'song-invitations-unavailable');
       const includeRoomRules = parsed.operation === 'snapshot' && request.headers[ROOM_RULES_CLIENT_HEADER] === '1' &&
         headerCount(request, ROOM_RULES_CLIENT_HEADER) === 1;
@@ -571,15 +633,20 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (proof !== undefined) {
           if (headerCount(request, 'x-tpv-cohost-account') !== 1 || !isRelaySecret(proof))
             throw new HttpError(401, 'UNAUTHORIZED');
-          const accountKey = options.mobileEnabled ? await options.mobileAccounts?.coHostAccountKey(proof) : undefined;
-          if (!accountKey) throw new HttpError(401, 'UNAUTHORIZED');
-          parsed.payload.accountKey = accountKey;
+          const account = options.mobileEnabled ? await options.mobileAccounts?.roomAccount(proof) : undefined;
+          if (!account) throw new HttpError(401, 'UNAUTHORIZED');
+          parsed.payload.accountKey = account.accountKey;
+          profileOwner = account.accountId;
         }
       }
       if (controller.signal.aborted) return;
-      const result = await options.broker.invoke(roomIdentity, parsed, controller.signal, verifiedEmailProof);
-      if (result.status === 200 && parsed.operation === 'join' && typeof parsed.payload.accountKey === 'string')
-        options.backgroundAlerts?.admit(roomIdentity, parsed.payload.accountKey);
+      const includeProfileLinks = request.headers[ROOM_PROFILE_LINKS_HEADER] === '1' && headerCount(request, ROOM_PROFILE_LINKS_HEADER) === 1;
+      const result = await options.broker.invoke(roomIdentity, parsed, controller.signal, verifiedEmailProof, includeProfileLinks);
+      if (result.status === 200 && profileOwner !== undefined) profileDirectory.admit(roomIdentity, profileOwner);
+      const withProfileLinks = (body: typeof result.body) => body && includeProfileLinks && result.privateProfileLinks
+        ? profileDirectory.project(roomIdentity, parsed.operation, body, result.privateProfileLinks) : body;
+      if (result.status === 200 && (parsed.operation === 'join' || parsed.operation === 'cohost') && typeof parsed.payload.accountKey === 'string')
+        options.backgroundAlerts?.admit(roomIdentity, parsed.payload.accountKey, parsed.operation === 'cohost');
       // Earlier native apps strictly validate the fields they negotiated.
       const includeSources = request.headers[GUEST_CATALOG_HEADER] === GUEST_CATALOG_WITH_SOURCES;
       const includeRotation = request.headers[GUEST_ROTATION_HEADER] === '1';
@@ -598,16 +665,17 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources ||
             !includeCatalogSourceFilter && result.body?.catalogSourceFilter === true ||
             !includeSongInvitations && result.body?.songInvitationsEnabled === true ||
+            !includeSingerInbox && result.body?.singerInbox !== undefined ||
             !includeRoomRules && result.body?.roomRules !== undefined || !includePhotoReview && result.body?.photoReviewRequired === true ||
             !includePhotoLive && result.body?.photoLive === true));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
           includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive,
-          includeCatalogSourceFilter, includeSongInvitations);
+          includeCatalogSourceFilter, includeSongInvitations, includeSingerInbox);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
-        respond(response, legacy.status, legacy.body); return;
+        respond(response, legacy.status, await withProfileLinks(legacy.body)); return;
       }
-      respond(response, result.status, result.body);
+      respond(response, result.status, await withProfileLinks(result.body));
     } catch (error) {
       const status = error instanceof HttpError || error instanceof RelayError ? error.status : 503;
       const code = error instanceof HttpError || error instanceof RelayError ? error.code : 'UNAVAILABLE';

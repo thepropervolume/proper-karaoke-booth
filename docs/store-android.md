@@ -16,6 +16,8 @@ Run **Verify paired mobile store candidate** on the exact commit that will go to
 
 On Windows, set the signing variables only in a trusted PowerShell session. The build script strips them from the mobile and Gradle build subprocesses. It passes passwords to `jarsigner` through its environment options.
 
+For the push-enabled Play candidate, also set `TPV_PLAY_GOOGLE_SERVICES_JSON` to the absolute location of the registered Android client configuration for the `karabooth-mobile-karaoke` project, stored outside the repository. This is the app's Firebase client configuration. The private sender service-account credential belongs only in the relay gateway. The signing script verifies the expected app and sender resources and removes the temporary injected client file.
+
 ```powershell
 $env:JAVA_HOME = 'C:\Path\To\JDK-21'
 $env:TPV_PLAY_KEYSTORE = 'C:\Private\Keys\tpv-upload.p12'

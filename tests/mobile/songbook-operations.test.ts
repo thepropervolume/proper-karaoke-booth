@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMPTY_SONGBOOK, parseSingerSongbook, type SongbookReceipt } from '../../src/domain/singer-songbook';
-import { applySongbookOperation, emptySongbookCache, differentSongbookOwner, findSongPreference, materializeSongbook, mergeSongbookReceipt, requiresPendingReview } from '../../src/mobile/songbook-operations';
+import { applySongbookOperation, coalescePreferences, devicePlaylists, emptySongbookCache, differentSongbookOwner, findSongPreference, materializeSongbook, mergeSongbookReceipt, missingDevicePlaylists, offlinePlaylistView, requiresPendingReview, type PendingSongbookOperation } from '../../src/mobile/songbook-operations';
 import { recommendRoomSongs, songbookStats } from '../../src/mobile/songbook-insights';
 
 const recording = { title: 'Good Luck, Babe!', artist: 'Chappell Roan', source: 'karaokenerds' as const, recordingKey: 'youtube:Abc12345678' as const };
@@ -24,6 +24,46 @@ test('remembered key and speed use the exact recording and can be removed', () =
   assert.equal(findSongPreference(changed, recording)?.key, 2);
   assert.equal(findSongPreference(changed, { ...recording, recordingKey: 'youtube:Another0001' }), undefined);
   assert.equal(findSongPreference(apply(changed, { type: 'preference', recording }), recording), undefined);
+});
+
+test('offline device and pending account lists remain available, and acknowledged imports merge starred songs once', () => {
+  const local = devicePlaylists({ format: 1, displayName: 'Example', email: '', playlists: [
+    { id: 'legacy-stars', name: "Example's Starred Songs", recordings: [recording] },
+    { id: 'device-playlist', name: 'Device Favorites', recordings: [recording] },
+  ] });
+  const nextRecording = { ...recording, recordingKey: 'youtube:Another0001' as const };
+  const remote = apply(EMPTY_SONGBOOK, { type: 'playlist', action: { type: 'set-starred', recording: nextRecording, selected: true, newPlaylistId: 'account-stars' } });
+  assert.equal(local[0].kind, 'starred');
+  const offline = offlinePlaylistView(local, remote.playlists);
+  assert.equal(offline.length, 3);
+  assert.deepEqual(offline.filter(item => item.kind === 'starred').map(item => item.id), ['account-stars']);
+  assert.ok(offline.find(item => item.id === 'legacy-stars')?.name.endsWith('(On this device)'));
+  assert.equal(missingDevicePlaylists(local, remote.playlists), 2);
+  const signature = 'a'.repeat(64);
+  const operation = { id: 'import', operation: { type: 'import' as const, playlists: local, deviceSignature: signature } };
+  const cache = { ...emptySongbookCache(), receipt: receipt(1, remote), pending: [operation] };
+  const imported = materializeSongbook(cache, 'Example');
+  assert.equal(imported.playlists.length, 2);
+  assert.equal(imported.playlists[0].recordings.length, 2);
+  assert.equal(missingDevicePlaylists(local, imported.playlists), 0);
+  assert.deepEqual(apply(imported, operation.operation), imported);
+  assert.equal('deviceImportSignature' in cache, false);
+  const ack = mergeSongbookReceipt(cache, receipt(2, imported), operation.id);
+  assert.equal(ack.deviceImportSignature, signature);
+  assert.deepEqual(ack.pending, []);
+});
+
+test('rapid preference edits coalesce only unattempted operations with the exact recording', () => {
+  const first: PendingSongbookOperation = { id: 'first', operation: { type: 'preference', recording, key: 1 }, firstAttempt: 0 };
+  const second: PendingSongbookOperation = { id: 'second', operation: { type: 'preference', recording, key: 2 } };
+  const another: PendingSongbookOperation = { id: 'other', operation: { type: 'preference', recording: { ...recording, recordingKey: 'youtube:Another0001' }, key: 1 } };
+  const favorite: PendingSongbookOperation = { id: 'favorite', operation: { type: 'artist', name: 'Example', selected: true } };
+  const next = { type: 'preference' as const, recording, key: 3, tempo: 105 };
+  const pending = coalescePreferences([first, second, another, favorite], next);
+  assert.deepEqual(pending.map(item => item.id), ['first', 'other', 'favorite']);
+  const data = materializeSongbook({ ...emptySongbookCache(), pending: [...pending, { id: 'final', operation: next }] }, 'Example');
+  assert.equal(findSongPreference(data, recording)?.key, 3);
+  assert.equal(findSongPreference(data, recording)?.tempo, 105);
 });
 
 test('pending operations rebase on fresh cloud documents and are fenced beyond retained server receipts', () => {

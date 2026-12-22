@@ -3,6 +3,8 @@ export type SpotifyArtist = Readonly<{ id: string; name: string }>;
 export const SPOTIFY_ARTIST_LIMIT = 20;
 export const SPOTIFY_CLIENT_ID = /^[a-f0-9]{32}$/i;
 export const SPOTIFY_CALLBACK_PATH = '/v1/mobile/spotify/callback';
+export const SPOTIFY_NATIVE_CALLBACK_PATH = '/native/spotify/callback';
+export const SPOTIFY_NATIVE_CLIENT_ID = '44e607a0e50c43ee88c0a0d53117ecc9';
 export const SPOTIFY_SCOPE = 'user-top-read';
 export const SPOTIFY_FLOW_ID = /^[A-Za-z0-9_-]{43}$/;
 

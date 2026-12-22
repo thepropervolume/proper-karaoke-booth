@@ -1,3 +1,4 @@
+import { parseProfilePerformers, type ProfilePerformer } from './room-profile-links';
 import type { SourceId } from './settings';
 import type { RecordingKey } from './song-rating';
 import { isGuestRecordingId, isGuestSource } from './guest-sources';
@@ -11,6 +12,7 @@ export type GuestRotationEntry = {
   title: string;
   artist: string;
   singer: string;
+  performers?: ProfilePerformer[];
   position: number;
   status: 'queued' | 'preparing';
   ownRequestId?: string;
@@ -21,6 +23,7 @@ export type GuestNowPlaying = {
   title: string;
   artist: string;
   singer: string;
+  performers?: ProfilePerformer[];
   versionId: string;
   status: 'playing' | 'paused';
   source?: SourceId;
@@ -55,7 +58,7 @@ const timing = (value: unknown): value is NonNullable<GuestNowPlaying['timing']>
   typeof value.position === 'number' && Number.isFinite(value.position) && value.position >= 0 && value.position <= value.duration;
 
 /** Project only the bounded song, display-name and timing fields allowed in a joined room. */
-export function projectGuestStage(value: unknown): GuestStage | null {
+export function projectGuestStage(value: unknown, includeProfileLinks = true): GuestStage | null {
   if (!object(value) || !Array.isArray(value.queue) || value.queue.length > MAX_GUEST_ROTATION || typeof value.queueTruncated !== 'boolean') return null;
   let nowPlaying: GuestNowPlaying | null = null;
   if (value.nowPlaying !== null) {
@@ -67,7 +70,9 @@ export function projectGuestStage(value: unknown): GuestStage | null {
         (current.source !== undefined && !isGuestSource(current.source)) ||
         (current.recordingId !== undefined && !isGuestRecordingId(current.recordingId, current.source)) ||
         (current.timing !== undefined && !timing(current.timing))) return null;
-    nowPlaying = { ...details, versionId: current.versionId, status: current.status,
+    const performers = includeProfileLinks && current.performers !== undefined ? parseProfilePerformers(current.performers) : undefined;
+    if (performers === null || performers && guestPerformerLabel(performers.map(row => row.name)) !== details.singer) return null;
+    nowPlaying = { ...details, ...(performers && { performers }), versionId: current.versionId, status: current.status,
       ...(current.source === undefined ? {} : { source: current.source }),
       ...(current.recordingId === undefined ? {} : { recordingId: current.recordingId }),
       ...(current.timing === undefined ? {} : { timing: { position: current.timing.position, duration: current.timing.duration } }) };
@@ -79,7 +84,9 @@ export function projectGuestStage(value: unknown): GuestStage | null {
     if (!details || row.position !== queue.length + 1 || (row.status !== 'queued' && row.status !== 'preparing') ||
         (row.ownRequestId !== undefined && !guestStageText(row.ownRequestId, 500)) ||
         (row.participating !== undefined && row.participating !== true)) return null;
-    queue.push({ ...details, position: row.position, status: row.status,
+    const performers = includeProfileLinks && row.performers !== undefined ? parseProfilePerformers(row.performers) : undefined;
+    if (performers === null || performers && guestPerformerLabel(performers.map(item => item.name)) !== details.singer) return null;
+    queue.push({ ...details, ...(performers && { performers }), position: row.position, status: row.status,
       ...(typeof row.durationSeconds === 'number' && Number.isFinite(row.durationSeconds) && row.durationSeconds > 0 && row.durationSeconds <= 86400
         ? { durationSeconds: row.durationSeconds } : {}),
       ...(row.ownRequestId === undefined ? {} : { ownRequestId: row.ownRequestId }),

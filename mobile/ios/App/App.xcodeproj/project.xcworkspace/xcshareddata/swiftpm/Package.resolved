@@ -8,6 +8,15 @@
         "revision" : "b945758eaf3f034cea377e3138a60611cb40a88b",
         "version" : "8.6.2"
       }
+    },
+    {
+      "identity" : "ios-auth",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/spotify/ios-auth.git",
+      "state" : {
+        "revision" : "1e92eb3ddd632a3ab3b2ed852057948f8ef05067",
+        "version" : "3.1.2"
+      }
     }
   ],
   "version" : 2

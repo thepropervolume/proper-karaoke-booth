@@ -1,3 +1,4 @@
+import { SingerProfileNames, type OpenSingerProfile } from '../remote/SingerProfileName';
 import { useCallback, useRef, useState } from 'react';
 import { IonButton } from '@ionic/react';
 import { CohostQueue } from './CohostQueue';
@@ -9,10 +10,11 @@ import './cohost-playback.css';
 
 type Confirmation = { kind: 'skip'; track: CohostTrack } | { kind: 'live-queue'; enabled: boolean };
 
-export function CohostPlayback({ connection, state, onOpenSong }: {
+export function CohostPlayback({ connection, state, onOpenSong, onOpenProfile }: {
   connection: CohostConnection;
   state: Exclude<CohostState, { kind: 'unavailable' }>;
   onOpenSong?: OpenSingerSong;
+  onOpenProfile?: OpenSingerProfile;
 }) {
   const { snapshot } = state;
   const [pending, setPending] = useState(false);
@@ -63,9 +65,9 @@ export function CohostPlayback({ connection, state, onOpenSong }: {
     {stale && <p className="singer-workspace-status" role="status">Reconnecting to the host. Controls are paused.</p>}
     {feedback && !confirmation && <p className="singer-workspace-status" role="alert">{feedback}</p>}
     <CohostTransport snapshot={snapshot} disabled={disabled} dispatch={dispatch}
-      requestSkip={track => openConfirmation({ kind: 'skip', track })} onOpenSong={onOpenSong} />
+      requestSkip={track => openConfirmation({ kind: 'skip', track })} onOpenSong={onOpenSong} onOpenProfile={onOpenProfile} />
     <CohostQueue snapshot={snapshot} disabled={disabled} live={!stale} dispatch={dispatch}
-      searchSongs={searchSongs} onOpenSong={onOpenSong} />
+      searchSongs={searchSongs} onOpenSong={onOpenSong} onOpenProfile={onOpenProfile} />
     <section className="cohost-live-queue" aria-labelledby="cohost-live-queue-title">
       <div>
         <h2 className="singer-subheading" id="cohost-live-queue-title">Live Queue</h2>
@@ -78,7 +80,7 @@ export function CohostPlayback({ connection, state, onOpenSong }: {
       </IonButton>
     </section>
     {skip && <SingerSheet title="Skip this performance?" dismiss={closeConfirmation} busy={pending}>
-      <p>{skip.title}{skip.singers.length > 0 && ' · ' + skip.singers.join(' & ')}</p>
+      <p>{skip.title}{skip.singers.length > 0 && <> · <SingerProfileNames label={skip.singers.join(' & ')} performers={skip.performers} onOpen={onOpenProfile} /></>}</p>
       <p>This uses the singer’s turn.</p>
       {performanceChanged && <p role="status">The current performance changed.</p>}
       {stale && <p role="status">Reconnect before skipping a performance.</p>}

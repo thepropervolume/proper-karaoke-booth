@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type SingerScreen = 'room' | 'library' | 'queue' | 'playlists' | 'profile' | 'playing' | 'playback';
-export type SingerRoute<Sheet> = { tab: SingerScreen; playlist: string | null; sheet: Sheet | null };
+export type SingerDrawer = 'menu' | 'queue';
+export type SingerRoute<Sheet> = { tab: SingerScreen; playlist: string | null; sheet: Sheet | null; drawer?: SingerDrawer };
 const screens = new Set<SingerScreen>(['room', 'library', 'queue', 'playlists', 'profile', 'playing', 'playback']);
 const locationKey = 'tpvSingerNavigation';
 const maxEntries = 100;

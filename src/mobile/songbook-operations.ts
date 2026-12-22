@@ -1,12 +1,12 @@
 import type { SongbookPreference, SongbookRecording, SongbookPerformance, SingerSongbook, SongbookReceipt } from '../domain/singer-songbook';
 import { EMPTY_SONGBOOK, parseSingerSongbook, songbookRecordingIdentity } from '../domain/singer-songbook';
-import { updateSingerProfile, type SingerProfileAction } from './singer-profile';
+import { starredPlaylist, updateSingerProfile, type SingerProfile, type SingerProfileAction } from './singer-profile';
 
 export type FavoriteRoom = { slug: string; name: string };
 export type SpotifyArtist = { id: string; name: string };
 export type SongbookOperation =
   | { type: 'playlist'; action: Exclude<SingerProfileAction, { type: 'identity' }> }
-  | { type: 'import'; playlists: SingerSongbook['playlists'] }
+  | { type: 'import'; playlists: SingerSongbook['playlists']; deviceSignature?: string }
   | { type: 'history'; entries: SongbookPerformance[] }
   | { type: 'preference'; recording: SongbookRecording; key?: number; tempo?: number }
   | { type: 'artist'; name: string; selected: boolean }
@@ -16,10 +16,50 @@ export type SongbookOperation =
   | { type: 'share-playlist'; playlistId: string; selected: boolean };
 
 export type PendingSongbookOperation = { id: string; operation: SongbookOperation; firstAttempt?: number };
-export type SongbookCache = { format: 1; receipt: SongbookReceipt | null; pending: PendingSongbookOperation[]; tokenProof?: string };
+export type SongbookCache = { format: 1; receipt: SongbookReceipt | null; pending: PendingSongbookOperation[]; tokenProof?: string; deviceImportSignature?: string };
 export const emptySongbookCache = (): SongbookCache => ({ format: 1, receipt: null, pending: [] });
 
 function normalized(value: string): string { return value.normalize('NFKC').trim().toLocaleLowerCase(); }
+
+/** Old device profiles may identify their starred list by name alone. */
+export function devicePlaylists(profile: SingerProfile): SingerSongbook['playlists'] {
+  const stars = starredPlaylist(profile);
+  return profile.playlists.map(playlist => playlist === stars ? { ...playlist, kind: 'starred' } : playlist);
+}
+
+export function matchingPlaylist(playlists: SingerSongbook['playlists'], source: SingerSongbook['playlists'][number]) {
+  return (source.kind === 'starred' ? playlists.find(item => item.kind === 'starred') : undefined)
+    ?? playlists.find(item => item.id === source.id);
+}
+
+/** Only count device lists with tracks or an entire playlist still missing remotely. */
+export function missingDevicePlaylists(local: SingerSongbook['playlists'], remote: SingerSongbook['playlists']): number {
+  return local.filter(source => {
+    const destination = matchingPlaylist(remote, source);
+    if (!destination) return true;
+    const keys = new Set(destination.recordings.map(songbookRecordingIdentity));
+    return source.recordings.some(recording => !keys.has(songbookRecordingIdentity(recording)));
+  }).length;
+}
+
+/** Until there is a verified remote Songbook, keep both local-only and pending account lists accessible. */
+export function offlinePlaylistView(local: SingerSongbook['playlists'], pending: SingerSongbook['playlists']): SingerSongbook['playlists'] {
+  const pendingIds = new Set(pending.map(item => item.id));
+  const hasCloudStars = pending.some(item => item.kind === 'starred');
+  return [...pending, ...local.filter(item => !pendingIds.has(item.id)).map(item => {
+    if (item.kind !== 'starred' || !hasCloudStars) return item;
+    const { kind, customName, ...deviceList } = item;
+    return { ...deviceList, name: item.name.slice(0, 82) + ' (On this device)' };
+  })];
+}
+
+/** Discard superseded private preference writes only if they have never been sent. */
+export function coalescePreferences(pending: PendingSongbookOperation[], operation: SongbookOperation): PendingSongbookOperation[] {
+  if (operation.type !== 'preference') return pending;
+  const identity = songbookRecordingIdentity(operation.recording);
+  return identity ? pending.filter(item => item.firstAttempt !== undefined || item.operation.type !== 'preference' ||
+    songbookRecordingIdentity(item.operation.recording) !== identity) : pending;
+}
 
 export function applySongbookOperation(data: SingerSongbook, operation: SongbookOperation, displayName: string): SingerSongbook {
   const next = structuredClone(data);
@@ -41,7 +81,7 @@ export function applySongbookOperation(data: SingerSongbook, operation: Songbook
     case 'import': {
       // Device data remains separate until the singer explicitly chooses to import it.
       for (const source of operation.playlists) {
-        const destination = next.playlists.find(item => item.id === source.id || source.kind === 'starred' && item.kind === 'starred');
+        const destination = matchingPlaylist(next.playlists, source);
         if (destination) {
           const known = new Set(destination.recordings.map(songbookRecordingIdentity));
           for (const recording of source.recordings) {
@@ -108,8 +148,11 @@ export function findSongPreference(data: SingerSongbook, recording: SongbookReco
 }
 
 export function mergeSongbookReceipt(cache: SongbookCache, receipt: SongbookReceipt, acknowledged?: string): SongbookCache {
+  const acknowledgedOperation = cache.pending.find(item => item.id === acknowledged)?.operation;
   return { ...cache, format: 1, receipt: !cache.receipt || receipt.revision >= cache.receipt.revision ? receipt : cache.receipt,
-    pending: acknowledged ? cache.pending.filter(operation => operation.id !== acknowledged) : cache.pending };
+    pending: acknowledged ? cache.pending.filter(operation => operation.id !== acknowledged) : cache.pending,
+    ...(acknowledgedOperation?.type === 'import' && acknowledgedOperation.deviceSignature
+      ? { deviceImportSignature: acknowledgedOperation.deviceSignature } : {}) };
 }
 
 export function requiresPendingReview(pending: PendingSongbookOperation, receipt: SongbookReceipt): boolean {

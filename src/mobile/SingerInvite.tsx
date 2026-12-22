@@ -3,8 +3,12 @@ import { IonButton, IonIcon, IonItem, IonLabel, IonList } from '@ionic/react';
 import { copyOutline, openOutline, shareOutline } from 'ionicons/icons';
 import { canShareInvitation, CUSTOM_REQUEST_URL, invitationMessage, openNativeSongRequest, shareSingerInvite, singerInvite } from './singer-invite';
 
-export function SingerInviteActions({ slug, name }: { slug: string; name: string }) {
-  const invite = singerInvite(slug, name);
+export function SingerInviteActions({ slug, name, friend = false }: { slug?: string; name?: string; friend?: boolean }) {
+  const invite = slug ? singerInvite(slug, name ?? slug) : friend ? {
+    title: 'KaraBooth Mobile Karaoke',
+    text: 'Find a song and join the karaoke with KaraBooth.',
+    url: 'https://thepropervolume.com/apps/karabooth/#/mobile',
+  } : null;
   const [message, setMessage] = useState('');
   const [manual, setManual] = useState(false);
   if (!invite) return null;
@@ -22,7 +26,8 @@ export function SingerInviteActions({ slug, name }: { slug: string; name: string
 
   return <div className="singer-invite-actions">
     <IonList className="singer-settings-list" aria-label="Room invitations">
-      {canShareInvitation() && <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => {
+      {(canShareInvitation() || friend) && <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => {
+        if (!canShareInvitation()) { void copy(); return; }
         setMessage('');
         void shareSingerInvite(invite).catch(error => {
           if (error?.name !== 'AbortError' && !/cancel/i.test(String(error?.message ?? ''))) {
@@ -30,10 +35,10 @@ export function SingerInviteActions({ slug, name }: { slug: string; name: string
             setMessage('Copy this invitation and send it through Messages.');
           }
         });
-      }}><IonIcon icon={shareOutline} slot="start" aria-hidden="true" /><IonLabel>Invite to Room</IonLabel></IonItem>}
-      <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => void copy()}>
+      }}><IonIcon icon={shareOutline} slot="start" aria-hidden="true" /><IonLabel>{friend ? 'Invite a Friend' : 'Invite to Room'}</IonLabel></IonItem>}
+      {(!friend || canShareInvitation()) && <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => void copy()}>
         <IonIcon icon={copyOutline} slot="start" aria-hidden="true" /><IonLabel>Copy Invitation</IonLabel>
-      </IonItem>
+      </IonItem>}
     </IonList>
     {manual && <label className="singer-invite-manual">Invitation message<textarea value={text} rows={3} readOnly onFocus={event => event.currentTarget.select()} /></label>}
     {message && <p role="status">{message}</p>}

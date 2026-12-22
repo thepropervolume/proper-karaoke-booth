@@ -5,6 +5,8 @@ import type { AccountLink, AccountSession, AccountStore, BoothAccount, SingerPro
 import type { VerifiedSiteAccount } from './site-account-proof';
 import type { SingerSongbook, SongbookSaveResult } from '../domain/singer-songbook';
 import { advanceSongbook, publicSongbookProfile, readStoredSongbook, songbookReceipt, type StoredSongbookRow } from './songbook';
+import { checkAccountUsernames } from './mysql-account-usernames';
+import { canonicalAccountUsername } from '../domain/account-username';
 
 type AccountRow = RowDataPacket & BoothAccount;
 type LinkRow = RowDataPacket & AccountLink;
@@ -15,6 +17,7 @@ type SongbookRow = RowDataPacket & StoredSongbookRow;
 
 export class MySqlMobileAccountStore implements AccountStore {
   songbookEnabled = false;
+  usernamesEnabled = false;
   constructor(private readonly pool: Pool) {}
 
   async check(): Promise<void> {
@@ -24,6 +27,7 @@ export class MySqlMobileAccountStore implements AccountStore {
     await this.pool.execute('SELECT account_id,pronouns,bio,avatar FROM booth_account_profiles LIMIT 0');
     // An older or not-yet-migrated account database must continue to serve existing account features.
     this.songbookEnabled = await this.checkSongbook().catch(() => false);
+    this.usernamesEnabled = await checkAccountUsernames(this.pool).catch(() => false);
   }
 
   private async checkSongbook(): Promise<boolean> {
@@ -133,6 +137,53 @@ export class MySqlMobileAccountStore implements AccountStore {
   async account(email: string): Promise<BoothAccount | null> {
     const [rows] = await this.pool.execute<AccountRow[]>(`SELECT ${ACCOUNT_COLUMNS} FROM booth_accounts a WHERE a.email=?`, [email]);
     return rows[0] ?? null;
+  }
+
+  async accountByUsername(username: string): Promise<BoothAccount | null> {
+    if (!this.usernamesEnabled || canonicalAccountUsername(username) !== username) return null;
+    const [rows] = await this.pool.execute<AccountRow[]>(`SELECT ${ACCOUNT_COLUMNS} FROM booth_account_usernames u
+      INNER JOIN booth_accounts a ON a.id=u.account_id WHERE u.username=?`, [username]);
+    return rows[0] ?? null;
+  }
+
+  async username(accountId: number): Promise<string | null> {
+    if (!this.usernamesEnabled) return null;
+    const [rows] = await this.pool.execute<(RowDataPacket & { username: string })[]>(
+      'SELECT username FROM booth_account_usernames WHERE account_id=?', [accountId]);
+    return rows[0]?.username ?? null;
+  }
+
+  async saveUsername(tokenHash: string, username: string | null, now: () => number): Promise<'saved' | 'taken' | 'unauthorized'> {
+    if (username !== null && canonicalAccountUsername(username) !== username) throw new Error('Invalid canonical username.');
+    const owner = await this.session(tokenHash, now());
+    if (!owner) return 'unauthorized';
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [accounts] = await connection.execute<RowDataPacket[]>('SELECT id FROM booth_accounts WHERE id=? FOR UPDATE', [owner.id]);
+      const [sessions] = await connection.execute<(RowDataPacket & { expiresAt: number })[]>(
+        'SELECT expires_at AS expiresAt FROM booth_account_sessions WHERE token_hash=? AND account_id=? FOR UPDATE',
+        [tokenHash, owner.id]);
+      if (!accounts.length || !sessions[0] || sessions[0].expiresAt <= now()) {
+        await connection.rollback();
+        return 'unauthorized';
+      }
+      if (username === null) {
+        await connection.execute('DELETE FROM booth_account_usernames WHERE account_id=?', [owner.id]);
+      } else {
+        // Never use ON DUPLICATE KEY UPDATE here: the conflicting unique
+        // username could belong to a different account.
+        const [existing] = await connection.execute<RowDataPacket[]>('SELECT account_id FROM booth_account_usernames WHERE account_id=? FOR UPDATE', [owner.id]);
+        if (existing.length) await connection.execute('UPDATE booth_account_usernames SET username=? WHERE account_id=?', [username, owner.id]);
+        else await connection.execute('INSERT INTO booth_account_usernames (account_id,username) VALUES (?,?)', [owner.id, username]);
+      }
+      await connection.commit();
+      return 'saved';
+    } catch (error) {
+      try { await connection.rollback(); } catch { connection.destroy(); }
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ER_DUP_ENTRY') return 'taken';
+      throw error;
+    } finally { connection.release(); }
   }
 
   async session(tokenHash: string, now: number): Promise<BoothAccount | null> {

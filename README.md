@@ -64,9 +64,9 @@ KaraBooth 1.1.0 on Windows and mobile web uses sample data. The native mobile sc
 | --- | --- |
 | <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-4d50e07ddb7f.png" width="240" alt="KaraBooth mobile song details showing a fictional KaraFun recording with its metadata and request controls."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-cb89490598f7.png" width="240" alt="KaraBooth mobile Live Queue showing a fictional performance, upcoming singers and the guest’s own turn."> |
 
-| Songs for You and Karaoke Wrapped | Reviewed public profile (sample account) |
+| Songs for You and Year in Review | Reviewed public profile (sample account) |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png" width="240" alt="KaraBooth mobile Songbook recommendations and annual performance summary with sample data."> | <img src="docs/screenshots/screenshot-booth-mobile-web-public-profile-4d5e3abfe759.png" width="240" alt="KaraBooth mobile public profile approved in an isolated review fixture, with sample favorites, playlist and performance history."> |
+| <img src="docs/qa/screenshots/mobile-year-in-review-390.png" width="240" alt="KaraBooth mobile Songbook recommendations and annual performance summary with sample data."> | <img src="docs/screenshots/screenshot-booth-mobile-web-public-profile-4d5e3abfe759.png" width="240" alt="KaraBooth mobile public profile approved in an isolated review fixture, with sample favorites, playlist and performance history."> |
 
 ### Mobile companion on Android
 

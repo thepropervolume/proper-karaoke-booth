@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TPVRoomDiscoveryPlugin.class);
         registerPlugin(TPVLiveActivityPlugin.class);
         registerPlugin(TPVBackgroundPushPlugin.class);
+        registerPlugin(TPVSpotifyArtistsPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

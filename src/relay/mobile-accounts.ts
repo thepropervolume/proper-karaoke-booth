@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { canonicalAccountEmail as canonicalEmail } from '../domain/account-email';
+import { canonicalAccountUsername } from '../domain/account-username';
 
 import { EMPTY_SINGER_PROFILE, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-proof';
@@ -28,6 +29,10 @@ export interface AccountStore {
   profileDetails?(accountId: number): Promise<SingerProfileDetails | null>;
   saveProfileDetails?(accountId: number, details: SingerProfileDetails): Promise<void>;
   saveProfileChanges?(accountId: number, changes: SingerProfileChanges): Promise<void>;
+  usernamesEnabled?: boolean;
+  accountByUsername?(username: string): Promise<BoothAccount | null>;
+  username?(accountId: number): Promise<string | null>;
+  saveUsername?(tokenHash: string, username: string | null, now: () => number): Promise<'saved' | 'taken' | 'unauthorized'>;
   /** Optional until the account database has been upgraded and checked. */
   songbookEnabled?: boolean;
   getSongbook?(accountId: number): Promise<SongbookReceipt>;
@@ -118,11 +123,27 @@ export class MobileAccounts {
 
   get publicProfilesAvailable(): boolean { return this.songbookAvailable && !!this.publicProfiles; }
 
+  get usernamesAvailable(): boolean {
+    return this.store.usernamesEnabled === true && !!this.store.accountByUsername && !!this.store.username && !!this.store.saveUsername;
+  }
+
+  /** A signed-in singer's current approved public reference, never their email. */
+  async publicAccountProfile(token: string): Promise<string | undefined> {
+    if (!PROOF.test(token) || !this.publicProfilesAvailable || !this.publicProfiles?.reference) return undefined;
+    const account = await this.store.session(hash(token), this.now());
+    return account ? await this.publicProfiles.reference(account.id) : undefined;
+  }
+
+  async publicProfileReference(ownerId: number, viewerId?: number): Promise<string | undefined> {
+    if (!this.publicProfilesAvailable || !this.publicProfiles?.reference) return undefined;
+    return this.publicProfiles.reference(ownerId, viewerId);
+  }
+
   async coHostAccountKey(token: string): Promise<string | undefined> {
     return (await this.roomAccount(token))?.accountKey;
   }
 
-  async roomAccount(token: string): Promise<{ accountKey: string; email?: string; verifiedEmail?: string } | undefined> {
+  async roomAccount(token: string): Promise<{ accountId: number; accountKey: string; email?: string; verifiedEmail?: string } | undefined> {
     if (!PROOF.test(token)) return undefined;
     const account = await this.store.session(hash(token), this.now());
     if (!account) return undefined;
@@ -130,20 +151,45 @@ export class MobileAccounts {
     // Site-only accounts originate in the trusted website's verified member gateway.
     // Booth v1 verifiers come from email-link redemption; v2 signups are self-declared.
     const verified = account.passwordHash === SITE_ONLY_PASSWORD || /^v1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(account.passwordHash);
-    return { accountKey: hash('tpv-cohost-account-v1:' + account.id), email, ...(verified && email ? { verifiedEmail: email } : {}) };
+    return { accountId: account.id, accountKey: hash('tpv-cohost-account-v1:' + account.id), email, ...(verified && email ? { verifiedEmail: email } : {}) };
   }
 
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {
-    if (action.startsWith('public/')) {
-      const slug = action.slice('public/'.length);
+    if (action.startsWith('public/') || action.startsWith('public-name/')) {
+      const byUsername = action.startsWith('public-name/');
+      const key = action.slice(byUsername ? 'public-name/'.length : 'public/'.length);
       if (method !== 'GET') return fault(405, 'METHOD_NOT_ALLOWED');
-      if (!isSongbookPublicId(slug)) return fault(404, 'PROFILE_NOT_FOUND');
+      if (byUsername ? canonicalAccountUsername(key) !== key : !isSongbookPublicId(key)) return fault(404, 'PROFILE_NOT_FOUND');
       if (!take('booth-public-profile:' + ip, 120) || !take('booth-public-profile-global', 1200)) return fault(429, 'RATE_LIMITED');
       if (!this.publicProfilesAvailable || !this.publicProfiles) return fault(503, 'PUBLIC_PROFILES_UNAVAILABLE');
+      if (byUsername && (!this.usernamesAvailable || !this.publicProfiles.readPublicByUsername)) return fault(503, 'USERNAME_UNAVAILABLE');
       const viewer = bearer ? PROOF.test(bearer) && await this.store.session(hash(bearer), this.now()) : undefined;
       if (bearer && !viewer) return fault(401, 'UNAUTHORIZED');
-      const found = await this.publicProfiles.readPublic(slug, viewer ? viewer.id : undefined);
+      const found = byUsername ? await this.publicProfiles.readPublicByUsername!(key, viewer ? viewer.id : undefined) :
+        await this.publicProfiles.readPublic(key, viewer ? viewer.id : undefined);
       return found ? reply(200, found) : fault(404, 'PROFILE_NOT_FOUND');
+    }
+    if (action === 'username') {
+      if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (!this.usernamesAvailable || !this.store.username || !this.store.saveUsername) return fault(503, 'USERNAME_UNAVAILABLE');
+      if (!take('booth-username-ip:' + ip, method === 'POST' ? 20 : 120)) return fault(429, 'RATE_LIMITED');
+      const tokenHash = bearer && PROOF.test(bearer) ? hash(bearer) : null;
+      const owner = tokenHash && await this.store.session(tokenHash, this.now());
+      if (!owner || !tokenHash) return fault(401, 'UNAUTHORIZED');
+      if (method === 'GET') {
+        const custom = await this.store.username(owner.id);
+        return reply(200, { username: custom ?? owner.email, custom: !!custom });
+      }
+      if (!take('booth-username-owner:' + owner.id, 12, 60 * MINUTE)) return fault(429, 'RATE_LIMITED');
+      const input = body as Record<string, unknown> | null;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || !sameKeys(input, 'username')) return fault(400, 'INVALID_USERNAME');
+      const defaultEmail = canonicalEmail(input.username) === owner.email;
+      const custom = defaultEmail ? null : canonicalAccountUsername(input.username);
+      if (!defaultEmail && !custom) return fault(400, 'INVALID_USERNAME');
+      const result = await this.store.saveUsername(tokenHash, custom, this.now);
+      if (result === 'unauthorized') return fault(401, 'UNAUTHORIZED');
+      if (result === 'taken') return fault(409, 'USERNAME_TAKEN');
+      return reply(200, { username: custom ?? owner.email, custom: !!custom });
     }
     if (action === 'public-safety') {
       if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
@@ -268,7 +314,23 @@ export class MobileAccounts {
       const account = await this.store.redeem(digest, link, passwordHash, session.record, this.now());
       return account ? reply(200, { token: session.token, account: profile(account) }) : fault(400, 'INVALID_LINK');
     }
-    const email = canonicalEmail(input.email);
+    let email = canonicalEmail(input.email);
+    // Keep registration and site lookups email-only. Sign-ins and existing
+    // recovery requests can resolve a custom handle within the account store.
+    if (!email && ((action === 'login' || action === 'password/login') && sameKeys(input, 'email,password') && passwordUsable(input.password) ||
+        action === 'link' && sameKeys(input, 'email,purpose') && (input.purpose === 'signin' || input.purpose === 'reset'))) {
+      const username = canonicalAccountUsername(input.email);
+      if (!username) return action === 'link' ? fault(400, 'INVALID_EMAIL') : fault(401, 'INVALID_CREDENTIALS');
+      if (!take('booth-username-lookup-ip:' + ip, 30)) return fault(429, 'RATE_LIMITED');
+      const account = this.usernamesAvailable ? await this.store.accountByUsername?.(username) : null;
+      if (!account) {
+        if (action === 'link') return this.canSend(ip, hash(username), take) ? reply(202, { ok: true }) : fault(429, 'RATE_LIMITED');
+        if (!take('booth-login-ip:' + ip, 12) || !take('booth-login-email:' + hash(username), 10, 15 * MINUTE)) return fault(429, 'RATE_LIMITED');
+        const verified = await prove(() => matchesPassword(input.password as string, DUMMY));
+        return verified === null ? fault(429, 'RATE_LIMITED') : fault(401, 'INVALID_CREDENTIALS');
+      }
+      email = canonicalEmail(account.email);
+    }
     if (!email) return fault(400, 'INVALID_EMAIL');
     const identity = hash(email);
     if (action === 'site/lookup' && sameKeys(input, 'email')) {

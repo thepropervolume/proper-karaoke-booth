@@ -1,3 +1,4 @@
+import { SingerProfileName, type OpenSingerProfile } from './SingerProfileName';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { isRoomReportReason, ROOM_REPORT_REASONS, type RoomModerationCommand, type RoomModerationMember,
   type RoomModerationView, type RoomReportReason } from '../domain/room-moderation';
@@ -14,8 +15,8 @@ const titles = {
   block: 'Block a Singer', unblock: 'Unblock Singer',
 };
 
-export function SingerRoomModeration({ client, view, offer, listen }: {
-  client: SingerClient; view: GuestView; offer?: SingerOfferReport; listen: (view: GuestView) => void;
+export function SingerRoomModeration({ client, view, offer, listen, onOpenProfile }: {
+  client: SingerClient; view: GuestView; offer?: SingerOfferReport; listen: (view: GuestView) => void; onOpenProfile?: OpenSingerProfile;
 }) {
   const [data, setData] = useState<RoomModerationView | null | undefined>();
   const [refresh, setRefresh] = useState(0);
@@ -136,6 +137,12 @@ export function SingerRoomModeration({ client, view, offer, listen }: {
             onClick={event => choose({ kind: 'report-photo' }, event.currentTarget)}>Report a Photo</button>}
           {!members.length && <p>Other singers appear here after they join.</p>}
         </div>
+        {members.some(member => member.profileSlug) && <div className="room-moderation-group">
+          <h3>Room Members</h3>
+          <ul className="singer-room-profile-roster">{members.map(member => <li key={member.id}>
+            <SingerProfileName name={member.name} profileSlug={member.profileSlug} onOpen={onOpenProfile} />
+          </li>)}</ul>
+        </div>}
         <div className="room-moderation-group" aria-labelledby={titleId}>
           <h3 id={titleId}>Blocked Singers</h3>
           {blocked.length ? <ul>{blocked.map(singer => <li key={singer.id}>

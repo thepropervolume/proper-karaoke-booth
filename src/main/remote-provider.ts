@@ -153,6 +153,7 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
             return queue!.guestRoomRules(token, undefined, acceptedVersion);
           },
           snapshot: token => { requireActive(); return queue!.snapshot(token); },
+          notifications: token => { requireActive(); return queue!.notifications(token); },
           songOffers: token => { requireActive(); return queue!.songOffers(token); },
           changeSongOffer: (token, command) => {
             requireActive();
@@ -206,6 +207,7 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
           createInvitation: ttl => { requireActive(); return queue!.createInvitation(ttl); },
           revokeInvitations: () => { requireActive(); queue!.revokeInvitations(); },
           revokeGuest: id => { requireActive(); queue!.revokeGuest(id); safeNotify(input.onGuestsChanged); },
+          sendDjAlert: input => { requireActive(); return queue!.sendDjAlert(input); },
           revokeAll: revoke, stop,
         };
         return room;

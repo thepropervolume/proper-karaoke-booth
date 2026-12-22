@@ -1,3 +1,4 @@
+import { SingerProfileNames, type OpenSingerProfile } from '../remote/SingerProfileName';
 import { useEffect, useRef, useState } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
 import { chevronDownOutline, chevronForwardOutline, optionsOutline, pauseOutline, playOutline, playSkipForwardOutline } from 'ionicons/icons';
@@ -9,24 +10,26 @@ import './cohost-transport.css';
 
 const percent = (value: number) => Math.round(value) + '%';
 
-export function CohostTransport({ snapshot, disabled, dispatch, requestSkip, onOpenSong }: {
+export function CohostTransport({ snapshot, disabled, dispatch, requestSkip, onOpenSong, onOpenProfile }: {
   snapshot: CohostSnapshot;
   disabled: boolean;
   dispatch: (action: CohostAction) => Promise<boolean>;
   requestSkip: (track: CohostTrack) => void;
   onOpenSong?: OpenSingerSong;
+  onOpenProfile?: OpenSingerProfile;
 }) {
   const { playback } = snapshot;
   const playing = playback?.status === 'playing';
   const duration = playback?.durationSeconds ?? 0;
   const seekable = playback?.positionSeconds != null && duration > 0;
   const primaryLabel = playing ? 'Pause' : playback ? 'Resume' : 'Play Next';
+  const hasLinks = playback?.performers?.some(item => item.profileSlug);
   const track = playback && <>
     <SongArtwork source={playback.source} />
     <span className="cohost-transport-track-text">
       <strong>{playback.title}</strong>
       {playback.artist && <span>{playback.artist}</span>}
-      {playback.singers.length > 0 && <span className="cohost-transport-singer">{playback.singers.join(' & ')}</span>}
+      {!hasLinks && playback.singers.length > 0 && <span className="cohost-transport-singer">{playback.singers.join(' & ')}</span>}
     </span>
   </>;
 
@@ -48,6 +51,7 @@ export function CohostTransport({ snapshot, disabled, dispatch, requestSkip, onO
         <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
       </button> : <div className="cohost-transport-track">{track}</div>
         : <p className="cohost-transport-idle">No song is playing.</p>}
+      {playback && hasLinks && <p><SingerProfileNames label={playback.singers.join(' & ')} performers={playback.performers} onOpen={onOpenProfile} /></p>}
       {playback && (seekable ? <CohostSlider key={playback.requestId} label="Playback Position"
         disabled={disabled} value={playback.positionSeconds ?? 0} max={duration} step={0.1}
         display={value => formatPlaybackTime(value) + ' / ' + formatPlaybackTime(duration)}

@@ -78,6 +78,7 @@ class TPVBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(TPVRoomDiscoveryPlugin())
         bridge?.registerPluginInstance(TPVLiveActivityPlugin())
+        bridge?.registerPluginInstance(TPVSpotifyArtistsPlugin())
         if let launchOverlay {
             webView?.configuration.userContentController.add(launchOverlay, name: TPVLaunchOverlay.readyMessage)
         }

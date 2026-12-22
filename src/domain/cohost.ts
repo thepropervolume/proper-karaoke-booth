@@ -1,3 +1,4 @@
+import { isProfileSlug } from './room-profile-links';
 import { isGuestSource, isSubscribedCatalogSourceList, SUBSCRIBED_CATALOG_SOURCES, type SubscribedCatalogSource } from './guest-sources';
 import { canonicalAccountEmail } from './account-email';
 import type { SourceId } from './settings';
@@ -8,7 +9,7 @@ export type CoHostTurn = CoHostSong & { versionId: string; singerIds: string[] }
 export type CoHostShow = {
   showId: string; hostEpoch: string; revision: number; liveQueue: boolean; volume: number;
   subscribedSources?: SubscribedCatalogSource[];
-  singers: { id: string; name: string }[];
+  singers: { id: string; name: string; profileSlug?: string }[];
   upcoming: CoHostTurn[]; pending: CoHostTurn[];
   playback: (CoHostTurn & { generation: string; status: 'playing' | 'paused'; position: number; duration: number | null;
     stems: { id: string; label: string; volume: number }[] }) | null;
@@ -109,11 +110,13 @@ function list<T>(v: unknown, max: number, parse: (value: unknown) => T | null): 
   }
   return result;
 }
-function show(v: unknown): CoHostShow | null {
+function show(v: unknown, includeProfileLinks: boolean): CoHostShow | null {
   if (!record(v) || !id(v.showId) || !id(v.hostEpoch) || !revision(v.revision) || typeof v.liveQueue !== 'boolean' || !gain(v.volume)) return null;
   const subscribedSources = v.subscribedSources;
   if (subscribedSources !== undefined && !isSubscribedCatalogSourceList(subscribedSources, SUBSCRIBED_CATALOG_SOURCES)) return null;
-  const active = list(v.singers, 1024, x => record(x) && id(x.id) && safe(x.name, 100) ? { id: x.id, name: x.name } : null);
+  const active = list(v.singers, 1024, x => record(x) && id(x.id) && safe(x.name, 100) &&
+    (!includeProfileLinks || x.profileSlug === undefined || isProfileSlug(x.profileSlug)) ?
+    { id: x.id, name: x.name, ...(includeProfileLinks && isProfileSlug(x.profileSlug) && { profileSlug: x.profileSlug }) } : null);
   const upcoming = list(v.upcoming, 1024, turn), pending = list(v.pending, 1024, turn);
   if (!active || !upcoming || !pending) return null;
   let playback: CoHostShow['playback'] = null;
@@ -129,11 +132,11 @@ function show(v: unknown): CoHostShow | null {
   return { showId: v.showId, hostEpoch: v.hostEpoch, revision: v.revision, liveQueue: v.liveQueue, volume: v.volume, singers: active, upcoming, pending, playback,
     ...(subscribedSources !== undefined ? { subscribedSources } : {}) };
 }
-export function projectCoHostReply(v: unknown): CoHostReply | null {
+export function projectCoHostReply(v: unknown, includeProfileLinks = true): CoHostReply | null {
   if (!record(v)) return null;
   if (v.role === 'guest') return { role: 'guest' };
   if (v.role !== 'session' && v.role !== 'permanent') return null;
-  const snapshot = show(v.show), outcome = v.outcome;
+  const snapshot = show(v.show, includeProfileLinks), outcome = v.outcome;
   if (!snapshot || (outcome !== undefined && outcome !== 'applied' && outcome !== 'conflict' && outcome !== 'unavailable')) return null;
   const songs = v.songs === undefined ? undefined : list(v.songs, 50, song);
   if (songs === null) return null;

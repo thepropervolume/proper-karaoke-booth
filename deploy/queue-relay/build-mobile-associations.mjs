@@ -20,7 +20,7 @@ const androidTarget = {
 
 const hosts = {
   'queue.thepropervolume.com': {
-    'apple-app-site-association': { applinks: { details: [{ appIDs: [appleAppId], components: [{ '/': '/join/*' }] }] } },
+    'apple-app-site-association': { applinks: { details: [{ appIDs: [appleAppId], components: [{ '/': '/join/*' }, { '/': '/native/spotify/callback' }] }] } },
     'assetlinks.json': [{ relation: ['delegate_permission/common.handle_all_urls'], target: androidTarget }],
   },
   'thepropervolume.com': {

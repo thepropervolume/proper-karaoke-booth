@@ -4,7 +4,7 @@ import { isSubscribedCatalogSource, type SubscribedCatalogSource } from '../doma
 export type CohostRoomIdentity = Readonly<{ id: string; slug: string; generation: string }>;
 
 export type CohostSong = Readonly<{ id: string; title: string; artist: string; source?: SourceId }>;
-export type CohostSinger = Readonly<{ id: string; name: string }>;
+export type CohostSinger = Readonly<{ id: string; name: string; profileSlug?: string }>;
 export type CohostQueueEntry = Readonly<{
   id: string;
   song: CohostSong;
@@ -23,6 +23,7 @@ export type CohostTrack = Readonly<{
   artist: string;
   source?: SourceId;
   singers: readonly string[];
+  performers?: readonly CohostSinger[];
   status: 'playing' | 'paused';
   positionSeconds: number | null;
   durationSeconds: number | null;

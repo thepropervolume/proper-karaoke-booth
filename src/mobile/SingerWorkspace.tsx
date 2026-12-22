@@ -1,16 +1,18 @@
 import { BackgroundAlertsControl, useBackgroundAlerts } from './BackgroundAlertsControl';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import { Capacitor } from '@capacitor/core';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote, IonToggle } from '@ionic/react';
 import { addOutline, albumsOutline, chevronBackOutline, chevronDownOutline, chevronForwardOutline, closeCircle, createOutline,
   ellipsisHorizontal, imagesOutline, listOutline, logInOutline, logOutOutline, musicalNotesOutline, notificationsOutline, openOutline, personOutline, pulseOutline,
-  optionsOutline, refreshOutline, searchOutline, serverOutline, shieldOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
+  playCircleOutline, refreshOutline, searchOutline, serverOutline, shieldOutline, starOutline, timeOutline, wifiOutline } from 'ionicons/icons';
 import { version as appVersion } from '../../package.json';
 import type { SourceId } from '../domain/settings';
 import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { GuestNowPlaying, GuestRotationEntry } from '../domain/guest-stage';
 import { exactReferenceSong, referenceSongChoices } from './song-reference';
+import { SingerProfileName, SingerProfileNames, type OpenSingerProfile } from '../remote/SingerProfileName';
 import { SingerSongOfferComposer, SingerSongOffers } from '../remote/SingerSongOffers';
 import { SingerRoomModeration, type SingerOfferReport } from '../remote/SingerRoomModeration';
 import { roomRulesUrl, SingerRoomRulesAgreement } from '../remote/SingerRoomRules';
@@ -48,9 +50,11 @@ import { useSingerHaptics } from './singer-haptics';
 import { starredPlaylist, type SingerPlaylist, type SingerPlaylistRecording } from './singer-profile';
 import type { SingerSongReference } from './SingerRoomActions';
 import { SingerSheet } from './SingerSheet';
+import { SingerSideDrawer, useSingerDrawerSwipe } from './SingerSideDrawer';
 import { SingerInviteActions, CustomSongRequestAction } from './SingerInvite';
 import { SingerHistory, useSingerHistory } from './SingerHistory';
 import { SingerNotificationInvitation, SingerNotificationSettings, useSingerNotifications } from './SingerNotifications';
+import { SingerNotificationBadge, SingerNotificationCenter, SingerNotificationToast, useSingerInbox } from './SingerInbox';
 import { playbackDeferralMessage } from '../remote/playback-deferral';
 import { SingerLiveActivitySetting, useSingerLiveActivity } from './SingerLiveActivity';
 import { SingerApplause, useSingerApplause } from './SingerApplause';
@@ -59,7 +63,7 @@ import { SingerAccountDeletion } from './SingerAccountDeletion';
 import { SingerVibeSetting, type SingerVibe, type SingerAppearance } from './SingerVibe';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 import { saveAccountName, type MobileAccount, type SignedInAccount } from './account';
-import { useSingerNavigation, type SingerScreen } from './singer-navigation';
+import { useSingerNavigation, type SingerDrawer, type SingerScreen } from './singer-navigation';
 import { supportsSingerRequestAdjustments, TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
 import '@fontsource/nunito-sans/latin-400.css';
 import '@fontsource/nunito-sans/latin-500.css';
@@ -71,14 +75,14 @@ import './room-tips.css';
 
 const tabs = [
   { id: 'room', label: 'Rooms', icon: wifiOutline },
-  { id: 'playlists', label: 'Playlists', icon: albumsOutline },
+  { id: 'playlists', label: 'My Music', icon: albumsOutline },
   { id: 'profile', label: 'Account', icon: personOutline },
-  { id: 'library', label: 'Search', icon: searchOutline },
+  { id: 'library', label: 'Catalog', icon: searchOutline },
 ] as const;
 type Tab = typeof tabs[number]['id'] | 'queue' | 'playback';
 type Screen = SingerScreen;
 export type RoomInviteRequest = { slug: string; autoJoin: boolean };
-const titles: Record<Screen, string> = { library: 'Search', room: 'Rooms', queue: 'Queue', playlists: 'Playlists',
+const titles: Record<Screen, string> = { library: 'Catalog', room: 'Rooms', queue: 'Queue', playlists: 'My Music',
   profile: 'Account', playing: 'Now Playing', playback: 'Playback' };
 type WorkspaceProps = {
   accountSession?: SignedInAccount | null;
@@ -108,10 +112,10 @@ type Sheet =
   | { kind: 'share-playlist'; playlistId: string }
   | { kind: 'name' }
   | { kind: 'profile' }
-  | { kind: 'room-actions' }
   | { kind: 'room-rules' }
   | { kind: 'room-safety'; offer?: SingerOfferReport }
-  | { kind: 'cast-photo' };
+  | { kind: 'cast-photo' }
+  | { kind: 'notifications' };
 const boothMark = new URL('../../assets/branding/mobile/adaptive-foreground.png', import.meta.url).href;
 function PlayingWave() {
   return <span className="singer-playing-wave" aria-hidden="true"><span /><span /><span /><span /><span /></span>;
@@ -230,6 +234,7 @@ export function SingerWorkspace({
   const [sheetValue, setSheetValue] = useState('');
   const [bookFeedback, setBookFeedback] = useState('');
   const [songbookFeedback, setSongbookFeedback] = useState('');
+  const [adjustmentFeedback, setAdjustmentFeedback] = useState<{ text: string; failed: boolean } | null>(null);
   const [publicLink, setPublicLink] = useState(() => parsePublicProfileLink(MOBILE_ORIGIN + '/app/' + location.search));
   const directPublicView = useRef(!!publicLink);
   const publicSignInReturn = useRef<PublicProfileLink | undefined>(undefined);
@@ -237,6 +242,7 @@ export function SingerWorkspace({
   const [sheetError, setSheetError] = useState('');
   const joinErrorId = useId();
   const playbackStatusId = useId();
+  const unreadStatusId = useId();
   const joinFeedback = useRef<HTMLParagraphElement>(null);
   const [joinUnavailable, setJoinUnavailable] = useState(false);
   const [roomTipSeen, setRoomTipSeen] = useState(() => savedValue(firstRoomTipKey) === 'yes');
@@ -256,10 +262,10 @@ export function SingerWorkspace({
     setSheetError('');
     setJoinUnavailable(false);
   });
-  const { tab, playlist, sheet } = route;
+  const { tab, playlist, sheet, drawer } = route;
   const activeTab = useRef(tab);
   activeTab.current = tab;
-  useEffect(() => { setRequestKey(undefined); setRequestTempo(undefined); setSongbookFeedback(''); }, [sheet]);
+  useEffect(() => { setRequestKey(undefined); setRequestTempo(undefined); setSongbookFeedback(''); setAdjustmentFeedback(null); }, [sheet]);
   const activeSheet = useRef(sheet);
   activeSheet.current = sheet;
   const scrollOffsets = useRef(new Map<string, number>());
@@ -336,32 +342,46 @@ export function SingerWorkspace({
   const snapshot = guest?.snapshot, singerId = snapshot?.singerId;
   const playbackDeferrals = roomLive ? snapshot?.stage?.playbackDeferrals?.length ?? 0 : 0;
   const roomRules = snapshot?.roomRules;
-  const roomTipVisible = !roomTipSeen && !kiosk && roomLive && roomRules?.acceptedAt !== null && !sheet &&
+  const roomTipVisible = !roomTipSeen && !kiosk && roomLive && roomRules?.acceptedAt !== null && !sheet && !drawer &&
     !notificationInvitationBlocked && !connecting && (tab === 'room' || tab === 'library' || tab === 'queue');
   const incomingOffers = guest?.songOffers?.offers.filter(offer => offer.direction === 'incoming') ?? [];
+  const inbox = useSingerInbox({
+    ownerKey: accountBook.receipt?.ownerKey, accountToken: accountSession?.token, accountPresent: !!accountSession,
+    joined, roomKey: room ? room.id + ':' + room.generation : undefined, snapshot: roomLive ? snapshot : null,
+    offers: roomLive ? guest?.songOffers : null, enabled: !kiosk, systemMessage: notice,
+  });
   const notifications = useSingerNotifications({
+    onNotice: inbox.capture,
     snapshot: roomLive ? snapshot : null, nearby, joined, enabled: !kiosk, favoriteRooms: book.data.favoriteRooms,
-    invitationBlocked: notificationInvitationBlocked || !!sheet || connecting || roomTipVisible ||
+    invitationBlocked: notificationInvitationBlocked || !!sheet || !!drawer || connecting || roomTipVisible ||
       roomRules?.acceptedAt === null ||
       (tab !== 'room' && tab !== 'library' && !(roomLive && tab === 'queue')),
   });
-  const historyScope = accountBook.receipt?.ownerKey ? 'account-' + accountBook.receipt.ownerKey : '';
-  const deviceHistory = useSingerHistory(kiosk ? null : snapshot, requestNames.current, kiosk ? '' : historyScope, room?.id);
+  const pendingHistoryScope = account && accountBook.tokenProof ? 'pending-' + accountBook.tokenProof : '';
+  const historyScope = accountBook.receipt?.ownerKey ? 'account-' + accountBook.receipt.ownerKey : pendingHistoryScope;
+  const deviceHistory = useSingerHistory(kiosk || account && !historyScope ? null : snapshot, requestNames.current, kiosk ? '' : historyScope, room?.id);
   const legacyHistory = useMemo(() => account ? getPerformances(account.email) : [], [account?.email]);
-  const history = account ? accountBook.data.history : deviceHistory;
+  const pendingHistory = useMemo(() => historyScope !== pendingHistoryScope && pendingHistoryScope ? getPerformances(pendingHistoryScope) : [],
+    [historyScope, pendingHistoryScope]);
+  const accountHistory = useMemo(() => {
+    const combined = new Map(accountBook.data.history.map(item => [item.key, item]));
+    for (const item of [...pendingHistory, ...deviceHistory]) if (!combined.has(item.key)) combined.set(item.key, item);
+    return [...combined.values()].sort((a, b) => b.observedAt - a.observedAt).slice(0, 200);
+  }, [accountBook.data.history, deviceHistory, pendingHistory]);
+  const history = account ? accountHistory : deviceHistory;
   const historySyncing = useRef('');
-  const historyKeys = account ? history.map(item => item.key).join('|') : '';
+  const historyKeys = account ? accountBook.data.history.map(item => item.key).join('|') : '';
   useEffect(() => {
-    if (!account || !accountBook.ready || !deviceHistory.length) return;
+    if (!account || !accountBook.ready || !accountBook.receipt) return;
     const known = new Set(accountBook.data.history.map(item => item.key));
     const oldest = accountBook.data.history.length >= 200 ? Math.min(...accountBook.data.history.map(item => item.observedAt)) : 0;
-    const missing = deviceHistory.filter(item => !known.has(item.key) && item.observedAt >= oldest);
+    const missing = accountHistory.filter(item => !known.has(item.key) && item.observedAt >= oldest);
     if (!missing.length) { historySyncing.current = ''; return; }
     const identity = account.email + ':' + historyScope + ':' + missing.map(item => item.key).join('|');
     if (historySyncing.current === identity) return;
     historySyncing.current = identity;
-    void accountBook.apply({ type: 'history', entries: missing }).catch(error => setBookFeedback(error.message));
-  }, [account?.email, accountBook.ready, deviceHistory, historyKeys, historyScope]);
+    void accountBook.apply({ type: 'history', entries: missing }).catch(error => { historySyncing.current = ''; setBookFeedback(error.message); });
+  }, [account?.email, accountBook.ready, accountBook.receipt, accountHistory, historyKeys, historyScope]);
   const visibleBook: SingerSongbook = { ...book.data, playlists: store.profile.playlists, history: [...history] };
   const connectName = account ? account.name : name ?? store.profile.displayName;
   const rememberedJoinRules = sheet?.kind === 'join' && remembersRoomRules(sheetValue);
@@ -622,7 +642,7 @@ export function SingerWorkspace({
 
   function changeTab(value: Screen, focus = false) {
     if (value === 'playback' && !cohostEnabled) return;
-    if (value === tab && !sheet) {
+    if (value === tab && !sheet && !drawer) {
       if (focus && value === 'library') {
         workspace.current?.scrollTo(0, 0);
         searchBox.current?.focus();
@@ -632,10 +652,10 @@ export function SingerWorkspace({
     const next = { tab: value, playlist: value === 'playlists' ? lastPlaylist.current : null, sheet: null };
     if (focus) {
       // Attach and focus during the tap so WebKit may open the software keyboard.
-      flushSync(() => navigate(next, !!sheet));
+      flushSync(() => navigate(next, !!sheet || !!drawer));
       if (value === 'library') searchBox.current?.focus();
       if (value === 'room') roomBox.current?.focus();
-    } else navigate(next, !!sheet);
+    } else navigate(next, !!sheet || !!drawer);
     setNotice('');
   }
 
@@ -649,7 +669,24 @@ export function SingerWorkspace({
     setJoinUnavailable(false);
     setSheetValue(value);
     setRulesAgreed(false);
-    navigate({ tab: screen, playlist: screen === 'playlists' ? playlist : null, sheet: next }, !!sheet);
+    navigate({ tab: screen, playlist: screen === 'playlists' ? playlist : null, sheet: next }, !!sheet || !!drawer);
+  }
+
+  function openDrawer(side: SingerDrawer) {
+    if (kiosk || connecting || saving || drawer || sheet && sheet.kind !== 'song' || side === 'queue' && tab === 'queue' && !sheet) return;
+    if (document.activeElement?.matches('input,textarea,[contenteditable="true"]') && document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
+    if (roomTipVisible && side === 'menu') dismissRoomTip();
+    navigate({ ...route, drawer: side });
+  }
+
+  function closeDrawer() {
+    goBack({ ...route, drawer: undefined });
+  }
+
+  function openNowPlaying() {
+    if (tab === 'playing' && !sheet) { if (drawer) closeDrawer(); return; }
+    navigate({ tab: 'playing', playlist: null, sheet: null }, !!drawer);
   }
 
   function chooseRoom(value: string, label?: string, invitation?: RoomInviteRequest) {
@@ -960,6 +997,7 @@ export function SingerWorkspace({
   const accountName = connectName || 'Guest';
   const heading = titles[tab];
   const label = roomName || room?.slug || 'Your Room';
+  const catalogRoomLabel = snapshot?.roomBrand || label;
   const lockScreen = useSingerLiveActivity(roomLive && !kiosk,
     !!room && joined && !kiosk && retainedActivityRoom === room.number, label, playing, turn, turnMinutes);
   const haptics = useSingerHaptics(!kiosk, guest, turn, roomLive);
@@ -1032,21 +1070,66 @@ export function SingerWorkspace({
   const detailRecording = sheet?.kind === 'song' ? sheetSong ? saveRecording(sheetSong) :
     reference ?? saveRecording(sheet.song, sheet.browseSong) : undefined;
   const sheetCanQueue = !!sheetSong;
-  const preferencesApplied = useRef<{ sheet: Sheet; songId: string } | undefined>(undefined);
+  const preferencesApplied = useRef<{ sheet: Sheet; songId: string; edited: boolean } | undefined>(undefined);
+  const adjustmentWrite = useRef(0);
   useEffect(() => {
-    if (sheet?.kind !== 'song' || !sheetSong || preferencesApplied.current?.sheet === sheet && preferencesApplied.current.songId === sheetSong.id) return;
-    preferencesApplied.current = { sheet, songId: sheetSong.id };
-    if (!snapshot?.requestAdjustments || !supportsSingerRequestAdjustments(sheetSong.source)) return;
+    if (sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
+    if (preferencesApplied.current?.sheet !== sheet || preferencesApplied.current.songId !== sheetSong.id)
+      preferencesApplied.current = { sheet, songId: sheetSong.id, edited: false };
+    if (preferencesApplied.current.edited || !snapshot?.requestAdjustments || !supportsSingerRequestAdjustments(sheetSong.source)) return;
     const preference = findSongPreference(book.data, saveRecording(sheetSong));
     setRequestKey(preference?.key); setRequestTempo(preference?.tempo);
-  }, [sheet, sheetSong?.id, snapshot?.requestAdjustments]);
+  }, [sheet, sheetSong?.id, snapshot?.requestAdjustments, book.data.preferences, account, accountBook.ready]);
   const canAdjustRequest = !kiosk && roomLive && !!snapshot?.requestAdjustments && sheetCanQueue &&
     supportsSingerRequestAdjustments(sheetSong?.source);
+  function rememberAdjustment(key: number | undefined, tempo: number | undefined) {
+    if (!canAdjustRequest || !detailRecording || sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
+    const nextKey = key === 0 ? undefined : key;
+    const nextTempo = tempo === 100 ? undefined : tempo;
+    preferencesApplied.current = { sheet, songId: sheetSong.id, edited: true };
+    setRequestKey(nextKey); setRequestTempo(nextTempo);
+    setSheetError('');
+    setAdjustmentFeedback(null);
+    const write = ++adjustmentWrite.current;
+    void book.apply({ type: 'preference', recording: detailRecording, key: nextKey, tempo: nextTempo }).then(() => {
+      if (activeSheet.current === sheet && adjustmentWrite.current === write)
+        setAdjustmentFeedback({ text: account ? 'Key and tempo remembered on this device.' : 'Key and tempo remembered.', failed: false });
+    }).catch(error => {
+      if (activeSheet.current === sheet && adjustmentWrite.current === write)
+        setAdjustmentFeedback({ text: error instanceof Error ? error.message : 'Could not remember the adjustment. You can still queue with these settings.', failed: true });
+    });
+  }
   const lastUpdated = guest?.lastUpdatedAt ? new Date(guest.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
   const closePlayer = () => goBack({ tab: 'queue', playlist: null, sheet: null });
   const songSelected = sheet?.kind === 'song' && !revokedSongSheet;
-  const showTabs = !kiosk && tab !== 'playing' && !songSelected;
-  const selectedTab = tab === 'room' || tab === 'queue' ? joined ? 'queue' : 'room' : tab;
+  const [softKeyboard, setSoftKeyboard] = useState(false);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let baseline = viewport.height;
+    let width = viewport.width;
+    const update = () => {
+      const editing = !!document.activeElement?.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]),textarea,[contenteditable="true"]');
+      if (Math.abs(viewport.width - width) > 1 || !editing) {
+        width = viewport.width;
+        baseline = viewport.height;
+      }
+      const viewportGap = window.innerHeight - viewport.height;
+      const nativeGap = Capacitor.isNativePlatform() ? baseline - viewport.height : 0;
+      setSoftKeyboard(editing && Math.abs(viewport.scale - 1) < .02 && Math.max(viewportGap, nativeGap) > 120);
+    };
+    viewport.addEventListener('resize', update);
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', update);
+    };
+  }, []);
+  const showTabs = !kiosk;
+  useSingerDrawerSwipe(workspace, !!kiosk || !!drawer || connecting || saving || !!sheet && sheet.kind !== 'song', openDrawer);
+  const selectedTab = tab === 'room' || tab === 'queue' || tab === 'playing' ? joined ? 'queue' : 'room' : tab;
   const currentTabId = showTabs ? 'singer-tab-' + selectedTab : undefined;
   useEffect(() => {
     if (!publicLink || kiosk) return;
@@ -1071,10 +1154,72 @@ export function SingerWorkspace({
     void changeBook({ type: 'room', room: { slug, name: label.trim().slice(0, 100) || slug }, selected }).catch(() => {});
   }
   function openPublic(link: PublicProfileLink) { openSheet({ kind: 'public-profile', link }, '', 'profile'); }
+  function openRoomProfile(slug: string) { if (kiosk) return; openSheet({ kind: 'public-profile', link: { slug } }); }
   const joinNameError = sheet?.kind === 'join' && !!sheetError &&
     (joinView?.joinError === 'NAME_TAKEN' || joinView?.joinError === 'SINGER_PERFORMING');
 
-  return <div className={'mobile-app singer-workspace' + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs}>
+  function renderQueue(drawerView = false) {
+    return <section>
+        {joined && room && guest ? <>
+          <p className="mobile-quiet">{label}</p>
+          {!drawerView && <SingerNotificationInvitation controller={notifications} />}
+          {stage && <>
+            {drawerView && playing && <><h2 className="singer-subheading">Now Playing</h2>
+              <NowButton playing={playing} live={roomLive} onClick={openNowPlaying} onOpenSong={opener => openPlayingSong(playing, opener)} onOpenProfile={kiosk ? undefined : openRoomProfile} /></>}
+            {!playing && <p className="mobile-quiet">The stage is between songs.</p>}
+            <SingerMyTurn turn={turn} minutes={turnMinutes} live={roomLive} playing={playing}
+              onOpen={opener => { if (turn) openReferencedSong(rotationReference(turn), opener); }}
+              pending={pendingDescription} />
+            <div className="singer-section-heading">
+              <h2 className="singer-subheading">Coming Up</h2>
+              {!!rotation.length && <span>{stage.queueTruncated ? 'Next ' : ''}{rotation.length} {rotation.length === 1 ? 'song' : 'songs'}</span>}
+            </div>
+            {rotation.length > 0 ? <ol className="singer-result-list">
+              {rotation.map(row => <li className="singer-queue-row" key={row.position}>
+                <span className="singer-queue-position">{String(row.position).padStart(2, '0')}</span>
+                <div className="singer-profile-row-copy">
+                  <button type="button" className="singer-song-link singer-queue-song" aria-label={'Song details for ' + row.title}
+                    onClick={event => openReferencedSong(rotationReference(row), event.currentTarget)}>
+                    <span className="singer-copy"><strong>{row.title}</strong>{(kiosk || !row.performers?.some(item => item.profileSlug)) && <small>{row.singer || row.artist}</small>}</span>
+                    <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
+                  </button>
+                  {!kiosk && row.performers?.some(item => item.profileSlug) && <small><SingerProfileNames label={row.singer} performers={row.performers} onOpen={openRoomProfile} /></small>}
+                </div>
+                <span className={'singer-badge' + (row.ownRequestId || row.participating ? ' singer-badge-mine' : '')}>{row.status === 'preparing' ? 'Preparing' : row.position === 1 ? 'Up Next' : 'Queued'}</span>
+              </li>)}
+            </ol> : <p className="mobile-quiet">No songs are queued yet.</p>}
+          </>}
+          {!stage && <p className="mobile-quiet">This host shares your requests. Live room rotation requires a compatible host and relay.</p>}
+          {!kiosk && <SingerSongOffers client={room.client} view={confirmedView(guest)} listen={listener}
+            onReport={offer => openSheet({ kind: 'room-safety', offer })} onOpenSong={openReferencedSong} onOpenProfile={kiosk ? undefined : openRoomProfile} />}
+          {!stage && <SingerMyTurn live={roomLive} onOpen={() => {}} pending={pendingDescription} />}
+          <SingerRequests client={room.client} view={confirmedView(guest)} listen={listener} names={requestNames.current} onOpenSong={openReferencedSong} />
+        </> : <><p className="mobile-quiet">Join a room to see the queue and request songs.</p>
+          <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room', true)}>Find a Room</IonButton></>}
+      </section>;
+  }
+
+  function openNotifications() {
+    if (saving || connecting || sheet?.kind === 'notifications') return;
+    openSheet({ kind: 'notifications' });
+  }
+
+  function renderBrandMenu() {
+    return <>
+      <button ref={roomActionButton} type="button" className="singer-brand-action"
+        aria-label="Room and account actions" aria-haspopup="dialog"
+        aria-describedby={[songPlaying ? playbackStatusId : '', inbox.unreadCount ? unreadStatusId : ''].filter(Boolean).join(' ') || undefined} onClick={() => openDrawer('menu')}>
+        {roomLive ? <ConnectedMark playing={songPlaying} /> : <img src={boothMark} alt="" />}
+        <SingerNotificationBadge count={inbox.unreadCount} />
+      </button>
+      <span id={unreadStatusId} className="singer-visually-hidden">{inbox.unreadCount} unread notifications</span>
+      <span id={playbackStatusId} className="singer-visually-hidden" role="status">
+        {songPlaying ? 'Song playing in this room.' : ''}
+      </span>
+    </>;
+  }
+
+  return <div className={'mobile-app singer-workspace'  + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs} data-keyboard={softKeyboard}>
     <main className={'singer-workspace-main' + (tab === 'profile' ? ' singer-account-main' : '') +
       (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
       onScroll={event => { if (scrollKey) scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop); }}>
@@ -1084,7 +1229,7 @@ export function SingerWorkspace({
           ? <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="Close Now Playing"
             onClick={closePlayer}><IonIcon icon={chevronDownOutline} aria-hidden="true" /></IonButton>
           : tab === 'playlists' && currentPlaylist
-            ? <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="Back to Playlists"
+            ? <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="Back to My Music"
               onClick={() => {
                 lastPlaylist.current = null;
                 goBack({ tab: 'playlists', playlist: null, sheet: null },
@@ -1100,19 +1245,7 @@ export function SingerWorkspace({
         </span>}
         {tab === 'playlists' && !currentPlaylist && <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="New playlist" disabled={!store.ready}
           onClick={() => openSheet({ kind: 'playlist' })}><IonIcon icon={addOutline} aria-hidden="true" /></IonButton>}
-        {!kiosk && <button ref={roomActionButton} type="button" className="singer-brand-action"
-          aria-label={joined ? 'Room and account actions' : 'View profile'} aria-haspopup={joined ? 'dialog' : undefined}
-          aria-describedby={songPlaying ? playbackStatusId : undefined}
-          onClick={() => {
-            if (!joined) { changeTab('profile'); return; }
-            if (roomTipVisible) dismissRoomTip();
-            openSheet({ kind: 'room-actions' });
-          }}>
-          {roomLive ? <ConnectedMark playing={songPlaying} /> : <img src={boothMark} alt="" />}
-        </button>}
-        {!kiosk && <span id={playbackStatusId} className="singer-visually-hidden" role="status">
-          {songPlaying ? 'Song playing in this room.' : ''}
-        </span>}
+        {!kiosk && !songSelected && renderBrandMenu()}
         {kiosk && joined && <button type="button" onClick={finishKiosk}>Done</button>}
       </header>
       <div className={roomTipVisible ? 'singer-first-room-tip' : undefined}>
@@ -1146,14 +1279,14 @@ export function SingerWorkspace({
 
       <div id="singer-workspace-panel" role={showTabs ? 'tabpanel' : undefined} aria-labelledby={currentTabId}>
       {tab === 'playback' && cohost && cohostRoom && cohostState.kind !== 'unavailable' &&
-        <CohostPlayback key={cohostRoom.number} connection={cohost} state={cohostState} onOpenSong={openReferencedSong} />}
+        <CohostPlayback key={cohostRoom.number} connection={cohost} state={cohostState} onOpenSong={openReferencedSong} onOpenProfile={kiosk ? undefined : openRoomProfile} />}
       {tab === 'room' && <section>
         <div className={'singer-room-hero' + (joined ? ' singer-room-connected' : '')}>
           {(joined || firstNearby || returnRoom) && <span className={'singer-badge' + (!joined || roomLive ? ' singer-badge-live' : '')}>
             {joined ? roomLive ? 'Connected' : 'Reconnecting' : returnRoom ? 'Recent Room · Live' : 'Nearby · Live'}
           </span>}
           <div><h2>{joined ? label : (kiosk || returnRoom || firstNearby?.name || 'Find Your Room')}</h2>
-            <p>{joined ? 'Joined as ' + (snapshot?.singerName || connectName) : returnRoom ? 'The room you joined on this device is still open.' :
+            <p>{joined ? <>Joined as <SingerProfileName name={snapshot?.singerName || connectName} profileSlug={kiosk ? undefined : snapshot?.singerProfileSlug} onOpen={openRoomProfile} /></> : returnRoom ? 'The room you joined on this device is still open.' :
               firstNearby?.method === 'same-egress' ? 'Confirm the room with your host.' : firstNearby ? 'Available to join' : 'Find the show you want to sing in.'}</p>
             <IonButton type="button" className="singer-ion-action" fill="solid" shape="round" disabled={connecting} onClick={() => {
               if (joined) changeTab('queue');
@@ -1227,7 +1360,7 @@ export function SingerWorkspace({
             searchBox.current?.focus();
           }}><IonIcon icon={closeCircle} aria-hidden="true" /></button>}
         </form>
-        <p className="singer-search-scope mobile-quiet">{joined ? 'Room catalog · ' + label : 'Public catalogs · Browse and save songs'}</p>
+        <p className="singer-search-scope mobile-quiet">{joined ? 'Room catalog · ' + (room?.slug && catalogRoomLabel !== room.slug ? catalogRoomLabel + ' (' + room.slug + ')' : catalogRoomLabel) : 'Public catalogs · Browse and save songs'}</p>
         <SingerNotificationInvitation controller={notifications} />
         {!joined && !online && <p role="status">You’re offline. Your saved playlists are still available.</p>}
         {!queryReady && (joined || canBrowseKaraokeNerds) && <div className="singer-browse-libraries" aria-label="Browse a library" role="group">
@@ -1289,42 +1422,7 @@ export function SingerWorkspace({
         </div>}
       </section>}
 
-      {tab === 'queue' && <section>
-        {joined && room && guest ? <>
-          <p className="mobile-quiet">{label}</p>
-          <SingerNotificationInvitation controller={notifications} />
-          {stage && <>
-            <h2 className="singer-subheading">Now Playing</h2>
-            {playing
-              ? <NowButton playing={playing} live={roomLive} onClick={() => changeTab('playing')} onOpenSong={opener => openPlayingSong(playing, opener)} />
-              : <p className="mobile-quiet">The stage is between songs.</p>}
-            <SingerMyTurn turn={turn} minutes={turnMinutes} live={roomLive} playing={playing}
-              onOpen={opener => { if (turn) openReferencedSong(rotationReference(turn), opener); }}
-              pending={pendingDescription} />
-            <div className="singer-section-heading">
-              <h2 className="singer-subheading">Coming Up</h2>
-              {!!rotation.length && <span>{stage.queueTruncated ? 'Next ' : ''}{rotation.length} {rotation.length === 1 ? 'song' : 'songs'}</span>}
-            </div>
-            {rotation.length > 0 ? <ol className="singer-result-list">
-              {rotation.map(row => <li className="singer-queue-row" key={row.position}>
-                <span className="singer-queue-position">{String(row.position).padStart(2, '0')}</span>
-                <button type="button" className="singer-song-link singer-queue-song" aria-label={'Song details for ' + row.title}
-                  onClick={event => openReferencedSong(rotationReference(row), event.currentTarget)}>
-                  <span className="singer-copy"><strong>{row.title}</strong><small>{row.singer || row.artist}</small></span>
-                  <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
-                </button>
-                <span className={'singer-badge' + (row.ownRequestId || row.participating ? ' singer-badge-mine' : '')}>{row.status === 'preparing' ? 'Preparing' : row.position === 1 ? 'Up Next' : 'Queued'}</span>
-              </li>)}
-            </ol> : <p className="mobile-quiet">No songs are queued yet.</p>}
-          </>}
-          {!stage && <p className="mobile-quiet">This host shares your requests. Live room rotation requires a compatible host and relay.</p>}
-          {!kiosk && <SingerSongOffers client={room.client} view={confirmedView(guest)} listen={listener}
-            onReport={offer => openSheet({ kind: 'room-safety', offer })} onOpenSong={openReferencedSong} />}
-          {!stage && <SingerMyTurn live={roomLive} onOpen={() => {}} pending={pendingDescription} />}
-          <SingerRequests client={room.client} view={confirmedView(guest)} listen={listener} names={requestNames.current} onOpenSong={openReferencedSong} />
-        </> : <><p className="mobile-quiet">Join a room to see the queue and request songs.</p>
-          <IonButton className="singer-ion-action" expand="block" fill="solid" shape="round" type="button" onClick={() => changeTab('room', true)}>Find a Room</IonButton></>}
-      </section>}
+      {tab === 'queue' && renderQueue()}
 
       {tab === 'playing' && <section className="singer-player-view" aria-label="Now Playing">
         {playing && playingRecording && joined && room && guest ? <>
@@ -1335,7 +1433,7 @@ export function SingerWorkspace({
           <div className="singer-playing-details">
             <h2 className="singer-playing-title"><button type="button" className="singer-reference-title" aria-label={'Song details for ' + playing.title}
               onClick={event => openPlayingSong(playing, event.currentTarget)}>{playing.title} <IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button></h2>
-            <p className="singer-playing-identity">{[playing.artist, playing.singer ? 'Sung by ' + playing.singer : ''].filter(Boolean).join(' · ')}</p>
+            <p className="singer-playing-identity">{playing.artist}{playing.singer && <>{playing.artist && ' · '}Sung by <SingerProfileNames label={playing.singer} performers={kiosk ? undefined : playing.performers} onOpen={openRoomProfile} /></>}</p>
             {playing.timing && <div className="singer-playing-timing">
               <progress aria-label="Song progress" value={playing.timing.position} max={playing.timing.duration} />
               <span>{elapsed(playing.timing.position)}</span><span>{elapsed(playing.timing.duration)}</span>
@@ -1350,7 +1448,10 @@ export function SingerWorkspace({
             {!kiosk && <SingerPhotoSubmission client={room.client} view={confirmedView(guest)} listen={listener} />}
           </div>
           {next && <section className="singer-playing-next"><h2>Up Next</h2>
-            <ListLink icon={listOutline} title={next.title} subtitle={next.singer || next.artist} onClick={opener => openReferencedSong(rotationReference(next), opener)} />
+            <div className={!kiosk && next.performers?.some(item => item.profileSlug) ? 'singer-profile-next-row' : undefined}>
+              <ListLink icon={listOutline} title={next.title} subtitle={!kiosk && next.performers?.some(item => item.profileSlug) ? next.artist : next.singer || next.artist} onClick={opener => openReferencedSong(rotationReference(next), opener)} />
+              {!kiosk && next.performers?.some(item => item.profileSlug) && <p><SingerProfileNames label={next.singer} performers={next.performers} onOpen={openRoomProfile} /></p>}
+            </div>
           </section>}
         </> : <div className="singer-search-help">
           <p className="mobile-quiet">{joined ? 'The stage is between songs.' : 'Join a room to see its stage.'}</p>
@@ -1372,8 +1473,8 @@ export function SingerWorkspace({
             onOpenRecording={openRecording} />
         </section>
         : <section>
-          {account && <SongbookSyncBanner book={accountBook} devicePlaylistCount={store.deviceReady ? store.deviceProfile.playlists.length : 0}
-            importDevice={() => accountBook.apply({ type: 'import', playlists: store.deviceProfile.playlists })}
+          {account && <SongbookSyncBanner book={accountBook} devicePlaylistCount={store.devicePlaylistCount}
+            importDevice={store.importDevicePlaylists} devicePlaylistsAvailable={store.devicePlaylistsAvailable}
             deviceHistoryCount={legacyHistory.filter(item => !accountBook.data.history.some(entry => entry.key === item.key)).length}
             importHistory={() => accountBook.apply({ type: 'history', entries: legacyHistory })} />}
           <button className="singer-playlist-hero" type="button" disabled={!stars} onClick={() => stars && openPlaylist(stars.id)}>
@@ -1401,6 +1502,7 @@ export function SingerWorkspace({
         {!account && !accountStatus && onSignIn && <IonButton type="button" className="singer-ion-action" expand="block" shape="round" onClick={onSignIn}>Sign In / Create Account</IonButton>}
         {!kiosk && <FavoriteArtists data={visibleBook} apply={changeBook} onSearchArtist={searchArtist} disabled={!!account && !accountBook.ready} />}
         {accountSession && !kiosk && <SpotifyArtistsControl token={accountSession.token} artists={accountBook.data.spotifyArtists}
+          syncReady={!!accountBook.receipt && accountBook.status === 'synced' && !accountBook.pending}
           onImport={artists => accountBook.apply({ type: 'spotify-artists', artists })} onRemove={() => accountBook.apply({ type: 'spotify-artists', artists: [] })} />}
         {account && !kiosk && <PublicProfileSettings book={accountBook} safety={profileSafety} openProfile={openPublic} />}
         {account && accountBook.pending > 0 && <p role="status" className="mobile-quiet">{accountBook.pending} Songbook {accountBook.pending === 1 ? 'change' : 'changes'} awaiting sync.</p>}
@@ -1412,7 +1514,12 @@ export function SingerWorkspace({
             <IonNote slot="end">{connectName || 'Not set'}</IonNote>
           </IonItem>
           {onVibeChange && <SingerVibeSetting value={vibe} onChange={onVibeChange} appearance={appearance} onAppearanceChange={onAppearanceChange} />}
-          <SingerSettingsDisclosure title="Notifications" icon={notificationsOutline}>
+          <IonItem className="singer-settings-row" button detail detailIcon={chevronForwardOutline} lines="none"
+            aria-haspopup="dialog" onClick={openNotifications}>
+            <IonIcon icon={notificationsOutline} slot="start" aria-hidden="true" /><IonLabel>Notifications</IonLabel>
+            {inbox.unreadCount > 0 && <IonNote slot="end">{inbox.unreadCount} unread</IonNote>}
+          </IonItem>
+          <SingerSettingsDisclosure title="Notification Settings" icon={notificationsOutline}>
             <SingerNotificationSettings controller={notifications} />
             <BackgroundAlertsControl controller={backgroundAlerts} />
             <SingerLiveActivitySetting controller={lockScreen} />
@@ -1439,7 +1546,7 @@ export function SingerWorkspace({
           <SingerSettingsDisclosure title="Room Tips">
             <ul className="singer-room-tips-list">
               <li>When you’re in a room, tap the microphone in the header to open Room &amp; Account.</li>
-              <li>Use Search to find a song and send it to the host.</li>
+              <li>Use Catalog to find a song and send it to the host.</li>
               <li>Use Queue to see who’s singing and where your request stands.</li>
             </ul>
           </SingerSettingsDisclosure>
@@ -1456,7 +1563,7 @@ export function SingerWorkspace({
         </IonList>
         {accountSession && <IonList className="singer-settings-list" aria-label="Manage your account">
           {onAccountSessionEnded && <SingerAccountDeletion key={accountSession.token} session={accountSession} onFinished={(token, outcome) => {
-            if (outcome === 'deleted') { void clearDeletedSongbook(accountSession.account.email).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); }
+            if (outcome === 'deleted') { inbox.clearDeletedAccount(); void clearDeletedSongbook(accountSession.account.email).catch(() => setNotice('Booth account deleted. The local Songbook cache could not be cleared. Clear the app data to discard that device copy.')); putPerformances(accountSession.account.email, []); if (historyScope) putPerformances(historyScope, []); if (pendingHistoryScope) putPerformances(pendingHistoryScope, []); }
             onAccountSessionEnded(token);
             setNotice(outcome === 'deleted' ? 'Booth account deleted.' :
               'This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.');
@@ -1482,8 +1589,7 @@ export function SingerWorkspace({
           <IonButton type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label={'Back to ' + (playlistDetail?.name ?? titles[tab])}
             disabled={saving} onClick={dismissSheet}><IonIcon icon={chevronBackOutline} aria-hidden="true" /></IonButton>
           <h1 ref={songHeading} id="singer-song-title" tabIndex={-1}>{waitingForSongGrant ? 'Song Details' : sheet.song.title}</h1>
-          {!kiosk && roomLive && <span className="singer-song-playing-status" role="img"
-            aria-label={songPlaying ? 'Song playing in this room' : 'Connected to room'}><ConnectedMark playing={songPlaying} /></span>}
+          {!kiosk && renderBrandMenu()}
         </header>
         {waitingForSongGrant && room && guest ? <div className="singer-connection-notice" role="status">
           <p>Reconnecting to verify this recording.</p>
@@ -1494,20 +1600,19 @@ export function SingerWorkspace({
             {joined && room && guest ? <>
               {canAdjustRequest && <div className="singer-request-adjustments">
                 <RequestAdjustment label="Key" value={requestKey ?? 0}
-                  display={requestKey === undefined ? 'Default' : (requestKey > 0 ? '+' : '') + requestKey + ' st'}
-                  min={TRACK_ADJUSTMENT_LIMITS.key.min} max={TRACK_ADJUSTMENT_LIMITS.key.max} step={1} setValue={setRequestKey} disabled={saving} />
-                <RequestAdjustment label="Speed" value={requestTempo ?? 100} display={requestTempo === undefined ? 'Default' : requestTempo + '%'}
-                  min={TRACK_ADJUSTMENT_LIMITS.tempo.min} max={TRACK_ADJUSTMENT_LIMITS.tempo.max} step={5} setValue={setRequestTempo} disabled={saving} />
-                {(requestKey !== undefined || requestTempo !== undefined) && <button type="button" disabled={saving}
-                  onClick={() => { setRequestKey(undefined); setRequestTempo(undefined); }}>Use Defaults</button>}
+                  display={((requestKey ?? 0) > 0 ? '+' : '') + (requestKey ?? 0) + ' st'}
+                  min={TRACK_ADJUSTMENT_LIMITS.key.min} max={TRACK_ADJUSTMENT_LIMITS.key.max} step={1}
+                  setValue={key => rememberAdjustment(key, requestTempo)} disabled={saving || !!account && !accountBook.ready} />
+                <RequestAdjustment label="Tempo" value={requestTempo ?? 100} display={(requestTempo ?? 100) + '%'}
+                  min={TRACK_ADJUSTMENT_LIMITS.tempo.min} max={TRACK_ADJUSTMENT_LIMITS.tempo.max} step={5}
+                  setValue={tempo => rememberAdjustment(requestKey, tempo)} disabled={saving || !!account && !accountBook.ready} />
+                {(requestKey !== undefined || requestTempo !== undefined) && <button type="button" className="singer-text-action singer-adjustment-reset"
+                  disabled={saving || !!account && !accountBook.ready}
+                  onClick={() => rememberAdjustment(undefined, undefined)}>Use Defaults</button>}
               </div>}
-              {canAdjustRequest && detailRecording && <div className="singer-community-preference">
-                <button type="button" className="singer-secondary-action" disabled={!!account && !accountBook.ready} onClick={() => {
-                  setSheetError(''); void changeBook({ type: 'preference', recording: detailRecording, key: requestKey, tempo: requestTempo })
-                    .then(() => setSongbookFeedback('Song preferences saved for next time.')).catch(error => setSheetError(error.message));
-                }}>Remember Key &amp; Speed</button>
-              </div>}
-              {sheetCanQueue && sheetSong ? <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
+              {canAdjustRequest && account && !accountBook.ready && <p className="mobile-quiet">Loading your saved adjustments…</p>}
+              {canAdjustRequest && adjustmentFeedback && <p className="singer-adjustment-feedback" role={adjustmentFeedback.failed ? 'alert' : 'status'}>{adjustmentFeedback.text}</p>}
+              {sheetCanQueue && sheetSong ? <IonButton type="button" className="singer-ion-action singer-queue-action" expand="block" shape="round"
                 disabled={!roomLive || guest.busy || guest.uncertain || saving} onClick={async () => {
                   setSaving(true);
                   setSheetError('');
@@ -1532,7 +1637,7 @@ export function SingerWorkspace({
                         {referenceChoices.map((candidate, index) => <li key={candidate.id} className="singer-result-row">
                           <button className="singer-song-link" type="button" onClick={() => {
                             setReferenceLookup({ ...lookup, selectedId: candidate.id });
-                            setRequestKey(undefined); setRequestTempo(undefined); setSheetError('');
+                            setRequestKey(undefined); setRequestTempo(undefined); setSheetError(''); setAdjustmentFeedback(null);
                           }}><SongArtwork source={candidate.source} /><span className="singer-copy"><strong>{candidate.title}</strong>
                             <small>{[candidate.artist, SINGER_SOURCE_LABELS[candidate.source ?? 'local'], candidate.metadata?.brand, candidate.metadata?.djCode, candidate.metadata?.trackNumber, candidate.metadata?.channelName, candidate.metadata?.durationSeconds !== undefined ? elapsed(candidate.metadata.durationSeconds) : undefined].filter(Boolean).join(' · ')}{referenceChoices.length > 1 && ' · Version ' + (index + 1)}</small></span>
                             <IonIcon icon={chevronForwardOutline} aria-hidden="true" /></button>
@@ -1548,7 +1653,6 @@ export function SingerWorkspace({
                   search(sheet.song.title.slice(0, 200));
                   navigate({ tab: 'library', playlist: null, sheet: null }, true);
                 }}>Find in This Room</button> : <p role="status">Checking this recording in the room…</p>}
-              {!kiosk && sheetCanQueue && sheetSong && <SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={confirmedView(guest)} listen={listener} />}
               {!roomLive && <div className="singer-connection-notice">
                 <p role="status">Reconnect before sending a request.</p>
                 <button type="button" className="singer-text-action" disabled={guest.busy}
@@ -1565,30 +1669,94 @@ export function SingerWorkspace({
             <SingerStarButton store={store} recording={detailRecording} displayName={snapshot?.singerName} />
             <SaveToSingerPlaylist store={store} recording={detailRecording} />
           </div>}
-          {!kiosk && (sheetSong ?? sheet.song).artist.trim() && <button type="button" className="singer-secondary-action" disabled={!!account && !accountBook.ready}
+          {!kiosk && (sheetSong ?? sheet.song).artist.trim() && <button type="button" className={'singer-secondary-action singer-favorite-artist-action' + (book.data.favoriteArtists.some(name => name.toLowerCase() === (sheetSong ?? sheet.song).artist.trim().toLowerCase()) ? ' singer-favorite-artist-remove' : '')} disabled={!!account && !accountBook.ready}
             onClick={() => { const artist = (sheetSong ?? sheet.song).artist; void changeBook({ type: 'artist', name: artist,
               selected: !book.data.favoriteArtists.some(name => name.toLowerCase() === artist.trim().toLowerCase()) }).then(() => setSongbookFeedback('Favorite artists updated.')).catch(error => setSheetError(error.message)); }}>
             {book.data.favoriteArtists.some(name => name.toLowerCase() === (sheetSong ?? sheet.song).artist.trim().toLowerCase()) ? 'Remove Favorite Artist' : 'Favorite Artist'}</button>}
-          {songbookFeedback && <p role="status">{songbookFeedback}</p>}
+          {songbookFeedback && <p className="singer-song-feedback" role="status">{songbookFeedback}</p>}
+          {!kiosk && joined && room && guest && sheetCanQueue && sheetSong && <div className="singer-song-offer-last"><SingerSongOfferComposer key={sheetSong.id} song={sheetSong} client={room.client} view={confirmedView(guest)} listen={listener} requestLast onOpenProfile={openRoomProfile} /></div>}
+          {!joined && sheetError && <p className="singer-song-feedback" role="alert">{sheetError}</p>}
         </SongDetails>}
       </section>}
     </main>
 
     {showTabs && <footer className="singer-workspace-dock">
-      {playing && tab !== 'queue' && tab !== 'playback' && <NowButton playing={playing} live={roomLive} mini onClick={() => changeTab('playing')} onOpenSong={opener => openPlayingSong(playing, opener)} />}
+      {playing && (tab !== 'playing' || songSelected) && <NowButton playing={playing} live={roomLive} mini onClick={openNowPlaying} onOpenSong={opener => openPlayingSong(playing, opener)} onOpenProfile={kiosk ? undefined : openRoomProfile} />}
       <SingerTabs tab={selectedTab} joined={joined} cohost={cohostEnabled} navigate={next =>
         changeTab(next, next === 'library' && (tab === 'library' || !scrollOffsets.current.get('library')))} />
     </footer>}
 
+    {drawer && <SingerSideDrawer side={drawer} title={drawer === 'menu' ? 'Room & Account' : 'Queue'} dismiss={closeDrawer}>
+      {drawer === 'queue' ? renderQueue(true) : <>
+        <section className="singer-drawer-section" aria-label="Room">
+          <h3>{joined ? label : 'Rooms'}</h3>
+          <IonList className="singer-settings-list">
+            <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => changeTab('room')}>
+              <IonIcon icon={wifiOutline} slot="start" aria-hidden="true" /><IonLabel>{joined ? 'Room Details' : 'Find a Room'}</IonLabel>
+            </IonItem>
+            {joined && <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => changeTab('queue')}>
+              <IonIcon icon={listOutline} slot="start" aria-hidden="true" /><IonLabel>Queue</IonLabel>
+            </IonItem>}
+            {joined && <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => openSheet({ kind: 'room-safety' })}>
+              <IonIcon icon={shieldOutline} slot="start" aria-hidden="true" /><IonLabel>Room Safety</IonLabel>
+            </IonItem>}
+            {joined && room && guest && snapshot?.applauseEnabled && <IonItem className="singer-settings-row"
+              button lines="none" detail={false} disabled={!roomLive || guest.busy || guest.uncertain || (snapshot.applauseCredits ?? 3) === 0}
+              onClick={() => { void room.client.applaud(listener); closeDrawer(); }}>
+              <IonIcon icon={pulseOutline} slot="start" aria-hidden="true" /><IonLabel>Applause ({snapshot.applauseCredits ?? 3} remaining)</IonLabel>
+            </IonItem>}
+            {joined && canSubmitGuestPhoto(snapshot) && <IonItem className="singer-settings-row" button lines="none" detail={false}
+              disabled={!roomLive || !!guest?.busy || !!guest?.uncertain || roomRules?.acceptedAt === null}
+              onClick={() => openSheet({ kind: 'cast-photo' })}>
+              <IonIcon icon={imagesOutline} slot="start" aria-hidden="true" /><IonLabel>Cast Photo</IonLabel>
+            </IonItem>}
+          </IonList>
+          <SingerInviteActions slug={joined ? room?.slug : undefined} name={label} friend />
+        </section>
+        <section className="singer-drawer-section" aria-label="You">
+          <h3>You</h3>
+          <IonList className="singer-settings-list">
+            <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => changeTab('profile')}>
+              <IonIcon icon={personOutline} slot="start" aria-hidden="true" /><IonLabel>View Profile</IonLabel>
+            </IonItem>
+            <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={() => {
+              lastPlaylist.current = null; changeTab('playlists');
+            }}><IonIcon icon={albumsOutline} slot="start" aria-hidden="true" /><IonLabel>My Playlists</IonLabel></IonItem>
+            <IonItem className="singer-settings-row" button lines="none" detail={false} onClick={openNotifications}>
+              <IonIcon icon={notificationsOutline} slot="start" aria-hidden="true" /><IonLabel>Notifications</IonLabel>
+              {inbox.unreadCount > 0 && <IonNote slot="end">{inbox.unreadCount} unread</IonNote>}
+            </IonItem>
+            <IonItem className="singer-settings-row" button lines="none" detail={false} href="https://thepropervolume.com/contact/" target="_blank" rel="noopener noreferrer">
+              <IonIcon icon={openOutline} slot="start" aria-hidden="true" /><IonLabel>Help &amp; Support</IonLabel>
+            </IonItem>
+            {account && onSignOut ? <IonItem className="singer-settings-row singer-settings-danger" button lines="none" detail={false}
+              onClick={() => { closeDrawer(); void onSignOut(); }}><IonIcon icon={logOutOutline} slot="start" aria-hidden="true" /><IonLabel>Log Out</IonLabel></IonItem>
+              : onSignIn && !accountStatus && <IonItem className="singer-settings-row" button lines="none" detail={false}
+                onClick={() => { closeDrawer(); onSignIn(); }}><IonIcon icon={logInOutline} slot="start" aria-hidden="true" /><IonLabel>Log In</IonLabel></IonItem>}
+          </IonList>
+        </section>
+        {joined && <IonList className="singer-settings-list">
+          <IonItem className="singer-settings-row singer-settings-danger" button lines="none" detail={false} onClick={() => {
+            changeTab('room');
+            closeRoom('You left this room. Your playlists and catalog choices are saved.');
+          }}><IonIcon icon={logOutOutline} slot="start" aria-hidden="true" /><IonLabel>Leave Room</IonLabel></IonItem>
+        </IonList>}
+      </>}
+      <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} onOpenProfile={openRoomProfile} />
+    </SingerSideDrawer>}
+
+    {!drawer && !kiosk && (!sheet || sheet.kind === 'song') && <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} onOpenProfile={openRoomProfile} />}
+
     {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet
       key={sheet.kind === 'join' ? 'join:' + sheet.slug + ':' + !!sheet.automatic : 'singer-sheet'}
       title={sheet.kind === 'join' ? 'Join Room'
-      : sheet.kind === 'playlist' ? 'New Playlist' : sheet.kind === 'room-actions' ? 'Room & Account'
+      : sheet.kind === 'playlist' ? 'New Playlist'
+      : sheet.kind === 'notifications' ? 'Notifications'
       : sheet.kind === 'room-rules' ? 'Room Rules'
       : sheet.kind === 'room-safety' ? 'Room Safety'
       : sheet.kind === 'cast-photo' ? 'Cast Photo' : sheet.kind === 'playlist-options' ? 'Playlist Options' : sheet.kind === 'share-playlist' ? 'Share Playlist' : sheet.kind === 'public-profile' ? 'Public Profile' : 'Singer Name'}
       dismiss={dismissSheet} busy={connecting || saving || sheet.kind === 'room-rules' && !!guest?.busy}
-      fullHeight={sheet.kind === 'public-profile' || sheet.kind === 'join' && !joinUnavailable}
+      fullHeight={sheet.kind === 'notifications' || sheet.kind === 'public-profile' || sheet.kind === 'join' && !joinUnavailable}
       onPresented={() => {
         if (sheet.kind !== 'join' || !sheet.automatic || activeSheet.current !== sheet || automaticJoins.current.has(sheet)) return;
         automaticJoins.current.add(sheet);
@@ -1596,22 +1764,7 @@ export function SingerWorkspace({
       }}
       focusField={sheet.kind === 'name' ? 'select' : sheet.kind === 'playlist' ||
         (sheet.kind === 'join' && !sheet.automatic && !joinView?.joinUncertain && !joinUnavailable)}>
-      {sheet.kind === 'room-actions' ? <div className="singer-room-menu">
-        {room && guest && snapshot?.applauseEnabled && <ListLink icon={pulseOutline} title="Applause"
-          subtitle={(snapshot.applauseCredits ?? 3) + ' remaining'}
-          disabled={!roomLive || guest.busy || guest.uncertain || (snapshot.applauseCredits ?? 3) === 0}
-          onClick={() => { void room.client.applaud(listener); dismissSheet(); }} />}
-        {canSubmitGuestPhoto(snapshot) && <ListLink icon={imagesOutline} title="Cast Photo"
-          disabled={!roomLive || !!guest?.busy || !!guest?.uncertain || roomRules?.acceptedAt === null}
-          onClick={() => openSheet({ kind: 'cast-photo' })} />}
-        {joined && <ListLink icon={shieldOutline} title="Room Safety" subtitle="Report or block in this room"
-          onClick={() => openSheet({ kind: 'room-safety' })} />}
-        <ListLink icon={listOutline} title="Room Details" onClick={() => changeTab('room')} />
-        <ListLink icon={personOutline} title="View Profile" onClick={() => changeTab('profile')} />
-        {account && onSignOut ? <ListLink icon={logOutOutline} title="Log Out" tone="danger"
-          onClick={() => { dismissSheet(); void onSignOut(); }} /> : onSignIn && !accountStatus &&
-          <ListLink icon={logInOutline} title="Log In" tone="success" onClick={() => { dismissSheet(); onSignIn(); }} />}
-      </div> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
+      {sheet.kind === 'notifications' ? <SingerNotificationCenter controller={inbox} onOpenProfile={openRoomProfile} onOpenQueue={joined ? () => changeTab('queue') : undefined} /> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
         event.preventDefault();
         if (!room || !rulesAgreed || !roomLive) return;
         void room.client.acceptRoomRules(listener).then(accepted => {
@@ -1628,7 +1781,7 @@ export function SingerWorkspace({
       </form> : <p>{roomRules?.acceptedAt === null ? 'Update KaraBooth to accept the current Room Rules.' : 'Room Rules are up to date.'}</p>
         : sheet.kind === 'room-safety' ? room && guest?.joined
         ? <SingerRoomModeration key={`${room.number}:${snapshot?.hostEpoch ?? ''}:${sheet.offer?.id ?? ''}`}
-          client={room.client} view={confirmedView(guest)} offer={sheet.offer} listen={listener} />
+          client={room.client} view={confirmedView(guest)} offer={sheet.offer} listen={listener} onOpenProfile={openRoomProfile} />
         : <p>Join a room to use Room Safety.</p> : sheet.kind === 'cast-photo' ? <>
         {room && guest && canSubmitGuestPhoto(snapshot) ? <SingerPhotoSubmission client={room.client} view={confirmedView(guest)} listen={listener} standalone />
           : <p>Photo sharing is unavailable in this room.</p>}
@@ -1684,7 +1837,7 @@ export function SingerWorkspace({
 
 function SingerTabs({ tab, joined, cohost, navigate }: { tab: Screen; joined: boolean; cohost: boolean; navigate: (tab: Tab) => void }) {
   const destinations = joined ? [{ id: 'queue', label: 'Queue', icon: listOutline } as const, ...tabs.slice(1)] : tabs;
-  const visibleTabs = cohost ? [{ id: 'playback', label: 'Playback', icon: optionsOutline } as const, ...destinations] : destinations;
+  const visibleTabs = cohost ? [{ id: 'playback', label: 'Playback', icon: playCircleOutline } as const, ...destinations] : destinations;
   return <nav aria-label="Singer workspace">
     <div className="singer-tab-bar" data-cohost={cohost} role="tablist" aria-label="Singer workspace pages" onKeyDown={event => {
       const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
@@ -1872,12 +2025,14 @@ function RequestAdjustment({ label, value, display, min, max, step, setValue, di
   setValue: (value: number) => void; disabled: boolean;
 }) {
   return <div role="group" aria-label={label}>
-    <span>{label}</span>
-    <button type="button" aria-label={'Decrease ' + label.toLowerCase()} disabled={disabled || value <= min}
-      onClick={() => setValue(Math.max(min, value - step))}>−</button>
-    <output aria-live="polite">{display}</output>
-    <button type="button" aria-label={'Increase ' + label.toLowerCase()} disabled={disabled || value >= max}
-      onClick={() => setValue(Math.min(max, value + step))}>+</button>
+    <span className="singer-adjustment-label">{label}</span>
+    <div className="singer-adjustment-stepper">
+      <button type="button" aria-label={'Decrease ' + label.toLowerCase()} disabled={disabled || value <= min}
+        onClick={() => setValue(Math.max(min, value - step))}>−</button>
+      <output aria-live="polite">{display}</output>
+      <button type="button" aria-label={'Increase ' + label.toLowerCase()} disabled={disabled || value >= max}
+        onClick={() => setValue(Math.min(max, value + step))}>+</button>
+    </div>
   </div>;
 }
 
@@ -1891,16 +2046,20 @@ function ListLink({ icon, title, subtitle, onClick, disabled, tone }: {
   </button>;
 }
 
-function NowButton({ playing, live, onClick, onOpenSong, mini }: { playing: GuestNowPlaying; live: boolean; onClick: () => void; onOpenSong: (opener: HTMLButtonElement) => void; mini?: boolean }) {
+function NowButton({ playing, live, onClick, onOpenSong, onOpenProfile, mini }: { playing: GuestNowPlaying; live: boolean; onClick: () => void; onOpenSong: (opener: HTMLButtonElement) => void; onOpenProfile?: OpenSingerProfile; mini?: boolean }) {
+  const hasLinks = onOpenProfile && playing.performers?.some(item => item.profileSlug);
   const detail = playing.singer ? 'Sung by ' + playing.singer : playing.artist;
   const status = !live ? 'Last seen' : playing.status === 'paused' ? 'Paused' : 'Live';
   return <div className={'singer-now-button' + (mini ? ' singer-now-mini' : '')}>
-    <button type="button" id={mini ? 'singer-mini-song' : undefined} className="singer-song-link singer-now-song" aria-label={'Song details for ' + playing.title}
+    <div className="singer-profile-row-copy singer-now-copy">
+      <button type="button" id={mini ? 'singer-mini-song' : undefined} className="singer-song-link singer-now-song" aria-label={'Song details for ' + playing.title}
       onClick={event => onOpenSong(event.currentTarget)}>
       <SongArtwork source={playing.source} />
       <span className="singer-copy"><strong>{playing.title}</strong>
-        <small>{(mini || status !== 'Live') && detail ? status + ' · ' : ''}{detail || status}</small></span>
-    </button>
+        <small>{hasLinks ? status : <>{(mini || status !== 'Live') && detail ? status + ' · ' : ''}{detail || status}</>}</small></span>
+      </button>
+      {hasLinks && <small>Sung by <SingerProfileNames label={playing.singer} performers={playing.performers} onOpen={onOpenProfile} /></small>}
+    </div>
     <button type="button" className="singer-now-player" aria-label={'Open Now Playing: ' + playing.title} onClick={onClick}>
       {live && playing.status === 'playing' ? <PlayingWave /> : <IonIcon icon={pulseOutline} aria-hidden="true" />}
     </button>

@@ -89,6 +89,7 @@ const room = { roomId: opened.roomId, generation: opened.generation };
 const stopPolling = new AbortController();
 let announceStage = true;
 let announceArtwork = false;
+let announceIncomingOffer = false;
 let ambiguousStage = false;
 let stageStatus: 'playing' | 'paused' = 'playing';
 let subscribedSources: SubscribedCatalogSource[] | undefined;
@@ -110,7 +111,9 @@ const polling = (async () => {
               : { ok: true, revision: show.revision } };
           }
           return { requestId: call.requestId, status: 200, body: { revision: show.revision, pointsEnabled: false,
-            singers: [{ id: 'fixture-singer', name: 'House Singer' }], offers: [] } };
+            singers: [{ id: 'fixture-singer', name: 'House Singer' }],
+            offers: announceIncomingOffer ? [{ id: 'fixture-incoming-offer', title: 'Rehearsal Song', artist: 'Oasis',
+              requester: 'House Singer', status: 'offered', direction: 'incoming' }] : [] } };
         }
         if (call.operation === 'request') {
           const { adjustments, ...command } = (call.payload as { command: Record<string, unknown> }).command;
@@ -294,7 +297,7 @@ try {
   const authButton = (name: string) => login.getByRole('button', { name, exact: true });
   await login.goto(origin + '/app/');
   await authButton('Sign In / Create Account').click();
-  const email = login.getByRole('textbox', { name: 'Email address', exact: true });
+  const email = login.getByRole('textbox', { name: 'Username or email address', exact: true });
   const passwordField = login.getByLabel('Password', { exact: true });
   await passwordField.waitFor();
   assert.equal(await email.getAttribute('autocomplete'), 'username');
@@ -382,14 +385,14 @@ try {
     await nav.getByRole('tab', { name, exact: true, selected: true }).waitFor();
   };
   await nav.getByRole('tab', { name: 'Rooms', exact: true, selected: true }).waitFor();
-  assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Rooms', 'Playlists', 'Account', 'Search']);
+  assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Rooms', 'My Music', 'Account', 'Catalog']);
   const openRoomDetails = async () => {
     await exactButton('Room and account actions').click();
     await exactButton('Room Details').click();
     await singer.getByRole('heading', { name: 'Rooms', exact: true }).waitFor();
   };
   assert.equal(await singer.getByRole('button', { name: /Full Host/ }).count(), 0);
-  await tab('Search');
+  await tab('Catalog');
   for (const [width, height] of [[320, 640], [390, 844], [1024, 768]]) {
     await singer.setViewportSize({ width, height });
     const search = await singer.getByRole('searchbox').boundingBox(), footer = await nav.boundingBox();
@@ -397,7 +400,8 @@ try {
     assert.ok(await singer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await singer.setViewportSize({ width: 390, height: 844 });
-  checks.push('Four workspace destinations fit small phones and tablets, with Search last.');
+  checks.push('Four workspace destinations fit small phones and tablets, with Catalog last.');
+  console.log('QA checkpoint: compact dock and ordinary resize with an active search field');
 
   const iphone = await browser.newContext({ isMobile: true, hasTouch: true, colorScheme: 'light', serviceWorkers: 'block' });
   await iphone.route(origin + '/**', useLocalRelay);
@@ -421,8 +425,13 @@ try {
       'A saved Day selection on a light system must still render the dark app.');
     const content = await phone.locator('.singer-workspace-main').boundingBox();
     assert.ok(content && content.y >= size.top, 'Scrollable content begins below the status bar.');
-    assert.deepEqual(await phoneNav.getByRole('tab').allInnerTexts(), ['Rooms', 'Playlists', 'Account', 'Search']);
-    for (const name of ['Search', 'Playlists', 'Account', 'Rooms']) {
+    assert.deepEqual(await phoneNav.getByRole('tab').allInnerTexts(), ['Rooms', 'My Music', 'Account', 'Catalog']);
+    const tabBar = await phoneNav.boundingBox();
+    assert.ok(tabBar && tabBar.x > 0 && tabBar.x + tabBar.width < size.width, 'The compact navigation floats inside the side margins.');
+    const bottomGap = size.height - size.bottom - (tabBar.y + tabBar.height);
+    assert.ok(bottomGap >= 3 && bottomGap <= 12, 'The navigation sits just above the device safe bottom.');
+    await phone.screenshot({ path: resolve(evidence, 'compact-mobile-dock-' + size.width + '.png') });
+    for (const name of ['Catalog', 'My Music', 'Account', 'Rooms']) {
       const button = phoneNav.getByRole('tab', { name, exact: true });
       const hitArea = await button.evaluate((tab, inset) => {
         const label = tab.querySelector('span');
@@ -451,7 +460,8 @@ try {
       await phoneNav.getByRole('tab', { name, exact: true, selected: true }).waitFor();
     }
   }
-  await phone.getByRole('button', { name: 'View profile', exact: true }).tap();
+  await phone.getByRole('button', { name: 'Room and account actions', exact: true }).tap();
+  await phone.getByRole('dialog', { name: 'Room & Account' }).getByRole('button', { name: 'View Profile', exact: true }).tap();
   const phoneSettings = phone.locator('ion-list.singer-settings-list');
   const themeRow = phoneSettings.getByRole('button', { name: /^Theme\b/ });
   await themeRow.tap();
@@ -462,9 +472,9 @@ try {
     await theme.getByRole('radio', { name: color, checked: true }).waitFor();
     assert.equal(await phoneNav.getByRole('tab', { name: 'Account' }).evaluate(tab => getComputedStyle(tab).color), accent);
   }
-  await phoneNav.getByRole('tab', { name: 'Search', exact: true }).tap();
+  await phoneNav.getByRole('tab', { name: 'Catalog', exact: true }).tap();
   await phone.reload();
-  const searchTab = phoneNav.getByRole('tab', { name: 'Search', selected: true });
+  const searchTab = phoneNav.getByRole('tab', { name: 'Catalog', selected: true });
   await searchTab.waitFor();
   assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(14, 183, 255)');
   assert.equal(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 14, 24)');
@@ -473,7 +483,8 @@ try {
   await searchTab.waitFor();
   assert.equal(await searchTab.evaluate(tab => getComputedStyle(tab).color), 'rgb(255, 128, 186)');
   await phone.setViewportSize({ width: 390, height: 844 });
-  await phone.getByRole('button', { name: 'View profile', exact: true }).tap();
+  await phone.getByRole('button', { name: 'Room and account actions', exact: true }).tap();
+  await phone.getByRole('dialog', { name: 'Room & Account' }).getByRole('button', { name: 'View Profile', exact: true }).tap();
   await themeRow.tap();
   const appearanceGroup = phone.getByRole('radiogroup', { name: 'Appearance' });
   await appearanceGroup.getByRole('radio', { name: 'Light appearance' }).tap();
@@ -503,7 +514,34 @@ try {
   }
   await phone.setViewportSize({ width: 390, height: 844 });
   await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } });
-  await phoneNav.getByRole('tab', { name: 'Search', exact: true }).tap();
+  await phoneNav.getByRole('tab', { name: 'Catalog', exact: true }).tap();
+  const lightDrawer = phone.locator('.singer-side-drawer[data-side="menu"]');
+  await phone.getByRole('button', { name: 'Room and account actions', exact: true }).tap();
+  await lightDrawer.waitFor();
+  await phone.waitForTimeout(400);
+  await phone.screenshot({ path: resolve(evidence, 'global-right-menu-light-390.png') });
+  await lightDrawer.getByRole('button', { name: 'Close', exact: true }).tap();
+  await phone.setViewportSize({ width: 320, height: 700 });
+  await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 20, bottom: 0 } });
+  await phone.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await phone.getByRole('button', { name: 'Room and account actions', exact: true }).tap();
+  await lightDrawer.waitFor();
+  const lightBody = lightDrawer.locator('.singer-side-drawer-body');
+  assert.ok(await lightBody.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'The light drawer does not horizontally overflow at 320px and 200% text.');
+  await lightBody.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const enlargedClose = await lightDrawer.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+  const enlargedIcon = await lightDrawer.getByRole('button', { name: 'Close', exact: true }).locator('ion-icon').boundingBox();
+  assert.ok(enlargedClose && enlargedClose.y >= 20 && enlargedClose.y + enlargedClose.height < 700);
+  assert.ok(enlargedClose && enlargedIcon && enlargedIcon.x >= enlargedClose.x && enlargedIcon.x + enlargedIcon.width <= enlargedClose.x + enlargedClose.width &&
+    Math.abs(enlargedIcon.x + enlargedIcon.width / 2 - enlargedClose.x - enlargedClose.width / 2) <= 2,
+    'The close glyph stays centered inside its touch target at 200% text.');
+  await phone.waitForTimeout(400);
+  await phone.screenshot({ path: resolve(evidence, 'global-right-menu-light-320-200.png') });
+  await lightDrawer.getByRole('button', { name: 'Close', exact: true }).tap();
+  await phone.evaluate(() => { document.documentElement.style.removeProperty('font-size'); });
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } });
+  console.log('QA checkpoint: Light menu and 320px/200% fixed Close');
   await phone.getByRole('searchbox').fill('Oasis');
   const touchRow = phone.locator('.singer-search-swipe-row').filter({ hasText: 'Wonderwall' });
   await touchRow.waitFor();
@@ -560,7 +598,7 @@ try {
   await singer.getByLabel('New playlist name').fill('At the Show');
   await exactButton('Save Song').click();
   await singer.getByText('Song saved.', { exact: true }).waitFor();
-  await exactButton('Back to Search').click();
+  await exactButton('Back to Catalog').click();
   checks.push('Disconnected Karaoke Nerds search pages, and results save without playback or a queue action.');
   await tab('Account');
   const settings = singer.locator('ion-list.singer-settings-list');
@@ -586,13 +624,13 @@ try {
   assert.equal(await settings.getByRole('switch', { name: 'KaraFun', exact: true }).count(), 0);
   assert.equal(await settings.getByRole('switch', { name: 'Party Tyme Karaoke', exact: true }).count(), 0);
   await sourcesRow.click();
-  const notificationsRow = settings.getByRole('button', { name: 'Notifications', exact: true });
+  const notificationsRow = settings.getByRole('button', { name: 'Notification Settings', exact: true });
   await notificationsRow.click();
   await settings.getByText('Device alerts require the installed Booth app for iPhone or Android.').waitFor();
   await notificationsRow.click();
-  await tab('Search');
+  await tab('Catalog');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
-  await exactButton('View profile').locator('img').waitFor();
+  await exactButton('Room and account actions').locator('img').waitFor();
   assert.equal(await singer.getByRole('group', { name: 'Filter by source' }).count(), 0);
   await singer.screenshot({ path: resolve(evidence, 'browse.png') });
   await exactButton('Clear search').click();
@@ -620,7 +658,7 @@ try {
   await agreement.check();
   await joinRoom.click();
   await nav.getByRole('tab', { name: 'Queue', exact: true }).waitFor();
-  assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'Playlists', 'Account', 'Search']);
+  assert.deepEqual(await nav.getByRole('tab').allInnerTexts(), ['Queue', 'My Music', 'Account', 'Catalog']);
   const firstRoomTip = singer.getByText('Tap the microphone in the header to open Room & Account.', { exact: true });
   await firstRoomTip.waitFor();
   await singer.screenshot({ path: resolve(evidence, 'first-room-tip.png') });
@@ -630,7 +668,7 @@ try {
   await tab('Account');
   await settings.getByRole('button', { name: 'Room Tips', exact: true }).click();
   await singer.getByText('Use Queue to see who’s singing and where your request stands.').waitFor();
-  await tab('Search');
+  await tab('Catalog');
 
   const refreshSearchRoom = async () => {
     const response = singer.waitForResponse(result => result.url().endsWith('/guest/snapshot') && result.ok());
@@ -644,10 +682,113 @@ try {
     assert.equal(await singer.locator('.singer-result-row').count(), 0);
     assert.equal(await exactButton('Load More Songs').count(), 0);
   };
+  const inbox = singer.locator('.singer-notification-center');
+  const accountNotifications = settings.locator('ion-item').filter({ has: singer.getByText('Notifications', { exact: true }) });
+  await tab('Account');
+  await accountNotifications.click();
+  await inbox.waitFor();
+  const markAllRead = inbox.getByRole('button', { name: 'Mark All Read', exact: true });
+  if (await markAllRead.count()) await markAllRead.click();
+  await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Close', exact: true }).click();
+  await inbox.waitFor({ state: 'hidden' });
+  await tab('Catalog');
+  announceIncomingOffer = true;
+  show.settings({ name: show.state().name });
+  await refreshSearchRoom();
+  const offerToast = singer.locator('.singer-notification-toast');
+  await offerToast.getByText('Song Request Received', { exact: true }).waitFor();
+  await offerToast.getByText('House Singer requested Rehearsal Song.', { exact: true }).waitFor();
+  const unreadBadge = exactButton('Room and account actions').locator('.singer-notification-badge');
+  await unreadBadge.waitFor();
+  assert.equal(await unreadBadge.textContent(), '1');
+  await singer.screenshot({ path: resolve(evidence, 'mobile-notification-toast-390.png') });
+  await offerToast.getByRole('button', { name: 'Dismiss notification', exact: true }).click();
+  await offerToast.waitFor({ state: 'hidden' });
+  await unreadBadge.waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'mobile-notification-badge-390.png') });
+  await tab('Account');
+  await singer.evaluate(() => document.addEventListener('ionModalDidPresent', event => {
+    (event.target as HTMLElement).dataset.qaPresented = 'true';
+  }, { once: true }));
+  await accountNotifications.click();
+  await singer.locator('ion-modal.singer-sheet[data-qa-presented="true"]').waitFor();
+  await inbox.getByRole('button', { name: /Mark as read.*Song Request Received.*Rehearsal Song/ }).waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'mobile-inbox-offer-390.png') });
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await singer.screenshot({ path: resolve(evidence, 'mobile-inbox-offer-320.png') });
+  await singer.setViewportSize({ width: 390, height: 844 });
+  await markAllRead.click();
+  await inbox.getByText('You’re all caught up.', { exact: true }).waitFor();
+  await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Close', exact: true }).click();
+  await unreadBadge.waitFor({ state: 'detached' });
+  await exactButton('Room and account actions').click();
+  await singer.locator('.singer-side-drawer').getByRole('button', { name: 'Notifications', exact: true }).click();
+  await inbox.getByRole('button', { name: /Song Request Received.*Rehearsal Song/ }).waitFor();
+  assert.equal(await markAllRead.count(), 0, 'The same read notification persists in the menu entry.');
+  await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Close', exact: true }).click();
+  announceIncomingOffer = false;
+  show.settings({ name: show.state().name });
+  await tab('Catalog');
+  await refreshSearchRoom();
+  checks.push('A genuine incoming offer from a compatible older host appears immediately across tabs with an unread count and remains in the same Notifications center from Account and the global menu.');
+  console.log('QA checkpoint: received offer toast, badge, Account and menu inbox');
   await idleRoomSearch();
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
   await idleRoomSearch();
+  const drawerMenu = singer.locator('.singer-side-drawer[data-side="menu"]');
+  const drawerQueue = singer.locator('.singer-side-drawer[data-side="queue"]');
+  const gestureDevice = await context.newCDPSession(singer);
+  await gestureDevice.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  async function swipeDrawer(side: 'menu' | 'queue') {
+    await singer.getByRole('heading', { name: 'Catalog', exact: true }).click();
+    const width = singer.viewportSize()!.width;
+    const start = side === 'menu' ? width - 8 : 8, direction = side === 'menu' ? -1 : 1;
+    const y = 340;
+    await gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: start, y }] });
+    for (const offset of [24, 52, 88, 118]) {
+      await gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start + direction * offset, y }] });
+    }
+    await gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  await swipeDrawer('menu');
+  await drawerMenu.waitFor();
+  await drawerMenu.getByRole('button', { name: 'Close', exact: true }).and(singer.locator(':focus')).waitFor();
+  await drawerMenu.getByRole('button', { name: 'Room Details', exact: true }).waitFor();
+  await drawerMenu.getByRole('button', { name: 'View Profile', exact: true }).waitFor();
+  await drawerMenu.getByRole('button', { name: 'My Playlists', exact: true }).waitFor();
+  await drawerMenu.getByRole('button', { name: /Invite a Friend/i }).waitFor();
+  await drawerMenu.getByRole('button', { name: 'Leave Room', exact: true }).waitFor();
+  const menuRect = await drawerMenu.boundingBox();
+  assert.ok(menuRect && menuRect.x > 0 && menuRect.x + menuRect.width >= 389, 'Global menu anchors to the right side.');
+  await singer.screenshot({ path: resolve(evidence, 'global-right-menu-390.png') });
+  await singer.keyboard.press('Escape');
+  await drawerMenu.waitFor({ state: 'hidden' });
+  await swipeDrawer('queue');
+  await drawerQueue.waitFor();
+  await drawerQueue.getByRole('heading', { name: 'Coming Up', exact: true }).waitFor();
+  await drawerQueue.getByRole('button', { name: 'Song details for Rehearsal Song', exact: true }).waitFor();
+  const queueDrawerRect = await drawerQueue.boundingBox();
+  assert.ok(queueDrawerRect && queueDrawerRect.x === 0 && queueDrawerRect.width < 390, 'Global queue anchors to the left side.');
+  await singer.screenshot({ path: resolve(evidence, 'global-left-queue-390.png') });
+  await drawerQueue.getByRole('button', { name: 'Close', exact: true }).click();
+  await drawerQueue.waitFor({ state: 'hidden' });
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await exactButton('Room and account actions').click();
+  await drawerMenu.waitFor();
+  const initialClose = await drawerMenu.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+  await drawerMenu.getByRole('button', { name: 'Leave Room', exact: true }).scrollIntoViewIfNeeded();
+  const scrolledClose = await drawerMenu.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+  assert.ok(initialClose && scrolledClose && Math.abs(initialClose.y - scrolledClose.y) <= 1 && scrolledClose.y >= 0,
+    'Close remains pinned while scrolling to the last mobile menu action.');
+  await singer.screenshot({ path: resolve(evidence, 'global-right-menu-320.png') });
+  await drawerMenu.getByRole('button', { name: 'Close', exact: true }).click();
+  await drawerMenu.waitFor({ state: 'hidden' });
+  await singer.setViewportSize({ width: 390, height: 844 });
+  await gestureDevice.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await gestureDevice.detach();
+  checks.push('Horizontal edge gestures open the right global menu and left live Queue, with compact menu scrolling, Escape dismissal and explicit close.');
+  console.log('QA checkpoint: actual left and right touch gestures with sticky drawer header');
   await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
   // Use a synthetic image fixture for the canonical artwork URL; never contact a real provider.
   await singer.route('https://i.ytimg.com/vi/RoomTest001/hqdefault.jpg', route =>
@@ -671,13 +812,14 @@ try {
   announceArtwork = false;
   await refreshSearchRoom();
   await exactButton('Close Now Playing').click();
-  await tab('Search');
+  await tab('Catalog');
   const connectedMark = exactButton('Room and account actions').locator('.singer-connected-mark');
   await connectedMark.waitFor();
   const playingWave = connectedMark.locator('.singer-playing-wave');
-  for (const section of ['Queue', 'Playlists', 'Account', 'Search']) {
+  for (const section of ['Queue', 'My Music', 'Account', 'Catalog']) {
     await tab(section);
     await playingWave.waitFor();
+    await singer.locator('.singer-workspace-dock .singer-now-mini').waitFor();
     assert.ok(await exactButton('Room and account actions').getAttribute('aria-describedby'));
     assert.equal(await playingWave.locator('span').count(), 5);
     assert.equal(await connectedMark.evaluate(mark => getComputedStyle(mark).animationName), 'singer-playing-glow');
@@ -704,8 +846,8 @@ try {
     const theme = singer.getByRole('radiogroup', { name: 'Theme color' });
     if (!await theme.isVisible()) await settings.getByRole('button', { name: /^Theme\b/ }).click();
     await theme.getByRole('radio', { name }).click();
-    await tab('Search');
-    await singer.getByRole('heading', { name: 'Search', exact: true }).click();
+    await tab('Catalog');
+    await singer.getByRole('heading', { name: 'Catalog', exact: true }).click();
     const style = await connectedMark.evaluate(mark => {
       const glyph = getComputedStyle(mark, '::before');
       return { accent: glyph.backgroundColor, mask: glyph.maskImage, glow: getComputedStyle(mark).filter };
@@ -730,7 +872,7 @@ try {
   await exactButton('Load More Songs').click();
   await lastSavedSong.waitFor();
   await tab('Queue');
-  await tab('Search');
+  await tab('Catalog');
   await lastSavedSong.waitFor();
   await exactButton('Browse Host Library').click();
   await idleRoomSearch();
@@ -743,7 +885,7 @@ try {
   await songOptions('Older Public Arrangement').waitFor();
   await songOptions('Wonderwall').click();
   await exactButton('Add to Queue').waitFor();
-  await exactButton('Back to Search').click();
+  await exactButton('Back to Catalog').click();
   await singer.getByRole('searchbox').fill('Wonderwall');
   await songOptions('Wonderwall').waitFor();
   assert.equal(await singer.getByRole('searchbox').inputValue(), 'Wonderwall');
@@ -801,7 +943,7 @@ try {
     leaveRoom.y + leaveRoom.height <= joinedMain.y + joinedMain.height, 'The last room option scrolls fully clear of the mini-player.');
   assert.equal(await exactButton('Cast Photo').count(), 0, 'A host without photo review cannot receive photos from the mobile app.');
   assert.equal(recordedPhotos, 0);
-  await tab('Search');
+  await tab('Catalog');
   checks.push('Joined Rooms groups options, supports keyboard disclosure, reaches Leave Room above the mini-player, and hides Cast Photo for legacy hosts.');
   assert.equal(await singer.getByText('Party Tyme Recording').count(), 0);
   const roomLaterResult = songOptions('Room Match 54');
@@ -819,21 +961,36 @@ try {
   const starTrack = songDetails.getByRole('button', { name: 'Star Wonderwall', exact: true });
   const saveTrack = songDetails.getByRole('button', { name: 'Save to Playlist for Wonderwall', exact: true });
   await queueTrack.waitFor();
+  await singer.locator('.singer-workspace-dock .singer-now-mini').waitFor();
   await requestForSinger.waitFor();
   await songDetails.getByRole('heading', { name: 'Wonderwall', exact: true }).and(singer.locator(':focus')).waitFor();
   assert.equal(await singer.locator('ion-modal').count(), 0, 'Song actions do not depend on presenting an overlay.');
   assert.equal(await singer.getByRole('searchbox').count(), 0, 'Search is hidden on the details screen.');
   await singer.screenshot({ path: resolve(evidence, 'song-actions.png') });
-  const [queueRect, offerRect, starRect, saveRect] = await Promise.all([
-    queueTrack.boundingBox(), requestForSinger.boundingBox(), starTrack.boundingBox(), saveTrack.boundingBox(),
+  const favoriteArtist = songDetails.getByRole('button', { name: 'Favorite Artist', exact: true });
+  await favoriteArtist.waitFor();
+  const [queueRect, offerRect, starRect, saveRect, favoriteRect] = await Promise.all([
+    queueTrack.boundingBox(), requestForSinger.boundingBox(), starTrack.boundingBox(), saveTrack.boundingBox(), favoriteArtist.boundingBox(),
   ]);
-  assert.ok(queueRect && offerRect && starRect && saveRect);
-  assert.ok(offerRect.y - queueRect.y - queueRect.height >= 12, 'The queue and audience request buttons need a visible vertical gap.');
+  assert.ok(queueRect && offerRect && starRect && saveRect && favoriteRect);
+  assert.ok(starRect.y - queueRect.y - queueRect.height >= 8, 'The queue and save actions need a visible vertical gap.');
+  assert.ok(offerRect.y - favoriteRect.y - favoriteRect.height >= 8, 'Request for a singer follows favorite artist with a clear gap.');
   assert.ok(Math.abs(offerRect.width - queueRect.width) <= 1 && Math.abs(offerRect.x - queueRect.x) <= 1,
     'Request for a singer is a full-width secondary action aligned with Add to Queue.');
-  assert.ok(starRect.y - offerRect.y - offerRect.height >= 8, 'Save actions need room below the audience request.');
+  assert.ok(favoriteRect.y - saveRect.y - saveRect.height >= 8, 'Favorite artist follows the save actions.');
   assert.ok(saveRect.x - starRect.x - starRect.width >= 8 && Math.abs(starRect.height - saveRect.height) <= 2,
     'Star and Save to Playlist need matching heights and a visible horizontal gap.');
+  assert.equal(await queueTrack.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(19, 120, 58)');
+  assert.equal(await requestForSinger.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(7, 9, 13)');
+  assert.equal(await favoriteArtist.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(98, 24, 235)');
+  await favoriteArtist.click();
+  const removeArtist = songDetails.getByRole('button', { name: 'Remove Favorite Artist', exact: true });
+  await removeArtist.waitFor();
+  assert.equal(await removeArtist.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(245, 197, 66)');
+  await songDetails.getByText('Favorite artists updated.', { exact: true }).waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'song-actions-favorite.png') });
+  await removeArtist.click();
+  await favoriteArtist.waitFor();
   const roomScroll = singer.locator('.singer-workspace-main');
   const originalViewport = singer.viewportSize();
   assert.ok(originalViewport);
@@ -869,10 +1026,11 @@ try {
     action: 'offer', versionId: 'youtube_Video123456', targetId: 'fixture-singer',
   })));
   checks.push('The full-width singer offer expands in place, cancels back to the opener, and preserves the selected singer through a rejected offer and retry.');
+  console.log('QA checkpoint: song action hierarchy and retryable singer offer');
   await exactButton('Star Wonderwall').click();
   await singer.getByRole('button', { name: 'Remove Wonderwall from starred songs', pressed: true }).waitFor();
   assert.equal(show.state().queue.length, 0);
-  await exactButton('Back to Search').click();
+  await exactButton('Back to Catalog').click();
   await songOptions('Wonderwall').and(singer.locator(':focus')).waitFor();
   await singer.getByRole('searchbox').focus();
   await roomLaterResult.scrollIntoViewIfNeeded();
@@ -902,7 +1060,7 @@ try {
   await refreshed;
   await laterDetails.waitFor();
   assert.ok(await exactButton('Add to Queue').isEnabled(), 'The page-two song remains queueable after a background refresh.');
-  await exactButton('Back to Search').click();
+  await exactButton('Back to Catalog').click();
   await roomLaterResult.and(singer.locator(':focus')).waitFor();
   assert.equal(await roomScroll.locator('.singer-result-row').count(), 56);
   assert.ok(Math.abs(await roomScroll.evaluate(element => element.scrollTop) - laterScroll) <= 2,
@@ -911,12 +1069,44 @@ try {
   await laterDetails.waitFor();
   await exactButton('Increase key').click();
   await exactButton('Increase key').click();
-  await exactButton('Decrease speed').click();
+  await exactButton('Decrease tempo').click();
   await singer.getByText('+2 st', { exact: true }).waitFor();
   await singer.getByText('95%', { exact: true }).waitFor();
-  await exactButton('Remember Key & Speed').click();
-  await singer.getByText('Song preferences saved for next time.', { exact: true }).waitFor();
-  await exactButton('Back to Search').click();
+  const keyGroup = laterDetails.getByRole('group', { name: 'Key', exact: true });
+  const tempoGroup = laterDetails.getByRole('group', { name: 'Tempo', exact: true });
+  const [keyBounds, tempoBounds] = await Promise.all([keyGroup.boundingBox(), tempoGroup.boundingBox()]);
+  assert.ok(keyBounds && tempoBounds && Math.abs(keyBounds.y - tempoBounds.y) <= 1 &&
+    tempoBounds.x >= keyBounds.x + keyBounds.width, 'Key and Tempo use the same row on a standard phone.');
+  await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-390.png') });
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await keyGroup.scrollIntoViewIfNeeded();
+  const [compactKey, compactTempo] = await Promise.all([keyGroup.boundingBox(), tempoGroup.boundingBox()]);
+  assert.ok(compactKey && compactTempo && Math.abs(compactKey.y - compactTempo.y) <= 1 &&
+    compactTempo.x >= compactKey.x + compactKey.width, 'Key and Tempo use the same row at 320px with normal text.');
+  for (const group of [keyGroup, tempoGroup]) {
+    const fits = await group.evaluate(element => {
+      const steppers = element.querySelector('.singer-adjustment-stepper')!;
+      const [minus, output, plus] = Array.from(steppers.children).map(child => child.getBoundingClientRect());
+      const bounds = element.getBoundingClientRect();
+      return minus.width >= 44 && plus.width >= 44 && minus.height >= 44 && plus.height >= 44 &&
+        minus.left >= bounds.left && plus.right <= bounds.right + 1 && output.left >= minus.right &&
+        output.right <= plus.left && steppers.scrollWidth <= steppers.clientWidth + 1;
+    });
+    assert.ok(fits, 'Both compact adjustment controls retain 44px targets, independent readable values and no horizontal overflow.');
+  }
+  await singer.locator('.singer-workspace-dock .singer-now-mini').waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-320.png') });
+  const compactRequest = laterDetails.getByRole('button', { name: 'Request for a singer', exact: true });
+  await compactRequest.scrollIntoViewIfNeeded();
+  await singer.locator('.singer-workspace-main').evaluate(element => element.scrollBy(0, 20));
+  const [requestBounds, dockBounds] = await Promise.all([compactRequest.boundingBox(), singer.locator('.singer-workspace-dock').boundingBox()]);
+  assert.ok(requestBounds && dockBounds && requestBounds.y + requestBounds.height <= dockBounds.y - 10,
+    'The last song action scrolls clear of the fixed mini-player and navigation with breathing room at 320px.');
+  await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-320-scrolled.png') });
+  await singer.setViewportSize(originalViewport);
+  assert.equal(await exactButton('Remember Key & Speed').count(), 0);
+  await singer.getByText('Key and tempo remembered.', { exact: true }).waitFor();
+  await exactButton('Back to Catalog').click();
   await roomLaterResult.click();
   await singer.getByText('+2 st', { exact: true }).waitFor();
   await singer.getByText('95%', { exact: true }).waitFor();
@@ -963,6 +1153,7 @@ try {
   ambiguousStage = false;
   await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   checks.push('Queue, own turn and requests, the now-playing card, and title-only rotation entries open shared details with verified or explicitly selected versions.');
+  console.log('QA checkpoint: automatic key and tempo persistence and exact recording queue');
   await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
   const background = await singer.locator('.singer-stage-art').evaluate(async element => {
     const match = /url\("([^"]+)"\)/.exec(getComputedStyle(element).backgroundImage);
@@ -993,7 +1184,7 @@ try {
   await exactButton('Withdraw').click();
   await singer.getByText('Request withdrawn.', { exact: true }).waitFor();
   assert.equal(await singer.getByText('Your turn · #1', { exact: true }).count(), 0);
-  await tab('Playlists');
+  await tab('My Music');
   await singer.getByRole('button', { name: 'At the Show 2 songs' }).click();
   const playlistSong = singer.getByRole('button', { name: /^Song details for Wonderwall/ });
   await singer.screenshot({ path: resolve(evidence, 'joined-playlist-song-rows.png') });
@@ -1009,22 +1200,23 @@ try {
   assert.equal(show.start()?.songId, 'youtube_Video123456');
   show.finish();
   await singer.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await tab('Playlists');
-  await exactButton('Back to Playlists').click();
+  await tab('My Music');
+  await exactButton('Back to My Music').click();
   const completedSong = singer.getByRole('region', { name: 'Performance history' }).getByRole('button', { name: /^Song details for Wonderwall/ });
   await completedSong.waitFor();
   await singer.screenshot({ path: resolve(evidence, 'performance-history-song.png') });
   await completedSong.click();
   await exactButton('Add to Queue').waitFor();
-  await exactButton('Back to Playlists').click();
+  await exactButton('Back to My Music').click();
   await completedSong.and(singer.locator(':focus')).waitFor();
-  await tab('Search');
+  await tab('Catalog');
   await singer.locator('#singer-mini-song').click();
   await exactButton('Add to Queue').waitFor();
-  await exactButton('Back to Search').click();
+  await exactButton('Back to Catalog').click();
   await singer.locator('#singer-mini-song').and(singer.locator(':focus')).waitFor();
   assert.equal(await singer.getByRole('searchbox').inputValue(), 'Oasis', 'Playlist lookup preserves the independent search.');
   checks.push('Saved playlist tracks, completed performance history, and the mini-player open shared details, restore focus on Back, and request the exact host recording without changing Search.');
+  console.log('QA checkpoint: playlist/history/mini-player navigation and exact queue recording');
   // A failed snapshot must mark the cached view stale without dropping the singer or replaying a command.
   await openRoomDetails();
   const snapshotRoute = '**/guest/snapshot';
@@ -1051,7 +1243,7 @@ try {
   await exactButton('Refresh').click();
   await tab('Queue');
   await singer.getByText(/Live room rotation requires a compatible/).waitFor();
-  await tab('Search');
+  await tab('Catalog');
   assert.equal(await exactButton('Party Tyme Karaoke').count(), 1);
   checks.push('The host subscription gate is independent of live stage support; older room projections retain request management.');
 
@@ -1074,7 +1266,7 @@ try {
   await exactButton('Leave Room').click();
   await singer.getByRole('heading', { name: 'Favorite Rooms', exact: true }).waitFor();
   await singer.screenshot({ path: resolve(evidence, 'favorite-rooms-390.png') });
-  await tab('Search');
+  await tab('Catalog');
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await singer.getByRole('searchbox').fill('Oasis');
   await singer.getByText('Wonderwall', { exact: true }).waitFor();
@@ -1083,7 +1275,7 @@ try {
   checks.push('Nearby suggestion requires explicit join, match 56 is available after loading more, real relay requests reach the host, and public search resumes after leaving without inheriting room sources.');
   checks.push('Room actions send applause through the relay, and the song screen forwards key and speed with the selected recording.');
   await singer.reload();
-  await tab('Playlists');
+  await tab('My Music');
   await singer.getByRole('button', { name: 'Starred Songs 1 song', exact: true }).waitFor();
   await singer.getByRole('button', { name: 'At the Show 2 songs' }).click();
   const tracks = singer.locator('ion-reorder-group.singer-playlist-tracks > ion-item-sliding');
@@ -1188,6 +1380,7 @@ try {
   await exactButton('Favorites for the Show 1 song').waitFor();
   assert.equal(await exactButton('After the Show 1 song').count(), 0);
   checks.push('Playlist actions start hidden and reveal Delete on the trailing side. Keyboard reorder and deletion survive reload. Title editing selects the heading text, retains heading styling, and supports Escape and persistent custom and Starred renames.');
+  console.log('QA checkpoint: reconnection and local playlist editing/reload');
   await tab('Rooms');
   await singer.getByRole('region', { name: 'Recently Joined', exact: true }).getByRole('button', { name: slug, exact: true }).click();
   const returningSheet = singer.locator('ion-modal.singer-sheet');
@@ -1210,14 +1403,14 @@ try {
   assert.equal(await agreement.count(), 0);
   await joinRoom.click();
   checks.push('Recently Joined and manual HTTPS links remember the current Room Rules for the same singer after reload. A different guest name prompts for agreement.');
-  await tab('Search');
+  await tab('Catalog');
   await idleRoomSearch();
   await openRoomDetails();
   stopPolling.abort();
   await polling;
   await hostPost('close', room);
   await exactButton('Refresh').click();
-  await singer.getByText('This show is no longer available.', { exact: true }).waitFor();
+  await singer.getByRole('main').getByText('This show is no longer available.', { exact: true }).waitFor();
   checks.push('Mobile and browser guests star songs without queueing. Starred playlists are scoped to the singer and persist across reload.');
   checks.push('Profile and playlists survive reload, a manual HTTPS room link works, and closed rooms return to browse mode.');
   assert.deepEqual(errors, []);

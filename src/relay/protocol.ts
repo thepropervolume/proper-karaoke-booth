@@ -10,6 +10,7 @@ import { isGuestCatalogVersion, parseGuestCatalogRequest } from '../domain/guest
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { isRoomRulesVersion, parseGuestRoomRules } from '../domain/room-rules';
+import { parseSingerInboxEvents } from '../domain/singer-inbox';
 export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'song-invitations', 'cohost', 'account-contact', 'moderation'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
@@ -21,7 +22,8 @@ export const REQUEST_STATUSES = ['pending', 'accepted', 'staged', 'playing', 'co
 export type HostOpen = { slug: string; openId: string };
 export type RoomIdentity = { roomId: string; generation: string };
 export type GuestRequest = { operation: RelayOperation; payload: Record<string, unknown>; session?: string };
-export type GuestResponse = { status: 200 | 400 | 409; body: Record<string, unknown> | null };
+export type GuestResponse = { status: 200 | 400 | 409; body: Record<string, unknown> | null;
+  privateProfileLinks?: import('../domain/room-profile-links').RoomProfileMetadata };
 export type HostReply = RoomIdentity & { responses: { requestId: string; status: 200 | 400 | 409; body: unknown }[] };
 
 const BAD_TEXT = /[\x00-\x1f\x7f\ufffd]/u;
@@ -113,9 +115,11 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
       case 'snapshot': {
         const rules = trustedGuestMetadata && input.roomRules === true;
         const accepted = rules && Object.hasOwn(input, 'roomRulesVersion');
-        const fields = [...(rules ? ['roomRules'] : []), ...(accepted ? ['roomRulesVersion'] : [])];
+        const inbox = trustedGuestMetadata && input.singerInbox === true;
+        const fields = [...(rules ? ['roomRules'] : []), ...(accepted ? ['roomRulesVersion'] : []), ...(inbox ? ['singerInbox'] : [])];
         if (!exact(input, fields) || accepted && !isRoomRulesVersion(input.roomRulesVersion)) return null;
-        payload = { ...(rules ? { roomRules: true } : {}), ...(accepted ? { roomRulesVersion: input.roomRulesVersion } : {}) };
+        payload = { ...(rules ? { roomRules: true } : {}), ...(accepted ? { roomRulesVersion: input.roomRulesVersion } : {}),
+          ...(inbox ? { singerInbox: true } : {}) };
         break;
       }
       case 'join': {
@@ -222,7 +226,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
   includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true,
-  includeCatalogSourceFilter = true, includeSongInvitations = true): GuestResponse | null {
+  includeCatalogSourceFilter = true, includeSongInvitations = true, includeSingerInbox = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -242,7 +246,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         body = { shared: input.shared };
         break;
       case 'cohost':
-        body = projectCoHostReply(input); if (!body) return null;
+        body = projectCoHostReply(input, false); if (!body) return null;
         break;
       case 'admission':
         if (!domainId(input.showId) || !domainId(input.hostEpoch) || !integer(input.revision)) return null;
@@ -260,11 +264,11 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}) }; break;
       }
       case 'song-offers': case 'song-invitations':
-        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input, op === 'song-invitations');
+        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input, op === 'song-invitations', false);
         if (!body) return null;
         break;
       case 'moderation':
-        body = parseRoomModerationReply(input); if (!body) return null;
+        body = parseRoomModerationReply(input, false); if (!body) return null;
         break;
       case 'snapshot': {
         const catalog = songs(input.catalog, includeSources, includeMetadata);
@@ -292,13 +296,16 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ids.add(request.id); requests.push({ id: request.id, versionId: request.versionId, status: request.status,
             ...(includeSources && metadata ? { title: request.title, artist: request.artist } : {}) });
         }
-        const stage = includeRotation && input.stage !== undefined ? projectGuestStage(input.stage) : undefined;
+        const stage = includeRotation && input.stage !== undefined ? projectGuestStage(input.stage, false) : undefined;
         if (stage === null) return null;
         const roomRules = includeRoomRules && input.roomRules !== undefined ? parseGuestRoomRules(input.roomRules) : undefined;
         if (roomRules === null) return null;
+        const singerInbox = includeSingerInbox && input.singerInbox !== undefined ? parseSingerInboxEvents(input.singerInbox, false) : undefined;
+        if (singerInbox === null) return null;
         body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision, singerId: input.singerId, singerName: input.singerName,
           catalog, catalogNextOffset: input.catalogNextOffset, requests, ...(stage ? { stage } : {}),
           ...(roomRules ? { roomRules } : {}),
+          ...(singerInbox ? { singerInbox } : {}),
           ...(includeCatalogOrder && (input.catalogOrder === 'recent' || input.catalogOrder === 'title') ? { catalogOrder: input.catalogOrder } : {}),
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}),
           ...(includeCatalogSourceFilter && input.catalogSourceFilter === true ? { catalogSourceFilter: true } : {}),

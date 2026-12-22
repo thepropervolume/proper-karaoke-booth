@@ -1,3 +1,15 @@
+.settings-dialog.dj-direct-alert-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  overflow: auto;
+  form { gap: 1rem; max-height: none; }
+  form > * { flex-shrink: 0; }
+  textarea { min-height: 6rem; resize: vertical; }
+  .dj-alert-count { align-self: flex-end; color: var(--muted); margin-top: -.65rem; font-size: .85rem; }
+  .settings-actions { position: static; }
+  .dj-alert-receipts { display: grid; gap: .6rem; }
+  .dj-alert-receipts ul { margin: 0; padding-inline-start: 1.2rem; display: grid; gap: .45rem; }
+  .dj-alert-failed { color: var(--danger); }
+}
 .settings-dialog {
   width: min(76rem, calc(100vw - 2rem));
   max-width: calc(100vw - 2rem);

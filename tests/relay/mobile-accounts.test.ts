@@ -16,6 +16,21 @@ import { PUBLIC_PROFILE_RULES_VERSION, type PublicProfileSafetyAction } from '..
 import { PublicProfileSafetyError, publicProfileDigest, type PublicProfileSafety } from '../../src/relay/public-profile-safety';
 
 class MemoryAccounts implements AccountStore {
+  usernamesEnabled = false;
+  private readonly customUsernames = new Map<number, string>();
+  async accountByUsername(username: string) {
+    return [...this.accounts.values()].find(account => this.customUsernames.get(account.id) === username) ?? null;
+  }
+  async username(accountId: number) { return this.customUsernames.get(accountId) ?? null; }
+  async saveUsername(tokenHash: string, username: string | null, now: () => number): Promise<'saved' | 'taken' | 'unauthorized'> {
+    const account = await this.session(tokenHash, now());
+    if (!account) return 'unauthorized';
+    const other = username && await this.accountByUsername(username);
+    if (other && other.id !== account.id) return 'taken';
+    if (username) this.customUsernames.set(account.id, username);
+    else this.customUsernames.delete(account.id);
+    return 'saved';
+  }
   redeemSite?: AccountStore['redeemSite'];
   profileDetails?: AccountStore['profileDetails'];
   saveProfileDetails?: AccountStore['saveProfileDetails'];
@@ -86,6 +101,42 @@ class MemoryAccounts implements AccountStore {
     return account;
   }
 }
+
+test('custom usernames are private email defaults, uniquely canonical and accepted alongside email on sign-in and recovery', async () => {
+  const store = new MemoryAccounts();
+  const sent: string[] = [];
+  const links: string[] = [];
+  const service = new MobileAccounts(store, async (email, _type, token) => { sent.push(email); links.push(token); });
+  const call = (action: string, body?: unknown, token?: string) =>
+    service.handle(action, body === undefined ? 'GET' : 'POST', body, token, 'loopback', () => true);
+  const password = 'synthetic fixture password';
+  const register = async (email: string) => (await call('password/register', { email, name: 'Test', password })).body as { token: string };
+  assert.equal((await call('register', { email: 'first@example.test', name: 'Test', password })).status, 202);
+  const first = (await call('link/redeem', { token: links.at(-1), password })).body as { token: string };
+  const second = await register('second@example.test');
+  assert.equal((await call('username', undefined, first.token)).status, 503, 'Older schemas retain email login.');
+  assert.equal((await call('password/login', { email: 'first@example.test', password })).status, 200);
+  store.usernamesEnabled = true;
+  assert.equal((await call('username')).status, 401);
+  assert.deepEqual((await call('username', undefined, first.token)).body, { username: 'first@example.test', custom: false });
+  for (const username of ['', 'ab', 'another@example.test', 'abc\n', '-bad', 'ⓐlias', 'a'.repeat(31)]) {
+    assert.equal((await call('username', { username }, first.token)).status, 400);
+  }
+  assert.deepEqual((await call('username', { username: 'Quiet-Singer' }, first.token)).body, { username: 'quiet-singer', custom: true });
+  assert.equal((await call('username', { username: 'QUIET-SINGER' }, second.token)).status, 409);
+  for (const email of ['quiet-singer', 'QUIET-SINGER', 'first@example.test']) {
+    const result = await call('password/login', { email, password });
+    assert.equal(result.status, 200);
+    assert.deepEqual((result.body as { account: unknown }).account, { email: 'first@example.test', name: 'Test' });
+  }
+  assert.equal((await call('password/login', { email: 'not-taken', password })).status, 401);
+  assert.equal((await call('password/login', { email: 'quiet-singer', password: 'wrong' })).status, 401);
+  assert.equal((await call('link', { email: 'QUIET-SINGER', purpose: 'reset' })).status, 202);
+  assert.equal(sent.at(-1), 'first@example.test');
+  assert.deepEqual((await call('username', { username: 'first@example.test' }, first.token)).body, { username: 'first@example.test', custom: false });
+  assert.equal((await call('password/login', { email: 'quiet-singer', password })).status, 401);
+  assert.deepEqual((await call('username', { username: 'Quiet-Singer' }, second.token)).body, { username: 'quiet-singer', custom: true });
+});
 
 test('an authenticated name edit becomes the account name returned on later devices', async () => {
   const email = 'name@example.test', name = 'Before', password = 'synthetic fixture password';

@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { canSubmitGuestPhoto, SingerClient, takeInvitation, type GuestView } from './client';
 import { ROOM_RULES_VERSION } from '../domain/room-rules';
+import { SingerProfileName, SingerProfileNames } from './SingerProfileName';
 import { SingerSongOfferComposer, SingerSongOffers } from './SingerSongOffers';
 import { SingerRoomModeration, type SingerOfferReport } from './SingerRoomModeration';
 import { SingerRoomRulesAgreement } from './SingerRoomRules';
@@ -76,7 +77,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
       <button disabled={view.busy || !rulesAgreed}>{view.joinUncertain ? 'Retry joining' : 'Join the show'}</button>
       <p>Your access lasts only for this open page. Ask the host for a new link if you close it.</p>
     </form> : <>
-      <div className="singer-toolbar"><strong>{view.snapshot ? `Hello, ${view.snapshot.singerName}!` : 'Connecting to the show…'}</strong>
+      <div className="singer-toolbar"><strong>{view.snapshot ? <>Hello, <SingerProfileName name={view.snapshot.singerName} profileSlug={view.snapshot.singerProfileSlug} />!</> : 'Connecting to the show…'}</strong>
         <button disabled={view.busy} onClick={() => void client.refresh(setView)}>Refresh</button>
         <button disabled={view.busy} onClick={() => void client.reconnect(setView)}>Reconnect</button>
         {view.snapshot && <button type="button" aria-expanded={!!safety} aria-controls={safety ? safetyRegion : undefined}
@@ -145,7 +146,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
         {!!view.snapshot.stage?.queue.some(turn => turn.participating) && <section>
           <h2>Your group turns</h2>
           <ul>{view.snapshot.stage.queue.filter(turn => turn.participating).map(turn =>
-            <li key={turn.position}><strong>{turn.title}</strong> · {turn.singer} · Queue position {turn.position}</li>)}</ul>
+            <li key={turn.position}><strong>{turn.title}</strong> · <SingerProfileNames label={turn.singer} performers={turn.performers} /> · Queue position {turn.position}</li>)}</ul>
         </section>}
         <section><h2>Song library</h2><label>Search host library<input type="search" disabled={!view.snapshot} maxLength={200} value={query} onChange={event => {
           const value = event.target.value;

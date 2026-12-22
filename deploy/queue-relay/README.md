@@ -16,7 +16,7 @@ For account deletion, stage `account-deletion.html` and its same-origin styleshe
 
 For native room links and website password association, generate the four public association files with `node deploy/queue-relay/build-mobile-associations.mjs release/mobile-associations`. Set `KARABOOTH_APPLE_APP_ID_PREFIX` to the prefix of the signed iOS app's `application-identifier` entitlement and `KARABOOTH_ANDROID_APP_SIGNING_SHA256` to the SHA-256 fingerprints of Google Play's **app signing key certificates**. Use the colon-separated format for each fingerprint and delimit multiple fingerprints with commas. Include the active classical and post-quantum certificates and the previous app signing certificate used for older Android devices when Play uses hybrid signing. The Play upload key signs uploads and has a different role. These public files contain app identifiers and certificate fingerprints. Keep signing private keys and profiles in the existing protected signing setup.
 
-Install the queue host's two files from its generated `.well-known/` directory into the root-owned, runtime-read-only `/opt/tpv-queue-relay/mobile-associations/` directory. Install the apex host's two files at `https://thepropervolume.com/.well-known/` via the website deployment. Merge any existing entries under their respective services. The queue host association claims `/join/*` for room links. The apex host association advertises credential sharing with KaraBooth. Verify all four URLs return HTTP 200 with `Content-Type: application/json` and the correct body without redirects or access challenges. Apple's signed iOS App ID and provisioning profile need the Associated Domains capability.
+Install the queue host's two files from its generated `.well-known/` directory into the root-owned, runtime-read-only `/opt/tpv-queue-relay/mobile-associations/` directory. Install the apex host's two files at `https://thepropervolume.com/.well-known/` via the website deployment. Merge any existing entries under their respective services. The queue host association claims `/join/*` for room links and the exact `/native/spotify/callback` path for optional native Spotify authorization. The apex host association advertises credential sharing with KaraBooth. Verify all four URLs return HTTP 200 with `Content-Type: application/json` and the correct body without redirects or access challenges. Apple's signed iOS App ID and provisioning profile need the Associated Domains capability.
 
 Deploy the `/join/<room>` browser fallback before distributing a desktop host that generates the new QR link. Without link handling, a QR opens the same room on the mobile web app. The legacy `/<room>` and `/app/?room=<room>` invitations retain their existing browser behavior. On iOS and Android, verify the installed release can receive a QR link at cold launch and in the foreground, and that the link respects the current Room Rules and singer identity. Verify saving and refilling a disposable account from the shared website domain with the platform password manager.
 
@@ -264,6 +264,23 @@ existing schema-scoped runtime grant covers the new table. Keep the existing
 secrets and take a private backup before upgrading. Check that an authenticated
 session can read and update only its own profile.
 
+The additive `booth_account_usernames` table stores only explicitly selected
+custom handles, unique across accounts and normalized to lowercase. Existing
+and new accounts without a handle use their canonical email as their private
+username; migration does not copy it into a publicly searchable field. Apply
+the reviewed idempotent `booth-accounts.sql` and verify the runtime's existing
+CRUD grant covers the new table before enabling username editing.
+Authenticated GET/POST `/v1/mobile/account/username` reads or updates only the
+signed-in account's handle; setting the account's own email removes the custom
+handle. Password authentication accepts handles or email and preserves
+the existing email-verification rules. A legacy schema retains email sign-in.
+Custom handles remain undiscoverable until the exact profile is approved for
+publication. The custom handle is included in the reviewed projection digest;
+an edit makes an earlier approval stale. `GET /v1/mobile/account/public-name/<handle>`
+applies the same publication and account block policy as lookup by opaque slug.
+No account email is exposed by that lookup. Rollback preserves the custom handle
+table; an earlier server may accept email sign-in only.
+
 One-time setup on Linode III:
 
 1. Keep the existing relay secrets and install the reviewed `booth-accounts.sql`
@@ -405,7 +422,8 @@ privacy/rules publication, and disposable tests below are verified.
 
 Use a private Linux operator account and separate local MySQL principal
 `tpv_public_profile_reviewer`. Grant only the necessary account ID/name,
-profile bio/photo and Songbook projection source columns, safety-table reads,
+profile bio/photo, Songbook projection source columns and the custom username
+(`SELECT (account_id,username)` on `booth_account_usernames`), safety-table reads,
 review approval/suspension writes and report resolution/retention writes.
 The reviewer only locks the review row, so the account, profile, and Songbook
 tables need column-scoped SELECT privileges. Review writes can be limited to

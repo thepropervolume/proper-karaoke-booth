@@ -80,6 +80,7 @@ import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/gues
 import { karaFunAccountReady, karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
+import { DjAlertDispatcher, type DjAlertRoom } from './dj-direct-alerts';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
 import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
@@ -4739,6 +4740,22 @@ else {
   ipcMain.handle('host:remote-invite', (event, ttl: unknown) => { guardHost(event.sender.id); return remoteHost.createInvitation(ttl); });
   ipcMain.handle('host:remote-revoke-invites', event => { guardHost(event.sender.id); return remoteHost.revokeInvitations(); });
   ipcMain.handle('host:remote-revoke-guest', (event, singerId: unknown) => { guardHost(event.sender.id); return remoteHost.revokeGuest(singerId); });
+  const djAlerts = new DjAlertDispatcher(() => {
+    const localHost = remoteHost, local = localHost.status(), onlineHost = internetQueue, online = onlineHost?.status();
+    const rooms: DjAlertRoom[] = [];
+    if (local.room === 'open' && local.roomId) rooms.push({ key: 'lan:' + local.roomId, label: 'LAN', available: true,
+      guests: local.guests, send: alert => localHost.sendDjAlert(alert) });
+    const onlineKey = onlineHost?.djAlertRoomKey();
+    if (onlineHost && onlineKey && online) rooms.push({ key: onlineKey, label: 'Internet', available: !!online.joinUrl,
+      guests: online.guests, send: alert => onlineHost.sendDjAlert(alert) });
+    return rooms;
+  });
+  ipcMain.handle('host:dj-alert-recipients', event => {
+    guardHost(event.sender.id); return djAlerts.context();
+  });
+  ipcMain.handle('host:send-dj-alert', (event, input: unknown) => {
+    guardHost(event.sender.id); return djAlerts.send(input);
+  });
   ipcMain.handle('host:desktop-update-status', event => {
     guardHost(event.sender.id);
     return desktopUpdates?.status() ?? { phase: 'unavailable', message: 'Update checks are unavailable for this build.' };

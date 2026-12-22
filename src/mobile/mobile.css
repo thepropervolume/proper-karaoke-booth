@@ -738,6 +738,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scroll-padding-block-end: 1rem;
   inline-size: 100%;
   max-inline-size: var(--singer-width);
   margin-inline: auto;
@@ -829,6 +830,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 
 .singer-brand-action {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
@@ -1218,8 +1220,8 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   position: relative;
   overflow: hidden;
   min-block-size: 60px;
-  inline-size: calc(100% - max(.75rem, var(--singer-safe-left)) - max(.75rem, var(--singer-safe-right)));
-  margin: .42rem max(.75rem, var(--singer-safe-right)) .42rem max(.75rem, var(--singer-safe-left));
+  inline-size: min(100%, var(--singer-width));
+  margin: 0 auto .45rem;
   padding: .45rem .6rem .56rem;
   border-inline-start-width: 1px;
   border-radius: .8rem;
@@ -1240,16 +1242,28 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 .singer-now-progress::-webkit-progress-bar { background: var(--line); }
 .singer-now-progress::-webkit-progress-value { background: var(--accent); }
-.singer-workspace-dock { flex: none; inline-size: 100%; background: var(--bg); }
-.singer-workspace-dock > nav { border-block-start: 1px solid var(--line); }
+.singer-workspace-dock {
+  flex: none;
+  inline-size: 100%;
+  background: var(--bg);
+  padding-inline: max(10px, var(--singer-safe-left)) max(10px, var(--singer-safe-right));
+  padding-block-end: calc(6px + var(--singer-safe-bottom));
+}
+.singer-workspace-dock > nav {
+  max-inline-size: var(--singer-width);
+  margin-inline: auto;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
 .singer-tab-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: stretch;
   max-inline-size: var(--singer-width);
   margin-inline: auto;
-  padding-inline: max(.3rem, var(--singer-safe-left)) max(.3rem, var(--singer-safe-right));
-  padding-block-end: var(--singer-safe-bottom);
+  padding: .15rem;
 }
 .singer-tab-bar[data-cohost='true'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .singer-tab-bar > button {
@@ -1257,24 +1271,24 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: .3rem;
+  gap: .16rem;
   min-inline-size: 0;
-  min-block-size: max(58px, 3.6rem);
-  padding: .45rem .13rem;
+  min-block-size: max(48px, 3.35rem);
+  padding: .22rem .08rem;
   border: 0;
-  border-radius: 0;
+  border-radius: 20px;
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: .8125rem;
-  font-weight: 400;
+  font-size: .75rem;
+  font-weight: 700;
   line-height: 1.2;
   white-space: normal;
 }
 .singer-tab-bar > button span { max-inline-size: 100%; overflow-wrap: anywhere; text-align: center; }
-.singer-tab-bar > button[aria-selected='true'] { color: var(--accent); }
+.singer-tab-bar > button[aria-selected='true'] { color: var(--accent); background: rgba(var(--accent-rgb), .12); }
 .singer-tab-bar > button:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
-.singer-tab-bar ion-icon { flex: none; font-size: 1.45rem; }
+.singer-tab-bar ion-icon { flex: none; font-size: 1.35rem; }
 
 /* Give enlarged labels a second row when four complete names cannot fit. */
 @container (max-width: 17rem) {
@@ -1375,6 +1389,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 .singer-account-view > .singer-ion-action { margin-block-start: .65rem; }
 .singer-settings-list {
+  display: block;
   --ion-item-background: var(--panel);
   --ion-item-color: var(--text);
   padding: 0;
@@ -1536,12 +1551,22 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-song-screen {
   --song-action-height: max(48px, 3.25rem);
 }
-.singer-song-screen .singer-screen-heading { flex-wrap: nowrap; }
+.singer-song-screen .singer-screen-heading { flex-wrap: wrap; }
+.singer-song-screen .singer-brand-action { margin-inline-start: auto; }
 .singer-song-screen .singer-screen-heading h1 { min-inline-size: 0; font-size: 1.9rem; line-height: 1.12; }
 .singer-song-screen .singer-screen-heading h1:focus { outline: none; }
 .singer-sheet-scroll { --background: var(--bg); --color: var(--text); }
 .singer-sheet-body { padding: 1.45rem max(1rem, env(safe-area-inset-right, 0px)) calc(1.25rem + env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px)); }
-.singer-sheet-full .singer-sheet-body { padding-block-start: max(1.45rem, env(safe-area-inset-top, 0px)); }
+.singer-sheet-full .singer-sheet-body { padding-block-start: 0; }
+.singer-sheet-full .singer-sheet-heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  padding-block-start: max(1.45rem, var(--ion-safe-area-top, env(safe-area-inset-top, 0px)));
+  padding-block-end: .55rem;
+  background: var(--bg);
+}
+.singer-sheet-full .singer-sheet-scroll::part(scroll) { scroll-padding-block-start: calc(4.5rem + var(--ion-safe-area-top, env(safe-area-inset-top, 0px))); }
 .singer-sheet-heading { display: flex; align-items: center; gap: .7rem; margin-block-end: .6rem; }
 .singer-sheet-heading h2 { flex: 1; min-inline-size: 0; margin: 0; color: var(--text); font-size: 1.74rem; font-weight: 900; overflow-wrap: anywhere; }
 .singer-sheet p { color: var(--muted); }
@@ -1578,6 +1603,16 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-song-actions .mobile-save-playlist > button {
   min-block-size: var(--song-action-height);
 }
+.singer-workspace .singer-queue-action {
+  --background: #13783a;
+  --background-activated: #106531;
+  --background-focused: #13783a;
+  --border-color: #13783a;
+  --color: #fffff3;
+  --color-activated: #fffff3;
+  --color-focused: #fffff3;
+  --ripple-color: #fffff3;
+}
 .singer-workspace :is(.song-offers-button, .singer-secondary-action, .singer-primary-action) {
   inline-size: 100%;
   min-block-size: var(--song-action-height, 52px);
@@ -1589,6 +1624,12 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   font-weight: 500;
 }
 .singer-workspace :is(.song-offers-primary, .singer-primary-action) { background: var(--action-fill); color: var(--action-ink); }
+.singer-workspace .singer-favorite-artist-action { background: #6218eb; color: #fffff3; border-color: #6218eb; }
+.singer-workspace .singer-favorite-artist-remove { background: #f5c542; color: #151a24; border-color: #f5c542; }
+.singer-workspace .singer-song-offer-last .song-offers-button[data-offer-kind='request'] {
+  background: #07090d; color: #fffff3; border-color: #61748a;
+}
+.singer-song-feedback { margin-block: .25rem 0; padding-block-start: .25rem; }
 .singer-workspace :is(.song-offers-cancel, .singer-text-action) { background: transparent; border-color: transparent; color: var(--accent); }
 .singer-workspace .singer-destructive-action { background: transparent; border-color: transparent; color: var(--danger); }
 .singer-workspace .song-offers-actions, .singer-workspace .song-offer-request { display: grid; gap: .75rem; }
@@ -1613,20 +1654,19 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: .25rem .75rem;
-  margin: 0;
+  margin: .5rem 0 0;
   padding-block-start: .75rem;
   border-block-start: 1px solid var(--line);
   font-size: .9375rem;
 }
 .singer-song-details dt { color: var(--muted); }
 .singer-song-details dd { margin: 0; overflow-wrap: anywhere; text-align: end; }
-.singer-request-adjustments { display: grid; gap: .45rem; margin: .75rem 0; }
-.singer-request-adjustments > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(3.65rem, auto) auto;
-  gap: .25rem;
-  align-items: center;
-}
+.singer-request-adjustments { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .65rem; margin: .75rem 0; }
+.singer-request-adjustments > div { display: grid; gap: .3rem; min-inline-size: 0; }
+.singer-adjustment-label { font-size: .94rem; color: var(--text); font-weight: 700; }
+.singer-adjustment-stepper { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: .25rem; align-items: center; }
+.singer-adjustment-stepper > button { min-inline-size: 44px; min-block-size: 44px; padding: 0; }
+.singer-adjustment-reset { grid-column: 1 / -1; justify-self: start; min-block-size: 44px; }
 .singer-request-adjustments output { color: var(--muted); font-size: .875rem; text-align: center; }
 .singer-room-menu .singer-list-link[data-tone='danger'] :is(.singer-copy, ion-icon) { color: var(--danger); }
 .singer-room-menu .singer-list-link[data-tone='success'] :is(.singer-copy, ion-icon) { color: #82eed8; }
@@ -1679,3 +1719,43 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-artwork-full > button { justify-self: end; background: #202838; border-color: #566c85; color: white; margin-block-start: var(--ion-safe-area-top,0px); }
 .singer-artwork-full > img { min-block-size: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
 .singer-artwork-full > p { margin: 0 0 var(--ion-safe-area-bottom,0px); text-align: center; }
+
+.singer-side-drawer {
+  position: fixed;
+  inset: var(--drawer-top, 0px) 0 auto auto;
+  margin: 0;
+  width: min(88vw, 360px);
+  max-width: 100%;
+  height: var(--drawer-height, 100dvh);
+  max-height: 100%;
+  overflow: hidden;
+  padding: max(16px, var(--singer-safe-top)) max(16px, var(--singer-safe-right)) max(16px, var(--singer-safe-bottom)) max(16px, var(--singer-safe-left));
+  box-sizing: border-box;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.singer-side-drawer[data-side='queue'] { inset-inline: 0 auto; border-inline-start: 0; border-inline-end: 1px solid var(--line); }
+.singer-side-drawer[open] { display: flex; flex-direction: column; }
+.singer-side-drawer-body { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding-block-end: .5rem; }
+.singer-side-drawer::backdrop { background: rgba(0, 0, 0, .56); }
+.singer-side-drawer-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-block-end: 1rem; }
+.singer-side-drawer-heading h2 { margin: 0; font-size: 1.45rem; overflow-wrap: anywhere; }
+.singer-drawer-section { margin-block-end: 1.25rem; }
+.singer-drawer-section h3 { margin: 0 0 .65rem; color: var(--muted); font-size: .95rem; overflow-wrap: anywhere; }
+.singer-drawer-section .singer-invite-actions { margin-block-start: .6rem; }
+
+.singer-workspace[data-keyboard="true"] .singer-workspace-dock { display: none; }
+
+.singer-side-drawer .singer-settings-list { margin: 0; }
+.singer-drawer-close {
+  display: grid; place-items: center; flex: none; width: 48px; height: 48px;
+  background: var(--panel-raised); color: var(--text); border: 0; border-radius: 50%;
+  padding: 0; line-height: 1; font-size: 24px;
+}
+.singer-drawer-close ion-icon { inline-size: 24px; block-size: 24px; }
+.singer-drawer-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.singer-song-requests > .singer-adjustment-feedback { margin: 0 0 .35rem; color: var(--muted); font-size: .9rem; }
