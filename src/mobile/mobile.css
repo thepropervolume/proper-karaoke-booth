@@ -1388,6 +1388,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 }
 .singer-account-view > .singer-ion-action { margin-block-start: .65rem; }
 .singer-settings-list {
+  display: block;
   --ion-item-background: var(--panel);
   --ion-item-color: var(--text);
   padding: 0;
@@ -1747,7 +1748,7 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 
 .singer-workspace[data-keyboard="true"] .singer-workspace-dock { display: none; }
 
-.singer-side-drawer .singer-settings-list { display: block; margin: 0; }
+.singer-side-drawer .singer-settings-list { margin: 0; }
 .singer-drawer-close {
   display: grid; place-items: center; flex: none; width: 48px; height: 48px;
   background: var(--panel-raised); color: var(--text); border: 0; border-radius: 50%;
