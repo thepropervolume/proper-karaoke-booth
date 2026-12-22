@@ -27,7 +27,7 @@ try {
   await context.addInitScript(({ first, rotated, replacement, owner, newOwner, data }) => {
     localStorage.setItem('tpv-mobile-account-session', first);
     localStorage.setItem('tpv-mobile-welcome-complete', 'yes');
-    let permission = 'prompt', sequence = 0;
+    let permission = 'prompt', sequence = 0, nativeBackEnabled = false;
     const listeners = new Map(), calls = [];
     window.fixtureCalls = calls;
     window.fixturePushConfigured = false;
@@ -39,7 +39,7 @@ try {
       PluginHeaders: [
         header('TPVBackgroundPush', ['status']),
         header('PushNotifications', ['checkPermissions', 'requestPermissions', 'register', 'unregister', 'createChannel', 'removeListener'], ['addListener']),
-        header('App', ['getState', 'getLaunchUrl', 'removeListener'], ['addListener']),
+        header('App', ['getState', 'getLaunchUrl', 'removeListener', 'toggleBackButtonHandler'], ['addListener']),
         header('SystemBars', ['setStyle']),
         header('LocalNotifications', ['checkPermissions', 'requestPermissions', 'areEnabled', 'schedule']),
         header('CapacitorHttp', ['request']),
@@ -48,6 +48,7 @@ try {
         if (plugin === 'App') {
           if (method === 'getState') return { isActive: true };
           if (method === 'getLaunchUrl') return undefined;
+          if (method === 'toggleBackButtonHandler') { nativeBackEnabled = options.enabled; return {}; }
         }
         if (method === 'removeListener') { listeners.delete(options.callbackId); return; }
         if (plugin === 'TPVBackgroundPush') {
@@ -95,12 +96,30 @@ try {
         return Promise.resolve(id);
       },
     };
+    Object.assign(window, {
+      fixtureBackEnabled: () => nativeBackEnabled,
+      fixtureAndroidBack: () => {
+        if (!nativeBackEnabled) return false;
+        for (const { event, cb } of listeners.values()) if (event === 'backButton') cb({ canGoBack: true });
+        document.dispatchEvent(new Event('backbutton'));
+        return true;
+      },
+    });
   }, { first, rotated, replacement, owner, newOwner, data: EMPTY_SONGBOOK });
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/app/?rooms=1#view=profile');
   await page.getByRole('heading', { name: 'Taylor Test', exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.fixtureBackEnabled()), false);
   await page.getByText('Notifications', { exact: true }).click();
+  await page.getByRole('heading', { name: 'Notifications', exact: true }).waitFor();
+  await page.waitForFunction(() => window.fixtureBackEnabled());
+  assert.equal(await page.evaluate(() => window.fixtureAndroidBack()), true);
+  await page.getByRole('heading', { name: 'Notifications', exact: true }).waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !window.fixtureBackEnabled());
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Notifications');
+  assert.equal(await page.evaluate(() => window.fixtureAndroidBack()), false);
+  await page.getByText('Notification Settings', { exact: true }).click();
   const control = page.getByRole('region', { name: 'Background alerts' });
   const enable = control.getByRole('button', { name: 'Enable Background Alerts' });
   const calls = () => page.evaluate(() => window.fixtureCalls);
@@ -149,5 +168,5 @@ try {
   await control.getByText('Background alerts are off on this device.').waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-background-push-consent-v1')), null);
   assert.deepEqual(errors, []);
-  console.log('Integrated native fixture: unconfigured gate, storage failure rollback, same-account rotation, account replacement and disable verified.');
+  console.log('Integrated native fixture: Notifications Back/focus, root Back release, unconfigured gate, storage rollback, account rotation and disable verified.');
 } finally { await browser.close(); }
