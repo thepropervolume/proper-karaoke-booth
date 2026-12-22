@@ -239,6 +239,14 @@ try {
   await bio.fill('I like a duet.');
   await usernameField.scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'mobile-username-editor-390.png') });
+  if (!useWebKit) {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await bio.scrollIntoViewIfNeeded();
+    assert.ok(await profileForm.evaluate(element => element.scrollWidth <= element.clientWidth));
+    await button('Discard Changes').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: resolve(evidence, 'mobile-username-editor-320.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
   const fileChooser = page.waitForEvent('filechooser');
   await button('Choose Photo').click();
   await (await fileChooser).setFiles({
