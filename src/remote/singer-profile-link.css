@@ -25,3 +25,7 @@ button.singer-profile-link, a.singer-profile-link {
   padding: 0 0 .45rem 3rem;
   border-block-end: 1px solid var(--line);
 }
+
+.singer-profile-next-row .singer-profile-link,
+.singer-profile-row-copy:not(.singer-now-copy) .singer-profile-link,
+.singer-room-profile-roster .singer-profile-link { min-block-size: 44px; }

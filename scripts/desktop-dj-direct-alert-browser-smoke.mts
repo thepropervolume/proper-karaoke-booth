@@ -20,7 +20,7 @@ import {DjDirectAlertButton} from '../../src/renderer/DjDirectAlerts';
 import {Icon} from '../../src/renderer/Icon';
 const sent: unknown[]=[];
 Object.assign(window,{sent});
-const bridge={recipients:async()=>[{singerId:'demo-singer-1',name:'Taylor'},{singerId:'demo-singer-2',name:'Jamie'}],
+const bridge={recipients:async()=>[{singerId:'demo-singer-1',name:'Taylor',roomLabel:'LAN'},{singerId:'demo-singer-2',name:'Taylor',roomLabel:'Internet'}],
  send:async(input:any)=>{sent.push(input);if(sent.length===1)throw new Error('Temporary network interruption. Try again.');return {recipients:input.target?1:2}}};
 createRoot(document.getElementById('root')!).render(<div className="app"><header className="topbar"><div className="topbar__identity"><h1>Friday Night Karaoke</h1></div><div className="topbar__status">Player ready</div><div className="topbar__actions"><DjDirectAlertButton bridge={bridge}/><button className="icon-button" aria-label="Preferences"><Icon name="settings"/></button></div></header></div>);
 `);
@@ -35,7 +35,8 @@ try{
  await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort());
  await page.goto(base+'/release/desktop-dj-direct-alert/index.html');
  await page.getByRole('button',{name:'DJ Direct Alerts'}).click();
- await page.getByRole('option',{name:'Taylor'}).waitFor({state:'attached'});
+ await page.getByRole('option',{name:'Taylor · LAN'}).waitFor({state:'attached'});
+ await page.getByRole('option',{name:'Taylor · Internet'}).waitFor({state:'attached'});
  await page.getByLabel('Message').fill('Our next round starts at 8 PM. Get your songs ready!');
  await page.screenshot({path:resolve(evidence,'all-night-1000.png')});
  await page.getByRole('button',{name:'Send Alert'}).click();

@@ -4742,9 +4742,15 @@ else {
   ipcMain.handle('host:remote-revoke-guest', (event, singerId: unknown) => { guardHost(event.sender.id); return remoteHost.revokeGuest(singerId); });
   ipcMain.handle('host:dj-alert-recipients', event => {
     guardHost(event.sender.id);
-    const online = internetQueue?.status();
-    return [...new Map([...remoteHost.status().guests, ...(online?.joinUrl ? online.guests : [])]
-      .map(singer => [singer.singerId, singer])).values()];
+    const local = remoteHost.status(), online = internetQueue?.status();
+    const recipients = new Map<string, { singerId: string; name: string; roomLabel: string }>();
+    for (const singer of local.room === 'open' ? local.guests : [])
+      recipients.set(singer.singerId, { singerId: singer.singerId, name: singer.name, roomLabel: 'LAN' });
+    for (const singer of online?.joinUrl ? online.guests : []) {
+      const previous = recipients.get(singer.singerId);
+      recipients.set(singer.singerId, { singerId: singer.singerId, name: singer.name, roomLabel: previous ? 'LAN and Internet' : 'Internet' });
+    }
+    return [...recipients.values()];
   });
   ipcMain.handle('host:send-dj-alert', (event, input: unknown) => {
     guardHost(event.sender.id);

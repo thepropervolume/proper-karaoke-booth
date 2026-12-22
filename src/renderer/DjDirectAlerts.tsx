@@ -3,8 +3,10 @@ import { Icon } from './Icon';
 import { Tooltip } from './Tooltip';
 import type { DjDirectAlert, DjDirectAlertReceipt } from '../domain/singer-inbox';
 
+type DjAlertRecipient = { singerId: string; name: string; roomLabel?: string };
+
 export type DjDirectAlertsBridge = {
-  recipients(): Promise<{ singerId: string; name: string }[]>;
+  recipients(): Promise<DjAlertRecipient[]>;
   send(input: DjDirectAlert): Promise<DjDirectAlertReceipt>;
 };
 
@@ -19,7 +21,7 @@ export function DjDirectAlertButton({ bridge }: { bridge: DjDirectAlertsBridge }
 
 export function DjDirectAlertDialog({ bridge, onClose }: { bridge: DjDirectAlertsBridge; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [recipients, setRecipients] = useState<{ singerId: string; name: string }[] | undefined>();
+  const [recipients, setRecipients] = useState<DjAlertRecipient[] | undefined>();
   const [target, setTarget] = useState(''), [message, setMessage] = useState('');
   const [sending, setSending] = useState(false), [receipt, setReceipt] = useState<number>();
   const [error, setError] = useState('');
@@ -49,6 +51,13 @@ export function DjDirectAlertDialog({ bridge, onClose }: { bridge: DjDirectAlert
     setMessage(body); setCommandId(crypto.randomUUID()); setError('');
   }
 
+  const labels = (recipients ?? []).map(singer => {
+    const duplicates = recipients?.filter(other => other.name.trim().toLowerCase() === singer.name.trim().toLowerCase()) ?? [];
+    if (duplicates.length < 2) return singer.name;
+    const sameRoom = duplicates.filter(other => other.roomLabel === singer.roomLabel).sort((a, b) => a.singerId.localeCompare(b.singerId));
+    const context = singer.roomLabel ?? 'Room';
+    return singer.name + ' · ' + context + (sameRoom.length > 1 ? ' #' + (sameRoom.findIndex(other => other.singerId === singer.singerId) + 1) : '');
+  });
   return <dialog ref={dialog} className="settings-dialog dj-direct-alert-dialog" aria-labelledby="dj-direct-alert-title"
     onCancel={event => { event.preventDefault(); if (!sending) onClose(); }}>
     <form onSubmit={event => void send(event)}>
@@ -59,7 +68,7 @@ export function DjDirectAlertDialog({ bridge, onClose }: { bridge: DjDirectAlert
         <select autoFocus value={target} disabled={!recipients?.length || sending || receipt !== undefined}
           onChange={event => { setTarget(event.target.value); setCommandId(crypto.randomUUID()); setError(''); }}>
           <option value="">All joined singers</option>
-          {recipients?.map(singer => <option key={singer.singerId} value={singer.singerId}>{singer.name}</option>)}
+          {recipients?.map((singer, index) => <option key={singer.singerId} value={singer.singerId}>{labels[index]}</option>)}
         </select>
       </label>
       <label>Message
