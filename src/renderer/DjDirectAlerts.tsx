@@ -80,7 +80,7 @@ export function DjDirectAlertDialog({ bridge, onClose }: { bridge: DjDirectAlert
     onCancel={event => { event.preventDefault(); close(); }}>
     <form onSubmit={event => void send(event)}>
       <h2 id="dj-direct-alert-title">DJ Direct Alerts</h2>
-      <p>Send a message to a singer or everyone who has joined the rooms available when you opened this alert.</p>
+      <p>Send to one singer or everyone currently joined to the rooms available when you opened this alert.</p>
       {recipients && !recipients.length && <p role="status">No singers have joined an available room.</p>}
       <label>Send to
         <select ref={picker} value={target} disabled={!recipients?.length || attempted}

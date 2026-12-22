@@ -38,10 +38,12 @@ test('partial DJ alert returns each durable receipt, retries only failed scope w
     { roomLabel: 'Internet', status: 'failed', retryable: true, message: 'Too many alerts were sent. Try again shortly.' },
   ]);
   lan.value.guests = [];
+  // The failed original generation can include newly joined singers at its first successful broadcast.
+  net.value.guests = [...net.value.guests, guest('singer-new', 'Jamie')];
   net.fail(false);
   assert.deepEqual(dispatcher.send(draft).rooms, [
     { roomLabel: 'LAN', status: 'persisted', recipients: 1 },
-    { roomLabel: 'Internet', status: 'persisted', recipients: 2 },
+    { roomLabel: 'Internet', status: 'persisted', recipients: 3 },
   ]);
   assert.equal(lan.calls.length, 1);
   assert.equal(net.calls.length, 2);
