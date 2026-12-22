@@ -18,3 +18,10 @@ button.singer-profile-link, a.singer-profile-link {
 .singer-profile-row-copy > small { color: var(--muted); font-size: .875rem; line-height: 1.3; overflow-wrap: anywhere; }
 .singer-now-copy > small { padding-inline-start: .25rem; }
 .singer-room-profile-roster { padding-inline-start: 0; list-style: none; display: grid; gap: .3rem; }
+
+.singer-profile-next-row > .singer-list-link { border-block-end: none; }
+.singer-profile-next-row > p {
+  margin: 0;
+  padding: 0 0 .45rem 3rem;
+  border-block-end: 1px solid var(--line);
+}

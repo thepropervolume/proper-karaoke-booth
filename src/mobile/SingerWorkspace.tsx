@@ -1448,8 +1448,10 @@ export function SingerWorkspace({
             {!kiosk && <SingerPhotoSubmission client={room.client} view={confirmedView(guest)} listen={listener} />}
           </div>
           {next && <section className="singer-playing-next"><h2>Up Next</h2>
-            <ListLink icon={listOutline} title={next.title} subtitle={!kiosk && next.performers?.some(item => item.profileSlug) ? next.artist : next.singer || next.artist} onClick={opener => openReferencedSong(rotationReference(next), opener)} />
-            {!kiosk && next.performers?.some(item => item.profileSlug) && <p><SingerProfileNames label={next.singer} performers={next.performers} onOpen={openRoomProfile} /></p>}
+            <div className={!kiosk && next.performers?.some(item => item.profileSlug) ? 'singer-profile-next-row' : undefined}>
+              <ListLink icon={listOutline} title={next.title} subtitle={!kiosk && next.performers?.some(item => item.profileSlug) ? next.artist : next.singer || next.artist} onClick={opener => openReferencedSong(rotationReference(next), opener)} />
+              {!kiosk && next.performers?.some(item => item.profileSlug) && <p><SingerProfileNames label={next.singer} performers={next.performers} onOpen={openRoomProfile} /></p>}
+            </div>
           </section>}
         </> : <div className="singer-search-help">
           <p className="mobile-quiet">{joined ? 'The stage is between songs.' : 'Join a room to see its stage.'}</p>
