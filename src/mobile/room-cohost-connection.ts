@@ -27,6 +27,7 @@ function projectShow(show: CoHostShow): CohostSnapshot {
       title: playback.title,
       artist: playback.artist,
       singers: performers(playback.singerIds).map(singer => singer.name),
+      performers: performers(playback.singerIds),
       status: playback.status,
       positionSeconds: playback.position,
       durationSeconds: playback.duration,

@@ -1,3 +1,4 @@
+import { SingerProfileName, type OpenSingerProfile } from './SingerProfileName';
 import React, { useId, useRef, useState } from 'react';
 import { SONG_OFFER_BONUS, type SongInvitationMode } from '../domain/song-offers';
 import type { GuestView, SingerClient, Song } from './client';
@@ -10,7 +11,7 @@ const statusLabels = { offered: 'Waiting for a reply', open: 'Open to other sing
   claimed: 'Accepted', fulfilled: 'Completed', closed: 'Closed' };
 const locked = (view: GuestView) => view.busy || view.uncertain || view.connection !== 'live';
 
-export function SingerSongOfferComposer({ client, view, listen, song, requestLast = false }: Props & { song: Song; requestLast?: boolean }) {
+export function SingerSongOfferComposer({ client, view, listen, song, requestLast = false, onOpenProfile }: Props & { song: Song; requestLast?: boolean; onOpenProfile?: OpenSingerProfile }) {
   const board = view.songOffers;
   type OfferKind = 'request' | SongInvitationMode;
   const [mode, setMode] = useState<OfferKind | null>(null);
@@ -58,12 +59,13 @@ export function SingerSongOfferComposer({ client, view, listen, song, requestLas
       if (await client.offerSong(song.id, target.id, listen, open === 'request' ? undefined : open)) setSent({ mode: open, name: target.name });
       else setError(client.state().message || 'This request could not be sent.');
     }}>
-      {sender ? <p className="song-offers-note">Requesting as {sender}</p> : <p className="song-offers-note">Join with a display name to send a request.</p>}
+      {sender ? <p className="song-offers-note">Requesting as <SingerProfileName name={sender} profileSlug={view.snapshot?.singerProfileSlug} onOpen={onOpenProfile} /></p> : <p className="song-offers-note">Join with a display name to send a request.</p>}
       {eligibleSingers.length ? <>
         <label>Choose a singer<select value={target?.id ?? ''} disabled={locked(view)} onChange={event => setTargetId(event.target.value)}>
           <option value="">Select a singer</option>
           {eligibleSingers.map(singer => <option key={singer.id} value={singer.id}>{singer.name}</option>)}
         </select></label>
+        {target?.profileSlug && <p><SingerProfileName name={target.name} profileSlug={target.profileSlug} onOpen={onOpenProfile} /></p>}
         {open !== 'request' && board.singers.length !== eligibleSingers.length &&
           <p className="song-offers-note">Only singers using an available, compatible KaraBooth app are listed.</p>}
         <p className="song-offers-note">{open === 'request' ? 'They get the first chance to sing it. If they decline, other singers can claim it.'
@@ -79,9 +81,10 @@ export function SingerSongOfferComposer({ client, view, listen, song, requestLas
   </div>;
 }
 
-export function SingerSongOffers({ client, view, listen, onReport, onOpenSong }: Props & {
+export function SingerSongOffers({ client, view, listen, onReport, onOpenSong, onOpenProfile }: Props & {
   onReport?: (offer: SingerOfferReport) => void;
   onOpenSong?: OpenSingerSong;
+  onOpenProfile?: OpenSingerProfile;
 }) {
   const board = view.songOffers;
   if (!board) return null;
@@ -104,9 +107,9 @@ export function SingerSongOffers({ client, view, listen, onReport, onOpenSong }:
       <h2>Requests for you</h2>
       <ul>{incoming.map(offer => <li key={offer.id}>
         {songTitle({ title: offer.title, artist: offer.artist })}
-        <p className="song-offers-note">{offer.mode === 'duet' ? offer.requester + ' invited you to sing this together. Accept to request it as a duet.'
-          : offer.mode === 'challenge' ? offer.requester + ' challenged you to perform this song. Accept to request it for yourself.'
-            : offer.requester + ' requested this song for you. Declining opens it to other singers.'}</p>
+        <p className="song-offers-note"><SingerProfileName name={offer.requester} profileSlug={offer.requesterProfileSlug} onOpen={onOpenProfile} />{offer.mode === 'duet' ? ' invited you to sing this together. Accept to request it as a duet.'
+          : offer.mode === 'challenge' ? ' challenged you to perform this song. Accept to request it for yourself.'
+            : ' requested this song for you. Declining opens it to other singers.'}</p>
         <div className="song-offers-actions">
           <button type="button" className="song-offers-button song-offers-primary" disabled={locked(view)}
             onClick={() => void client.respondToSongOffer(offer.id, 'accept', listen)}>
@@ -122,7 +125,7 @@ export function SingerSongOffers({ client, view, listen, onReport, onOpenSong }:
       <h2>Open Requests</h2>
       <ul>{available.map(offer => <li key={offer.id}>
         {songTitle({ title: offer.title, artist: offer.artist })}
-        <p className="song-offers-note">Requested by {offer.requester}</p>
+        <p className="song-offers-note">Requested by <SingerProfileName name={offer.requester} profileSlug={offer.requesterProfileSlug} onOpen={onOpenProfile} /></p>
         <button type="button" className="song-offers-button" disabled={locked(view)}
           onClick={() => void client.respondToSongOffer(offer.id, 'claim', listen)}>Claim request</button>
         {reportButton({ id: offer.id, title: offer.title })}
@@ -133,7 +136,7 @@ export function SingerSongOffers({ client, view, listen, onReport, onOpenSong }:
       <ul>{sent.map(offer => <li key={offer.id}>
         {onOpenSong ? songTitle({ title: offer.title, artist: offer.artist }) : <strong>{offer.title}</strong>}
         <span>{offer.mode === 'duet' ? 'Duet · ' : offer.mode === 'challenge' ? 'Challenge · ' : ''}
-          {offer.target ? offer.target + ' · ' : ''}{statusLabels[offer.status]}</span>
+          {offer.target && <><SingerProfileName name={offer.target} profileSlug={offer.targetProfileSlug} onOpen={onOpenProfile} /> · </>}{statusLabels[offer.status]}</span>
       </li>)}</ul>
     </details>}
     {board.pointsEnabled && <p className="song-offers-note">For ordinary song requests, the requester and singer each earn {SONG_OFFER_BONUS} bonus points when the song is completed.</p>}

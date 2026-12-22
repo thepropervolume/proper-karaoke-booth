@@ -134,11 +134,16 @@ export class MobileAccounts {
     return account ? await this.publicProfiles.reference(account.id) : undefined;
   }
 
+  async publicProfileReference(ownerId: number, viewerId?: number): Promise<string | undefined> {
+    if (!this.publicProfilesAvailable || !this.publicProfiles?.reference) return undefined;
+    return this.publicProfiles.reference(ownerId, viewerId);
+  }
+
   async coHostAccountKey(token: string): Promise<string | undefined> {
     return (await this.roomAccount(token))?.accountKey;
   }
 
-  async roomAccount(token: string): Promise<{ accountKey: string; email?: string; verifiedEmail?: string } | undefined> {
+  async roomAccount(token: string): Promise<{ accountId: number; accountKey: string; email?: string; verifiedEmail?: string } | undefined> {
     if (!PROOF.test(token)) return undefined;
     const account = await this.store.session(hash(token), this.now());
     if (!account) return undefined;
@@ -146,7 +151,7 @@ export class MobileAccounts {
     // Site-only accounts originate in the trusted website's verified member gateway.
     // Booth v1 verifiers come from email-link redemption; v2 signups are self-declared.
     const verified = account.passwordHash === SITE_ONLY_PASSWORD || /^v1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(account.passwordHash);
-    return { accountKey: hash('tpv-cohost-account-v1:' + account.id), email, ...(verified && email ? { verifiedEmail: email } : {}) };
+    return { accountId: account.id, accountKey: hash('tpv-cohost-account-v1:' + account.id), email, ...(verified && email ? { verifiedEmail: email } : {}) };
   }
 
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {

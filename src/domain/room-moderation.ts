@@ -1,3 +1,5 @@
+import { isProfileSlug } from './room-profile-links';
+
 export const ROOM_REPORT_REASONS = {
   harassment: 'Harassment or bullying',
   threats: 'Threats or hate',
@@ -13,7 +15,7 @@ export const ROOM_MODERATION_HOST_HEADER = 'x-tpv-room-moderation';
 
 export type RoomReportReason = keyof typeof ROOM_REPORT_REASONS;
 export type RoomReportTarget = { kind: 'singer' | 'offer' | 'photo'; id: string };
-export type RoomModerationMember = { id: string; name: string };
+export type RoomModerationMember = { id: string; name: string; profileSlug?: string };
 export type RoomModerationPhoto = RoomModerationMember & { displayedAt: number };
 export type RoomModerationView = {
   members: RoomModerationMember[];
@@ -74,14 +76,14 @@ function validName(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 100 && !!value.trim() && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
 }
 
-function parseMembers(value: unknown): RoomModerationMember[] | null {
+function parseMembers(value: unknown, includeProfileLinks = false): RoomModerationMember[] | null {
   if (!Array.isArray(value) || value.length > MAX_MODERATION_MEMBERS) return null;
   const rows: RoomModerationMember[] = [];
   const seen = new Set<string>();
   for (const item of value) {
-    if (!record(item) || !exact(item, ['id', 'name']) || !id(item.id) || seen.has(item.id) || !validName(item.name)) return null;
+    if (!record(item) || !exact(item, ['id', 'name', ...(Object.hasOwn(item, 'profileSlug') ? ['profileSlug'] : [])]) || !id(item.id) || seen.has(item.id) || !validName(item.name) || includeProfileLinks && item.profileSlug !== undefined && !isProfileSlug(item.profileSlug)) return null;
     seen.add(item.id);
-    rows.push({ id: item.id, name: item.name });
+    rows.push({ id: item.id, name: item.name, ...(includeProfileLinks && isProfileSlug(item.profileSlug) && { profileSlug: item.profileSlug }) });
   }
   return rows;
 }
@@ -100,11 +102,11 @@ function parsePhotos(value: unknown): RoomModerationPhoto[] | null {
   return photos;
 }
 
-export function parseRoomModerationReply(value: unknown): RoomModerationReply | null {
+export function parseRoomModerationReply(value: unknown, includeProfileLinks = true): RoomModerationReply | null {
   if (!record(value) || !record(value.view) || !exact(value.view, ['members', 'blocked', 'photos'])) return null;
   const hasReceipt = Object.hasOwn(value, 'receipt');
   if (!exact(value, hasReceipt ? ['view', 'receipt'] : ['view'])) return null;
-  const members = parseMembers(value.view.members);
+  const members = parseMembers(value.view.members, includeProfileLinks);
   const blocked = parseMembers(value.view.blocked);
   const photos = parsePhotos(value.view.photos);
   if (!members || !blocked || !photos) return null;

@@ -14,6 +14,10 @@ import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
+import { ROOM_PROFILE_LINKS_HEADER, ROOM_PROFILE_LINKS_HOST_HEADER } from '../../src/domain/room-profile-links';
+import { parseGuestSnapshot } from '../../src/remote/guest-response';
+import { parseSongOfferBoard } from '../../src/domain/song-offers';
+import { parseRoomModerationReply } from '../../src/domain/room-moderation';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
 import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
@@ -76,6 +80,109 @@ test('room rules acknowledgements and screening capability are projected only to
   assert.equal(oldClient.photoReviewRequired, undefined);
   assert.equal((await sendSnapshot(guestHeaders, {})).roomRules, undefined);
 }));
+
+test('negotiated real host room profile references follow verified accounts, consent and pair blocks, without breaking old peers', async () => {
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const proof1 = 'm'.repeat(43), proof2 = 'n'.repeat(43), proof3 = 'o'.repeat(43);
+  const sessions = new Map([proof1, proof2, proof3].map((proof, i) => [hash(proof),
+    { id: i + 1, name: 'Fixture ' + (i + 1), email: 'fixture' + i + '@example.test', passwordHash: SITE_ONLY_PASSWORD }]));
+  const slug = 's'.repeat(43), alternate = 't'.repeat(43);
+  let blocked = false;
+  const empty = async () => null, noop = async () => {};
+  const accounts = new MobileAccounts({
+    account: empty, registerPassword: empty, link: empty, redeem: empty, saveName: empty, issueFromSession: empty,
+    session: async digest => sessions.get(digest) ?? null, addSession: async () => false, deleteAccount: async () => false,
+    addLink: noop, removeLink: noop, removeSession: noop, songbookEnabled: true,
+    getSongbook: async () => { throw new Error('Unused'); }, saveSongbook: async () => { throw new Error('Unused'); },
+  }, noop, Date.now, undefined, {
+    reference: async (owner, viewer) => owner === 1 && !(viewer === 2 && blocked) ? slug : owner === 3 ? alternate : undefined,
+    readPublic: empty, status: async () => ({ publication: 'private', consent: false, blocked: [] }),
+    mutate: async () => { blocked = true; return {}; },
+  });
+  await fixture(async call => {
+    const store = new Store<ShowState>(':memory:');
+    try {
+      const initial = createInitialState('show-00001', 'epoch-0001');
+      initial.versions.push({ id: 'version-example', title: 'Example song', artist: 'Example artist', rating: 'clean' });
+      store.save(initial);
+      const authority = store.openRemoteQueue(() => ({ ...DEFAULT_SETTINGS, boothName: 'Fixture DJ and Karaoke', autoApprove: true }), () => {},
+        undefined, undefined, undefined, undefined, undefined,
+        () => ({ timeline: { generation: null, position: 0, duration: 0, seekable: false, seeking: false }, preparingVersionIds: new Set() }));
+      const identity = await (await call('/v1/relay/host/open', { slug: 'profile-room', openId: randomUUID() }, { token })).json()
+        .then(({ roomId, generation }) => ({ roomId, generation }));
+      const room = new RemoteRelayScope(authority, {}, undefined, () => identity), invitation = room.createInvitation(60_000);
+      const modern = { [ROOM_PROFILE_LINKS_HOST_HEADER]: '1', [ROOM_MODERATION_HOST_HEADER]: '1', [ROOM_RULES_HOST_HEADER]: '1' };
+      const guestModern = { [ROOM_PROFILE_LINKS_HEADER]: '1', 'x-tpv-guest-rotation': '1', 'x-tpv-song-offers': '1' };
+      const poll = (hostHeaders: Record<string, string | string[]> = modern, owner = token) =>
+        call('/v1/relay/host/poll', identity, { token: owner, headers: hostHeaders });
+      const endpoint = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
+      const forward = async (op: string, body: unknown, session?: string, guestHeaders: Record<string, string> = guestModern,
+        hostHeaders = modern, expectProfiles = false, spoof = false) => {
+        const pending = call(endpoint + op, body, { origin, token: session, headers: guestHeaders });
+        const { requests } = await (await poll(hostHeaders)).json() as { requests: InternetGuestCall[] };
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].operation, op);
+        assert.equal(requests[0].profileLinks, expectProfiles ? true : undefined);
+        const reply = await dispatchInternetGuestCallAsync(room.authority, requests[0], () => invitation);
+        assert.equal(reply.status, 200);
+        if (spoof) {
+          const raw = reply.body as { stage: { queue: { singer: string; profileSlug?: string }[] }; singerProfileSlug?: string; roomBrand?: string };
+          raw.singerProfileSlug = alternate;
+          raw.roomBrand = 'Spoofed brand';
+          raw.stage.queue[0].profileSlug = alternate;
+        }
+        const replyResult = await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token });
+        assert.equal(replyResult.status, 200, 'Relay reply rejected ' + op + ': ' + await replyResult.text() + ' ' + JSON.stringify(reply.body));
+        const response = await pending;
+        assert.equal(response.status, 200);
+        const json = await response.text();
+        assert.doesNotMatch(json, /profileLinks|participant|accountKey|example\.test/);
+        return JSON.parse(json);
+      };
+      assert.equal((await poll()).status, 200);
+      assert.equal((await poll(modern, second)).status, 403);
+      assert.equal((await poll({ [ROOM_PROFILE_LINKS_HOST_HEADER]: ['1','1'] })).status, 400);
+      await forward('admission', {}, undefined, { [REMOTE_SINGER_IDENTITY_HEADER]: '1' });
+      const firstJoin = { joinId: randomUUID(), resumeSecret: hash(randomUUID()).slice(0, 43), name: 'Fixture Artist', expectedRevision: store.load()!.revision };
+      const join = (body: typeof firstJoin, accountProof?: string) => forward('join', body, undefined, {
+        [REMOTE_SINGER_IDENTITY_HEADER]: '1', [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION,
+        ...(accountProof && { 'x-tpv-cohost-account': accountProof }),
+      });
+      const artist = await join(firstJoin, proof1);
+      const viewer = await join({ ...firstJoin, name: 'Fixture Fan', joinId: randomUUID(), resumeSecret: hash(randomUUID()).slice(0,43), expectedRevision: store.load()!.revision }, proof2);
+      // Replaying a prior join with a different valid account cannot associate
+      // that new account with the original performer's public profile.
+      const replay = await join(firstJoin, proof3);
+      assert.equal(replay.singerId, artist.singerId);
+      const snapshot = parseGuestSnapshot(await forward('snapshot', {}, replay.session, guestModern, modern, true));
+      assert.equal(snapshot.singerProfileSlug, slug);
+      assert.equal(snapshot.roomBrand, 'Fixture DJ and Karaoke');
+      const command = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
+        expectedRevision: store.load()!.revision, versionId: 'version-example' };
+      await forward('request', { command }, replay.session);
+      const stage = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true, true));
+      assert.equal(stage.singerProfileSlug, undefined, 'Private viewer has no profile link.');
+      assert.equal(stage.roomBrand, 'Fixture DJ and Karaoke', 'Only exact host setting in private sidecar supplies brand.');
+      assert.deepEqual(stage.stage?.queue[0].performers, [{ name: 'Fixture Artist', profileSlug: slug }]);
+      const roster = parseRoomModerationReply(await forward('moderation', {}, viewer.session, guestModern, modern, true));
+      assert.deepEqual(roster?.view.members, [{ id: artist.singerId, name: 'Fixture Artist', profileSlug: slug }]);
+      const board = parseSongOfferBoard(await forward('song-offers', {}, viewer.session, guestModern, modern, true));
+      assert.deepEqual(board?.singers, [{ id: artist.singerId, name: 'Fixture Artist', profileSlug: slug }]);
+      const legacy = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, { 'x-tpv-guest-rotation': '1' }, modern));
+      assert.equal(legacy.stage?.queue[0].performers, undefined);
+      assert.equal(legacy.roomBrand, undefined);
+      const oldHost = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, {}));
+      assert.equal(oldHost.roomBrand, undefined);
+      assert.equal(oldHost.stage?.queue[0].performers, undefined);
+      assert.equal((await call(endpoint + 'snapshot', { profileLinks: true }, { origin, token: viewer.session })).status, 400);
+      assert.equal((await poll()).status, 200);
+      assert.equal((await call('/v1/mobile/account/public-safety', { action: 'block', slug }, { origin, token: proof2 })).status, 200);
+      const hidden = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true));
+      assert.equal(hidden.stage?.queue[0].performers, undefined);
+      assert.equal(hidden.roomBrand, 'Fixture DJ and Karaoke');
+    } finally { store.close(); }
+  }, false, true, undefined, accounts);
+});
 
 test('live photos preserve review for older guests and never send a live command to an older host', async () => fixture(async (call, broker) => {
   const { roomId, generation } = await (await call('/v1/relay/host/open', { slug: 'live-photo-room', openId: randomUUID() }, { token })).json();

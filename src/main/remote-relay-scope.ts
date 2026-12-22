@@ -12,7 +12,7 @@ export class RemoteRelayScope {
   private revoked = false;
   readonly coHosts?: RoomCoHosts;
   constructor(private readonly queue: RemoteQueue, private readonly notify: { guests?: () => void; missing?: () => void } = {},
-    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }, room?: () => RoomIdentity | undefined) {
+    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }, private readonly room?: () => RoomIdentity | undefined) {
     this.scope = queue.beginRelayScope();
     if (coHost) this.coHosts = new RoomCoHosts(coHost.permanent, token => {
       this.requireActive();
@@ -39,11 +39,14 @@ export class RemoteRelayScope {
       if (!this.coHosts) throw new Error('Account contact is unavailable.');
       return this.coHosts.accountContact(token, input);
     },
-    coHost: (token: string, input: Record<string, unknown>) => {
+    coHost: async (token: string, input: Record<string, unknown>, profiles?: string) => {
       this.requireActive();
       if (!this.coHosts || !this.coHost) return Promise.resolve({ role: 'guest' } as const);
       if (isCoHostAccountKey(input.accountKey)) this.queue.bindVerifiedAccount(token, this.scope, input.accountKey);
-      return this.coHosts.invoke(token, input, this.coHost.operate);
+      const reply = await this.coHosts.invoke(token, input, this.coHost.operate);
+      const generation = profiles && this.room?.()?.generation;
+      const profileLinks = generation && reply.role !== 'guest' && this.queue.coHostProfileMetadata(token, this.scope, generation, reply.show.singers);
+      return { ...reply, ...(profileLinks && { profileLinks }) };
     },
     admissionInfo: (invitation: unknown) => { this.requireActive(); return this.queue.admissionInfo(invitation, this.scope); },
     join: (invitation: unknown, id: unknown, secret: unknown, name: unknown, revision: unknown, _scope?: string, identity?: RemoteSingerIdentity) => {
@@ -57,7 +60,7 @@ export class RemoteRelayScope {
       this.requireActive();
       return this.queue.guestRoomRules(session, this.scope, acceptedVersion);
     },
-    snapshot: (session: unknown) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope), songOffersEnabled: true, songInvitationsEnabled: true as const }; },
+    snapshot: (session: unknown, _scope?: string, profiles?: string) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope, profiles ? this.room?.()?.generation : undefined), songOffersEnabled: true, songInvitationsEnabled: true as const }; },
     notifications: (session: unknown) => { this.requireActive(); return this.queue.notifications(session, this.scope); },
     catalog: (session: unknown, offset = 0, limit = 50, query = '', _scope?: string, source?: SourceId) => {
       this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope, source);
@@ -69,17 +72,17 @@ export class RemoteRelayScope {
       return result;
     },
     outcome: (session: unknown, command: unknown) => { this.requireActive(); return this.queue.outcome(session, command, this.scope); },
-    songOffers: (session: unknown) => { this.requireActive(); return this.queue.songOffers(session, this.scope); },
+    songOffers: (session: unknown, _scope?: string, _includeInvitations?: boolean, profiles?: string) => { this.requireActive(); return this.queue.songOffers(session, this.scope, false, profiles ? this.room?.()?.generation : undefined); },
     changeSongOffer: (session: unknown, command: unknown) => {
       this.requireActive();
       return this.queue.requireRoomRules(session, this.scope) ?? this.queue.changeSongOffer(session, command, this.scope);
     },
-    songInvitations: (session: unknown) => { this.requireActive(); return this.queue.songInvitations(session, this.scope); },
+    songInvitations: (session: unknown, _scope?: string, profiles?: string) => { this.requireActive(); return this.queue.songInvitations(session, this.scope, profiles ? this.room?.()?.generation : undefined); },
     changeSongInvitation: (session: unknown, command: unknown) => {
       this.requireActive();
       return this.queue.requireRoomRules(session, this.scope) ?? this.queue.changeSongInvitation(session, command, this.scope);
     },
-    roomModeration: (session: unknown, command?: unknown) => { this.requireActive(); return this.queue.roomModeration(session, command, this.scope); },
+    roomModeration: (session: unknown, command?: unknown, _scope?: string, profiles?: string) => { this.requireActive(); return this.queue.roomModeration(session, command, this.scope, profiles ? this.room?.()?.generation : undefined); },
     submit: (session: unknown, command: unknown) => {
       this.requireActive();
       return this.queue.requireRoomRules(session, this.scope) ?? this.queue.submit(session, command, this.scope);

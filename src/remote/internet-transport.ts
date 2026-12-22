@@ -1,3 +1,4 @@
+import { ROOM_PROFILE_LINKS_HEADER } from '../domain/room-profile-links';
 import { boundedGuestRequest } from './request-timeout';
 import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
@@ -97,6 +98,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
       }
       if (operation === 'snapshot' || operation === 'song-invitations') headers[SONG_INVITATIONS_HEADER] = '1';
+      if (['snapshot','song-offers','song-invitations','moderation','cohost'].includes(operation)) headers[ROOM_PROFILE_LINKS_HEADER] = '1';
       // WebKit sends Origin: null for no-referrer POSTs. Origin-only referrers preserve the relay's same-origin checks without sending the room page URL.
       const response = await (options.fetch ?? fetch)(base + operation, { method: 'POST', headers, body, credentials: 'omit', mode: 'same-origin',
         cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });

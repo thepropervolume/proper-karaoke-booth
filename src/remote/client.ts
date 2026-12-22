@@ -16,7 +16,7 @@ import { ROOM_RULES_VERSION, type GuestRoomRules } from '../domain/room-rules';
 import type { SingerInboxEvent } from '../domain/singer-inbox';
 
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
-export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string;
+export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string; roomBrand?: string; singerProfileSlug?: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
   stage?: GuestStage; songOffersEnabled?: boolean; songInvitationsEnabled?: true; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
   catalogOrder?: GuestCatalogOrder; catalogVersion?: string; catalogSourceFilter?: true; roomRules?: GuestRoomRules; photoReviewRequired?: true; photoLive?: true;

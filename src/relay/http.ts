@@ -1,4 +1,6 @@
 import { isRoomEmailAction } from '../domain/cohost';
+import { ROOM_PROFILE_LINKS_HEADER, ROOM_PROFILE_LINKS_HOST_HEADER } from '../domain/room-profile-links';
+import { RoomProfileDirectory } from './room-profile-directory';
 import { SONG_OFFERS_HEADER, SONG_INVITATIONS_HEADER, SONG_INVITATIONS_HOST_HEADER } from '../domain/song-offers';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
 import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
@@ -117,6 +119,8 @@ export class RelayRateLimits {
 }
 
 export function createQueueRelayHandler(options: Options, getLocalPresence = () => options.localPresence) {
+  const profileDirectory = new RoomProfileDirectory((owner, viewer) =>
+    options.mobileAccounts?.publicProfileReference(owner, viewer) ?? Promise.resolve(undefined));
   const origin = new URL(options.publicOrigin);
   if (origin.protocol !== 'https:' || origin.origin !== options.publicOrigin || origin.username || origin.password || origin.port ||
       !Array.isArray(options.owners) || options.owners.length < 1 || options.owners.length > 100) throw new Error('Invalid relay configuration.');
@@ -341,6 +345,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           const input = method === 'POST' ? await readJson(request, bodyLimit, bodyTimeout) : undefined;
           if (controller.signal.aborted) return;
           const result = await options.mobileAccounts.handle(action, method, input, token, client, (key, limit, period) => limits.take(key, limit, period));
+          if (method === 'POST' && result.status === 200 && ['username','profile','name','songbook','public-safety','delete'].includes(action))
+            profileDirectory.invalidate();
           respond(response, result.status, result.body);
         } finally { if (songbookWrite) songbookWriters--; }
         return;
@@ -492,7 +498,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         }
         if (host[1] === 'reply') { respond(response, 200, await options.broker.reply(ownerId, input)); return; }
         const identity = parseRoomIdentity(input); if (!identity) throw new HttpError(400, 'INVALID_ROOM');
-        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); options.backgroundAlerts?.close(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
+        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); profileDirectory.close(identity); options.backgroundAlerts?.close(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
         const mode = request.headers['x-tpv-cohost-mode'];
         if (mode !== undefined && (headerCount(request, 'x-tpv-cohost-mode') !== 1 || mode !== 'open' && mode !== 'closed'))
           throw new HttpError(400, 'INVALID_COHOST_MODE');
@@ -516,6 +522,9 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const singerInbox = request.headers[SINGER_INBOX_HOST_HEADER];
         if (singerInbox !== undefined && (headerCount(request, SINGER_INBOX_HOST_HEADER) !== 1 || singerInbox !== '1'))
           throw new HttpError(400, 'INVALID_SINGER_INBOX_CAPABILITY');
+        const profileLinks = request.headers[ROOM_PROFILE_LINKS_HOST_HEADER];
+        if (profileLinks !== undefined && (headerCount(request, ROOM_PROFILE_LINKS_HOST_HEADER) !== 1 || profileLinks !== '1'))
+          throw new HttpError(400, 'INVALID_PROFILE_LINKS_CAPABILITY');
         const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
@@ -525,7 +534,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1', options.backgroundAlerts ? lease => {
             if (coHostMode === 'closed') options.backgroundAlerts?.pause(identity);
             else options.backgroundAlerts?.observe(lease, turn);
-          } : undefined, singerInbox === '1');
+          } : undefined, singerInbox === '1', profileLinks === '1');
         if (options.backgroundAlerts) {
           response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
           response.setHeader(BACKGROUND_INBOX_HEADER, '1');
@@ -550,13 +559,14 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       finally { if (photo) photoReaders--; }
       const roomIdentity = { roomId: guest[1], generation: guest[2] };
       let verifiedEmailProof: string | undefined;
+      let profileOwner: number | undefined;
       if (guest[3] === 'cohost') {
         if (!token || !input || typeof input !== 'object' || Array.isArray(input) ||
             Object.keys(input).some(key => key !== 'command')) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
         const proof = request.headers['x-tpv-cohost-account'];
         const account = options.mobileEnabled && isRelaySecret(proof) && headerCount(request, 'x-tpv-cohost-account') === 1
           ? await options.mobileAccounts?.roomAccount(proof) : undefined;
-        if (account) input = { ...input, accountKey: account.accountKey };
+        if (account) { input = { ...input, accountKey: account.accountKey }; profileOwner = account.accountId; }
         if (account?.verifiedEmail) verifiedEmailProof = coHostEmailProof(roomIdentity, account.verifiedEmail);
       } else if (guest[3] === 'account-contact') {
         if (!token || !input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 ||
@@ -597,13 +607,18 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         if (proof !== undefined) {
           if (headerCount(request, 'x-tpv-cohost-account') !== 1 || !isRelaySecret(proof))
             throw new HttpError(401, 'UNAUTHORIZED');
-          const accountKey = options.mobileEnabled ? await options.mobileAccounts?.coHostAccountKey(proof) : undefined;
-          if (!accountKey) throw new HttpError(401, 'UNAUTHORIZED');
-          parsed.payload.accountKey = accountKey;
+          const account = options.mobileEnabled ? await options.mobileAccounts?.roomAccount(proof) : undefined;
+          if (!account) throw new HttpError(401, 'UNAUTHORIZED');
+          parsed.payload.accountKey = account.accountKey;
+          profileOwner = account.accountId;
         }
       }
       if (controller.signal.aborted) return;
-      const result = await options.broker.invoke(roomIdentity, parsed, controller.signal, verifiedEmailProof);
+      const includeProfileLinks = request.headers[ROOM_PROFILE_LINKS_HEADER] === '1' && headerCount(request, ROOM_PROFILE_LINKS_HEADER) === 1;
+      const result = await options.broker.invoke(roomIdentity, parsed, controller.signal, verifiedEmailProof, includeProfileLinks);
+      if (result.status === 200 && profileOwner !== undefined) profileDirectory.admit(roomIdentity, profileOwner);
+      const withProfileLinks = (body: typeof result.body) => body && includeProfileLinks && result.privateProfileLinks
+        ? profileDirectory.project(roomIdentity, parsed.operation, body, result.privateProfileLinks) : body;
       if (result.status === 200 && parsed.operation === 'join' && typeof parsed.payload.accountKey === 'string')
         options.backgroundAlerts?.admit(roomIdentity, parsed.payload.accountKey);
       // Earlier native apps strictly validate the fields they negotiated.
@@ -632,9 +647,9 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive,
           includeCatalogSourceFilter, includeSongInvitations, includeSingerInbox);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
-        respond(response, legacy.status, legacy.body); return;
+        respond(response, legacy.status, await withProfileLinks(legacy.body)); return;
       }
-      respond(response, result.status, result.body);
+      respond(response, result.status, await withProfileLinks(result.body));
     } catch (error) {
       const status = error instanceof HttpError || error instanceof RelayError ? error.status : 503;
       const code = error instanceof HttpError || error instanceof RelayError ? error.code : 'UNAVAILABLE';

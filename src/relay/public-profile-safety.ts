@@ -44,7 +44,7 @@ function publication(value: Candidate): PublicProfileSafetyStatus['publication']
 export interface PublicProfileSafety {
   readPublic(slug: string, viewer?: number): Promise<PublicProfileResponse | null>;
   readPublicByUsername?(username: string, viewer?: number): Promise<PublicProfileResponse | null>;
-  reference?(ownerId: number): Promise<string | undefined>;
+  reference?(ownerId: number, viewerId?: number): Promise<string | undefined>;
   status(ownerId: number): Promise<PublicProfileSafetyStatus>;
   mutate(ownerId: number, tokenHash: string, input: PublicProfileSafetyAction, now: () => number): Promise<{ receipt?: string }>;
 }
@@ -125,8 +125,15 @@ export class MySqlPublicProfileSafety implements PublicProfileSafety {
     const found = rows[0]?.username === username ? candidate(rows[0]) : null;
     return publicResponse(found, viewer);
   }
-  async reference(ownerId: number): Promise<string | undefined> {
-    const found = await this.candidate(this.pool, ownerId);
+  async reference(ownerId: number, viewerId?: number): Promise<string | undefined> {
+    if (viewerId === undefined) {
+      const found = await this.candidate(this.pool, ownerId);
+      return published(found) ? found.profile.slug : undefined;
+    }
+    const [rows] = await this.pool.execute<CandidateRow[]>(`SELECT ${this.columns} ${this.tables} WHERE a.id=? AND NOT EXISTS
+      (SELECT 1 FROM booth_public_profile_blocks b WHERE (b.actor_id=? AND b.subject_id=a.id) OR
+        (b.actor_id=a.id AND b.subject_id=?))`, [ownerId, viewerId, viewerId]);
+    const found = rows[0]?.accountId === ownerId ? candidate(rows[0]) : null;
     return published(found) ? found.profile.slug : undefined;
   }
   async status(ownerId: number, db: Database = this.pool): Promise<PublicProfileSafetyStatus> {

@@ -9,6 +9,7 @@ import { INTERNET_QUEUE_ORIGIN, validateSessionSlug, type InternetSessionStatus 
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { JoinRevisionConflict, RemoteSingerNameConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
+import { ROOM_PROFILE_LINKS_HOST_HEADER } from '../domain/room-profile-links';
 import type { GuestAuthority } from './remote-guest-api';
 import { parseGuestRequest, RELAY_OPERATIONS } from '../relay/protocol';
 import { GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER, parseGuestCatalogRequest } from '../domain/guest-catalog-search';
@@ -24,7 +25,7 @@ import { isRoomRulesVersion, ROOM_RULES_HOST_HEADER } from '../domain/room-rules
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type Connection = { baseUrl: typeof INTERNET_QUEUE_ORIGIN; ownerToken: string };
 type Room = { roomId: string; generation: string; slug: string; publicUrl: string; expiresAt: number; pollAfterMs: number };
-export type InternetGuestCall = { requestId: string; operation: string; payload: unknown; session?: string };
+export type InternetGuestCall = { requestId: string; operation: string; payload: unknown; session?: string; profileLinks?: true };
 export type InternetGuestReply = { requestId: string; status: 200 | 400 | 409; body: unknown };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
@@ -51,9 +52,9 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
   const denied = (): InternetGuestReply => ({ requestId: call.requestId, status: 400, body: { error: 'Request could not be completed.' } });
   try {
     if (!record(call) || typeof call.requestId !== 'string' || !UUID.test(call.requestId) ||
-        Object.keys(call).some(key => !['requestId', 'operation', 'payload', 'session'].includes(key)) ||
-        !record(call.payload) || bytes(call.payload) > MAX_PAYLOAD || !OPERATIONS.has(call.operation)) return denied();
-    const payload = call.payload, session = call.session;
+        Object.keys(call).some(key => !['requestId', 'operation', 'payload', 'session', 'profileLinks'].includes(key)) ||
+        call.profileLinks !== undefined && call.profileLinks !== true || !record(call.payload) || bytes(call.payload) > MAX_PAYLOAD || !OPERATIONS.has(call.operation)) return denied();
+    const payload = call.payload, session = call.session, profiles = call.profileLinks === true ? 'requested' : undefined;
     const guest = () => { if (typeof session !== 'string' || !SECRET.test(session)) throw new Error(); return session; };
     let body: unknown;
     switch (call.operation) {
@@ -81,7 +82,7 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
         const version = parsed.payload.roomRulesVersion;
         const roomRules = parsed.payload.roomRules
           ? authority.guestRoomRules?.(token, undefined, isRoomRulesVersion(version) ? version : undefined) : undefined;
-        body = { ...authority.snapshot(token), ...(roomRules ? { roomRules } : {}),
+        body = { ...authority.snapshot(token, undefined, profiles), ...(roomRules ? { roomRules } : {}),
           ...(parsed.payload.singerInbox && authority.notifications ? { singerInbox: authority.notifications(token) } : {}) };
         break;
       }
@@ -91,19 +92,19 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
         body = authority.catalog(guest(), catalog.offset, catalog.limit, catalog.query, undefined, catalog.source); break;
       }
       case 'song-offers':
-        if (exact(payload, []) && authority.songOffers) body = authority.songOffers(guest());
+        if (exact(payload, []) && authority.songOffers) body = authority.songOffers(guest(), undefined, false, profiles);
         else if (exact(payload, ['command']) && authority.changeSongOffer) body = authority.changeSongOffer(guest(), payload.command);
         else return denied();
         break;
       case 'song-invitations':
-        if (exact(payload, []) && authority.songInvitations) body = authority.songInvitations(guest());
+        if (exact(payload, []) && authority.songInvitations) body = authority.songInvitations(guest(), undefined, profiles);
         else if (exact(payload, ['command']) && authority.changeSongInvitation) body = authority.changeSongInvitation(guest(), payload.command);
         else return denied();
         break;
       case 'moderation': {
         const parsed = parseGuestRequest('moderation', payload, guest());
         if (!parsed || !authority.roomModeration) return denied();
-        body = authority.roomModeration(parsed.session, parsed.payload.command); break;
+        body = authority.roomModeration(parsed.session, parsed.payload.command, undefined, profiles); break;
       }
       case 'outcome':
         if (!exact(payload, ['commandId'])) return denied();
@@ -146,7 +147,7 @@ export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, 
     try {
       const request = parseGuestRequest('cohost', call.payload, call.session, true);
       if (!UUID.test(call.requestId) || !request?.session || !authority.coHost) throw new Error();
-      const body = await authority.coHost(request.session, request.payload);
+      const body = await authority.coHost(request.session, request.payload, call.profileLinks === true ? 'requested' : undefined);
       if (bytes(body) > MAX_REPLY - 1024) throw new Error();
       return { requestId: call.requestId, status: 200, body };
     } catch { return { requestId: call.requestId, status: 400, body: { error: 'Co-host request could not be completed.' } }; }
@@ -157,7 +158,7 @@ export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, 
     try {
       const catalog = parseGuestCatalogRequest(payload);
       if (typeof call.requestId !== 'string' || !UUID.test(call.requestId) ||
-        Object.keys(call).some(key => !['requestId', 'operation', 'payload', 'session'].includes(key)) ||
+        Object.keys(call).some(key => !['requestId', 'operation', 'payload', 'session', 'profileLinks'].includes(key)) ||
         !catalog || bytes(payload) > MAX_PAYLOAD || typeof call.session !== 'string' || !SECRET.test(call.session)) return denied;
       const body = await authority.searchCatalog(call.session, catalog.offset, catalog.limit, catalog.query, undefined, catalog.source);
       return bytes(body) > MAX_REPLY - 1024 ? denied : { requestId: call.requestId, status: 200, body };
@@ -167,7 +168,7 @@ export async function dispatchInternetGuestCallAsync(authority: GuestAuthority, 
   const denied = (): InternetGuestReply => ({ requestId: call.requestId, status: 400, body: { error: 'Request could not be completed.' } });
   try {
     if (!record(call) || typeof call.requestId !== 'string' || !UUID.test(call.requestId) ||
-        Object.keys(call).some(key => !['requestId', 'operation', 'payload', 'session'].includes(key)) ||
+        Object.keys(call).some(key => !['requestId', 'operation', 'payload', 'session', 'profileLinks'].includes(key)) ||
         !record(call.payload) || !exact(call.payload, ['command']) || bytes(call.payload) > (call.operation === 'photo' ? MAX_PHOTO_BODY_BYTES : MAX_PAYLOAD) ||
         typeof call.session !== 'string' || !SECRET.test(call.session)) return denied();
     if (call.operation === 'photo' ? !authority.submitPhoto : !authority.applaud) return denied();
@@ -250,7 +251,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
           ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER]: '1',
-            [SONG_INVITATIONS_HOST_HEADER]: '1', [SINGER_INBOX_HOST_HEADER]: '1' } : {}),
+            [SONG_INVITATIONS_HOST_HEADER]: '1', [SINGER_INBOX_HOST_HEADER]: '1', [ROOM_PROFILE_LINKS_HOST_HEADER]: '1' } : {}),
           ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}),
           ...(operation === 'poll' && backgroundTurn !== undefined ? { [BACKGROUND_TURN_HEADER]: backgroundTurn } : {}) },
@@ -290,8 +291,8 @@ function calls(value: unknown, current: Room): InternetGuestCall[] {
   if (!record(value) || !exact(value, ['roomId', 'generation', 'requests']) || value.roomId !== current.roomId || value.generation !== current.generation || !Array.isArray(value.requests) || value.requests.length > 8) throw new RelayFailure(false);
   const ids = new Set<string>();
   for (const item of value.requests) {
-    if (!record(item) || Object.keys(item).some(key => !['requestId', 'operation', 'payload', 'session'].includes(key)) || typeof item.requestId !== 'string' || !UUID.test(item.requestId) || ids.has(item.requestId) ||
-        typeof item.operation !== 'string' || !OPERATIONS.has(item.operation) || !record(item.payload) ||
+    if (!record(item) || Object.keys(item).some(key => !['requestId', 'operation', 'payload', 'session', 'profileLinks'].includes(key)) || typeof item.requestId !== 'string' || !UUID.test(item.requestId) || ids.has(item.requestId) ||
+        item.profileLinks !== undefined && item.profileLinks !== true || typeof item.operation !== 'string' || !OPERATIONS.has(item.operation) || !record(item.payload) ||
         bytes(item.payload) > (item.operation === 'photo' ? MAX_PHOTO_BODY_BYTES : MAX_PAYLOAD) ||
         item.session !== undefined && (typeof item.session !== 'string' || !SECRET.test(item.session))) throw new RelayFailure(false);
     ids.add(item.requestId);

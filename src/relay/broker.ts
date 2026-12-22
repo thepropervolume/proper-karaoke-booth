@@ -4,21 +4,23 @@ import { parseGuestRequest, parseHostReplyEnvelope, projectGuestResponse, type G
   type RelayOperation, type RoomIdentity } from './protocol';
 import { RelayError, type RelayStoreApi, type HostOpenResult, type RoomLease } from './store';
 import type { HostOpen } from './protocol';
+import { parseRoomProfileMetadata } from '../domain/room-profile-links';
 import type { LocalShowPresence } from './local-presence';
 
-export type RpcEnvelope = { requestId: string; operation: RelayOperation; payload: GuestRequest['payload']; session?: string };
+export type RpcEnvelope = { requestId: string; operation: RelayOperation; payload: GuestRequest['payload']; session?: string; profileLinks?: true };
 export type PublicRoom = RoomIdentity & { slug: string; expiresAt: number; online: boolean };
 type Timer = unknown;
 type Options = { now?: () => number; pollTimeoutMs?: number; rpcTimeoutMs?: number; offlineAfterMs?: number;
   setTimer?: (callback: () => void, delay: number) => Timer; clearTimer?: (timer: Timer) => void };
 type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Rpc = { envelope: RpcEnvelope; delivered: boolean; verifiedEmailProof?: string;
-  livePhoto?: true;
+  livePhoto?: true; profileLinks?: true;
   resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
 type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
   coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean; roomRulesEnabled?: boolean; livePhotoSupported?: boolean; catalogSourceFilterSupported?: boolean;
   songInvitationsSupported?: boolean;
   singerInboxSupported?: boolean;
+  profileLinksSupported?: boolean;
   coHostEmailProofs?: ReadonlySet<string>;
   queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
@@ -26,7 +28,7 @@ export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindow
 export type ReportingShowSnapshot = { ok: true; version: 2; observedAt: string; scope: 'reporting-shows';
   internetWindowSeconds: number; localWindowSeconds: 75; onlineCount: number; counts: { internet: number; local: number };
   sessions: { id: string; mode: 'internet' | 'local'; lastContactAt: string; expiresAt: string }[]; truncated: boolean; localReportingEnabled: boolean };
-type Receipt = { operation: RelayOperation; hash?: string; expiresAt: number };
+type Receipt = { operation: RelayOperation; hash?: string; expiresAt: number; profileLinks?: true };
 type Gate = { identity: RoomIdentity; fail: (error: unknown) => void };
 
 export class RelayBroker {
@@ -229,6 +231,7 @@ export class RelayBroker {
       if (!room.singerInboxSupported) delete rpc.envelope.payload.singerInbox;
       if (rpc.envelope.operation === 'cohost' && rpc.verifiedEmailProof && room.coHostEmailProofs?.has(rpc.verifiedEmailProof))
         rpc.envelope.payload.emailProof = rpc.verifiedEmailProof;
+      if (room.profileLinksSupported && rpc.profileLinks) rpc.envelope.profileLinks = true;
       rpc.delivered = true; requests.push(rpc.envelope);
     }
     if (!requests.length) return;
@@ -260,7 +263,7 @@ export class RelayBroker {
   async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
     roomModerationEnabled = false, roomRulesEnabled = false, coHostEmailProofs: readonly string[] = [], livePhotoSupported = false,
     catalogSourceFilterSupported = false, songInvitationsSupported = false,
-    onAuthenticatedPoll?: (lease: RoomLease) => void, singerInboxSupported = false): Promise<{ requests: RpcEnvelope[] }> {
+    onAuthenticatedPoll?: (lease: RoomLease) => void, singerInboxSupported = false, profileLinksSupported = false): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -276,6 +279,7 @@ export class RelayBroker {
     room.catalogSourceFilterSupported = catalogSourceFilterSupported;
     room.songInvitationsSupported = songInvitationsSupported;
     room.singerInboxSupported = singerInboxSupported;
+    room.profileLinksSupported = profileLinksSupported;
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
@@ -289,7 +293,7 @@ export class RelayBroker {
       this.dispatch(room);
     });
   }
-  async invoke(identity: RoomIdentity, input: GuestRequest, signal?: AbortSignal, verifiedEmailProof?: string): Promise<GuestResponse> {
+  async invoke(identity: RoomIdentity, input: GuestRequest, signal?: AbortSignal, verifiedEmailProof?: string, profileLinks = false): Promise<GuestResponse> {
     this.running();
     const deadline = this.now() + this.rpcTimeout;
     const request = input && parseGuestRequest(input.operation, input.payload, input.session, true);
@@ -342,18 +346,26 @@ export class RelayBroker {
         // and identity so a legitimate late response can be acknowledged without
         // retaining guest credentials/payloads or redelivering the operation.
         if (rpc.delivered) this.remember(`${room.lease.roomId}:${room.lease.generation}:${requestId}`,
-          { operation: rpc.envelope.operation, expiresAt: this.now() + 60_000 });
+          { operation: rpc.envelope.operation, expiresAt: this.now() + 60_000, ...(rpc.envelope.profileLinks && { profileLinks: true }) });
         reject(error);
       };
       const abort = () => remove(new RelayError(503, 'request-cancelled'));
       const rpc: Rpc = { envelope, delivered: false, resolve, reject,
         ...(envelope.operation === 'cohost' && envelope.payload.accountKey && verifiedEmailProof ? { verifiedEmailProof } : {}),
         ...(livePhoto ? { livePhoto: true } : {}),
+        ...(profileLinks && ['snapshot', 'song-offers', 'song-invitations', 'moderation', 'cohost'].includes(envelope.operation) ? { profileLinks: true } : {}),
         cleanup: () => { this.clearTimer(timer); signal?.removeEventListener('abort', abort); } };
       timer = this.setTimer(() => remove(new RelayError(503, 'request-uncertain')), remaining);
       room.pending.set(requestId, rpc); room.queue.push(requestId); this.outstanding++;
       signal?.addEventListener('abort', abort, { once: true }); this.dispatch(room);
     });
+  }
+  private projectReply(operation: RelayOperation, status: unknown, value: unknown, negotiated?: true): GuestResponse | null {
+    if (!negotiated || !value || typeof value !== 'object' || Array.isArray(value)) return projectGuestResponse(operation, status, value);
+    const { profileLinks, ...body } = value as Record<string, unknown>;
+    const result = projectGuestResponse(operation, status, body);
+    const metadata = result?.status === 200 && parseRoomProfileMetadata(profileLinks);
+    return result && { ...result, ...(metadata && { privateProfileLinks: metadata }) };
   }
   async reply(ownerId: string, input: unknown): Promise<{ ok: true }> {
     this.running(); const batch = parseHostReplyEnvelope(input);
@@ -368,7 +380,7 @@ export class RelayBroker {
       const receipt = this.receipts.get(key);
       if (!rpc) {
         if (!receipt) throw new RelayError(409, 'reply-not-pending');
-        const projected = projectGuestResponse(receipt.operation, response.status, response.body);
+        const projected = this.projectReply(receipt.operation, response.status, response.body, receipt.profileLinks);
         if (!projected) throw new RelayError(400, 'invalid-reply');
         const hash = createHash('sha256').update(JSON.stringify(projected)).digest('hex');
         if (receipt.hash !== undefined && receipt.hash !== hash) throw new RelayError(409, 'reply-conflict');
@@ -377,7 +389,7 @@ export class RelayBroker {
         continue;
       }
       if (!rpc.delivered) throw new RelayError(409, 'reply-not-delivered');
-      const projected = projectGuestResponse(rpc.envelope.operation, response.status, response.body);
+      const projected = this.projectReply(rpc.envelope.operation, response.status, response.body, rpc.envelope.profileLinks);
       if (!projected) throw new RelayError(400, 'invalid-reply');
       const hash = createHash('sha256').update(JSON.stringify(projected)).digest('hex');
       prepared.push({ id: response.requestId, rpc, projected, operation: rpc.envelope.operation, key, hash });
@@ -391,7 +403,7 @@ export class RelayBroker {
         if (entry.operation === 'admission' && entry.projected.status === 200)
           room!.singerIdentityEnabled = entry.projected.body?.singerIdentity === true;
       }
-      this.remember(entry.key, { operation: entry.operation, hash: entry.hash, expiresAt: this.now() + 60_000 });
+      this.remember(entry.key, { operation: entry.operation, hash: entry.hash, expiresAt: this.now() + 60_000, ...((entry.rpc?.envelope.profileLinks || this.receipts.get(entry.key)?.profileLinks) && { profileLinks: true }) });
     }
     for (const entry of prepared) {
       // Preserve the canonical receipt hash, but do not offer a request field

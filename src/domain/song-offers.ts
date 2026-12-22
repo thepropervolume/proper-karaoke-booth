@@ -1,3 +1,4 @@
+import { isProfileSlug } from './room-profile-links';
 import { partnerIds, type SingerPartners } from './performers';
 
 export const SONG_OFFERS_HEADER = 'x-tpv-song-offers';
@@ -33,8 +34,8 @@ export type SongOfferInput = CommandIdentity & (
 export type SongOfferBoard = {
   revision: number;
   pointsEnabled: boolean;
-  singers: { id: string; name: string; invitationEligible?: true }[];
-  offers: { id: string; title: string; artist: string; requester: string; target?: string;
+  singers: { id: string; name: string; invitationEligible?: true; profileSlug?: string }[];
+  offers: { id: string; title: string; artist: string; requester: string; target?: string; requesterProfileSlug?: string; targetProfileSlug?: string;
     status: SongOfferStatus; direction: 'incoming' | 'open' | 'sent'; mode?: SongInvitationMode }[];
 };
 
@@ -62,20 +63,24 @@ export function parseSongOfferInput(value: unknown, invitations = false): SongOf
 }
 
 /** Whitelist the public room projection. Private offer and account identifiers stay on the host. */
-export function parseSongOfferBoard(value: unknown, invitations = false): SongOfferBoard | null {
+export function parseSongOfferBoard(value: unknown, invitations = false, includeProfileLinks = true): SongOfferBoard | null {
   if (!record(value) || !exact(value, ['revision', 'pointsEnabled', 'singers', 'offers']) || !revision(value.revision) ||
       typeof value.pointsEnabled !== 'boolean' || !Array.isArray(value.singers) || value.singers.length > 200 ||
       !Array.isArray(value.offers) || value.offers.length > MAX_SONG_OFFERS * (invitations ? 2 : 1)) return null;
   const singers: SongOfferBoard['singers'] = [], offers: SongOfferBoard['offers'] = [];
   for (const singer of value.singers) {
-    if (!record(singer) || !exact(singer, ['id', 'name', ...(invitations && Object.hasOwn(singer, 'invitationEligible') ? ['invitationEligible'] : [])]) ||
+    if (!record(singer) || !exact(singer, ['id', 'name', ...(invitations && Object.hasOwn(singer, 'invitationEligible') ? ['invitationEligible'] : []), ...(Object.hasOwn(singer, 'profileSlug') ? ['profileSlug'] : [])]) ||
       !id(singer.id) || !validSongOfferLabel(singer.name, 100) ||
+      includeProfileLinks && singer.profileSlug !== undefined && !isProfileSlug(singer.profileSlug) ||
       (Object.hasOwn(singer, 'invitationEligible') && (!invitations || singer.invitationEligible !== true))) return null;
-    singers.push({ id: singer.id, name: singer.name, ...(singer.invitationEligible === true ? { invitationEligible: true } : {}) });
+    singers.push({ id: singer.id, name: singer.name, ...(includeProfileLinks && isProfileSlug(singer.profileSlug) && { profileSlug: singer.profileSlug }), ...(singer.invitationEligible === true ? { invitationEligible: true } : {}) });
   }
   for (const offer of value.offers) {
     if (!record(offer) || !exact(offer, ['id', 'title', 'artist', 'requester', 'status', 'direction',
-      ...(Object.hasOwn(offer, 'target') ? ['target'] : []), ...(invitations && Object.hasOwn(offer, 'mode') ? ['mode'] : [])]) ||
+      ...(Object.hasOwn(offer, 'target') ? ['target'] : []), ...(invitations && Object.hasOwn(offer, 'mode') ? ['mode'] : []), ...(Object.hasOwn(offer, 'requesterProfileSlug') ? ['requesterProfileSlug'] : []),
+      ...(Object.hasOwn(offer, 'targetProfileSlug') ? ['targetProfileSlug'] : [])]) ||
+      includeProfileLinks && (offer.requesterProfileSlug !== undefined && !isProfileSlug(offer.requesterProfileSlug) ||
+        offer.targetProfileSlug !== undefined && (!isProfileSlug(offer.targetProfileSlug) || offer.target === undefined)) ||
       !offerId(offer.id) || !validSongOfferLabel(offer.title, 500) || !validSongOfferLabel(offer.artist, 500, true) ||
       !validSongOfferLabel(offer.requester, 100) || typeof offer.status !== 'string' || !['offered', 'open', 'claimed', 'fulfilled', 'closed'].includes(offer.status) ||
       typeof offer.direction !== 'string' || !['incoming', 'open', 'sent'].includes(offer.direction) ||
@@ -84,6 +89,8 @@ export function parseSongOfferBoard(value: unknown, invitations = false): SongOf
       (Object.hasOwn(offer, 'mode') && (!invitations || !isSongInvitationMode(offer.mode) || offer.status === 'open' || offer.direction === 'open')) ||
       (offer.target !== undefined && !validSongOfferLabel(offer.target, 100))) return null;
     offers.push({ id: offer.id, title: offer.title, artist: offer.artist, requester: offer.requester,
+      ...(includeProfileLinks && isProfileSlug(offer.requesterProfileSlug) && { requesterProfileSlug: offer.requesterProfileSlug }),
+      ...(includeProfileLinks && isProfileSlug(offer.targetProfileSlug) && { targetProfileSlug: offer.targetProfileSlug }),
       status: offer.status as SongOfferStatus, direction: offer.direction as SongOfferBoard['offers'][number]['direction'],
       ...(typeof offer.target === 'string' ? { target: offer.target } : {}),
       ...(isSongInvitationMode(offer.mode) ? { mode: offer.mode } : {}) });

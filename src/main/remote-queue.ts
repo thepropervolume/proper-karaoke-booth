@@ -1,3 +1,4 @@
+import { isBoothName, type PrivateProfilePerformer, type RoomProfileMetadata } from '../domain/room-profile-links';
 import { generationParticipant, requestPushEvent } from '../relay/push-identifiers';
 import type { BackgroundInboxEvent, BackgroundTurn } from '../domain/background-alerts';
 import { performerIds, partnerIds } from '../domain/performers';
@@ -40,7 +41,7 @@ type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | n
 type Receipt = { fingerprint: string; outcome: string };
 type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
-  Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility'>> &
+  Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility' | 'boothName'>> &
   { versionAvailable?: (version: Version) => boolean; photoReviewRequired?: boolean } & RecordingSelection;
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   stillAuthorized: () => boolean) => Promise<Outcome>;
@@ -571,7 +572,33 @@ export class RemoteQueue {
       try { this.onCommitted(closed); } catch { /* Closing may run during host shutdown. */ }
     }
   }
-  snapshot(token: unknown, scope = '') {
+  private profileProjection(state: ShowState, guest: Guest, scope: string, generation: string | undefined) {
+    if (!generation || !scope) return undefined;
+    let members: Set<string>;
+    try { members = new Set(this.listGuests(scope).map(item => item.singerId)); } catch { return undefined; }
+    const participant = (id: string) => {
+      const account = members.has(id) && this.singerIdentity(state.showId, id)?.accountHash;
+      return account ? generationParticipant(account, generation) : undefined;
+    };
+    const viewer = participant(guest.singerId);
+    const metadata: RoomProfileMetadata = { ...(viewer && { viewer, own: viewer }) };
+    return { participant, metadata };
+  }
+
+  coHostProfileMetadata(token: string, scope: string, generation: string, singers: readonly { id: string }[]): RoomProfileMetadata | undefined {
+    try {
+      const { guest, state } = this.authorizedState(token, scope);
+      const profiles = this.profileProjection(state, guest, scope, generation);
+      if (!profiles) return undefined;
+      profiles.metadata.roster = singers.flatMap(({ id }) => {
+        const participant = profiles.participant(id);
+        return participant ? [{ id, participant }] : [];
+      }).slice(0, 200);
+      return profiles.metadata;
+    } catch { return undefined; }
+  }
+
+  snapshot(token: unknown, scope = '', profileGeneration?: string) {
     const { guest, state } = this.authorizedState(token, scope);
     const preferences = this.settings();
     const sources = this.remoteCatalog?.sources();
@@ -597,7 +624,9 @@ export class RemoteQueue {
     }
     const selected = [...active, ...recent.slice(0, MAX_SNAPSHOT_REQUESTS - active.length)].sort((a, b) => a.index - b.index);
     const account = state.points?.accounts.find(item => item.singerId === guest.singerId);
-    const stage = this.stageTelemetry ? this.guestStage(state, preferences, visible, guest) : null;
+    const profiles = this.profileProjection(state, guest, scope, profileGeneration);
+    if (profiles && isBoothName(preferences.boothName)) profiles.metadata.boothName = preferences.boothName;
+    const stage = this.stageTelemetry ? this.guestStage(state, preferences, visible, guest, profiles) : null;
     const photoCapability: Pick<GuestSnapshot, 'photoEnabled' | 'photoReviewRequired' | 'photoLive'> = this.onPhoto
       ? { photoEnabled: true, ...(preferences.photoReviewRequired === false ? { photoLive: true } : { photoReviewRequired: true }) }
       : {};
@@ -606,7 +635,7 @@ export class RemoteQueue {
     this.recentGuests.set(guest.singerId, { showId: state.showId, scope, seenAt: now });
     if (this.recentGuests.size > MAX_TRACKED_CONNECTIONS) this.recentGuests.delete(this.recentGuests.keys().next().value!);
     return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision, singerId: guest.singerId, singerName,
-      ...(stage ? { stage } : {}),
+      ...(stage ? { stage } : {}), ...(profiles ? { profileLinks: profiles.metadata } : {}),
       unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: now,
       catalog: catalog.items, catalogNextOffset: catalog.nextOffset, catalogOrder: catalog.order, catalogVersion: catalog.version, requestAdjustments: true as const,
       ...(sources ? { sources, subscribedSources, catalogSourceFilter: true as const } : {}),
@@ -622,19 +651,26 @@ export class RemoteQueue {
       ...(this.onApplause ? { applauseEnabled: preferences.applauseEnabled !== false, applauseCredits: account?.credits ?? 3,
         ...(preferences.pointsEnabled !== false ? { points: account?.points ?? 0 } : {}) } : {}) };
   }
-  private guestStage(state: ShowState, settings: RemoteQueueSettings, visible: Map<string, Version>, guest: Guest) {
+  private guestStage(state: ShowState, settings: RemoteQueueSettings, visible: Map<string, Version>, guest: Guest, profiles?: ReturnType<RemoteQueue['profileProjection']>) {
     const telemetry = this.stageTelemetry?.();
     const names = new Map(state.singers.map(singer => [singer.id, singer.name]));
     const describe = (request: SongRequest) => {
       const version = visible.get(request.versionId);
       if (!version || !this.sourceAvailable(version, settings) ||
           !guestStageText(version.title, 500) || !guestStageText(version.artist, 500, true)) return null;
-      const singer = guestPerformerLabel(performerIds(request).flatMap(id => names.get(id) ?? []));
-      return { version, title: version.title, artist: version.artist, singer };
+      const singers = performerIds(request);
+      const singer = guestPerformerLabel(singers.flatMap(id => names.get(id) ?? []));
+      const performers: PrivateProfilePerformer[] = profiles ? singers.flatMap(id => {
+        const name = names.get(id);
+        if (!guestStageText(name, 100)) return [];
+        const participant = profiles.participant(id);
+        return [{ name: name!, ...(participant && { participant }) }];
+      }).slice(0, 6) : [];
+      return { version, title: version.title, artist: version.artist, singer, performers };
     };
     const all = orderedFuture(state, settings.rotationMode, this.now()).flatMap(request => {
       const song = describe(request);
-      return song ? [{ title: song.title, artist: song.artist, singer: song.singer, version: song.version,
+      return song ? [{ title: song.title, artist: song.artist, singer: song.singer, version: song.version, performers: song.performers,
         tempo: request.adjustments?.tempo,
         status: telemetry?.preparingVersionIds.has(request.versionId) ? 'preparing' : 'queued',
         ...(request.singerId === guest.singerId && guestStageText(request.id, 500) ? { ownRequestId: request.id } : {}),
@@ -665,9 +701,13 @@ export class RemoteQueue {
     const pulse = telemetry?.applause;
     const age = pulse ? this.now() - pulse.atMs : Infinity;
     const applause = playing && pulse?.generation === state.playback?.generationId && age >= 0 && age < GUEST_APPLAUSE_WINDOW_MS ? pulse : undefined;
+    if (profiles) {
+      profiles.metadata.queue = all.slice(0, MAX_GUEST_ROTATION).map(row => row.performers);
+      if (playing && current) profiles.metadata.playing = current.performers;
+    }
     return projectGuestStage({ nowPlaying: playing, ...(applause ? { applause } : {}), ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}),
       ...(playbackDeferrals.length ? { playbackDeferrals } : {}),
-      queue: all.slice(0, MAX_GUEST_ROTATION).map(({ version, tempo, ...row }, index) => {
+      queue: all.slice(0, MAX_GUEST_ROTATION).map(({ version, tempo, performers: _performers, ...row }, index) => {
         const duration = (this.remoteCatalog?.savedSong(version) ?? guestCatalogSong(version)).metadata?.durationSeconds;
         const durationSeconds = duration ? duration * 100 / (tempo || 100) : undefined;
         return { ...row, position: index + 1, ...(durationSeconds ? { durationSeconds } : {}) };
@@ -1135,7 +1175,7 @@ export class RemoteQueue {
     return name && validSongOfferLabel(name, 100) ? { id: offer.requesterId, name } : undefined;
   }
 
-  roomModeration(token: unknown, input: unknown = undefined, scope = ''): RoomModerationReply {
+  roomModeration(token: unknown, input: unknown = undefined, scope = '', profileGeneration?: string): RoomModerationReply & { profileLinks?: RoomProfileMetadata } {
     let committed: ShowState | undefined;
     const run = (): RoomModerationReply => {
       const guest = this.authenticate(token, scope), state = this.state(), now = this.now();
@@ -1211,6 +1251,14 @@ export class RemoteQueue {
     };
     const reply = input === undefined ? run() : this.transaction(run);
     if (committed) this.onCommitted(committed);
+    if (profileGeneration) {
+      const { guest, state } = this.authorizedState(token, scope);
+      const profiles = this.profileProjection(state, guest, scope, profileGeneration);
+      if (profiles) {
+        profiles.metadata.members = reply.view.members.map(member => profiles.participant(member.id) ?? null);
+        return { ...reply, profileLinks: profiles.metadata };
+      }
+    }
     return reply;
   }
 
@@ -1233,7 +1281,7 @@ export class RemoteQueue {
       age >= 0 && age < INVITATION_CLIENT_TIMEOUT_MS;
   }
 
-  songOffers(token: unknown, scope = '', includeInvitations = false): SongOfferBoard {
+  songOffers(token: unknown, scope = '', includeInvitations = false, profileGeneration?: string): SongOfferBoard & { profileLinks?: RoomProfileMetadata } {
     const { guest, state } = this.authorizedState(token, scope);
     const board = this.projectSongOfferBoard(guest, state, scope, includeInvitations);
     // Only an actual authenticated board request proves that a recipient's
@@ -1245,7 +1293,17 @@ export class RemoteQueue {
       if (this.invitationClients.size > MAX_TRACKED_CONNECTIONS)
         this.invitationClients.delete(this.invitationClients.keys().next().value!);
     }
-    return board;
+    const profiles = this.profileProjection(state, guest, scope, profileGeneration);
+    if (!profiles) return board;
+    const byId = new Map(allSongOffers(state).map(offer => [offer.id, offer]));
+    profiles.metadata.singers = board.singers.map(singer => profiles.participant(singer.id) ?? null);
+    profiles.metadata.offers = board.offers.map(row => {
+      const offer = byId.get(row.id);
+      const requester = offer && profiles.participant(offer.requesterId);
+      const target = row.target && offer && profiles.participant(offer.targetId);
+      return { ...(requester && { requester }), ...(target && { target }) };
+    });
+    return { ...board, profileLinks: profiles.metadata };
   }
 
   private projectSongOfferBoard(guest: Guest, state: ShowState, scope: string, includeInvitations: boolean): SongOfferBoard {
@@ -1276,7 +1334,7 @@ export class RemoteQueue {
     return { revision: state.revision, pointsEnabled: settings.pointsEnabled !== false, singers, offers };
   }
 
-  songInvitations(token: unknown, scope = ''): SongOfferBoard { return this.songOffers(token, scope, true); }
+  songInvitations(token: unknown, scope = '', profileGeneration?: string) { return this.songOffers(token, scope, true, profileGeneration); }
   changeSongInvitation(token: unknown, input: unknown, scope = ''): Outcome { return this.changeSongOffer(token, input, scope, true); }
 
   changeSongOffer(token: unknown, input: unknown, scope = '', invitations = false): Outcome {

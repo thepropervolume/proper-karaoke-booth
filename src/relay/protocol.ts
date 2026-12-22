@@ -22,7 +22,8 @@ export const REQUEST_STATUSES = ['pending', 'accepted', 'staged', 'playing', 'co
 export type HostOpen = { slug: string; openId: string };
 export type RoomIdentity = { roomId: string; generation: string };
 export type GuestRequest = { operation: RelayOperation; payload: Record<string, unknown>; session?: string };
-export type GuestResponse = { status: 200 | 400 | 409; body: Record<string, unknown> | null };
+export type GuestResponse = { status: 200 | 400 | 409; body: Record<string, unknown> | null;
+  privateProfileLinks?: import('../domain/room-profile-links').RoomProfileMetadata };
 export type HostReply = RoomIdentity & { responses: { requestId: string; status: 200 | 400 | 409; body: unknown }[] };
 
 const BAD_TEXT = /[\x00-\x1f\x7f\ufffd]/u;
@@ -245,7 +246,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         body = { shared: input.shared };
         break;
       case 'cohost':
-        body = projectCoHostReply(input); if (!body) return null;
+        body = projectCoHostReply(input, false); if (!body) return null;
         break;
       case 'admission':
         if (!domainId(input.showId) || !domainId(input.hostEpoch) || !integer(input.revision)) return null;
@@ -263,11 +264,11 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}) }; break;
       }
       case 'song-offers': case 'song-invitations':
-        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input, op === 'song-invitations');
+        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input, op === 'song-invitations', false);
         if (!body) return null;
         break;
       case 'moderation':
-        body = parseRoomModerationReply(input); if (!body) return null;
+        body = parseRoomModerationReply(input, false); if (!body) return null;
         break;
       case 'snapshot': {
         const catalog = songs(input.catalog, includeSources, includeMetadata);
@@ -295,7 +296,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ids.add(request.id); requests.push({ id: request.id, versionId: request.versionId, status: request.status,
             ...(includeSources && metadata ? { title: request.title, artist: request.artist } : {}) });
         }
-        const stage = includeRotation && input.stage !== undefined ? projectGuestStage(input.stage) : undefined;
+        const stage = includeRotation && input.stage !== undefined ? projectGuestStage(input.stage, false) : undefined;
         if (stage === null) return null;
         const roomRules = includeRoomRules && input.roomRules !== undefined ? parseGuestRoomRules(input.roomRules) : undefined;
         if (roomRules === null) return null;

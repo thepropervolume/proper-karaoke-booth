@@ -17,7 +17,7 @@ export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resum
   Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' |
     'songInvitations' | 'changeSongInvitation' | 'roomModeration' | 'guestRoomRules' | 'notifications'>> &
   {
-    coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply>;
+    coHost?(session: string, input: Record<string, unknown>, profiles?: string): Promise<import('../domain/cohost').CoHostReply>;
     accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
   };
 const MAX_BODY = 8192, MAX_RESPONSE = 2 * 1024 * 1024;
