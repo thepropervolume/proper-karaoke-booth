@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { parseDjDirectAlert, type DjAlertRecipient, type DjDirectAlert, type DjDirectAlertContext,
   type DjDirectAlertDispatch, type DjDirectAlertReceipt, type DjDirectAlertRoomReceipt } from '../domain/singer-inbox';
 
@@ -55,7 +55,7 @@ export class DjAlertDispatcher {
     const value = input as DjDirectAlertDispatch;
     const alert = parseDjDirectAlert({ commandId: value.commandId, target: value.target, body: value.body });
     if (!alert || typeof value.contextId !== 'string') throw new Error('Enter a valid DJ message of up to 300 characters.');
-    const fingerprint = JSON.stringify([value.contextId, alert.target, alert.body]);
+    const fingerprint = createHash('sha256').update(JSON.stringify([value.contextId, alert.target, alert.body])).digest('hex');
     let dispatch = this.dispatches.get(alert.commandId);
     if (dispatch && dispatch.expires <= this.now()) { this.dispatches.delete(alert.commandId); dispatch = undefined; }
     if (dispatch && dispatch.fingerprint !== fingerprint) throw new Error('This alert ID was already used.');
