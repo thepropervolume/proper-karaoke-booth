@@ -10,7 +10,7 @@ const statusLabels = { offered: 'Waiting for a reply', open: 'Open to other sing
   claimed: 'Accepted', fulfilled: 'Completed', closed: 'Closed' };
 const locked = (view: GuestView) => view.busy || view.uncertain || view.connection !== 'live';
 
-export function SingerSongOfferComposer({ client, view, listen, song }: Props & { song: Song }) {
+export function SingerSongOfferComposer({ client, view, listen, song, requestLast = false }: Props & { song: Song; requestLast?: boolean }) {
   const board = view.songOffers;
   type OfferKind = 'request' | SongInvitationMode;
   const [mode, setMode] = useState<OfferKind | null>(null);
@@ -41,15 +41,16 @@ export function SingerSongOfferComposer({ client, view, listen, song }: Props & 
     setError('');
     trigger.current = event.currentTarget;
   };
-  const action = (kind: OfferKind, label: string) => <button key={kind} type="button" className="song-offers-button"
+  const action = (kind: OfferKind, label: string) => <button key={kind} type="button" className="song-offers-button" data-offer-kind={kind}
     disabled={open === kind ? view.busy : locked(view)} aria-expanded={open === kind}
     aria-controls={open === kind ? composerId : undefined} onClick={event => openComposer(kind, event)}>{label}</button>;
   return <div className="song-offer-request">
-    {action('request', 'Request for a singer')}
+    {!requestLast && action('request', 'Request for a singer')}
     {invitationsEnabled && <>
       {action('duet', 'Invite to duet')}
       {action('challenge', 'Challenge a singer')}
     </>}
+    {requestLast && action('request', 'Request for a singer')}
     {open && <form id={composerId} className="song-offers-composer" onSubmit={async event => {
       event.preventDefault();
       if (locked(view) || !sender || !target) return;
