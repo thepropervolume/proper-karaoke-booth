@@ -1098,9 +1098,10 @@ try {
   await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-320.png') });
   const compactRequest = laterDetails.getByRole('button', { name: 'Request for a singer', exact: true });
   await compactRequest.scrollIntoViewIfNeeded();
+  await singer.locator('.singer-workspace-main').evaluate(element => element.scrollBy(0, 20));
   const [requestBounds, dockBounds] = await Promise.all([compactRequest.boundingBox(), singer.locator('.singer-workspace-dock').boundingBox()]);
-  assert.ok(requestBounds && dockBounds && requestBounds.y + requestBounds.height <= dockBounds.y + 1,
-    'The last song action scrolls completely clear of the fixed mini-player and navigation at 320px.');
+  assert.ok(requestBounds && dockBounds && requestBounds.y + requestBounds.height <= dockBounds.y - 10,
+    'The last song action scrolls clear of the fixed mini-player and navigation with breathing room at 320px.');
   await singer.screenshot({ path: resolve(evidence, 'song-key-tempo-actions-320-scrolled.png') });
   await singer.setViewportSize(originalViewport);
   assert.equal(await exactButton('Remember Key & Speed').count(), 0);
