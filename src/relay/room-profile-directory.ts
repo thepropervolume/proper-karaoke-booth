@@ -1,6 +1,7 @@
 import { guestPerformerLabel, type GuestStage } from '../domain/guest-stage';
 import type { RoomModerationReply } from '../domain/room-moderation';
 import type { SongOfferBoard } from '../domain/song-offers';
+import { isSingerOfferNotice, type SingerInboxEvent } from '../domain/singer-inbox';
 import { isProfileSlug, type PrivateProfilePerformer, type RoomProfileMetadata } from '../domain/room-profile-links';
 import { accountPushHash, generationParticipant } from './push-identifiers';
 import type { RoomIdentity } from './protocol';
@@ -65,6 +66,7 @@ export class RoomProfileDirectory {
     // treated as anonymous, because the account's block edges may be unknown.
     const canResolve = !!entries && (!metadata.viewer || viewer !== undefined);
     const pending = new Map<string, string>();
+    const inboxActors = operation === 'snapshot' && Array.isArray(body.singerInbox) ? metadata.inboxActors ?? [] : [];
     const participants = new Set<string>([
       ...(metadata.playing ?? []).flatMap(row => row.participant ?? []),
       ...(metadata.queue ?? []).flatMap(row => row.flatMap(item => item.participant ?? [])),
@@ -73,6 +75,7 @@ export class RoomProfileDirectory {
       ...(metadata.offers ?? []).flatMap(row => [row.requester, row.target].filter((item): item is string => !!item)),
       ...(metadata.own ? [metadata.own] : []),
       ...(metadata.roster ?? []).map(row => row.participant),
+      ...inboxActors.map(row => row.participant),
     ]);
     if (canResolve) {
       // Profile lookup is optional. Limit work that can delay the live queue.
@@ -97,8 +100,15 @@ export class RoomProfileDirectory {
     };
     if (operation === 'snapshot') {
       const stage = body.stage as GuestStage | undefined;
+      const actorByEvent = new Map(inboxActors.map(actor => [actor.eventId, actor]));
+      const singerInbox = body.singerInbox as SingerInboxEvent[] | undefined;
       return { ...body, ...(metadata.boothName && { roomBrand: metadata.boothName }),
         ...(ref(metadata.own) && { singerProfileSlug: ref(metadata.own) }),
+        ...(singerInbox && { singerInbox: singerInbox.map(event => {
+          const actor = actorByEvent.get(event.id), profileSlug = actor && ref(actor.participant);
+          if (!actor || !profileSlug || !isSingerOfferNotice(event.kind)) return event;
+          return { ...event, actor: { name: actor.name, message: actor.message, profileSlug } };
+        }) }),
         ...(stage && { stage: { ...stage,
           nowPlaying: stage.nowPlaying && { ...stage.nowPlaying, ...performers(stage.nowPlaying.singer, metadata.playing) },
           queue: stage.queue.map((row, i) => ({ ...row,

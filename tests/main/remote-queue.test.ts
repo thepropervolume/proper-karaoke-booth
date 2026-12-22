@@ -1178,8 +1178,8 @@ test('private room inbox records committed offers and exact response, replays on
     s.db.prepare('UPDATE show_state SET value=? WHERE id=1').run(JSON.stringify(initial));
     const service = s.service(), scope = service.beginRelayScope();
     const invite = service.createInvitation(60_000, scope);
-    const sender = service.join(invite, 'join-sender', secret(), 'Sender', 0, scope);
-    const target = service.join(invite, 'join-target', secret(), 'Recipient', 1, scope);
+    const sender = service.join(invite, 'join-sender', secret(), 'Sender', 0, scope, { accountKey: 'a'.repeat(64) });
+    const target = service.join(invite, 'join-target', secret(), 'Recipient', 1, scope, { accountKey: 'b'.repeat(64) });
     const outsider = service.join(service.createInvitation(60_000), 'join-outside', secret(), 'Outside', 2);
     const command = { commandId: 'offer-command-01', showId: 'show-00001', hostEpoch: 'epoch-0001',
       expectedRevision: 3, action: 'offer' as const, targetId: target.singerId, versionId: 'version-clean' };
@@ -1187,6 +1187,13 @@ test('private room inbox records committed offers and exact response, replays on
     assert.ok(service.changeSongOffer(sender.session, command, scope).ok);
     assert.equal(service.notifications(target.session, scope).length, 1);
     assert.equal(service.notifications(target.session, scope)[0].kind, 'offer-received');
+    const profileGeneration = randomUUID();
+    assert.equal(service.snapshot(target.session, scope, profileGeneration).profileLinks?.inboxActors, undefined);
+    const incomingActor = service.snapshot(target.session, scope, profileGeneration, true).profileLinks?.inboxActors?.[0];
+    assert.equal(incomingActor?.name, 'Sender');
+    assert.equal(incomingActor?.message, 'requested Clean for you.');
+    assert.equal(incomingActor?.eventId, service.notifications(target.session, scope)[0].id);
+    assert.equal(service.notifications(target.session, scope)[0].actor, undefined);
     assert.deepEqual(service.notifications(sender.session, scope), []);
     assert.deepEqual(service.notifications(outsider.session), []);
     const offer = service.songOffers(target.session, scope).offers[0];
@@ -1202,6 +1209,9 @@ test('private room inbox records committed offers and exact response, replays on
     assert.ok(service.changeSongOffer(target.session, { ...response, expectedRevision: s.read().revision,
       commandId: 'decline-command-02', action: 'decline', offerId: next.id }, scope).ok);
     assert.deepEqual(new Set(service.notifications(sender.session, scope).map(item => item.kind)), new Set(['offer-accepted', 'offer-declined']));
+    const responseActors = service.snapshot(sender.session, scope, profileGeneration, true).profileLinks?.inboxActors;
+    assert.deepEqual(new Set(responseActors?.map(actor => actor.message)), new Set(['accepted your request for Clean.', 'declined your request for Other Song.']));
+    assert.equal(responseActors?.every(actor => actor.name === 'Recipient'), true);
     const dj = { commandId: 'dj-alert-001', target: target.singerId, body: 'Please check in before the next round.' };
     assert.equal(service.sendDjAlert(dj, scope), 1);
     assert.equal(service.sendDjAlert(dj, scope), 1);
@@ -1210,6 +1220,7 @@ test('private room inbox records committed offers and exact response, replays on
     assert.equal(service.sendDjAlert(broadcast, scope), 2);
     assert.equal(service.notifications(target.session, scope).filter(item => item.kind === 'dj-alert').length, 2);
     assert.equal(service.notifications(sender.session, scope).filter(item => item.kind === 'dj-alert').length, 1);
+    assert.equal(service.snapshot(sender.session, scope, profileGeneration, true).profileLinks?.inboxActors?.length, 2);
     assert.deepEqual(service.notifications(outsider.session), []);
     assert.throws(() => service.notifications(target.session));
     assert.equal((s.db.prepare('SELECT COUNT(*) AS count FROM remote_singer_inbox WHERE singer_id=?').get(target.singerId) as { count: number }).count, 4);

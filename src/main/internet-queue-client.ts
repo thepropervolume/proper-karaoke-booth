@@ -82,7 +82,7 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
         const version = parsed.payload.roomRulesVersion;
         const roomRules = parsed.payload.roomRules
           ? authority.guestRoomRules?.(token, undefined, isRoomRulesVersion(version) ? version : undefined) : undefined;
-        body = { ...authority.snapshot(token, undefined, profiles), ...(roomRules ? { roomRules } : {}),
+        body = { ...authority.snapshot(token, undefined, profiles, parsed.payload.singerInbox === true), ...(roomRules ? { roomRules } : {}),
           ...(parsed.payload.singerInbox && authority.notifications ? { singerInbox: authority.notifications(token) } : {}) };
         break;
       }

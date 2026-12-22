@@ -13,6 +13,7 @@ export type RoomProfileMetadata = {
   members?: (string | null)[];
   roster?: { id: string; participant: string }[];
   own?: string;
+  inboxActors?: { eventId: string; participant: string; name: string; message: string }[];
 };
 export const isProfileSlug = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
 export const isProfileParticipant = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -42,7 +43,7 @@ function privatePerformers(value: unknown): PrivateProfilePerformer[] | null {
   return rows;
 }
 export function parseRoomProfileMetadata(value: unknown): RoomProfileMetadata | null {
-  if (!record(value) || Object.keys(value).some(key => !['viewer','boothName','playing','queue','singers','offers','members','roster','own'].includes(key))) return null;
+  if (!record(value) || Object.keys(value).some(key => !['viewer','boothName','playing','queue','singers','offers','members','roster','own','inboxActors'].includes(key))) return null;
   if (value.viewer !== undefined && !isProfileParticipant(value.viewer) || value.own !== undefined && !isProfileParticipant(value.own) ||
       value.boothName !== undefined && !isBoothName(value.boothName)) return null;
   const output: RoomProfileMetadata = { ...(value.viewer && { viewer: value.viewer }), ...(value.own && { own: value.own }),
@@ -80,6 +81,19 @@ export function parseRoomProfileMetadata(value: unknown): RoomProfileMetadata | 
       if (!record(row) || Object.keys(row).length !== 2 || typeof row.id !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(row.id) ||
           seen.has(row.id) || !isProfileParticipant(row.participant)) return null;
       seen.add(row.id); output.roster.push({ id: row.id, participant: row.participant });
+    }
+  }
+  if (value.inboxActors !== undefined) {
+    if (!Array.isArray(value.inboxActors) || value.inboxActors.length > 60) return null;
+    const seen = new Set<string>();
+    output.inboxActors = [];
+    for (const row of value.inboxActors) {
+      if (!record(row) || Object.keys(row).sort().join(',') !== 'eventId,message,name,participant' ||
+          !isProfileParticipant(row.eventId) || seen.has(row.eventId) || !isProfileParticipant(row.participant) ||
+          !name(row.name) || typeof row.message !== 'string' || !row.message.trim() || row.message.length > 300 ||
+          /[\x00-\x1f\x7f\ufffd]/u.test(row.message)) return null;
+      seen.add(row.eventId);
+      output.inboxActors.push({ eventId: row.eventId, participant: row.participant, name: row.name, message: row.message });
     }
   }
   return output;

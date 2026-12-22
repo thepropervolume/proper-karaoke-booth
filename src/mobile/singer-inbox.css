@@ -29,6 +29,13 @@
 .singer-inbox-content { display: grid; gap: .35rem; overflow-wrap: anywhere; }
 .singer-inbox-content strong { font-size: 1rem; font-weight: 800; }
 .singer-inbox-content > span { font-size: .95rem; line-height: 1.42; }
+.singer-inbox-read-title, .singer-inbox-actor {
+  border: 0; background: transparent; padding: 0; min-block-size: 44px;
+  border-radius: .3rem; color: inherit; text-align: start; overflow-wrap: anywhere;
+}
+.singer-inbox-read-title { width: 100%; }
+.singer-inbox-actor { display: inline-block; min-inline-size: 44px; color: var(--accent); text-decoration: underline; font-weight: 700; }
+.singer-inbox-actor-message { display: block; }
 .singer-inbox-content time { color: var(--muted); font-size: .82rem; }
 .singer-inbox-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); margin-block-start: .35rem; }
 .singer-inbox-queue { width: 100%; text-align: center; }

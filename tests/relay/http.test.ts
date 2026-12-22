@@ -105,6 +105,7 @@ test('negotiated real host room profile references follow verified accounts, con
     try {
       const initial = createInitialState('show-00001', 'epoch-0001');
       initial.versions.push({ id: 'version-example', title: 'Example song', artist: 'Example artist', rating: 'clean' });
+      initial.versions.push({ id: 'version-inbox', title: 'Second song', artist: 'Example artist', rating: 'clean' });
       store.save(initial);
       const authority = store.openRemoteQueue(() => ({ ...DEFAULT_SETTINGS, boothName: 'Fixture DJ and Karaoke', autoApprove: true }), () => {},
         undefined, undefined, undefined, undefined, undefined,
@@ -170,6 +171,21 @@ test('negotiated real host room profile references follow verified accounts, con
       assert.deepEqual(roster?.view.members, [{ id: artist.singerId, name: 'Fixture Artist', profileSlug: slug }]);
       const board = parseSongOfferBoard(await forward('song-offers', {}, viewer.session, guestModern, modern, true));
       assert.deepEqual(board?.singers, [{ id: artist.singerId, name: 'Fixture Artist', profileSlug: slug }]);
+      const offer = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
+        expectedRevision: store.load()!.revision, action: 'offer', targetId: viewer.singerId, versionId: 'version-inbox' };
+      assert.equal((await forward('song-offers', { command: offer }, replay.session, guestModern, modern, true)).ok, true);
+      const linkedNotice = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true)).singerInbox?.[0];
+      assert.equal(linkedNotice?.kind, 'offer-received');
+      assert.deepEqual(linkedNotice?.actor, { name: 'Fixture Artist', message: 'requested Second song for you.', profileSlug: slug });
+      const changeBlock = (action: 'block' | 'unblock') => forward('moderation', { command: {
+        commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch, action, singerId: artist.singerId,
+      } }, viewer.session, guestModern, modern, true);
+      await changeBlock('block');
+      const roomBlocked = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true));
+      assert.equal(roomBlocked.singerInbox?.[0]?.actor, undefined);
+      await changeBlock('unblock');
+      assert.equal(parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true))
+        .singerInbox?.[0]?.actor?.profileSlug, slug);
       const legacy = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, { 'x-tpv-guest-rotation': '1' }, modern));
       assert.equal(legacy.stage?.queue[0].performers, undefined);
       assert.equal(legacy.roomBrand, undefined);
@@ -179,6 +195,8 @@ test('negotiated real host room profile references follow verified accounts, con
       assert.equal(oldHost.singerInbox, undefined);
       const inboxOnly = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, { [SINGER_INBOX_HOST_HEADER]: '1' }));
       assert.ok(Array.isArray(inboxOnly.singerInbox));
+      assert.equal(inboxOnly.singerInbox?.[0]?.actor, undefined);
+      assert.equal(inboxOnly.singerInbox?.[0]?.body, linkedNotice?.body);
       assert.equal(inboxOnly.roomBrand, undefined);
       const profileOnly = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, { [ROOM_PROFILE_LINKS_HOST_HEADER]: '1' }, true));
       assert.equal(profileOnly.singerInbox, undefined);
@@ -189,6 +207,8 @@ test('negotiated real host room profile references follow verified accounts, con
       assert.equal((await call('/v1/mobile/account/public-safety', { action: 'block', slug }, { origin, token: proof2 })).status, 200);
       const hidden = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true));
       assert.equal(hidden.stage?.queue[0].performers, undefined);
+      assert.equal(hidden.singerInbox?.[0]?.id, linkedNotice?.id);
+      assert.equal(hidden.singerInbox?.[0]?.actor, undefined);
       assert.equal(hidden.roomBrand, 'Fixture DJ and Karaoke');
     } finally { store.close(); }
   }, false, true, undefined, accounts);

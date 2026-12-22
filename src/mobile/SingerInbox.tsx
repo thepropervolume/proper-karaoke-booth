@@ -188,13 +188,13 @@ export function useSingerInbox(input: InboxInput) {
     for (const namespace of namespaces) void inboxDigest(namespace).then(clearInboxStorage).catch(() => {});
   }, []);
   const dismissToast = useCallback(() => setToast(null), []);
-  const shownToast = toast?.identity === identity ? toast.notice : null;
+  const notices = scope?.identity === identity ? scope.inbox.notices : [];
+  const shownToast = toast?.identity === identity ? notices.find(notice => notice.id === toast.notice.id) ?? toast.notice : null;
   useEffect(() => {
     if (!shownToast) return;
     const timer = window.setTimeout(dismissToast, 9_000);
     return () => window.clearTimeout(timer);
   }, [shownToast?.id, dismissToast]);
-  const notices = scope?.identity === identity ? scope.inbox.notices : [];
   return { notices, unreadCount: notices.filter(notice => notice.readAt === null).length,
     markRead, dismissToast, toast: shownToast, capture, clearDeletedAccount };
 }
@@ -216,8 +216,8 @@ export function SingerNotificationBadge({ count }: { count: number }) {
   return count > 0 ? <span className="singer-notification-badge" aria-hidden="true">{count > 99 ? '99+' : count}</span> : null;
 }
 
-export function SingerNotificationCenter({ controller, onOpenQueue }: {
-  controller: SingerInboxController; onOpenQueue?: () => void;
+export function SingerNotificationCenter({ controller, onOpenQueue, onOpenProfile }: {
+  controller: SingerInboxController; onOpenQueue?: () => void; onOpenProfile?: (slug: string) => void;
 }) {
   const { notices, unreadCount, markRead } = controller;
   return <section className="singer-notification-center" aria-label="Notifications">
@@ -232,13 +232,27 @@ export function SingerNotificationCenter({ controller, onOpenQueue }: {
       <h3>No notifications yet</h3><p>Song requests, upcoming turns, room updates and messages will appear here.</p>
     </div> : <ul className="singer-inbox-list">
       {notices.map(item => <li key={item.id}>
+        {item.actor && onOpenProfile ? <div className="singer-inbox-item" data-unread={item.readAt === null}>
+          <span className="singer-inbox-icon"><IonIcon icon={noticeIcon(item.kind)} aria-hidden="true" /></span>
+          <span className="singer-inbox-content">
+            <button type="button" className="singer-inbox-read-title"
+              aria-label={(item.readAt === null ? 'Mark as read. ' : '') + item.title + '. ' + item.body}
+              onClick={() => markRead(item.id)}><strong>{item.title}</strong></button>
+            <span className="singer-inbox-actor-message">
+              <button type="button" className="singer-inbox-actor" aria-label={'View ' + item.actor.name + '’s profile'}
+                onClick={() => { markRead(item.id); onOpenProfile(item.actor!.profileSlug); }}>{item.actor.name}</button>{' '}{item.actor.message}
+            </span>
+            <time dateTime={new Date(item.createdAt).toISOString()}>{noticeTime(item.createdAt)}</time>
+          </span>
+          {item.readAt === null && <span className="singer-inbox-dot" aria-hidden="true" />}
+        </div> :
         <button className="singer-inbox-item" data-unread={item.readAt === null} type="button" onClick={() => markRead(item.id)}
           aria-label={(item.readAt === null ? 'Mark as read. ' : '') + item.title + '. ' + item.body}>
           <span className="singer-inbox-icon"><IonIcon icon={noticeIcon(item.kind)} aria-hidden="true" /></span>
           <span className="singer-inbox-content"><strong>{item.title}</strong><span>{item.body}</span>
             <time dateTime={new Date(item.createdAt).toISOString()}>{noticeTime(item.createdAt)}</time></span>
           {item.readAt === null && <span className="singer-inbox-dot" aria-hidden="true" />}
-        </button>
+        </button>}
       </li>)}
     </ul>}
     {onOpenQueue && notices.some(item => item.kind.startsWith('offer-') || item.kind === 'my-turn') &&
@@ -246,15 +260,18 @@ export function SingerNotificationCenter({ controller, onOpenQueue }: {
   </section>;
 }
 
-export function SingerNotificationToast({ controller, onOpenNotifications }: {
-  controller: SingerInboxController; onOpenNotifications: () => void;
+export function SingerNotificationToast({ controller, onOpenNotifications, onOpenProfile }: {
+  controller: SingerInboxController; onOpenNotifications: () => void; onOpenProfile?: (slug: string) => void;
 }) {
   const notice = controller.toast;
   if (!notice) return null;
   return <aside className="singer-notification-toast" aria-label="New notification">
     <IonIcon icon={noticeIcon(notice.kind)} aria-hidden="true" />
     <div className="singer-notification-toast-content" role="status">
-      <strong>{notice.title}</strong><p>{notice.body}</p>
+      <strong>{notice.title}</strong><p>{notice.actor && onOpenProfile ? <>
+        <button type="button" className="singer-inbox-actor" aria-label={'View ' + notice.actor.name + '’s profile'}
+          onClick={() => { controller.markRead(notice.id); controller.dismissToast(); onOpenProfile(notice.actor!.profileSlug); }}>{notice.actor.name}</button>{' '}{notice.actor.message}
+      </> : notice.body}</p>
       <button type="button" onClick={() => { controller.dismissToast(); onOpenNotifications(); }}>View Notifications</button>
     </div>
     <button type="button" className="singer-notification-toast-close" aria-label="Dismiss notification" onClick={controller.dismissToast}>

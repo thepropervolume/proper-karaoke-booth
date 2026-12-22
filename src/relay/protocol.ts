@@ -300,7 +300,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         if (stage === null) return null;
         const roomRules = includeRoomRules && input.roomRules !== undefined ? parseGuestRoomRules(input.roomRules) : undefined;
         if (roomRules === null) return null;
-        const singerInbox = includeSingerInbox && input.singerInbox !== undefined ? parseSingerInboxEvents(input.singerInbox) : undefined;
+        const singerInbox = includeSingerInbox && input.singerInbox !== undefined ? parseSingerInboxEvents(input.singerInbox, false) : undefined;
         if (singerInbox === null) return null;
         body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision, singerId: input.singerId, singerName: input.singerName,
           catalog, catalogNextOffset: input.catalogNextOffset, requests, ...(stage ? { stage } : {}),

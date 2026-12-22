@@ -1,9 +1,9 @@
-import { isSingerInboxKind, isSingerInboxText, isSingerInboxTimestamp, SINGER_INBOX_ID, singerInboxTitle,
-  type SingerInboxKind } from '../domain/singer-inbox';
+import { isSingerInboxKind, isSingerInboxText, isSingerInboxTimestamp, isSingerOfferNotice, parseSingerInboxActor, SINGER_INBOX_ID, singerInboxTitle,
+  type SingerInboxActor, type SingerInboxKind } from '../domain/singer-inbox';
 import type { GuestSnapshot, GuestView } from '../remote/client';
 
 export type InboxNotice = { id: string; kind: SingerInboxKind; title: string; body: string; createdAt: number;
-  source: 'push' | 'local' | 'host'; readAt: number | null };
+  source: 'push' | 'local' | 'host'; readAt: number | null; actor?: SingerInboxActor };
 export type InboxEntry = Omit<InboxNotice, 'readAt'>;
 export type InboxState = { notices: InboxNotice[]; seen: string[] };
 const MAX_NOTICES = 200, MAX_SEEN = 1000;
@@ -28,8 +28,9 @@ export function parseInboxState(raw: string | null): InboxState {
           !isSingerInboxTimestamp(value.createdAt) || value.readAt !== null && !isSingerInboxTimestamp(value.readAt) ||
           (value.source !== 'push' && value.source !== 'local' && value.source !== 'host')) continue;
       ids.add(value.id);
+      const actor = value.source === 'host' && isSingerOfferNotice(value.kind) && parseSingerInboxActor(value.actor);
       notices.push({ id: value.id, kind: value.kind, title: value.title, body: value.body, createdAt: value.createdAt,
-        readAt: value.readAt, source: value.source });
+        readAt: value.readAt, source: value.source, ...(actor && { actor }) });
     }
     const history = new Set<string>(parsed.seen.slice(-MAX_SEEN).filter((key): key is string =>
       typeof key === 'string' && SINGER_INBOX_ID.test(key)));
@@ -61,10 +62,17 @@ export function receiveInbox(state: InboxState, entries: readonly InboxEntry[]):
   for (const entry of entries) {
     if (!SINGER_INBOX_ID.test(entry.id) || !isSingerInboxKind(entry.kind) ||
         !isSingerInboxText(entry.title, 120) || !isSingerInboxText(entry.body) || !isSingerInboxTimestamp(entry.createdAt)) continue;
+    if (entry.actor && (entry.source !== 'host' || !isSingerOfferNotice(entry.kind) || !parseSingerInboxActor(entry.actor))) continue;
     const current = notices.get(entry.id);
     if (current) {
       if (sourcePriority[entry.source] > sourcePriority[current.source] && current.kind === entry.kind) {
         notices.set(entry.id, { ...entry, readAt: current.readAt });
+        changed = true;
+      } else if (entry.source === 'host' && current.source === 'host' && current.kind === entry.kind &&
+          JSON.stringify(current.actor) !== JSON.stringify(entry.actor)) {
+        // Current room authority may withdraw the optional public identity after moderation or a block.
+        const { actor: _previous, ...saved } = current;
+        notices.set(entry.id, { ...saved, ...(entry.actor && { actor: entry.actor }) });
         changed = true;
       }
       continue;

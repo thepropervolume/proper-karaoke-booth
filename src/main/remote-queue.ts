@@ -488,10 +488,14 @@ export class RemoteQueue {
       return this.singerInbox.directAlert(this.moderationRoom(state, scope), alert.commandId, alert.body, alert.target, recipients, this.now());
     });
   }
-  private offerNotice(state: ShowState, scope: string, recipient: string, kind: SingerInboxHostKind, seed: string, body: string) {
+  private offerNotice(state: ShowState, scope: string, recipient: string, kind: SingerInboxHostKind, seed: string,
+    actorId: string, actorName: string, message: string) {
     // Keep the private message bounded without breaking a surrogate pair.
-    const safe = [...body.replace(/[\x00-\x1f\x7f\ufffd]/gu, ' ')].slice(0, 150).join('').trim();
-    if (safe) this.singerInbox.record(this.moderationRoom(state, scope), recipient, kind, safe, seed, this.now());
+    const safe = (value: string) => [...value.replace(/[\x00-\x1f\x7f\ufffd]/gu, ' ')].slice(0, 150).join('').trim();
+    const action = safe(message), body = safe(actorName + ' ' + action);
+    const accountHash = this.singerIdentity(state.showId, actorId)?.accountHash;
+    if (body) this.singerInbox.record(this.moderationRoom(state, scope), recipient, kind, body, seed, this.now(),
+      accountHash && validSongOfferLabel(actorName, 100) && action ? { singerId: actorId, accountHash, name: actorName, message: action } : undefined);
   }
   /** Private, generation-scoped next-turn digests for negotiated background delivery. */
   backgroundTurn(generation: string, scope: string): BackgroundTurn | null {
@@ -598,7 +602,7 @@ export class RemoteQueue {
     } catch { return undefined; }
   }
 
-  snapshot(token: unknown, scope = '', profileGeneration?: string) {
+  snapshot(token: unknown, scope = '', profileGeneration?: string, includeInbox = false) {
     const { guest, state } = this.authorizedState(token, scope);
     const preferences = this.settings();
     const sources = this.remoteCatalog?.sources();
@@ -625,6 +629,14 @@ export class RemoteQueue {
     const selected = [...active, ...recent.slice(0, MAX_SNAPSHOT_REQUESTS - active.length)].sort((a, b) => a.index - b.index);
     const account = state.points?.accounts.find(item => item.singerId === guest.singerId);
     const profiles = this.profileProjection(state, guest, scope, profileGeneration);
+    if (profiles && includeInbox) {
+      const blocked = this.blockedOfferContacts(state, guest.singerId, scope);
+      profiles.metadata.inboxActors = this.singerInbox.actorsForSinger(this.moderationRoom(state, scope), guest.singerId, this.now()).flatMap(actor => {
+        if (blocked(actor.singerId) || this.singerIdentity(state.showId, actor.singerId)?.accountHash !== actor.accountHash) return [];
+        const participant = profiles.participant(actor.singerId);
+        return participant ? [{ eventId: actor.eventId, name: actor.name, message: actor.message, participant }] : [];
+      });
+    }
     if (profiles && isBoothName(preferences.boothName)) profiles.metadata.boothName = preferences.boothName;
     const stage = this.stageTelemetry ? this.guestStage(state, preferences, visible, guest, profiles) : null;
     const photoCapability: Pick<GuestSnapshot, 'photoEnabled' | 'photoReviewRequired' | 'photoLive'> = this.onPhoto
@@ -1372,7 +1384,7 @@ export class RemoteQueue {
         const responder = state.singers.find(item => item.id === guest.singerId)?.name ?? 'A singer';
         const title = version?.title ?? 'your song';
         this.offerNotice(state, scope, offer.requesterId, change.action === 'accept' ? 'offer-accepted' : 'offer-declined',
-          change.offerId, responder + (change.action === 'accept' ? ' accepted your request for ' : ' declined your request for ') + title + '.');
+          change.offerId, guest.singerId, responder, (change.action === 'accept' ? 'accepted your request for ' : 'declined your request for ') + title + '.');
       }
       recordQueuedSongs(this.db, state, applied.state);
       this.save(applied.state);
@@ -1446,7 +1458,7 @@ export class RemoteQueue {
         const requester = state.singers.find(item => item.id === guest.singerId)?.name ?? 'A singer';
         const title = applied.state.versions.find(item => item.id === versionId)?.title ?? 'a song';
         this.offerNotice(state, scope, offerTo, 'offer-received',
-          'offer-' + digest(JSON.stringify([scope, guest.id, request.commandId])), requester + ' requested ' + title + ' for you.');
+          'offer-' + digest(JSON.stringify([scope, guest.id, request.commandId])), guest.singerId, requester, 'requested ' + title + ' for you.');
       }
       recordQueuedSongs(this.db, state, applied.state);
       this.save(applied.state);

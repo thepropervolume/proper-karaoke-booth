@@ -1742,10 +1742,10 @@ export function SingerWorkspace({
           }}><IonIcon icon={logOutOutline} slot="start" aria-hidden="true" /><IonLabel>Leave Room</IonLabel></IonItem>
         </IonList>}
       </>}
-      <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} />
+      <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} onOpenProfile={openRoomProfile} />
     </SingerSideDrawer>}
 
-    {!drawer && !kiosk && (!sheet || sheet.kind === 'song') && <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} />}
+    {!drawer && !kiosk && (!sheet || sheet.kind === 'song') && <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} onOpenProfile={openRoomProfile} />}
 
     {sheet && sheet.kind !== 'profile' && sheet.kind !== 'song' && <SingerSheet
       key={sheet.kind === 'join' ? 'join:' + sheet.slug + ':' + !!sheet.automatic : 'singer-sheet'}
@@ -1764,7 +1764,7 @@ export function SingerWorkspace({
       }}
       focusField={sheet.kind === 'name' ? 'select' : sheet.kind === 'playlist' ||
         (sheet.kind === 'join' && !sheet.automatic && !joinView?.joinUncertain && !joinUnavailable)}>
-      {sheet.kind === 'notifications' ? <SingerNotificationCenter controller={inbox} onOpenQueue={joined ? () => changeTab('queue') : undefined} /> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
+      {sheet.kind === 'notifications' ? <SingerNotificationCenter controller={inbox} onOpenProfile={openRoomProfile} onOpenQueue={joined ? () => changeTab('queue') : undefined} /> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
         event.preventDefault();
         if (!room || !rulesAgreed || !roomLive) return;
         void room.client.acceptRoomRules(listener).then(accepted => {

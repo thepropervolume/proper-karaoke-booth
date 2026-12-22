@@ -20,7 +20,8 @@ setupIonicReact({mode:'ios'});
 document.documentElement.dataset.mobileVibe = 'pink';
 const ids = ['a','b','c','d'].map(c=>c.repeat(64));
 const events = [
- {id:ids[0],kind:'offer-received',body:'Sam requested Blue Moon for you.',createdAt:Date.now()-60_000},
+ {id:ids[0],kind:'offer-received',body:'Sam requested Blue Moon for you.',createdAt:Date.now()-60_000,
+   actor:{name:'Sam',profileSlug:'p'.repeat(43),message:'requested Blue Moon for you.'}},
  {id:ids[1],kind:'offer-accepted',body:'Taylor accepted your request for Dancing Queen.',createdAt:Date.now()-120_000},
  {id:ids[2],kind:'dj-alert',body:'Our next round starts at 8 PM. Get your songs ready!',createdAt:Date.now()-180_000},
  {id:ids[3],kind:'offer-declined',body:'Jamie declined your request for Valerie.',createdAt:Date.now()-240_000}
@@ -36,10 +37,12 @@ function Demo(){
     <button type="button" style={{position:'relative',marginInlineStart:'auto',width:48,height:48,border:'none',background:'transparent'}} onClick={()=>{inbox.dismissToast();setTab('Notifications')}} aria-label={'Notifications, '+inbox.unreadCount+' unread'}>
     <IonIcon icon={notificationsOutline} style={{fontSize:26}}/><SingerNotificationBadge count={inbox.unreadCount}/></button>
    </header>
-   {tab==='Notifications'? <SingerNotificationCenter controller={inbox} onOpenQueue={()=>setTab('Queue')}/>:
+   {tab==='Notifications'? <SingerNotificationCenter controller={inbox} onOpenQueue={()=>setTab('Queue')}
+      onOpenProfile={(slug)=>{window.openedProfile=slug;}}/>:
     <><label htmlFor="query" className="singer-visually-hidden">Song or artist</label><input id="query" placeholder="Song or artist"/>
        <p className="mobile-quiet">The Friday Show (tpv-demo)</p></>}
-   <SingerNotificationToast controller={inbox} onOpenNotifications={()=>setTab('Notifications')}/>
+   <SingerNotificationToast controller={inbox} onOpenNotifications={()=>setTab('Notifications')}
+     onOpenProfile={(slug)=>{window.openedProfile=slug;}}/>
  </main>
 }
 createRoot(document.getElementById('root')!).render(<Demo/>);
@@ -61,27 +64,43 @@ try {
   await page.setViewportSize({width:320,height:700});
   await page.evaluate(() => (window as any).demo());
   await page.getByRole('button', {name:'View Notifications'}).waitFor();
+  assert.equal(await page.getByRole('button', {name:'View Sam’s profile'}).count(),1);
   assert.equal(await page.locator('body').evaluate(element => element.scrollWidth <= innerWidth), true);
   await page.screenshot({path:resolve(evidence,'toast-320.png')});
   await page.getByRole('button', {name:'View Notifications'}).click();
   await page.setViewportSize({width:390,height:844});
   await page.getByText('4 unread notifications').waitFor();
   assert.equal(await page.getByRole('button', {name:/Mark as read/}).count(),4);
+  assert.equal(await page.getByRole('button', {name:'View Sam’s profile'}).count(),1);
+  assert.equal(await page.locator('.singer-inbox-list button button').count(),0);
   await page.screenshot({path:resolve(evidence,'inbox-390.png')});
-  await page.getByRole('button', {name:/Mark as read. Song Request Received/}).click();
+  await page.getByRole('button', {name:'View Sam’s profile'}).click();
+  assert.equal(await page.evaluate(()=>(window as any).openedProfile),'p'.repeat(43));
   await page.getByText('3 unread notifications').waitFor();
   await page.getByRole('button',{name:'Mark All Read'}).click();
   await page.getByText('You’re all caught up.').waitFor();
   await page.reload();
   await page.getByRole('button', {name:'Notifications, 0 unread'}).waitFor();
   await page.getByRole('button', {name:'Notifications, 0 unread'}).click();
-  assert.equal(await page.getByText('Sam requested Blue Moon for you.').count(),1);
+  assert.equal(await page.getByText('requested Blue Moon for you.',{exact:false}).count(),1);
   await page.evaluate(()=>(window as any).newOwner());
   await page.getByText('No notifications yet').waitFor();
-  assert.equal(await page.getByText('Sam requested Blue Moon for you.').count(),0);
+  assert.equal(await page.getByText('requested Blue Moon for you.',{exact:false}).count(),0);
   await page.evaluate(()=>(window as any).oldOwner());
-  await page.getByText('Sam requested Blue Moon for you.').waitFor();
+  await page.getByText('requested Blue Moon for you.',{exact:false}).waitFor();
   assert.equal(await page.getByRole('button', {name:/Mark as read/}).count(),0);
   assert.deepEqual(errors,[]);
+  // An independent fresh installation exercises the inline actor action in the toast.
+  const toastPage = await browser.newPage({ viewport: { width: 320, height: 700 }, deviceScaleFactor: 1 });
+  await toastPage.route('**/*', route => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
+  await toastPage.goto(base + '/release/mobile-notification-inbox/index.html');
+  await toastPage.getByRole('button',{name:'Notifications, 3 unread'}).waitFor();
+  await toastPage.getByRole('button',{name:'Dismiss notification'}).click();
+  await toastPage.evaluate(()=>(window as any).demo());
+  await toastPage.getByRole('button',{name:'View Sam’s profile'}).click();
+  assert.equal(await toastPage.evaluate(()=>(window as any).openedProfile),'p'.repeat(43));
+  await toastPage.getByRole('button',{name:'Dismiss notification'}).waitFor({state:'hidden'});
+  await toastPage.getByRole('button',{name:'Notifications, 3 unread'}).waitFor();
+  await toastPage.close();
   console.log('PASS 320x700 toast, 390x844 inbox, badge/read persistence, account switch and return, no page errors.');
 } finally { await browser.close(); await server.close(); }

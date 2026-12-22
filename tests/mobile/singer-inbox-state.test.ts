@@ -42,6 +42,22 @@ test('same event delivered via push and snapshot enriches one entry without rest
   assert.deepEqual(parseInboxState(JSON.stringify(host.state)), host.state);
 });
 
+test('verified optional actor updates preserve read state and disappear if a current projection removes access', () => {
+  const actor = { name: 'Sam', profileSlug: 's'.repeat(43), message: 'requested a song.' };
+  const linked = { ...sample, actor };
+  assert.deepEqual(parseSingerInboxEvents([linked]), [linked]);
+  assert.equal(parseSingerInboxEvents([linked], false), null, 'Host wire cannot supply a public slug.');
+  assert.equal(parseSingerInboxEvents([{ ...linked, kind: 'dj-alert' }]), null);
+  const first = readInbox(receiveInbox(emptyInbox(), [notice]).state, id, now);
+  const enriched = receiveInbox(first, [{ ...notice, actor }]);
+  assert.deepEqual(enriched.state.notices[0].actor, actor);
+  assert.equal(enriched.added.length, 0);
+  assert.equal(enriched.state.notices[0].readAt, now);
+  const refreshed = receiveInbox(enriched.state, [notice]);
+  assert.equal(refreshed.state.notices[0].actor, undefined);
+  assert.equal(refreshed.state.notices[0].readAt, now);
+});
+
 test('delivered push belongs to a current verified owner and uses safe generic app text', () => {
   const payload = { kind: 'dj-alert', eventKey: id, ownerKey: owner, body: 'Untrusted text from push' };
   assert.equal(parseInboxPush(payload, 'd'.repeat(64)), null);

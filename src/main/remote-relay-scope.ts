@@ -60,7 +60,7 @@ export class RemoteRelayScope {
       this.requireActive();
       return this.queue.guestRoomRules(session, this.scope, acceptedVersion);
     },
-    snapshot: (session: unknown, _scope?: string, profiles?: string) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope, profiles ? this.room?.()?.generation : undefined), songOffersEnabled: true, songInvitationsEnabled: true as const }; },
+    snapshot: (session: unknown, _scope?: string, profiles?: string, includeInbox = false) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope, profiles ? this.room?.()?.generation : undefined, includeInbox), songOffersEnabled: true, songInvitationsEnabled: true as const }; },
     notifications: (session: unknown) => { this.requireActive(); return this.queue.notifications(session, this.scope); },
     catalog: (session: unknown, offset = 0, limit = 50, query = '', _scope?: string, source?: SourceId) => {
       this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope, source);
