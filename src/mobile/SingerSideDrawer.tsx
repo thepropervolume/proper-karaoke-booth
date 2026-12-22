@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
-import { IonButton, IonIcon } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import { closeOutline } from 'ionicons/icons';
 import type { SingerDrawer } from './singer-navigation';
 
@@ -61,7 +61,7 @@ export function useSingerDrawerSwipe(workspace: React.RefObject<HTMLElement | nu
 export function SingerSideDrawer({ side, title, dismiss, children }: {
   side: SingerDrawer; title: string; dismiss: () => void; children: React.ReactNode;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null), closeRef = useRef<HTMLIonButtonElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null), closeRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -92,9 +92,9 @@ export function SingerSideDrawer({ side, title, dismiss, children }: {
     }}>
     <header className="singer-side-drawer-heading">
       <h2>{title}</h2>
-      <IonButton ref={closeRef} type="button" className="singer-ion-icon" fill="clear" shape="round" aria-label="Close" onClick={dismiss}>
+      <button ref={closeRef} type="button" className="singer-drawer-close" aria-label="Close" onClick={dismiss}>
         <IonIcon icon={closeOutline} aria-hidden="true" />
-      </IonButton>
+      </button>
     </header>
     {children}
   </dialog>;
