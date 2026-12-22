@@ -13,6 +13,7 @@ import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestJoinC
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { projectCoHostReply } from '../domain/cohost';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
+import { SINGER_INBOX_HEADER } from '../domain/singer-inbox';
 
 export type InternetSingerRoom = { roomId: string; generation: string; slug: string; expiresAt: number; online: boolean };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -86,6 +87,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] = '1';
       }
       if (operation === 'snapshot') {
+        headers[SINGER_INBOX_HEADER] = '1';
         headers[ROOM_RULES_CLIENT_HEADER] = '1';
         headers[PHOTO_REVIEW_HEADER] = '1';
         headers[PHOTO_LIVE_HEADER] = '1';

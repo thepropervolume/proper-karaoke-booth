@@ -8,6 +8,7 @@ import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 import { isGuestCatalogVersion } from '../domain/guest-catalog-search';
 import { parseGuestRoomRules } from '../domain/room-rules';
+import { parseSingerInboxEvents } from '../domain/singer-inbox';
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const fields = (value: Record<string, unknown>, required: string[], optional: string[] = []) =>
@@ -60,7 +61,7 @@ export function parseGuestCatalog(value: unknown, offset: number, limit: number)
 }
 
 export function parseGuestSnapshot(value: unknown): GuestSnapshot {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'photoReviewRequired', 'photoLive', 'sources', 'stage', 'songOffersEnabled', 'songInvitationsEnabled', 'requestAdjustments', 'subscribedSources', 'catalogOrder', 'catalogVersion', 'catalogSourceFilter', 'roomRules']) ||
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'photoReviewRequired', 'photoLive', 'sources', 'stage', 'songOffersEnabled', 'songInvitationsEnabled', 'requestAdjustments', 'subscribedSources', 'catalogOrder', 'catalogVersion', 'catalogSourceFilter', 'roomRules', 'singerInbox']) ||
       !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision) || !id(value.singerId) || !text(value.singerName, 100) ||
       value.unavailableUntilMs !== undefined && !integer(value.unavailableUntilMs) || value.serverNowMs !== undefined && !integer(value.serverNowMs) ||
       value.requestsTruncated !== undefined && typeof value.requestsTruncated !== 'boolean' ||
@@ -92,8 +93,11 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
   if (stage === null) return invalid();
   const roomRules = value.roomRules === undefined ? undefined : parseGuestRoomRules(value.roomRules);
   if (roomRules === null) return invalid();
+  const singerInbox = value.singerInbox === undefined ? undefined : parseSingerInboxEvents(value.singerInbox);
+  if (singerInbox === null) return invalid();
   return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision, singerId: value.singerId, singerName: value.singerName,
     catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requests, ...(stage ? { stage } : {}),
+    ...(singerInbox === undefined ? {} : { singerInbox }),
     ...(value.catalogOrder ? { catalogOrder: value.catalogOrder } : {}),
     ...(value.catalogVersion ? { catalogVersion: value.catalogVersion } : {}),
     ...(value.catalogSourceFilter === true ? { catalogSourceFilter: true } : {}),
