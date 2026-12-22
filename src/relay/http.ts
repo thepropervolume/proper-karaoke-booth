@@ -27,6 +27,7 @@ import type { MobileAccounts } from './mobile-accounts';
 import { SPOTIFY_CALLBACK_PATH, SPOTIFY_FLOW_ID } from '../domain/spotify-artists';
 import { spotifyFlowBinding, type SpotifyArtistImports } from './spotify-artists';
 import { BACKGROUND_ALERTS_HEADER, BACKGROUND_TURN_HEADER, parseBackgroundTurn, parsePushRegistration, PUSH_INSTALLATION, type PushPlatform } from '../domain/background-alerts';
+import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../domain/singer-inbox';
 import type { BackgroundAlerts } from './background-alerts';
 import { pushConsentOwner, sha256 } from './push-identifiers';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
@@ -497,6 +498,9 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const songInvitations = request.headers[SONG_INVITATIONS_HOST_HEADER];
         if (songInvitations !== undefined && (headerCount(request, SONG_INVITATIONS_HOST_HEADER) !== 1 || songInvitations !== '1'))
           throw new HttpError(400, 'INVALID_SONG_INVITATIONS_CAPABILITY');
+        const singerInbox = request.headers[SINGER_INBOX_HOST_HEADER];
+        if (singerInbox !== undefined && (headerCount(request, SINGER_INBOX_HOST_HEADER) !== 1 || singerInbox !== '1'))
+          throw new HttpError(400, 'INVALID_SINGER_INBOX_CAPABILITY');
         const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
@@ -506,7 +510,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1', options.backgroundAlerts ? lease => {
             if (coHostMode === 'closed') options.backgroundAlerts?.pause(identity);
             else options.backgroundAlerts?.observe(lease, turn);
-          } : undefined);
+          } : undefined, singerInbox === '1');
         if (options.backgroundAlerts) response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
         nearby.refresh(identity, client, coHostMode !== 'closed' && request.headers['x-tpv-room-discovery'] === 'yes');
         respond(response, 200, { ...identity, ...result }); return;
@@ -547,6 +551,9 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
       const includeSongInvitations = request.headers[SONG_INVITATIONS_HEADER] === '1' && headerCount(request, SONG_INVITATIONS_HEADER) === 1;
+      const includeSingerInbox = parsed.operation === 'snapshot' && request.headers[SINGER_INBOX_HEADER] === '1' &&
+        headerCount(request, SINGER_INBOX_HEADER) === 1;
+      if (includeSingerInbox) parsed.payload.singerInbox = true;
       if (parsed.operation === 'song-invitations' && !includeSongInvitations) throw new HttpError(404, 'song-invitations-unavailable');
       const includeRoomRules = parsed.operation === 'snapshot' && request.headers[ROOM_RULES_CLIENT_HEADER] === '1' &&
         headerCount(request, ROOM_RULES_CLIENT_HEADER) === 1;
@@ -599,12 +606,13 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources ||
             !includeCatalogSourceFilter && result.body?.catalogSourceFilter === true ||
             !includeSongInvitations && result.body?.songInvitationsEnabled === true ||
+            !includeSingerInbox && result.body?.singerInbox !== undefined ||
             !includeRoomRules && result.body?.roomRules !== undefined || !includePhotoReview && result.body?.photoReviewRequired === true ||
             !includePhotoLive && result.body?.photoLive === true));
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
           includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive,
-          includeCatalogSourceFilter, includeSongInvitations);
+          includeCatalogSourceFilter, includeSongInvitations, includeSingerInbox);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, legacy.body); return;
       }

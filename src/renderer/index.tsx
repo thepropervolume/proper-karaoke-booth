@@ -53,6 +53,7 @@ import { WorkspaceViewDialog } from './WorkspaceViewDialog';
 import { HostPanelsDialog } from './HostPanelsDialog';
 import { SingerAvailabilityControl } from './SingerAvailabilityControl';
 import { CoHostManager } from './CoHostManager';
+import { DjDirectAlertButton, type DjDirectAlertsBridge } from './DjDirectAlerts';
 import { recentPerformers, singerRoster } from './singer-activity';
 import { Tooltip } from './Tooltip';
 import { SettingsDialog } from './SettingsDialog';
@@ -155,6 +156,7 @@ declare global {
       copyHomeAssistantMqttControlKey: () => Promise<void>;
       getAppVersion: () => Promise<string>;
       getConnectedSingers?: () => Promise<{ showId: string; singers: { singerId: string; seenAt: number }[] }>;
+      djDirectAlerts?: DjDirectAlertsBridge;
       appReady: () => Promise<void>;
       refreshMenu: () => Promise<void>;
       updateMenuContext: (value: WorkspaceMenuContext) => Promise<void>;
@@ -1341,6 +1343,7 @@ function App() {
         <DisplayToolbar bridge={window.tpv.queueDisplay} singerHint={shortcutHint('Singer Display', 'singerDisplay')}
           toggleSinger={() => run(() => window.tpv.toggleDisplay())} toggleQueue={() => run(() => window.tpv.queueDisplay.command('toggle'))} />
         <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Live Queue', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
+        {window.tpv.djDirectAlerts && <DjDirectAlertButton bridge={window.tpv.djDirectAlerts} />}
         <BumperToolbar volume={settings.bumperVolume} muted={settings.bumperMuted} trackId={settings.autoBumperTrackId} includeBuiltIn={settings.includeBuiltInBumpers}
           onError={message => setNotice(message, 'error')} />
         <Tooltip text={shortcutHint('Preferences', 'preferences')}><button className="icon-button" aria-label="Preferences" onClick={() => openPreferences()} disabled={!settingsPath || accentSaving}><Icon name="settings" /></button></Tooltip>

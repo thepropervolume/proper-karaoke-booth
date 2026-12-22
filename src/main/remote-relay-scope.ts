@@ -25,6 +25,7 @@ export class RemoteRelayScope {
   revokeInvitations(): void { this.requireActive(); this.queue.revokeInvitations(this.scope); }
   revokeGuest(singerId: string): void { this.requireActive(); this.queue.revokeGuest(singerId, this.scope); this.coHosts?.forgetAccount(singerId); this.changed(this.notify.guests); }
   guests() { this.requireActive(); return this.queue.listGuests(this.scope); }
+  sendDjAlert(input: unknown) { this.requireActive(); return this.queue.sendDjAlert(input, this.scope); }
   backgroundTurn(generation: string) { this.requireActive(); return this.queue.backgroundTurn(generation, this.scope); }
   /** Synchronously blocks access first; persistent revocation can be retried if it fails. */
   close(): void {
@@ -56,6 +57,7 @@ export class RemoteRelayScope {
       return this.queue.guestRoomRules(session, this.scope, acceptedVersion);
     },
     snapshot: (session: unknown) => { this.requireActive(); return { ...this.queue.snapshot(session, this.scope), songOffersEnabled: true, songInvitationsEnabled: true as const }; },
+    notifications: (session: unknown) => { this.requireActive(); return this.queue.notifications(session, this.scope); },
     catalog: (session: unknown, offset = 0, limit = 50, query = '', _scope?: string, source?: SourceId) => {
       this.requireActive(); return this.queue.catalog(session, offset, limit, query, this.scope, source);
     },

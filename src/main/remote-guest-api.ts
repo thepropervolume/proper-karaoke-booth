@@ -11,10 +11,11 @@ import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../d
 import { isRelaySecret } from '../relay/protocol';
 import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
 import type { GuestSnapshot } from '../remote/client';
+import { SINGER_INBOX_HEADER } from '../domain/singer-inbox';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
   Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' |
-    'songInvitations' | 'changeSongInvitation' | 'roomModeration' | 'guestRoomRules'>> &
+    'songInvitations' | 'changeSongInvitation' | 'roomModeration' | 'guestRoomRules' | 'notifications'>> &
   {
     coHost?(session: string, input: Record<string, unknown>): Promise<import('../domain/cohost').CoHostReply>;
     accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
@@ -99,6 +100,7 @@ export function createGuestApiHandler(authority: GuestAuthority) {
             songInvitationsEnabled: _invitationCapability, ...snapshot } = hostSnapshot;
           const livePhotos = photoLive && request.headers[PHOTO_LIVE_HEADER] === '1';
           result = { ...snapshot,
+            ...(authority.notifications && request.headers[SINGER_INBOX_HEADER] === '1' ? { singerInbox: authority.notifications(bearer) } : {}),
             ...(roomRules ? { roomRules } : {}),
             ...(catalogOrder && request.headers[GUEST_CATALOG_ORDER_HEADER] === '1' ? { catalogOrder, catalogVersion } : {}),
             ...(catalogSourceFilter && request.headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] === '1' ? { catalogSourceFilter: true as const } : {}),

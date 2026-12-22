@@ -125,6 +125,10 @@ contextBridge.exposeInMainWorld('tpv', {
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
   getConnectedSingers: () => ipcRenderer.invoke('host:connected-singers'),
+  djDirectAlerts: {
+    recipients: () => ipcRenderer.invoke('host:dj-alert-recipients'),
+    send: (input: unknown) => ipcRenderer.invoke('host:send-dj-alert', input),
+  },
   // The singer display shares this preload. Only the host workspace can review reports and photos.
   ...(process.isMainFrame && process.argv.includes('--tpv-host-workspace') ? {
     roomReports: {

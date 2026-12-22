@@ -1169,3 +1169,50 @@ test('host-added Singa turns remain visible in the rotation without exposing the
     assert.equal(s.read().songOffers?.length ?? 0, 0);
   } finally { s.db.close(); }
 });
+
+test('private room inbox records committed offers and exact response, replays once, and scopes DJ alerts', () => {
+  const s = setup();
+  try {
+    const initial = s.read();
+    initial.versions.push({ id: 'version-second', title: 'Other Song', artist: 'Artist', rating: 'clean' });
+    s.db.prepare('UPDATE show_state SET value=? WHERE id=1').run(JSON.stringify(initial));
+    const service = s.service(), scope = service.beginRelayScope();
+    const invite = service.createInvitation(60_000, scope);
+    const sender = service.join(invite, 'join-sender', secret(), 'Sender', 0, scope);
+    const target = service.join(invite, 'join-target', secret(), 'Recipient', 1, scope);
+    const outsider = service.join(service.createInvitation(60_000), 'join-outside', secret(), 'Outside', 2);
+    const command = { commandId: 'offer-command-01', showId: 'show-00001', hostEpoch: 'epoch-0001',
+      expectedRevision: 3, action: 'offer' as const, targetId: target.singerId, versionId: 'version-clean' };
+    assert.ok(service.changeSongOffer(sender.session, command, scope).ok);
+    assert.ok(service.changeSongOffer(sender.session, command, scope).ok);
+    assert.equal(service.notifications(target.session, scope).length, 1);
+    assert.equal(service.notifications(target.session, scope)[0].kind, 'offer-received');
+    assert.deepEqual(service.notifications(sender.session, scope), []);
+    assert.deepEqual(service.notifications(outsider.session), []);
+    const offer = service.songOffers(target.session, scope).offers[0];
+    const response = { commandId: 'accept-command-01', showId: 'show-00001', hostEpoch: 'epoch-0001',
+      expectedRevision: s.read().revision, action: 'accept' as const, offerId: offer.id };
+    assert.ok(service.changeSongOffer(target.session, response, scope).ok);
+    assert.ok(service.changeSongOffer(target.session, response, scope).ok);
+    assert.equal(service.notifications(sender.session, scope)[0].kind, 'offer-accepted');
+    const sendAgain = { ...command, expectedRevision: s.read().revision, commandId: 'offer-command-02', versionId: 'version-second' };
+    assert.ok(service.changeSongOffer(sender.session, sendAgain, scope).ok);
+    const next = service.songOffers(target.session, scope).offers.find(item => item.status === 'offered');
+    assert.ok(next);
+    assert.ok(service.changeSongOffer(target.session, { ...response, expectedRevision: s.read().revision,
+      commandId: 'decline-command-02', action: 'decline', offerId: next.id }, scope).ok);
+    assert.deepEqual(new Set(service.notifications(sender.session, scope).map(item => item.kind)), new Set(['offer-accepted', 'offer-declined']));
+    const dj = { commandId: 'dj-alert-001', target: target.singerId, body: 'Please check in before the next round.' };
+    assert.equal(service.sendDjAlert(dj, scope), 1);
+    assert.equal(service.sendDjAlert(dj, scope), 1);
+    assert.throws(() => service.sendDjAlert({ ...dj, body: 'Different text' }, scope));
+    const broadcast = { commandId: 'dj-alert-002', target: null, body: 'Thanks for singing tonight.' };
+    assert.equal(service.sendDjAlert(broadcast, scope), 2);
+    assert.equal(service.notifications(target.session, scope).filter(item => item.kind === 'dj-alert').length, 2);
+    assert.equal(service.notifications(sender.session, scope).filter(item => item.kind === 'dj-alert').length, 1);
+    assert.deepEqual(service.notifications(outsider.session), []);
+    assert.throws(() => service.notifications(target.session));
+    assert.equal((s.db.prepare('SELECT COUNT(*) AS count FROM remote_singer_inbox WHERE singer_id=?').get(target.singerId) as { count: number }).count, 4);
+    assert.throws(() => s.service().notifications(target.session, scope), /Guest access denied/);
+  } finally { s.db.close(); }
+});

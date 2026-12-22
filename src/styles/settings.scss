@@ -1,3 +1,9 @@
+.settings-dialog.dj-direct-alert-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  form { gap: 1rem; }
+  textarea { min-height: 6rem; resize: vertical; }
+  .dj-alert-count { align-self: flex-end; color: var(--muted); margin-top: -.65rem; font-size: .85rem; }
+}
 .settings-dialog {
   width: min(76rem, calc(100vw - 2rem));
   max-width: calc(100vw - 2rem);

@@ -80,6 +80,7 @@ import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/gues
 import { karaFunAccountReady, karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
+import { parseDjDirectAlert } from '../domain/singer-inbox';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
 import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
@@ -4739,6 +4740,24 @@ else {
   ipcMain.handle('host:remote-invite', (event, ttl: unknown) => { guardHost(event.sender.id); return remoteHost.createInvitation(ttl); });
   ipcMain.handle('host:remote-revoke-invites', event => { guardHost(event.sender.id); return remoteHost.revokeInvitations(); });
   ipcMain.handle('host:remote-revoke-guest', (event, singerId: unknown) => { guardHost(event.sender.id); return remoteHost.revokeGuest(singerId); });
+  ipcMain.handle('host:dj-alert-recipients', event => {
+    guardHost(event.sender.id);
+    const online = internetQueue?.status();
+    return [...new Map([...remoteHost.status().guests, ...(online?.joinUrl ? online.guests : [])]
+      .map(singer => [singer.singerId, singer])).values()];
+  });
+  ipcMain.handle('host:send-dj-alert', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    const alert = parseDjDirectAlert(input);
+    if (!alert) throw new Error('Enter a valid DJ message of up to 300 characters.');
+    const local = remoteHost.status(), online = internetQueue?.status();
+    const eligible = (guests: readonly { singerId: string }[]) => guests.some(guest => !alert.target || guest.singerId === alert.target);
+    let recipients = 0;
+    if (local.room === 'open' && eligible(local.guests)) recipients += remoteHost.sendDjAlert(alert);
+    if (online?.joinUrl && eligible(online.guests)) recipients += internetQueue!.sendDjAlert(alert);
+    if (!recipients) throw new Error('No matching singers have joined an available room.');
+    return { recipients };
+  });
   ipcMain.handle('host:desktop-update-status', event => {
     guardHost(event.sender.id);
     return desktopUpdates?.status() ?? { phase: 'unavailable', message: 'Update checks are unavailable for this build.' };

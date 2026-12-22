@@ -1,4 +1,5 @@
 import { BACKGROUND_ALERTS_HEADER, BACKGROUND_TURN_HEADER, encodeBackgroundTurn } from '../domain/background-alerts';
+import { SINGER_INBOX_HOST_HEADER } from '../domain/singer-inbox';
 /** Outbound, host-authenticated relay client. It never opens a listener or proxies URLs. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
@@ -80,7 +81,8 @@ export function dispatchInternetGuestCall(authority: GuestAuthority, call: Inter
         const version = parsed.payload.roomRulesVersion;
         const roomRules = parsed.payload.roomRules
           ? authority.guestRoomRules?.(token, undefined, isRoomRulesVersion(version) ? version : undefined) : undefined;
-        body = { ...authority.snapshot(token), ...(roomRules ? { roomRules } : {}) };
+        body = { ...authority.snapshot(token), ...(roomRules ? { roomRules } : {}),
+          ...(parsed.payload.singerInbox && authority.notifications ? { singerInbox: authority.notifications(token) } : {}) };
         break;
       }
       case 'catalog': {
@@ -248,7 +250,7 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
           ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER]: '1',
-            [SONG_INVITATIONS_HOST_HEADER]: '1' } : {}),
+            [SONG_INVITATIONS_HOST_HEADER]: '1', [SINGER_INBOX_HOST_HEADER]: '1' } : {}),
           ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}),
           ...(operation === 'poll' && backgroundTurn !== undefined ? { [BACKGROUND_TURN_HEADER]: backgroundTurn } : {}) },
@@ -714,6 +716,10 @@ export class InternetQueueClient {
   revokeGuest(singerId: unknown): void {
     if (this.state !== 'online' || !this.scope || typeof singerId !== 'string' || !UUID.test(singerId)) throw new Error('Singer access is unavailable.');
     this.scope.revokeGuest(singerId); this.changed();
+  }
+  sendDjAlert(input: unknown): number {
+    if (this.state !== 'online' || !this.admissionEnabled || !this.scope) throw new Error('Live Queue is unavailable.');
+    return this.scope.sendDjAlert(input);
   }
   private async closeKnownRoom(room: Room, connection: Connection): Promise<void> {
     const signal = AbortSignal.timeout(5000);

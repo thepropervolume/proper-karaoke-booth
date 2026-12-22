@@ -32,6 +32,8 @@ import { MAX_MODERATION_MEMBERS, parseRoomModerationCommand, type RoomModeration
   type RoomModerationReport, type RoomReportTarget } from '../domain/room-moderation';
 import { RemoteModerationStore } from './remote-moderation-store';
 import { ROOM_RULES_VERSION, type GuestRoomRules } from '../domain/room-rules';
+import { parseDjDirectAlert, type SingerInboxHostKind } from '../domain/singer-inbox';
+import { RemoteSingerInbox } from './remote-singer-inbox';
 
 type Guest = { id: string; singerId: string; showId: string };
 type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | null };
@@ -100,6 +102,7 @@ export class RemoteQueue {
   private authorityFault = false;
   private readonly guestFulfillments?: StatementSync;
   private readonly moderation: RemoteModerationStore;
+  private readonly singerInbox: RemoteSingerInbox;
   private readonly photoSubmissions = new Map<string, { fingerprint: string; work: Promise<Outcome> }>();
   private readonly catalogContinuations = new Map<string, SearchContinuation>();
   private readonly selectState: StatementSync;
@@ -128,6 +131,7 @@ export class RemoteQueue {
       CREATE TABLE IF NOT EXISTS remote_missing_song_owners (request_id TEXT PRIMARY KEY, guest_id TEXT NOT NULL, singer_id TEXT NOT NULL, show_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS song_queue_history (identity TEXT PRIMARY KEY NOT NULL);`);
     this.moderation = new RemoteModerationStore(db);
+    this.singerInbox = new RemoteSingerInbox(db);
     this.selectState = db.prepare('SELECT value FROM show_state WHERE id = 1');
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='missing_song_request_reviews'").get()) {
       // Return only authenticated ownership matches, even when two singers use
@@ -448,6 +452,27 @@ export class RemoteQueue {
     if (rows.length > MAX_ROOM_GUESTS) throw new Error('Remote guest list needs recovery.');
     const names = new Map(state.singers.map(singer => [singer.id, singer.name]));
     return rows.map(({ singerId, name }) => ({ singerId, name: names.get(singerId) ?? name }));
+  }
+  /** Reads are authenticated with the same bearer and room scope as the rest of a guest snapshot. */
+  notifications(token: unknown, scope = '') {
+    const { guest, state } = this.authorizedState(token, scope);
+    return this.singerInbox.forSinger(this.moderationRoom(state, scope), guest.singerId, this.now());
+  }
+  /** Host-only IPC entry. Recipients are resolved from active room admissions, never client display names. */
+  sendDjAlert(input: unknown, scope = ''): number {
+    const alert = parseDjDirectAlert(input);
+    if (!alert) throw new Error('Enter a valid DJ message of up to 300 characters.');
+    return this.transaction(() => {
+      const state = this.state();
+      const recipients = [...new Set(this.listGuests(scope).filter(guest => !alert.target || guest.singerId === alert.target)
+        .map(guest => guest.singerId))];
+      return this.singerInbox.directAlert(this.moderationRoom(state, scope), alert.commandId, alert.body, alert.target, recipients, this.now());
+    });
+  }
+  private offerNotice(state: ShowState, scope: string, recipient: string, kind: SingerInboxHostKind, seed: string, body: string) {
+    // Keep the private message bounded without breaking a surrogate pair.
+    const safe = [...body.replace(/[\x00-\x1f\x7f\ufffd]/gu, ' ')].slice(0, 150).join('').trim();
+    if (safe) this.singerInbox.record(this.moderationRoom(state, scope), recipient, kind, safe, seed, this.now());
   }
   /** Private, generation-scoped next-turn digests for negotiated background delivery. */
   backgroundTurn(generation: string, scope: string): BackgroundTurn | null {
@@ -1267,6 +1292,12 @@ export class RemoteQueue {
           actor: { role: 'singer', id: guest.singerId }, command: { type: 'respondToSongOffer', offerId: change.offerId,
             scope: scope || 'lan', response: change.action, requestId: commandId, ...(invitations && { invitation: true }) } }, settings, this.now(),
           { songSeenBefore: version => songSeenBefore(this.db, version) });
+      if (applied.outcome.ok && offer && change.action !== 'claim') {
+        const responder = state.singers.find(item => item.id === guest.singerId)?.name ?? 'A singer';
+        const title = version?.title ?? 'your song';
+        this.offerNotice(state, scope, offer.requesterId, change.action === 'accept' ? 'offer-accepted' : 'offer-declined',
+          change.offerId, responder + (change.action === 'accept' ? ' accepted your request for ' : ' declined your request for ') + title + '.');
+      }
       recordQueuedSongs(this.db, state, applied.state);
       this.save(applied.state);
       this.db.prepare('INSERT INTO remote_receipts (guest_id, command_id, fingerprint, outcome) VALUES (?, ?, ?, ?)').run(guest.id, change.commandId, fingerprint, JSON.stringify(applied.outcome));
@@ -1335,6 +1366,12 @@ export class RemoteQueue {
             ...(request.adjustments ? { adjustments: request.adjustments } : {}) } }, preferences, this.now(),
         { songSeenBefore: version => songSeenBefore(this.db, version) });
       if (staged !== state && !applied.outcome.ok) return reject({ ...applied.outcome, revision: state.revision });
+      if (applied.outcome.ok && offerTo) {
+        const requester = state.singers.find(item => item.id === guest.singerId)?.name ?? 'A singer';
+        const title = applied.state.versions.find(item => item.id === versionId)?.title ?? 'a song';
+        this.offerNotice(state, scope, offerTo, 'offer-received',
+          'offer-' + digest(JSON.stringify([scope, guest.id, request.commandId])), requester + ' requested ' + title + ' for you.');
+      }
       recordQueuedSongs(this.db, state, applied.state);
       this.save(applied.state);
       this.db.prepare('INSERT INTO remote_receipts (guest_id, command_id, fingerprint, outcome) VALUES (?, ?, ?, ?)').run(guest.id, request.commandId, fingerprint, JSON.stringify(applied.outcome));

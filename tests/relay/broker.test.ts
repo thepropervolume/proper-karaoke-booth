@@ -368,3 +368,22 @@ test('invitation RPC requires an authenticated host poll capability and is fence
     await flush(); clock.advance(20_000);
     assert.deepEqual(await downgraded, { requests: [] });
   }));
+
+test('singer inbox is delivered only to negotiated host snapshots and stripped for legacy callers', () => fixture(async (broker, _store, clock, owner, room) => {
+  const request = { operation: 'snapshot' as const, payload: { singerInbox: true }, session: 'a'.repeat(43) };
+  const event = { id: 'b'.repeat(64), kind: 'dj-alert', body: 'A private alert.', createdAt: clock.now };
+  const hostBody = { ...body, singerId: 'singer-demo-id', singerName: 'Demo', catalog: [], catalogNextOffset: null, requests: [], singerInbox: [event] };
+  for (const supported of [false, true]) {
+    const poll = broker.poll(owner, room, undefined, undefined, false, false, [], false, false, false, undefined, supported);
+    const response = broker.invoke(room, request);
+    const delivered = (await poll).requests[0];
+    assert.equal(delivered.payload.singerInbox, supported ? true : undefined);
+    await broker.reply(owner, { ...roomIdentity(room), responses: [{ requestId: delivered.requestId, status: 200, body: hostBody }] });
+    assert.deepEqual((await response).body?.singerInbox, supported ? [event] : undefined);
+  }
+  const poll = broker.poll(owner, room, undefined, undefined, false, false, [], false, false, false, undefined, true);
+  const response = broker.invoke(room, { ...request, payload: {} });
+  const delivery = (await poll).requests[0];
+  await broker.reply(owner, { ...roomIdentity(room), responses: [{ requestId: delivery.requestId, status: 200, body: hostBody }] });
+  assert.equal((await response).body?.singerInbox, undefined);
+}));

@@ -18,6 +18,7 @@ type Rpc = { envelope: RpcEnvelope; delivered: boolean; verifiedEmailProof?: str
 type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
   coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean; roomRulesEnabled?: boolean; livePhotoSupported?: boolean; catalogSourceFilterSupported?: boolean;
   songInvitationsSupported?: boolean;
+  singerInboxSupported?: boolean;
   coHostEmailProofs?: ReadonlySet<string>;
   queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
@@ -225,6 +226,7 @@ export class RelayBroker {
         delete rpc.envelope.payload.roomRules;
         delete rpc.envelope.payload.roomRulesVersion;
       }
+      if (!room.singerInboxSupported) delete rpc.envelope.payload.singerInbox;
       if (rpc.envelope.operation === 'cohost' && rpc.verifiedEmailProof && room.coHostEmailProofs?.has(rpc.verifiedEmailProof))
         rpc.envelope.payload.emailProof = rpc.verifiedEmailProof;
       rpc.delivered = true; requests.push(rpc.envelope);
@@ -258,7 +260,7 @@ export class RelayBroker {
   async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
     roomModerationEnabled = false, roomRulesEnabled = false, coHostEmailProofs: readonly string[] = [], livePhotoSupported = false,
     catalogSourceFilterSupported = false, songInvitationsSupported = false,
-    onAuthenticatedPoll?: (lease: RoomLease) => void): Promise<{ requests: RpcEnvelope[] }> {
+    onAuthenticatedPoll?: (lease: RoomLease) => void, singerInboxSupported = false): Promise<{ requests: RpcEnvelope[] }> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
@@ -273,6 +275,7 @@ export class RelayBroker {
     room.livePhotoSupported = livePhotoSupported;
     room.catalogSourceFilterSupported = catalogSourceFilterSupported;
     room.songInvitationsSupported = songInvitationsSupported;
+    room.singerInboxSupported = singerInboxSupported;
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
@@ -395,10 +398,12 @@ export class RelayBroker {
       // to guests if the currently authenticated polling host cannot accept it.
       if (entry.rpc && entry.operation === 'snapshot' && entry.projected.body &&
           (!room?.catalogSourceFilterSupported && entry.projected.body.catalogSourceFilter === true ||
-            !room?.songInvitationsSupported && entry.projected.body.songInvitationsEnabled === true)) {
+            !room?.songInvitationsSupported && entry.projected.body.songInvitationsEnabled === true ||
+            (!room?.singerInboxSupported || entry.rpc.envelope.payload.singerInbox !== true) && entry.projected.body.singerInbox !== undefined)) {
         const body = { ...entry.projected.body };
         if (!room?.catalogSourceFilterSupported) delete body.catalogSourceFilter;
         if (!room?.songInvitationsSupported) delete body.songInvitationsEnabled;
+        if (!room?.singerInboxSupported || entry.rpc.envelope.payload.singerInbox !== true) delete body.singerInbox;
         entry.rpc.resolve({ ...entry.projected, body });
       } else entry.rpc?.resolve(entry.projected);
     }
