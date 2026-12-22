@@ -1413,8 +1413,8 @@ export function SingerWorkspace({
             onOpenRecording={openRecording} />
         </section>
         : <section>
-          {account && <SongbookSyncBanner book={accountBook} devicePlaylistCount={store.deviceReady ? store.deviceProfile.playlists.length : 0}
-            importDevice={() => accountBook.apply({ type: 'import', playlists: store.deviceProfile.playlists })}
+          {account && <SongbookSyncBanner book={accountBook} devicePlaylistCount={store.devicePlaylistCount}
+            importDevice={store.importDevicePlaylists} devicePlaylistsAvailable={store.devicePlaylistsAvailable}
             deviceHistoryCount={legacyHistory.filter(item => !accountBook.data.history.some(entry => entry.key === item.key)).length}
             importHistory={() => accountBook.apply({ type: 'history', entries: legacyHistory })} />}
           <button className="singer-playlist-hero" type="button" disabled={!stars} onClick={() => stars && openPlaylist(stars.id)}>
@@ -1442,6 +1442,7 @@ export function SingerWorkspace({
         {!account && !accountStatus && onSignIn && <IonButton type="button" className="singer-ion-action" expand="block" shape="round" onClick={onSignIn}>Sign In / Create Account</IonButton>}
         {!kiosk && <FavoriteArtists data={visibleBook} apply={changeBook} onSearchArtist={searchArtist} disabled={!!account && !accountBook.ready} />}
         {accountSession && !kiosk && <SpotifyArtistsControl token={accountSession.token} artists={accountBook.data.spotifyArtists}
+          syncReady={!!accountBook.receipt && accountBook.status === 'synced' && !accountBook.pending}
           onImport={artists => accountBook.apply({ type: 'spotify-artists', artists })} onRemove={() => accountBook.apply({ type: 'spotify-artists', artists: [] })} />}
         {account && !kiosk && <PublicProfileSettings book={accountBook} safety={profileSafety} openProfile={openPublic} />}
         {account && accountBook.pending > 0 && <p role="status" className="mobile-quiet">{accountBook.pending} Songbook {accountBook.pending === 1 ? 'change' : 'changes'} awaiting sync.</p>}
