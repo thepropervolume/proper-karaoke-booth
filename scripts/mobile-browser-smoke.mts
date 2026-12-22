@@ -89,6 +89,7 @@ const room = { roomId: opened.roomId, generation: opened.generation };
 const stopPolling = new AbortController();
 let announceStage = true;
 let announceArtwork = false;
+let announceIncomingOffer = false;
 let ambiguousStage = false;
 let stageStatus: 'playing' | 'paused' = 'playing';
 let subscribedSources: SubscribedCatalogSource[] | undefined;
@@ -110,7 +111,9 @@ const polling = (async () => {
               : { ok: true, revision: show.revision } };
           }
           return { requestId: call.requestId, status: 200, body: { revision: show.revision, pointsEnabled: false,
-            singers: [{ id: 'fixture-singer', name: 'House Singer' }], offers: [] } };
+            singers: [{ id: 'fixture-singer', name: 'House Singer' }],
+            offers: announceIncomingOffer ? [{ id: 'fixture-incoming-offer', title: 'Rehearsal Song', artist: 'Oasis',
+              requester: 'House Singer', status: 'offered', direction: 'incoming' }] : [] } };
         }
         if (call.operation === 'request') {
           const { adjustments, ...command } = (call.payload as { command: Record<string, unknown> }).command;
@@ -511,6 +514,26 @@ try {
   await phone.setViewportSize({ width: 390, height: 844 });
   await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } });
   await phoneNav.getByRole('tab', { name: 'Catalog', exact: true }).tap();
+  const lightDrawer = phone.locator('.singer-side-drawer[data-side="menu"]');
+  await phone.getByRole('button', { name: 'Room and account actions', exact: true }).tap();
+  await lightDrawer.waitFor();
+  await phone.screenshot({ path: resolve(evidence, 'global-right-menu-light-390.png') });
+  await lightDrawer.getByRole('button', { name: 'Close', exact: true }).tap();
+  await phone.setViewportSize({ width: 320, height: 700 });
+  await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 20, bottom: 0 } });
+  await phone.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await phone.getByRole('button', { name: 'Room and account actions', exact: true }).tap();
+  await lightDrawer.waitFor();
+  const lightBody = lightDrawer.locator('.singer-side-drawer-body');
+  assert.ok(await lightBody.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'The light drawer does not horizontally overflow at 320px and 200% text.');
+  await lightBody.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const enlargedClose = await lightDrawer.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+  assert.ok(enlargedClose && enlargedClose.y >= 20 && enlargedClose.y + enlargedClose.height < 700);
+  await phone.screenshot({ path: resolve(evidence, 'global-right-menu-light-320-200.png') });
+  await lightDrawer.getByRole('button', { name: 'Close', exact: true }).tap();
+  await phone.evaluate(() => { document.documentElement.style.removeProperty('font-size'); });
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } });
   await phone.getByRole('searchbox').fill('Oasis');
   const touchRow = phone.locator('.singer-search-swipe-row').filter({ hasText: 'Wonderwall' });
   await touchRow.waitFor();
@@ -593,7 +616,7 @@ try {
   assert.equal(await settings.getByRole('switch', { name: 'KaraFun', exact: true }).count(), 0);
   assert.equal(await settings.getByRole('switch', { name: 'Party Tyme Karaoke', exact: true }).count(), 0);
   await sourcesRow.click();
-  const notificationsRow = settings.getByRole('button', { name: 'Notifications', exact: true });
+  const notificationsRow = settings.getByRole('button', { name: 'Notification Settings', exact: true });
   await notificationsRow.click();
   await settings.getByText('Device alerts require the installed Booth app for iPhone or Android.').waitFor();
   await notificationsRow.click();
@@ -651,6 +674,55 @@ try {
     assert.equal(await singer.locator('.singer-result-row').count(), 0);
     assert.equal(await exactButton('Load More Songs').count(), 0);
   };
+  const inbox = singer.locator('.singer-notification-center');
+  const accountNotifications = settings.locator('ion-item').filter({ has: singer.getByText('Notifications', { exact: true }) });
+  await tab('Account');
+  await accountNotifications.click();
+  await inbox.waitFor();
+  const markAllRead = inbox.getByRole('button', { name: 'Mark All Read', exact: true });
+  if (await markAllRead.count()) await markAllRead.click();
+  await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Close', exact: true }).click();
+  await inbox.waitFor({ state: 'hidden' });
+  await tab('Catalog');
+  announceIncomingOffer = true;
+  show.settings({ name: show.state().name });
+  await refreshSearchRoom();
+  const offerToast = singer.locator('.singer-notification-toast');
+  await offerToast.getByText('Song Request Received', { exact: true }).waitFor();
+  await offerToast.getByText('House Singer requested Rehearsal Song.', { exact: true }).waitFor();
+  const unreadBadge = exactButton('Room and account actions').locator('.singer-notification-badge');
+  await unreadBadge.waitFor();
+  assert.equal(await unreadBadge.textContent(), '1');
+  await singer.screenshot({ path: resolve(evidence, 'mobile-notification-toast-390.png') });
+  await offerToast.getByRole('button', { name: 'Dismiss notification', exact: true }).click();
+  await offerToast.waitFor({ state: 'hidden' });
+  await unreadBadge.waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'mobile-notification-badge-390.png') });
+  await tab('Account');
+  await singer.evaluate(() => document.addEventListener('ionModalDidPresent', event => {
+    (event.target as HTMLElement).dataset.qaPresented = 'true';
+  }, { once: true }));
+  await accountNotifications.click();
+  await singer.locator('ion-modal.singer-sheet[data-qa-presented="true"]').waitFor();
+  await inbox.getByRole('button', { name: /Mark as read.*Song Request Received.*Rehearsal Song/ }).waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'mobile-inbox-offer-390.png') });
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await singer.screenshot({ path: resolve(evidence, 'mobile-inbox-offer-320.png') });
+  await singer.setViewportSize({ width: 390, height: 844 });
+  await markAllRead.click();
+  await inbox.getByText('You’re all caught up.', { exact: true }).waitFor();
+  await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Close', exact: true }).click();
+  await unreadBadge.waitFor({ state: 'detached' });
+  await exactButton('Room and account actions').click();
+  await singer.locator('.singer-side-drawer').getByRole('button', { name: 'Notifications', exact: true }).click();
+  await inbox.getByRole('button', { name: /Song Request Received.*Rehearsal Song/ }).waitFor();
+  assert.equal(await markAllRead.count(), 0, 'The same read notification persists in the menu entry.');
+  await singer.locator('ion-modal.singer-sheet').getByRole('button', { name: 'Close', exact: true }).click();
+  announceIncomingOffer = false;
+  show.settings({ name: show.state().name });
+  await tab('Catalog');
+  await refreshSearchRoom();
+  checks.push('A genuine incoming offer from a compatible older host appears immediately across tabs with an unread count and remains in the same Notifications center from Account and the global menu.');
   await idleRoomSearch();
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
@@ -672,6 +744,7 @@ try {
   }
   await swipeDrawer('menu');
   await drawerMenu.waitFor();
+  await drawerMenu.getByRole('button', { name: 'Close', exact: true }).and(singer.locator(':focus')).waitFor();
   await drawerMenu.getByRole('button', { name: 'Room Details', exact: true }).waitFor();
   await drawerMenu.getByRole('button', { name: 'View Profile', exact: true }).waitFor();
   await drawerMenu.getByRole('button', { name: 'My Playlists', exact: true }).waitFor();
@@ -694,7 +767,11 @@ try {
   await singer.setViewportSize({ width: 320, height: 700 });
   await exactButton('Room and account actions').click();
   await drawerMenu.waitFor();
+  const initialClose = await drawerMenu.getByRole('button', { name: 'Close', exact: true }).boundingBox();
   await drawerMenu.getByRole('button', { name: 'Leave Room', exact: true }).scrollIntoViewIfNeeded();
+  const scrolledClose = await drawerMenu.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+  assert.ok(initialClose && scrolledClose && Math.abs(initialClose.y - scrolledClose.y) <= 1 && scrolledClose.y >= 0,
+    'Close remains pinned while scrolling to the last mobile menu action.');
   await singer.screenshot({ path: resolve(evidence, 'global-right-menu-320.png') });
   await drawerMenu.getByRole('button', { name: 'Close', exact: true }).click();
   await drawerMenu.waitFor({ state: 'hidden' });
@@ -1293,7 +1370,7 @@ try {
   await polling;
   await hostPost('close', room);
   await exactButton('Refresh').click();
-  await singer.getByText('This show is no longer available.', { exact: true }).waitFor();
+  await singer.getByRole('main').getByText('This show is no longer available.', { exact: true }).waitFor();
   checks.push('Mobile and browser guests star songs without queueing. Starred playlists are scoped to the singer and persist across reload.');
   checks.push('Profile and playlists survive reload, a manual HTTPS room link works, and closed rooms return to browse mode.');
   assert.deepEqual(errors, []);

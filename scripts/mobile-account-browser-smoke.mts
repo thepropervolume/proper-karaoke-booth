@@ -351,7 +351,7 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), sessionToken);
   deletionStatus = 401;
   await button('Permanently Delete').click();
-  await page.getByText('This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.', { exact: true }).waitFor();
+  await page.getByRole('main').getByText('This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), null);
   assert.equal(await button('Permanently Delete').count(), 0);
 
