@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyCommand, createInitialState, type Command, type ShowState } from '../../src/domain';
-import { parseSingaSongInput, singaFinishCommand, singaRecording, singaTransportError } from '../../src/domain/singa-browser';
+import { singaFinishCommand, singaRecording, singaTransportError } from '../../src/domain/singa-browser';
 
 const shared = 'https://singa.com/en/artists/sample-artist/signal-check/abc12/';
 function fixture() {
@@ -14,20 +14,18 @@ function fixture() {
     assert.equal(result.outcome.ok, true, JSON.stringify(result.outcome));
     state = result.state;
   };
-  act({type:'addVersion',version:{id:'singa-track',title:'Signal Check',artist:'Sample Artist',rating:'unrated',source:{provider:'singa',songUrl:shared}}});
   act({type:'addSinger',singer:{id:'singer',name:'Demo Singer'}});
-  act({type:'request',requestId:'singa-request',singerId:'singer',versionId:'singa-track'});
-  act({type:'stage',requestId:'singa-request'});
-  return { act, state: (): ShowState => state };
+  state.versions.push({id:'singa-track',title:'Signal Check',artist:'Sample Artist',rating:'unrated',source:{provider:'singa',songUrl:shared}});
+  state.requests.push({id:'singa-request',singerId:'singer',versionId:'singa-track',status:'staged',round:1,order:1});
+  state.stagedRequestId = 'singa-request';
+  const active = (generationId: string) => {
+    state.stagedRequestId = null;
+    state.requests[0].status = 'playing';
+    state.playback = { requestId:'singa-request', generationId, status:'paused' };
+    state.usedGenerationIds.push(generationId);
+  };
+  return { act, active, state: (): ShowState => state };
 }
-
-test('Singa saved entries accept only canonical share URLs and bounded title/artist metadata', () => {
-  assert.deepEqual(parseSingaSongInput({songUrl:shared+'?tracking=sample#section',title:' Signal Check ',artist:' Sample Artist '}), {songUrl:shared,title:'Signal Check',artist:'Sample Artist'});
-  assert.equal(parseSingaSongInput({songUrl:'https://singa.com.evil.invalid'+new URL(shared).pathname,title:'Song',artist:'Artist'}),null);
-  assert.equal(parseSingaSongInput({songUrl:shared,title:'Song\nOther',artist:'Artist'}),null);
-  assert.equal(parseSingaSongInput({songUrl:shared,title:'',artist:'Artist'}),null);
-  assert.equal(parseSingaSongInput({songUrl:shared,title:'Song',artist:'Artist',token:'secret'}),null);
-});
 
 test('ordinary transport never claims native Singa playback and the exact active generation fences manual completion', () => {
   const show=fixture();
@@ -35,7 +33,7 @@ test('ordinary transport never claims native Singa playback and the exact active
   assert.ok(singaTransportError(show.state(),{type:'start',generationId:'g1'}));
   assert.ok(singaTransportError(show.state(),{type:'playNow',versionId:'singa-track',requestId:'new-request',generationId:'g2'}));
   assert.equal(singaTransportError(show.state(),{type:'release'}),null);
-  show.act({type:'start',generationId:'g1'});
+  show.active('g1');
   for(const command of [
     {type:'pause'}, {type:'resume'}, {type:'stop'}, {type:'complete',generationId:'g1'},
     {type:'skip',generationId:'g1',confirmed:true},
@@ -52,15 +50,14 @@ test('ordinary transport never claims native Singa playback and the exact active
 
 test('returning a browser performance preserves the singer’s turn, and a confirmed skip consumes it', () => {
   const show=fixture();
-  show.act({type:'start',generationId:'g1'});
+  show.active('g1');
   const returnTurn=singaFinishCommand(show.state(),{generationId:'g1',outcome:'return'});
   assert.deepEqual(returnTurn,{type:'stop'});
   show.act(returnTurn!);
   assert.equal(show.state().requests.find(item=>item.id==='singa-request')?.status,'accepted');
-  show.act({type:'stage',requestId:'singa-request'});
-  show.act({type:'start',generationId:'g2'});
-  const skip=singaFinishCommand(show.state(),{generationId:'g2',outcome:'skip'});
+  const separate = fixture(); separate.active('g2');
+  const skip=singaFinishCommand(separate.state(),{generationId:'g2',outcome:'skip'});
   assert.deepEqual(skip,{type:'skip',generationId:'g2',confirmed:true});
-  show.act(skip!);
-  assert.equal(show.state().requests.find(item=>item.id==='singa-request')?.status,'skipped');
+  separate.act(skip!);
+  assert.equal(separate.state().requests.find(item=>item.id==='singa-request')?.status,'skipped');
 });

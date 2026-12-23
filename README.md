@@ -16,7 +16,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 - A host preview, customizable singer screen and bumper music between songs.
 - Phone requests through remote sessions and optional local-network singer screens.
 
-Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Singa browser-assisted turns use the host’s own Singa account and shared song-page links. Dropbox, Google Drive and FTP/SFTP libraries prepare upcoming queued MP4s in the background. See the [source status](docs/source-status.md) for availability and limitations.
+Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Dropbox, Google Drive and FTP/SFTP libraries prepare upcoming queued MP4s in the background. See the [source status](docs/source-status.md) for availability and limitations.
 
 ## Run from source
 
@@ -45,14 +45,6 @@ KaraBooth 1.1.0 on Windows and mobile web uses sample data. The native mobile sc
 ### Live Queue preferences · light mode
 
 ![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-76ccca70ab1a.png)
-
-### Singa browser-assisted turns
-
-![KaraBooth Sources with the Singa browser-assisted form filled with fictional song details.](docs/screenshots/screenshot-booth-desktop-singa-source-df5603df71ee.png)
-
-![KaraBooth host workspace showing a staged fictional Singa song ready for a manual browser-assisted start.](docs/screenshots/screenshot-booth-desktop-singa-staged-faa70326cb8a.png)
-
-![KaraBooth host workspace with a fictional active Singa turn and explicit completion, skip and return controls.](docs/screenshots/screenshot-booth-desktop-singa-active-aa893e1736f0.png)
 
 ### Singer companion on mobile web
 

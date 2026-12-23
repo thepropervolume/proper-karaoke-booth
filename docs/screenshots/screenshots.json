@@ -38,39 +38,6 @@
       "caption": "Set up the room and singer access."
     },
     {
-      "platform": "desktop",
-      "theme": "night",
-      "width": 1440,
-      "height": 810,
-      "alt": "KaraBooth Sources with the Singa browser-assisted form filled with fictional song details.",
-      "caption": "Save a shared Singa song link and choose a singer.",
-      "file": "screenshot-booth-desktop-singa-source-df5603df71ee.png",
-      "bytes": 126170,
-      "sha256": "df5603df71ee9272267257643921b2180fcc10507815812cf6f1b4956b62bcc0"
-    },
-    {
-      "platform": "desktop",
-      "theme": "night",
-      "width": 1440,
-      "height": 810,
-      "alt": "KaraBooth host workspace showing a staged fictional Singa song ready for a manual browser-assisted start.",
-      "caption": "Start a staged Singa turn when the singer is ready.",
-      "file": "screenshot-booth-desktop-singa-staged-faa70326cb8a.png",
-      "bytes": 105493,
-      "sha256": "faa70326cb8addd567e532b520ee6de77b108cffe85bfc3ab033f3067c4eabec"
-    },
-    {
-      "platform": "desktop",
-      "theme": "night",
-      "width": 1440,
-      "height": 810,
-      "alt": "KaraBooth host workspace with a fictional active Singa turn and explicit completion, skip and return controls.",
-      "caption": "Manage the turn in KaraBooth while playback stays in Singa.",
-      "file": "screenshot-booth-desktop-singa-active-aa893e1736f0.png",
-      "bytes": 114240,
-      "sha256": "aa893e1736f09467af67ba5affd17bde67426c0b30a034d58b1fe8bcb47b84ef"
-    },
-    {
       "file": "screenshot-booth-mobile-web-karafun-search-a9ff7d937e08.png",
       "platform": "mobile-web",
       "theme": "night",

@@ -69,7 +69,7 @@ test('Singa accepts public song-share paths and retains only canonical provider-
   assert.equal(isGuestSourceList(['local', 'singa']), false);
 });
 
-test('a Singa browser-assisted recording is available only to host-created turns, never remote offers or requests', () => {
+test('legacy Singa recordings cannot create any new host or remote turn', () => {
   let state = createInitialState('show', 'epoch');
   const host: Actor = { role: 'host', id: 'host' };
   const a: Actor = { role: 'singer', id: 'a' };
@@ -81,13 +81,16 @@ test('a Singa browser-assisted recording is available only to host-created turns
     state = applied.state;
     return applied.outcome;
   };
-  assert.equal(send({ type: 'addVersion', version: { id: 'manual-0001', artist: 'Artist', title: 'Song', rating: 'unrated',
-    source: { provider: 'singa', songUrl: 'https://singa.com/artists/artist/song/Ab12/' } } }).ok, true);
+  const legacy = { id: 'manual-0001', artist: 'Artist', title: 'Song', rating: 'unrated' as const,
+    source: { provider: 'singa' as const, songUrl: 'https://singa.com/artists/artist/song/Ab12/' } };
+  assert.equal(send({ type: 'addVersion', version: legacy }).ok, false);
+  state.versions.push(legacy);
   assert.equal(send({ type: 'addSinger', singer: { id: 'a', name: 'Alice' } }).ok, true);
   assert.equal(send({ type: 'addSinger', singer: { id: 'b', name: 'Bob' } }).ok, true);
   assert.equal(send({ type: 'request', versionId: 'manual-0001', singerId: a.id, requestId: 'remote-request' }, a).ok, false);
   assert.equal(send({ type: 'offerSong', versionId: 'manual-0001', targetId: b.id, scope: 'scope', offerId: 'remote-offer' }, a).ok, false);
-  assert.equal(send({ type: 'request', versionId: 'manual-0001', singerId: a.id, requestId: 'host-request' }).ok, true);
-  assert.equal(state.requests.length, 1);
-  assert.equal(state.requests[0].versionId, 'manual-0001');
+  assert.equal(send({ type: 'request', versionId: 'manual-0001', singerId: a.id, requestId: 'host-request' }).ok, false);
+  assert.equal(send({ type: 'playNow', versionId: 'manual-0001', requestId: 'direct', generationId: 'generation' }).ok, false);
+  assert.equal(state.requests.length, 0);
+  assert.equal(state.versions.find(version => version.id === legacy.id)?.source?.provider, 'singa');
 });

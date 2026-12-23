@@ -24,11 +24,12 @@ export function guestSourceForVersion(version: Pick<Version, 'source' | 'discove
 }
 
 export function sourceIsVisible(version: Pick<Version, 'source' | 'discoveryOrigin'> & { catalogTrack?: unknown }, visibility?: Partial<SourceVisibility>): boolean {
-  return visibility?.[sourceForVersion(version)] !== false;
+  const source = sourceForVersion(version);
+  return source !== 'singa' && visibility?.[source] !== false;
 }
 
 export function searchSourceChoices(settings: Settings): SourceVisibility {
-  return { ...settings.sourceVisibility, youtube: settings.sourceVisibility.youtube && settings.youtubeSearchEnabled };
+  return { ...settings.sourceVisibility, singa: false, youtube: settings.sourceVisibility.youtube && settings.youtubeSearchEnabled };
 }
 
 export function sourceSearchPatch(settings: Settings, sourceVisibility: SourceVisibility): Partial<Settings> {

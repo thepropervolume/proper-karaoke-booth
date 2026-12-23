@@ -1133,7 +1133,7 @@ test('verifying an existing singer transfers their blocks and receipts without a
 });
 
 
-test('host-added Singa turns remain visible in the rotation without exposing the link or becoming remotely queueable', () => {
+test('retired Singa turns are preserved locally without appearing or becoming queueable remotely', () => {
   const s = setup();
   try {
     const service = new RemoteQueue(s.db, () => DEFAULT_SETTINGS, () => {}, () => 1000, undefined, undefined, undefined, undefined, undefined,
@@ -1155,8 +1155,8 @@ test('host-added Singa turns remain visible in the rotation without exposing the
     assert.equal(snapshot.catalog.some(item => item.id === 'singa-song-1'), false);
     assert.equal(service.catalog(a.session, 0, 50, 'Browser song').items.length, 0);
     assert.equal(service.catalogItem(a.session, 'singa-song-1'), null);
-    assert.deepEqual(snapshot.stage?.nowPlaying, { title: 'Browser song', artist: 'Sample artist', singer: 'Bob', versionId: 'singa-song-1', status: 'playing' });
-    assert.equal(snapshot.stage?.queue[0]?.title, 'Browser song');
+    assert.equal(snapshot.stage?.nowPlaying, null);
+    assert.equal(snapshot.stage?.queue.some(item => item.title === 'Browser song'), false);
     assert.doesNotMatch(JSON.stringify(snapshot), /singa\.com|songUrl|A1b2/);
     const fields = { showId: snapshot.showId, hostEpoch: snapshot.hostEpoch, expectedRevision: snapshot.revision };
     const request = service.submit(a.session, { ...fields, commandId: 'singa-request-attempt', versionId: 'singa-song-1' });

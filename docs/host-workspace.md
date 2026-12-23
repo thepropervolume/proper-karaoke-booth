@@ -46,7 +46,7 @@ Branded Karaoke Nerds videos are stored under `karaokenerds/Brands/<brand-slug>/
 
 ## Choose Search Sources
 
-Open **Sources → Show in Search** to toggle Filesystem, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Singa, Sunfly or Stingray individually. The same switches appear under Local, Community, Commercial and Unmanaged in Preferences. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
+Open **Sources → Show in Search** to toggle Filesystem, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Sunfly or Stingray individually. The same switches appear under Local, Community, Commercial and Unmanaged in Preferences. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
 
 New unbranded Karaoke Nerds entries retain their catalog origin. Older saved YouTube recordings without a brand or stored origin cannot be reliably distinguished from Karaoke Nerds recordings and may be classified as YouTube; an existing YouTube identity is not silently reclassified if reused.
 
@@ -154,7 +154,7 @@ Changes apply immediately without restarting the track, including with the singe
 
 ## Navigation and Menus
 
-The larger sidebar links put **Library**, **Collections** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Singa browser-assisted turns, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
+The larger sidebar links put **Library**, **Collections** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
 
 Choose **Import Songs** in the Song Library toolbar, then choose files or a folder. Booth detects MP4 videos, CD+G and LRC pairs, and ZIPs containing one MP3/CDG pair. Folder imports scan subfolders. An explicitly selected audio file needs matching lyrics. CD+G and LRC conversion requires FFmpeg, and LRC also uses FFprobe. The **File** menu and keyboard shortcuts still offer direct entry points. **File → Save Session As…** saves the show database. Back up song media and preferences separately.
 
@@ -284,14 +284,9 @@ Search and right-click Party Tyme results to add them to the ordinary queue with
 
 ## Singa browser turns
 
-1. Open **Sources → Singa → Open Singa in Browser**. Sign in with the Singa account you want to use. Check **Account → Subscription** in Singa if your paid access is missing.
-2. Find the song in Singa. Copy its share link or the song page's address. Paste the final HTTPS Singa song-page URL (for example, `https://singa.com/artists/…/…/…/`) into **Song share link**, and enter the title and artist. Select **Save & Choose Singer** and add the request to the rotation. Saved entries can be found again in the host's Song Library and filtered by Singa.
-3. When the turn is staged, select **Start Singa Turn**. This stops Booth bumper audio, opens the stored song page in the default browser and reserves the singer's turn. In Singa choose the recording version and select **Sing**; use its pop-out presentation window on the singer's screen. Use the provider's own playback, pitch, volume and display controls.
-4. Stop or pause the song in Singa and ensure its player is silent. Back in KaraBooth, choose **Complete Turn**, **Skip Turn** or **Return to Queue** and confirm. Completion records the performance; return preserves the turn. KaraBooth then resumes its ordinary queue handling.
+Browser-assisted Singa turns from earlier releases are retired. Existing saved song references, singer history and playlist records are retained. They are unavailable for new requests, searches or playback; choose a different recording for any queued Singa request, or remove the unavailable request from the rotation.
 
-The browser manages authentication and playback. KaraBooth stores the canonical song-page link and manually entered song details, with no credentials, streaming URLs, protected media or lyrics. Use an appropriate Singa account and license for your event. Singa Premium is for private use; see [Singa's browser guide](https://help.singa.com/en/articles/9388797-how-does-the-singa-browser-app-work), [presentation window guide](https://help.singa.com/en/articles/5169076-how-do-i-connect-to-external-display-and-use-the-pop-up-player) and [usage terms](https://singa.com/en/terms/).
-
-No direct provider-catalog search, automated browser transport, automatic Singa starts, live duration, or guest/co-host requests for Singa songs are offered. When a browser song cannot start, return the turn or skip it. If KaraBooth restarts in a Singa turn, check the browser's playback state and finish or return the turn deliberately.
+If the app was closed during a Singa performance, first ensure the browser player is silent. Use **Complete Turn**, **Skip Turn** or **Return to Queue** in KaraBooth's recovery panel and confirm. Completion records the performance; return preserves the unavailable request. Previously staged Singa requests are unlocked so the next eligible recording can stage.
 
 ### Singers and playlists
 

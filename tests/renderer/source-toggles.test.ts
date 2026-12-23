@@ -8,19 +8,19 @@ import type { SourceVisibility } from '../../src/domain/settings';
 const value: SourceVisibility = { local: false, dropbox: true, 'google-drive': true, ftp: true, karaokenerds: true, youtube: false,
   karafun: true, partytyme: false, singa: true, sunfly: true, stingray: false };
 
-test('Sources shows regular and browser playback source controls without claiming an account connection', () => {
+test('Sources shows regular source controls without claiming an account connection', () => {
   const html = renderToStaticMarkup(React.createElement(SourceToggles, { value, onSave: async () => {} }));
-  for (const label of ['Filesystem', 'Karaoke Nerds', 'YouTube', 'KaraFun', 'Party Tyme', 'Singa'])
+  for (const label of ['Filesystem', 'Karaoke Nerds', 'YouTube', 'KaraFun', 'Party Tyme'])
     assert.ok(html.includes(`aria-label="Show ${label} in search"`), label);
-  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 6);
-  assert.equal((html.match(/checked=""/g) ?? []).length, 3);
+  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 5);
+  assert.equal((html.match(/checked=""/g) ?? []).length, 2);
   assert.match(html, /Show in Search/);
-  for (const group of ['My Sources', 'Community', 'Commercial', 'Browser Playback', 'Unmanaged'])
+  for (const group of ['My Sources', 'Community', 'Commercial', 'Unmanaged'])
     assert.ok(html.includes(`<legend>${group}</legend>`));
-  assert.doesNotMatch(html, /account connected|Sunfly|Stingray/i);
+  assert.doesNotMatch(html, /account connected|Sunfly|Stingray|Singa|Browser Playback/i);
 });
 
 test('Preferences omits legacy metadata-only providers even when enabled in a saved profile', () => {
   const html = renderToStaticMarkup(React.createElement(SearchSourceCheckboxes, { value: { ...value, sunfly: true, stingray: true }, onChange: () => {} }));
-  assert.doesNotMatch(html, /Sunfly|Stingray/);
+  assert.doesNotMatch(html, /Sunfly|Stingray|Singa/);
 });

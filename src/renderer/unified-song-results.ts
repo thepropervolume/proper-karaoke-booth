@@ -31,7 +31,6 @@ export const RESULT_PROVIDER_INK: Record<SongResultProvider, string> = {
 // Artist/title are editable and different recordings can share them. Deduplicate
 // only exact provider identities so a host edit wins without merging versions.
 function identity(row: LibrarySearchVersion): string {
-  if (row.source?.provider === 'singa') return `singa:${row.source.songUrl}`;
   return row.source?.provider === 'karafun' ? `karafun:${row.source.catalog}:${row.source.songId}` : row.source?.provider === 'partytyme' ? `partytyme:consumer:${row.source.videoId}` : row.source?.provider === 'youtube' ? `youtube:${row.source.videoId}` : `local:${row.id}`;
 }
 /** One exact-recording list; stored host metadata wins, and provider IDs never cross namespaces. */
@@ -50,7 +49,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
   // Apply visibility before YouTube duplicate suppression: a hidden source
   // must not hide an otherwise eligible YouTube recording of the same song.
   const append = (row: SongResult) => {
-    if (input.sourceVisibility?.[row.resultProvider] === false || input.sourceFilters?.length && !input.sourceFilters.includes(row.resultProvider)) return;
+    if (row.resultProvider === 'singa' || input.sourceVisibility?.[row.resultProvider] === false || input.sourceFilters?.length && !input.sourceFilters.includes(row.resultProvider)) return;
     if (input.matches && !input.matches(row)) return;
     const key = identity(row);
     if (!seen.has(key)) { seen.add(key); rows.push(row); }
@@ -92,7 +91,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
     youtubeSearchReceipt: { searchId: input.youtube.searchId, videoId: song.videoId },
   });
   const discovery = (row: SongResult) => !!row.youtubeSearchReceipt;
-  const availableSongs = new Set(rows.filter(row => row.resultProvider !== 'youtube' && row.resultProvider !== 'singa').map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
+  const availableSongs = new Set(rows.filter(row => row.resultProvider !== 'youtube').map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
   const savedYouTubeSongs = new Set(rows.filter(row => row.resultProvider === 'youtube' && !discovery(row)).map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
   const visible = rows.filter(row => {
     if (row.resultProvider !== 'youtube') return true;
