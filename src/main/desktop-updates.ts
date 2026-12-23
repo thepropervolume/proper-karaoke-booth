@@ -37,7 +37,10 @@ export class BoothDesktopUpdates {
     this.mode = mode;
     this.appImage = process.platform === 'linux' ? process.env.APPIMAGE : undefined;
     const preferredKind = boothUpdateKind(process.platform, this.appImage, process.platform === 'win32' && installedWindows(resources));
-    if (packaged && preferredKind) {
+    const montereyEdition = process.platform === 'darwin' && process.versions.electron?.split('.')[0] === '43';
+    if (packaged && montereyEdition) {
+      this.snapshot = { phase: 'unavailable', message: 'The Monterey edition uses manual downloads from KaraBooth’s GitHub Releases.' };
+    } else if (packaged && preferredKind) {
       this.updater = createDesktopUpdater({ product: 'booth', runningVersion: version, cacheDirectory, mode, preferredKind });
       this.snapshot = { phase: 'idle' };
     } else this.snapshot = { phase: 'unavailable', message: 'Update checks are available in packaged Booth builds.' };
