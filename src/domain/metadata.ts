@@ -81,8 +81,8 @@ function captureLabel(name: string): string {
 function compileTemplate(template: string): Part[] {
   if (!template || template.length > 512 || template !== template.trim() || template.includes('\\'))
     throw new Error('Each template must be 1–512 characters, without surrounding whitespace or backslashes. Use / between folders.');
-  // MP4 is the supported input format; templates may include or omit its extension.
-  const pattern = template.replace(/\.mp4$/i, '');
+  // Templates may include or omit the supported local media extension.
+  const pattern = template.replace(/\.(?:mp4|tpvkit)$/i, '');
   const parts: Part[] = [];
   let hasTitle = false;
   let index = 0;
@@ -181,7 +181,7 @@ function metadataKey(fields: Fields): string {
  * so callers may offer a review instead of treating inferred values as certain. */
 export function metadataFromPath(path: string, templates: readonly string[], fallback: MetadataFormat): ParsedMetadata {
   const components = path.replace(/\\/g, '/').split('/').filter(Boolean);
-  const filename = (components.pop() ?? '').replace(/\.mp4$/i, '');
+  const filename = (components.pop() ?? '').replace(/\.(?:mp4|tpvkit)$/i, '');
   const stem = filename.trim();
   components.push(filename);
   let winner: { fields: Fields; template: string } | undefined;

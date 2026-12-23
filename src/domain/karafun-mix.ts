@@ -7,8 +7,8 @@ export const KARAFUN_ROLE_LABELS: Readonly<Record<KaraFunStemRole, string>> = {
 };
 export type KaraFunStemVolumes = Readonly<Record<number, number>>;
 export type KaraFunMixStatus = {
-  generation: string; versionId: string;
-  stems: { id: number; role: KaraFunStemRole; label: string; volume: number }[];
+  generation: string; versionId: string; source?: 'tpvkit';
+  stems: { id: number; role: KaraFunStemRole; label: string; volume: number; defaultVolume?: number }[];
 };
 export type KaraFunMixCommand = { generation: string; stemId: number; volume: number } | { generation: string; reset: true };
 export type KaraFunMixBridge = {

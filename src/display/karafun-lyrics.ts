@@ -23,7 +23,7 @@ export function karaFunLyricFrame(timing: KaraFunTiming, position: number): Kara
 
 export type KaraFunLyricsOptions = {
   width?: number; height?: number; pixelRatio?: number; fontFamily?: string;
-  activeColor?: string; inactiveColor?: string; outlineColor?: string; primarySingerColor?: string;
+  activeColor?: string; inactiveColor?: string; outlineColor?: string; primarySingerColor?: string; preserveAuthoredColors?: boolean;
 };
 export const KARAFUN_PRIMARY_SINGER_COLOR = '#d5167a';
 
@@ -97,7 +97,7 @@ export function paintKaraFunLyrics(canvas: HTMLCanvasElement, timing: KaraFunTim
     (height - timing.bounds.height * scale) / 2 * ratio - timing.bounds.y * scale * ratio);
   context.save();
   const frame = karaFunLyricFrame(timing, position);
-  const primary = primarySingerPages(timing), primaryColor = options.primarySingerColor || KARAFUN_PRIMARY_SINGER_COLOR;
+  const primary = options.preserveAuthoredColors ? new Set<KaraFunPage>() : primarySingerPages(timing), primaryColor = options.primarySingerColor || KARAFUN_PRIMARY_SINGER_COLOR;
   const primaryProviderColor = timing.pages.find(page => primary.has(page) && page.activeColor)?.activeColor?.toLowerCase();
   for (const { page, opacity } of frame.pages) {
     context.globalAlpha = opacity;

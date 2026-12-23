@@ -1,8 +1,8 @@
 import { DEFAULT_KARAFUN_MIX, KARAFUN_ROLE_LABELS, validStemVolume, type KaraFunMixStatus, type KaraFunStemRole } from '../domain/karafun-mix';
 
 export type ActiveKaraFunMix = {
-  generation: string; versionId: string;
-  stems: readonly { id: number; role: KaraFunStemRole; voice: string | null }[];
+  generation: string; versionId: string; source?: 'tpvkit';
+  stems: readonly { id: number; role: KaraFunStemRole; voice: string | null; name?: string; defaultVolume?: number }[];
 };
 
 /** The host changes gains on the current authorized performance, never KIT
@@ -20,23 +20,28 @@ export class KaraFunMixer {
     if (!active) return null;
     const counts = new Map<KaraFunStemRole, number>();
     const totals = (role: KaraFunStemRole) => active.stems.filter(stem => stem.role === role).length;
-    return { generation: active.generation, versionId: active.versionId, stems: active.stems.map(stem => {
+    return { generation: active.generation, versionId: active.versionId, ...(active.source && { source: active.source }), stems: active.stems.map(stem => {
       const ordinal = (counts.get(stem.role) ?? 0) + 1; counts.set(stem.role, ordinal);
       // Provider captions are display text, not paths or stable user identities.
-      const voice = stem.voice?.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 100);
-      const label = `${KARAFUN_ROLE_LABELS[stem.role]}${totals(stem.role) > 1 ? ` ${ordinal}` : ''}${voice ? ` · ${voice}` : ''}`;
-      return { id: stem.id, role: stem.role, label, volume: this.volumes.get(stem.id) ?? DEFAULT_KARAFUN_MIX[stem.role] };
+      const displayText = (text?: string | null) => text?.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 100);
+      const voice = displayText(stem.voice);
+      const name = active.source === 'tpvkit' ? displayText(stem.name) : undefined;
+      const role = KARAFUN_ROLE_LABELS[stem.role];
+      const label = `${name || role}${totals(stem.role) > 1 ? ` ${ordinal}` : ''}${voice && voice !== name ? ` · ${voice}` : ''}`;
+      const defaultVolume = active.source === 'tpvkit' && validStemVolume(stem.defaultVolume) ? stem.defaultVolume : DEFAULT_KARAFUN_MIX[stem.role];
+      return { id: stem.id, role: stem.role, label, volume: this.volumes.get(stem.id) ?? defaultVolume,
+        ...(active.source === 'tpvkit' && { defaultVolume }) };
     }) };
   }
 
   set(input: unknown): KaraFunMixStatus {
     const current = this.status();
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose a current KaraFun audio channel.');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose a current audio channel.');
     const command = input as Record<string, unknown>;
-    if (!current || command.generation !== current.generation) throw new Error('The KaraFun song changed. Reopen Vocal Mix.');
+    if (!current || command.generation !== current.generation) throw new Error('The song changed. Reopen Vocal Mix.');
     const reset = command.reset === true;
     if (Object.keys(command).some(key => !(reset ? ['generation', 'reset'] : ['generation', 'stemId', 'volume']).includes(key)))
-      throw new Error('Invalid KaraFun mix command.');
+      throw new Error('Invalid audio mix command.');
     if (reset) this.volumes.clear();
     else {
       if (!Number.isInteger(command.stemId) || !current.stems.some(stem => stem.id === command.stemId) || !validStemVolume(command.volume))

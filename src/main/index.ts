@@ -98,7 +98,9 @@ import { DropboxApiError } from './dropbox-api';
 import { DROPBOX_PUBLIC_APP_KEY, dropboxAppKey } from './dropbox-authorization';
 import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryProvider, type ManagedLibrarySourceState } from '../domain/managed-library';
 import { ManagedLibrary } from './managed-library';
-import { QueuedCloudMedia, type CloudRecording, type PreparedCloudMedia } from './queued-cloud-media';
+import { QueuedCloudMedia, QueuedMediaPreparation, type CloudRecording, type PreparedCloudMedia } from './queued-cloud-media';
+import { TpvKitMediaCache, type PreparedTpvKit } from './tpvkit-media';
+import { tpvKitTiming } from '../domain/tpvkit-timing';
 import { indexManagedLibrary, type ManagedLibraryEntry } from './managed-library-index';
 import { indexDropboxFolder } from './dropbox-library';
 import { isDropboxId } from '../domain/dropbox-cloud';
@@ -108,6 +110,7 @@ import { mediaErrorDetail, mediaVerificationDetail } from './media-error-message
 import { isInitialVideoFailure } from '../display/media-error';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
+import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
 import { CdgImport } from './cdg-import';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
 import { lyricBackdropPath, validateLyricBackdropFile } from './lyric-backdrop';
@@ -234,6 +237,42 @@ let activePartyTyme: { generation: string; versionId: string; media: PartyTymePr
 const mobileRoomBeacon = new MobileRoomBeacon();
 let karaFunHost: KaraFunHost;
 let activeKaraFun: { generation: string; versionId: string; media: KaraFunPreparedMedia; revision: number } | null = null;
+type KitPlayback = { media: PreparedTpvKit; timing: ReturnType<typeof tpvKitTiming> };
+let activeTpvKit: (KitPlayback & { generation: string; versionId: string; linked: StoredMedia }) | null = null;
+let preparingTpvKit: PreparedTpvKit | undefined;
+let tpvKitCache: TpvKitMediaCache | undefined;
+type KitRecording = { versionId: string; path: string; fingerprint: string };
+function kitRecording(version: Version | undefined): KitRecording | undefined {
+  if (version?.localFormat !== 'tpvkit' || version.source) return;
+  const media = store.media(version.id);
+  return media && { versionId: version.id, path: media.path, fingerprint: media.fingerprint };
+}
+function retainPreparedKits(): void {
+  tpvKitCache?.setRetained([...queuedTpvKits.readyValues().map(value => value.media),
+    ...(activeTpvKit ? [activeTpvKit.media] : []), ...(preparingTpvKit ? [preparingTpvKit] : [])]);
+}
+function kitPreparationError(error: unknown): string {
+  return error instanceof Error ? safePlaybackError(error.message) : 'The TPV Kit could not be prepared.';
+}
+const queuedTpvKits = new QueuedMediaPreparation<KitRecording, KitPlayback>(
+  async (recording, signal) => {
+    const media = await tpvKitCache!.prepare(recording.path, recording.fingerprint, signal);
+    return { media, timing: tpvKitTiming(media.metadata) };
+  },
+  () => {
+    retainPreparedKits();
+    if (shuttingDown) return;
+    if (playbackTransition) showAdvance.changed();
+    else try { broadcast(); } catch { /* The verified cache remains available for Play. */ }
+  },
+  (recording, error) => {
+    if (shuttingDown) return;
+    const version = state.versions.find(item => item.id === recording.versionId);
+    const detail = kitPreparationError(error);
+    eventLog?.record('error', 'Playback', `Could not prepare TPV Kit${version ? ` “${version.title}”` : ''}. ${detail}`, undefined, 'TPV Kit');
+    if (host && !host.isDestroyed()) host.webContents.send('host:show-notice', `TPV Kit · ${detail}`, 'error', recoveryForMedia(recording.versionId));
+  },
+  recording => JSON.stringify([recording.versionId, recording.path, recording.fingerprint]), () => 'tpvkit');
 let hostRatings: HostSongRatings;
 let dropboxCloud: DropboxCloud | undefined;
 let managedLibrary: ManagedLibrary | undefined;
@@ -906,6 +945,8 @@ function queueMediaReady(versionId: string): boolean {
 }
 function queueStageReady(versionId: string): boolean {
   const version = state.versions.find(item => item.id === versionId);
+  const kit = kitRecording(version);
+  if (kit) return queuedTpvKits.status(kit) !== undefined;
   const recording = cloudRecording(version);
   if (!version || !recording) return queueMediaReady(versionId);
   // Stage known failures so recovery can defer them and notify their singers.
@@ -1032,6 +1073,15 @@ function syncQueuedCloudMedia(): void {
   }
   const stagedId = future.find(request => request.id === state.stagedRequestId)?.versionId;
   queuedCloudMedia.reconcile([...candidates.values()], stagedId);
+  const kits = new Map<string, KitRecording>();
+  for (const request of [...future, ...pending]) {
+    if (kits.has(request.versionId) || !isVersionAllowed(state, request.versionId, settings)) continue;
+    const kit = kitRecording(versions.get(request.versionId));
+    if (kit) kits.set(request.versionId, kit);
+    if (kits.size === 2) break;
+  }
+  queuedTpvKits.reconcile([...kits.values()], stagedId);
+  retainPreparedKits();
 }
 function playableBumpers(): BumperTrack[] {
   return [...(settings.includeBuiltInBumpers ? builtInBumpers : []), ...(bumperCatalog?.forPlayback() ?? [])];
@@ -1068,6 +1118,15 @@ const showAdvance = new ShowAdvance(reason => {
     if (failed) { error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.'; recordingFailed = true; }
     else if (media && !mediaPresent) { error = 'The prepared KaraFun recording is missing. Retry its preparation in Sources, then press Play.'; recordingFailed = true; }
     if (recordingFailed) recovery = recoveryForMedia(version.id);
+  } else if (version?.localFormat === 'tpvkit') {
+    const kit = kitRecording(version);
+    const preparation = kit && queuedTpvKits.status(kit);
+    ready = preparation?.phase === 'ready';
+    if (preparation?.phase === 'failed' || !kit) {
+      error = preparation?.phase === 'failed' ? kitPreparationError(preparation.error) : 'The saved TPV Kit is unavailable. Relink it to try again.';
+      recovery = recoveryForMedia(version.id);
+      recordingFailed = true;
+    }
   } else if (version?.source?.provider === 'partytyme') {
     const failed = partyTymeHost?.status().find(item=>item.versionId===version.id&&item.phase==='failed');
     if (failed) { error = failed.message || 'Party Tyme preparation failed. Retry in Sources.'; recordingFailed = true; }
@@ -1116,7 +1175,7 @@ function reportQueuedStartProblem(message: string, preparing?: true, recovery?: 
     const versionId = recovery?.versionId ?? request?.versionId;
     const version = state.versions.find(item => item.id === versionId);
     const source = version ? version.discoveryOrigin === 'karaokenerds' ? 'Karaoke Nerds' : version.source ? streamingSourceLabel(version.source)
-      : store.media(version.id)?.dropbox ? 'Dropbox' : 'Filesystem' : undefined;
+      : version.localFormat === 'tpvkit' ? 'TPV Kit' : store.media(version.id)?.dropbox ? 'Dropbox' : 'Filesystem' : undefined;
     // Keep host-facing error detail, excluding raw stack frames and credentials
     // from unexpected system or provider failures.
     const detail = safePlaybackError(message);
@@ -1139,7 +1198,7 @@ function deferStagedPlayback(requestId: string, generationId?: string): Playback
   store.save(next);
   installShowState(next);
   if (generationId) {
-    verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activePartyTyme = null;
+    verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activeTpvKit = null; activePartyTyme = null;
     bumper?.karaokeEnded();
   }
   try { broadcast(); } catch { /* The recovered queue has already been saved. */ }
@@ -1418,7 +1477,18 @@ function currentNativeKaraFun(): typeof activeKaraFun {
     activeKaraFun?.revision === karaFunAccount?.revision() && version?.source?.provider === 'karafun' &&
     version.source.catalog === activeKaraFun.media.source.catalog && version.source.songId === activeKaraFun.media.source.songId ? activeKaraFun : null;
 }
+function currentNativeTpvKit(): typeof activeTpvKit {
+  const playback = state.playback;
+  const request = state.requests.find(item => item.id === playback?.requestId);
+  const version = state.versions.find(item => item.id === request?.versionId);
+  const media = version && store.media(version.id);
+  return activeTpvKit && activeTpvKit.generation === playback?.generationId && activeTpvKit.versionId === version?.id &&
+    version?.localFormat === 'tpvkit' && !version.source && media && sameStoredMedia(activeTpvKit.linked, media) ? activeTpvKit : null;
+}
 const karaFunMixer = new KaraFunMixer(() => {
+  const kit = currentNativeTpvKit();
+  if (kit) return { generation: kit.generation, versionId: kit.versionId, source: 'tpvkit',
+    stems: kit.media.stems.map(stem => ({ id: stem.index, role: stem.role, name: stem.name, voice: stem.voice, defaultVolume: stem.volume })) };
   const native = currentNativeKaraFun();
   return native ? { generation: native.generation, versionId: native.versionId, stems: native.media.kit.stems } : null;
 });
@@ -1438,7 +1508,7 @@ function publishDisplay(): void {
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
   const media = version && playbackMedia(version.id);
   const singer = request && singerNames(performerIds(request));
-  const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube' || version.source.provider === 'dropbox' || isManagedLibrarySource(version.source));
+  const adjustableVideo = !!media && version?.localFormat !== 'tpvkit' && (!version?.source || version.source.provider === 'youtube' || version.source.provider === 'dropbox' || isManagedLibrarySource(version.source));
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
     trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint || version.id),
@@ -1459,11 +1529,17 @@ function publishDisplay(): void {
     .filter(r => r.singerId !== null && requestSingersAvailable(state, r, Date.now()) && isVersionAllowed(state, r.versionId, settings)).slice(0, 3)
     .map(r => singerNames(performerIds(r)) || 'Unknown singer') : [];
   const native = currentNativeKaraFun();
-  const backdrop = native ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
+  const kit = currentNativeTpvKit();
+  const backdrop = (native || kit) ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
   const partyReady = playback && activePartyTyme?.generation === playback.generationId && activePartyTyme.versionId === version?.id && activePartyTyme.revision === partyTymeAccount?.revision() && partyTymeAccount.status().state === 'connected';
   const fileReady = !(media?.dropbox || isManagedLibrarySource(version?.source)) || verifiedPlayback?.generation === playback?.generationId;
-  const current = playback && request && version && media && fileReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
-    kind: native ? 'karafun' : 'video',
+  const current = playback && request && version && media && fileReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) && (version.localFormat !== 'tpvkit' || kit) ? { generation: playback.generationId, status: playback.status,
+    kind: kit ? 'tpvkit' : native ? 'karafun' : 'video',
+    ...(kit ? { karaFun: { timing: kit.timing, durationSeconds: kit.media.metadata.durationSeconds,
+      stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
+      stems: kit.media.stems.map(stem => ({ id: stem.index, role: stem.role, voice: stem.voice, src: `tpv-media://tpvkit-stem/${encodeURIComponent(playback.generationId)}/${stem.index}` })) },
+      backdropSrc: kit.media.backdrop ? `tpv-media://tpvkit-backdrop/${encodeURIComponent(playback.generationId)}` : backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null,
+      backdropKind: kit.media.backdrop?.kind ?? 'video', backdropLoop: kit.media.backdrop?.loop ?? true } : {}),
     ...(native ? { karaFun: { timing: native.media.kit.timing, durationSeconds: native.media.kit.timing.durationSeconds,
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
       stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })) },
@@ -1513,7 +1589,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   if (result.outcome.ok && command.type === 'release') autoStageSuspended = true;
   if (result.outcome.ok && command.type === 'playNow') autoStageSuspended = false;
   if (result.outcome.ok && command.type === 'setPolicy') youtubeSearch.cancel();
-  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activePartyTyme = null; outputRecovery = null; }
+  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activeTpvKit = null; activePartyTyme = null; outputRecovery = null; }
   if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) bumper?.karaokeEnded();
   if (result.outcome.ok && previousGeneration && (command.type === 'complete' || command.type === 'skip')) { automaticBumper.arm(previousGeneration); showAdvance.arm(); }
   if (result.outcome.ok && ['request','accept','editRequest','moveRequest','promoteRequest','removeRequest','rejectRequest','setPolicy'].includes(command.type)) syncQueuedDownloads();
@@ -3071,6 +3147,38 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         } finally { mediaChecks.delete(download); }
       }
       if (!media) return recordingFileProblem(versionId, 'The song has no playable file linked.');
+      const kit = kitRecording(version);
+      let preparedKit: KitPlayback | undefined;
+      if (version?.localFormat === 'tpvkit') {
+        if (!kit) return recordingFileProblem(versionId, 'The saved TPV Kit is unavailable. Relink the file.');
+        const kitPath = media.path;
+        const checkKit = new AbortController(); mediaChecks.add(checkKit);
+        try {
+          const pinned = command.type === 'resume' && currentNativeTpvKit();
+          preparedKit = pinned || await queuedTpvKits.forPlayback(kit, checkKit.signal);
+          preparingTpvKit = preparedKit.media;
+          retainPreparedKits();
+          const valid = async (value: KitPlayback) => {
+            const assets = [...value.media.stems, ...(value.media.backdrop ? [value.media.backdrop] : [])];
+            return await mediaIdentityMatches(kitPath, value.media.source.identity) &&
+              (await Promise.all(assets.map(asset => mediaIdentityMatches(asset.path, asset.identity)))).every(Boolean);
+          };
+          if (!await valid(preparedKit)) {
+            if (pinned) return recordingFileProblem(versionId, 'The playing TPV Kit changed. Stop playback, then relink or prepare it again.');
+            queuedTpvKits.invalidate(kit);
+            preparingTpvKit = undefined;
+            retainPreparedKits();
+            preparedKit = await queuedTpvKits.forPlayback(kit, checkKit.signal, true);
+            preparingTpvKit = preparedKit.media;
+            retainPreparedKits();
+            if (!await valid(preparedKit)) return recordingFileProblem(versionId, 'The TPV Kit changed during preparation. Reimport or relink it.');
+          }
+          if (!current() || checkKit.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
+        } catch (error) {
+          if (!current() || checkKit.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
+          return recordingFileProblem(versionId, kitPreparationError(error));
+        } finally { mediaChecks.delete(checkKit); }
+      }
       const nativeVersion = version?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
       const pinned = command.type === 'resume' && activeKaraFun && activeKaraFun.generation === state.playback?.generationId &&
@@ -3100,7 +3208,8 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       const check = new AbortController(); mediaChecks.add(check);
       let sourceIdentity: MediaIdentity;
       try {
-        if (preparedCloud) sourceIdentity = preparedCloud.identity;
+        if (preparedKit) sourceIdentity = preparedKit.media.source.identity;
+        else if (preparedCloud) sourceIdentity = preparedCloud.identity;
         else if (command.type === 'resume' && state.playback && verifiedPlayback?.generation === state.playback.generationId &&
             verifiedPlayback.id === media.id && verifiedPlayback.path === media.path && verifiedPlayback.fingerprint === media.fingerprint &&
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
@@ -3186,6 +3295,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (nativeMedia && (nativeRevision !== karaFunAccount.revision() || karaFunAccount.accountScope() !== nativeMedia.accountScope))
         return { ok: false, error: 'The KaraFun account changed. Sign in and press Play again.' };
       const previousNative = activeKaraFun;
+      const previousKit = activeTpvKit;
       if (partyMedia && (partyRevision !== partyTymeAccount.revision() || partyMedia.accountScope !== partyTymeAccount.accountScope())) return {ok:false,error:'The Party Tyme account changed. Sign in and press Play again.'};
       const previousParty = activePartyTyme;
       const generation = command.type === 'resume' ? state.playback!.generationId : command.generationId;
@@ -3198,8 +3308,10 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (nativeMedia) activeKaraFun = { generation,
         versionId: versionId!, media: nativeMedia, revision: nativeRevision };
       else if (command.type === 'playNow') activeKaraFun = null;
+      if (preparedKit) activeTpvKit = { ...preparedKit, generation, versionId: versionId!, linked: media };
+      else if (command.type === 'playNow') activeTpvKit = null;
       if (command.type === 'start' && requestId && !nativeMedia && (automaticCurrent || transportCurrent) &&
-          extname(media.path).toLowerCase() === '.mp4') {
+          (extname(media.path).toLowerCase() === '.mp4' || preparedKit)) {
         queuedVideoStart = { generation, requestId, current: intentCurrent,
           ...(automaticCurrent ? { automatic: showAdvance.isArmed('queued') ? 'queued' : 'advance' } : {}) };
       }
@@ -3212,7 +3324,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
             if (existingManagedMedia) managedPlaybackMedia.set(media.id, existingManagedMedia);
             else managedPlaybackMedia.delete(media.id);
           }
-          activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification;
+          activeKaraFun = previousNative; activeTpvKit = previousKit; activePartyTyme = previousParty; verifiedPlayback = previousVerification;
         }
       }
       if (result.ok && state.playback) {
@@ -3229,6 +3341,8 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (error instanceof PlaybackPreparationPending) return { ok: false, preparing: true, error: error.message };
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     } finally {
+      preparingTpvKit = undefined;
+      retainPreparedKits();
       playbackTransition = false;
       pruneConnectedMedia();
       if (revisedFile) broadcast();
@@ -3266,7 +3380,7 @@ async function importFiles(kind: ImportSelection | 'choose') {
     if (shuttingDown || host.isDestroyed()) return null;
     const selection = await dialog.showOpenDialog(host, kind === 'folder'
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
-      : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, paired lyrics and ZIP', extensions: ['mp4', ...LYRIC_FILE_EXTENSIONS] }] });
+      : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, TPV Kit, paired lyrics and ZIP', extensions: ['mp4', 'tpvkit', ...LYRIC_FILE_EXTENSIONS] }] });
     if (selection.canceled || shuttingDown || !selection.filePaths.length) return null;
     batchImportSettings = structuredClone(settings);
     importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
@@ -3333,17 +3447,47 @@ const pendingMediaCertificates = new Map<string, Promise<PlaybackCertificate>>()
 async function serveMedia(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname === 'bumper') return bumper ? serveBumper(request, bumper.getState(), playableBumpers()) : new Response(null, { status: 404 });
+  if (url.hostname === 'tpvkit-stem' || url.hostname === 'tpvkit-backdrop') {
+    const kit = currentNativeTpvKit(), parts = url.pathname.split('/');
+    const origin = request.headers.get('origin');
+    if (origin && origin !== 'null' && origin !== 'file://') return new Response(null, { status: 403 });
+    if (request.method !== 'GET' || !kit || shuttingDown || url.search || url.hash || parts[1] !== encodeURIComponent(kit.generation) ||
+        state.playback?.status === 'paused' && state.policy.ageRestricted && !isVersionAllowed(state, kit.versionId, settings))
+      return new Response(null, { status: 404 });
+    const asset = url.hostname === 'tpvkit-stem'
+      ? parts.length === 3 && /^\d+$/.test(parts[2]) && kit.media.stems.find(stem => String(stem.index) === parts[2])
+      : parts.length === 2 && kit.media.backdrop;
+    if (!asset) return new Response(null, { status: 404 });
+    let file: Awaited<ReturnType<typeof openVerifiedMediaFile>> | undefined;
+    try {
+      file = await openVerifiedMediaFile(asset.path, asset.identity);
+      if (shuttingDown || currentNativeTpvKit() !== kit) return new Response(null, { status: 404 });
+      const size = asset.identity.size, range = mediaRange(request.headers.get('range'), size);
+      if (!range) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+      const { start, end, partial } = range;
+      const headers: Record<string, string> = { 'Content-Type': asset.contentType, 'Content-Length': String(end - start + 1),
+        'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+      if (origin === 'null' || origin === 'file://') headers['Access-Control-Allow-Origin'] = origin;
+      if (partial) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+      const stream = file.createReadStream({ start, end, autoClose: true }); file = undefined;
+      try { return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status: partial ? 206 : 200, headers }); }
+      catch (error) { stream.destroy(); throw error; }
+    } catch { return new Response(null, { status: 404 }); }
+    finally { await file?.close().catch(() => {}); }
+  }
   if (url.hostname === 'karafun-stem' || url.hostname === 'lyric-backdrop') {
     const native = activeKaraFun, parts = url.pathname.split('/');
     const origin = request.headers.get('origin');
     if (origin && origin !== 'null' && origin !== 'file://') return new Response(null, { status: 403 });
     const source = state.versions.find(version => version.id === native?.versionId)?.source;
-    if (request.method !== 'GET' || !native || shuttingDown || native.generation !== state.playback?.generationId ||
-        native.revision !== karaFunAccount.revision() || karaFunAccount.status().state !== 'connected' ||
-        source?.provider !== 'karafun' || source.catalog !== native.media.source.catalog || source.songId !== native.media.source.songId ||
-        parts[1] !== encodeURIComponent(native.generation)) return new Response(null, { status: 404 });
+    const kit = url.hostname === 'lyric-backdrop' ? currentNativeTpvKit() : null;
+    const karaFunAuthorized = !!native && native.generation === state.playback?.generationId &&
+      native.revision === karaFunAccount.revision() && karaFunAccount.status().state === 'connected' &&
+      source?.provider === 'karafun' && source.catalog === native.media.source.catalog && source.songId === native.media.source.songId;
+    if (request.method !== 'GET' || shuttingDown || (!kit && !karaFunAuthorized) || url.search || url.hash ||
+        parts[1] !== encodeURIComponent((kit ?? native!).generation)) return new Response(null, { status: 404 });
     if (url.hostname === 'karafun-stem') {
-      const stem = parts.length === 3 && /^\d+$/.test(parts[2]) ? native.media.kit.stems.find(stem => String(stem.id) === parts[2]) : null;
+      const stem = native && karaFunAuthorized && parts.length === 3 && /^\d+$/.test(parts[2]) ? native.media.kit.stems.find(stem => String(stem.id) === parts[2]) : null;
       if (!stem) return new Response(null, { status: 404 });
       return new Response(stem.data.slice() as BodyInit, { headers: { 'Content-Type': 'audio/ogg', 'Content-Length': String(stem.data.length), 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
     }
@@ -3368,7 +3512,8 @@ async function serveMedia(request: Request): Promise<Response> {
   const song = state.requests.find(r => r.id === playback.requestId);
   if (song && playback.status === 'paused' && state.policy.ageRestricted && !isVersionAllowed(state, song.versionId, settings))
     return new Response(null, { status: 404 });
-  if (state.versions.find(version => version.id === song?.versionId)?.source?.provider === 'karafun') return new Response(null, { status: 404 });
+  const selected = state.versions.find(version => version.id === song?.versionId);
+  if (selected?.source?.provider === 'karafun' || selected?.localFormat === 'tpvkit') return new Response(null, { status: 404 });
   const partySource = state.versions.find(version=>version.id===song?.versionId)?.source?.provider === 'partytyme';
   const partyAuthorized = () => !partySource || !!activePartyTyme && activePartyTyme.generation===playback.generationId && activePartyTyme.versionId===song?.versionId && activePartyTyme.revision===partyTymeAccount.revision() && activePartyTyme.media.accountScope===partyTymeAccount.accountScope() && partyTymeAccount.status().state==='connected';
   if (!partyAuthorized()) return new Response(null,{status:404});
@@ -3473,6 +3618,7 @@ else {
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
   app.whenReady().then(async () => {
   app.setName('The Proper Volume Karaoke');
+  tpvKitCache = new TpvKitMediaCache(join(app.getPath('userData'), 'tpvkit-playback-cache'));
   settingsPath = join(app.getPath('userData'), 'settings.json');
   homeAssistantSettings = new HomeAssistantMqttSettingsStore(join(app.getPath('userData'), 'home-assistant-mqtt.json'));
   remoteController = new RemoteHostController({
@@ -3648,13 +3794,16 @@ else {
     if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
   });
   const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string },
-    releaseDate?: string) => {
+    releaseDate?: string, kit?: TpvKitMetadata) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
     if (store.mediaReferences(path).some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
     const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
-    const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
+    const { djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
+    const kitArtist = kit?.artist.replace(/\s+/g, ' ').trim(), kitTitle = kit?.title.replace(/\s+/g, ' ').trim();
+    const artist = kitArtist || parsed.artist, title = kitTitle || parsed.title;
+    const metadataAmbiguous = parsed.ambiguous && !(kitArtist && kitTitle);
     let sourceDate: string | undefined;
     try {
       const info = lstatSync(lyrics?.sourcePath ?? path);
@@ -3664,17 +3813,31 @@ else {
     const localAddedDate = sourceDate ?? new Date(now).toISOString().slice(0, 10);
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
       actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated', localAddedDate,
-        ...(releaseDate ? { releaseDate } : {}), ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
-        ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, now);
+        ...(releaseDate ? { releaseDate } : {}), ...(kit ? { localFormat: 'tpvkit' as const, localDurationSeconds: kit.durationSeconds } : {}),
+        ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
+        ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
     store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
     installShowState(result.state);
     // A UI notification must not make a successful durable import look failed.
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
-    return { outcome: 'imported' as const, needsReview: parsed.ambiguous };
+    return { outcome: 'imported' as const, needsReview: metadataAmbiguous };
   };
-  importJob = new ImportJob(async (path, fingerprint, directory, signal) => {
+  importJob = new ImportJob(async (path, fingerprint, directory, signal, sourceIdentity) => {
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' };
+    if (extname(path).toLowerCase() === '.tpvkit') {
+      if (!sourceIdentity || !await mediaIdentityMatches(path, sourceIdentity)) throw new KaraokeImportFileError('The TPV Kit changed while importing. Wait for sync to finish and retry.');
+      let kit: TpvKitMetadata;
+      try { kit = await inspectTpvKit(path, signal); }
+      catch (error) {
+        const message = error instanceof Error && /^(?:The TPV Kit|This is not a supported TPV Kit|A TPV Kit|Invalid .* in TPV Kit)/.test(error.message)
+          ? error.message : 'The TPV Kit could not be read. Check the archive and try again.';
+        throw new KaraokeImportFileError(message);
+      }
+      if (signal?.aborted) throw new KaraokeImportFileError('Import cancelled.');
+      if (!await mediaIdentityMatches(path, sourceIdentity)) throw new KaraokeImportFileError('The TPV Kit changed while importing. Wait for sync to finish and retry.');
+      return commitImported(path, fingerprint, directory, undefined, undefined, kit);
+    }
     const releaseDate = await readImportedVideoReleaseDate(path, signal);
     if (signal?.aborted) throw new KaraokeImportFileError('Import cancelled.');
     return commitImported(path, fingerprint, directory, undefined, releaseDate);
@@ -3714,7 +3877,7 @@ else {
         const downloads = queuedDownloads.snapshot();
         return { timeline: playbackTimeline.snapshot(), applause: stageApplause, preparingVersionIds: new Set([
           ...downloads.pendingVersionIds, ...(downloads.activeVersionId ? [downloads.activeVersionId] : []),
-          ...queuedCloudMedia.preparingIds(),
+          ...queuedCloudMedia.preparingIds(), ...queuedTpvKits.preparingIds(),
         ]) };
       }, preferExactLocalRecording);
     let permanentCoHosts: PermanentCoHosts | undefined;
@@ -4240,30 +4403,35 @@ else {
       state.versions.some(item => item.id === version.id && !item.source && !item.removedFromLibrary);
     relinking = true;
     try {
+      const kitFormat = version.localFormat === 'tpvkit';
+      const expectedExtension = kitFormat ? 'tpvkit' : 'mp4';
       const selection = await dialog.showOpenDialog(window, { title: 'Relink ' + basename(original.path), defaultPath: original.path,
-        properties: ['openFile'], filters: [{ name: 'MP4 video', extensions: ['mp4'] }] });
+        properties: ['openFile'], filters: [{ name: kitFormat ? 'TPV Kit' : 'MP4 video', extensions: [expectedExtension] }] });
       if (selection.canceled || !selection.filePaths[0]) return { ok: true, cancelled: true };
       const path = selection.filePaths[0];
-      if (!isAbsolute(path) || extname(path).toLowerCase() !== '.mp4') return { ok: false, error: 'Choose an MP4 video file.' };
+      if (!isAbsolute(path) || extname(path).toLowerCase() !== '.' + expectedExtension) return { ok: false, error: kitFormat ? 'Choose a TPV Kit file.' : 'Choose an MP4 video file.' };
       if (!current()) return { ok: false, error: 'The show or playback changed. Stop this song and try relinking again.' };
       const check = new AbortController(); mediaChecks.add(check);
       try {
         const checked = await fingerprintPlaybackMedia(path, check.signal).catch(() => null);
-        if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable MP4.' };
+        if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable ' + (kitFormat ? 'TPV Kit.' : 'MP4.') };
         if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
         const replacing = checked.fingerprint !== original.fingerprint;
         const samePath = mediaPathKey(path) === mediaPathKey(original.path);
-        if (replacing && !samePath) {
+        const kit = kitFormat ? await inspectTpvKit(path, check.signal).catch(() => null) : undefined;
+        if (kitFormat && !kit) return { ok: false, error: 'The selected TPV Kit is not a valid portable project. Check the archive and try again.' };
+        if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
+        if (replacing && (!samePath || kitFormat)) {
           if (store.byFingerprint(checked.fingerprint)) return { ok: false, error: 'This file is already in the library. Choose the original, or use the existing version.' };
           const confirmed = await dialog.showMessageBox(window, { type: 'warning',
             message: 'The selected file differs from the original recording.',
-            detail: `Booth found different file contents in “${basename(path)}”. A revised export or Dropbox conflicted copy can differ. Select Cancel to choose the original. Use This Replacement only if this is the video you want linked to “${version.title}”. Booth keeps the song and queue entries, resets its content rating for review, and leaves both files on disk.`,
+            detail: `Booth found different file contents in “${basename(path)}”. A revised export or Dropbox conflicted copy can differ. Select Cancel to choose the original. Use This Replacement only if this is the ${kitFormat ? 'kit' : 'video'} you want linked to “${version.title}”. Booth keeps the song and queue entries, resets its content rating for review, and leaves both files on disk.`,
             buttons: ['Use This Replacement', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
           if (confirmed.response !== 0) return { ok: true, cancelled: true };
         }
         if (!await mediaIdentityMatches(path, checked.identity) || !current() || check.signal.aborted)
           return { ok: false, error: 'The song or selected file changed while relinking. Try again after it stops or finishes syncing.' };
-        if (replacing && samePath) {
+        if (replacing && samePath && !kitFormat) {
           const completeVideo = await hasMp4MediaBoxes(path, checked.identity);
           if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
           if (!completeVideo) return { ok: false, error: 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.' };
@@ -4273,7 +4441,8 @@ else {
         }
         if (replacing) {
           const next = { ...state, revision: state.revision + 1,
-            versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const } : item) };
+            versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const,
+              ...(kit ? { localDurationSeconds: kit.durationSeconds } : {}) } : item) };
           const outcome = store.replaceMedia(next, original, { path, fingerprint: checked.fingerprint });
           if (outcome === 'duplicate') return { ok: false, error: 'This replacement was just imported as another song. Choose the original, or use the existing version.' };
           if (outcome === 'stale') return { ok: false, error: 'The original link changed. Select the file again.' };
@@ -4971,14 +5140,16 @@ else {
       if (startup?.generation === generationId && startup.requestId === requestId &&
           status === 'playing' && displayReady && event.senderFrame === event.sender.mainFrame &&
           !playbackTransition && !hostTransport.busy() && !playbackTimeline.snapshot().seeking &&
-          isInitialVideoFailure(value) && store.position(generationId) === 0 && startup.current() &&
+          (isInitialVideoFailure(value) || !!currentNativeTpvKit() && value.position === 0 && (value.code === 'decode' || value.code === 'requires-premix')) &&
+          store.position(generationId) === 0 && startup.current() &&
           (startup.automatic === 'queued' ? settings.autoStartQueued : startup.automatic !== 'advance' || settings.autoAdvance)) {
         try {
           const deferred = deferStagedPlayback(requestId, generationId);
           if (deferred) {
             const versionId = state.requests.find(item => item.id === requestId)?.versionId;
-            const detail = value.code === 'MEDIA_ERR_SRC_NOT_SUPPORTED'
-              ? 'The file or its video codec is unsupported.' : 'The video could not be decoded before playback started.';
+            const track = state.versions.find(version => version.id === versionId);
+            const detail = track?.localFormat === 'tpvkit' ? 'The TPV Kit audio could not be decoded before playback started.' :
+              value.code === 'MEDIA_ERR_SRC_NOT_SUPPORTED' ? 'The file or its video codec is unsupported.' : 'The video could not be decoded before playback started.';
             reportQueuedStartProblem(detail, undefined,
               recoveryForMedia(versionId), requestId, true);
             if (deferred === 'continue') {
@@ -4997,7 +5168,9 @@ else {
       if (reportedMediaError !== value.generation) {
         reportedMediaError = value.generation as string;
         const versionId = state.requests.find(item => item.id === requestId)?.versionId;
-        reportQueuedStartProblem('Playback paused. ' + mediaErrorDetail(value.code), undefined, recoveryForMedia(versionId), requestId);
+        const kit = state.versions.find(version => version.id === versionId)?.localFormat === 'tpvkit';
+        const detail = kit ? 'The TPV Kit audio could not be decoded. Press Play to retry or return the song to the queue and relink its original file.' : mediaErrorDetail(value.code);
+        reportQueuedStartProblem('Playback paused. ' + detail, undefined, recoveryForMedia(versionId), requestId);
       }
     }
   });
@@ -5074,9 +5247,10 @@ app.on('before-quit', event => {
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
   const dropboxPending = dropboxCloud?.hasShutdownWork() ?? false;
-  const managedPending = queuedCloudMedia.hasWork() || (managedLibrary?.hasWork() ?? false);
+  const managedPending = queuedCloudMedia.hasWork() || queuedTpvKits.hasWork() || tpvKitCache?.hasEntries() === true || !!activeTpvKit || (managedLibrary?.hasWork() ?? false);
   const cloudPreparationShutdown = queuedCloudMedia.close();
-  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), cloudPreparationShutdown,
+  const kitShutdown = queuedTpvKits.close().then(() => tpvKitCache?.close());
+  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), cloudPreparationShutdown, kitShutdown,
     dropboxCloud?.shutdown(), managedLibrary?.shutdown()]);
   void karaFunAccount?.close(); activeKaraFun = null;
   partyTymeAccount?.close();activePartyTyme=null;

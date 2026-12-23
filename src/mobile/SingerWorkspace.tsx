@@ -1093,12 +1093,12 @@ export function SingerWorkspace({
     if (sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
     if (preferencesApplied.current?.sheet !== sheet || preferencesApplied.current.songId !== sheetSong.id)
       preferencesApplied.current = { sheet, songId: sheetSong.id, edited: false };
-    if (preferencesApplied.current.edited || !snapshot?.requestAdjustments || !supportsSingerRequestAdjustments(sheetSong.source)) return;
+    if (preferencesApplied.current.edited || !snapshot?.requestAdjustments || !supportsSingerRequestAdjustments(sheetSong.source, sheetSong.metadata?.requestAdjustmentsUnavailable)) return;
     const preference = findSongPreference(book.data, saveRecording(sheetSong));
     setRequestKey(preference?.key); setRequestTempo(preference?.tempo);
   }, [sheet, sheetSong?.id, snapshot?.requestAdjustments, book.data.preferences, account, accountBook.ready]);
   const canAdjustRequest = !kiosk && roomLive && !!snapshot?.requestAdjustments && sheetCanQueue &&
-    supportsSingerRequestAdjustments(sheetSong?.source);
+    supportsSingerRequestAdjustments(sheetSong?.source, sheetSong?.metadata?.requestAdjustmentsUnavailable);
   function rememberAdjustment(key: number | undefined, tempo: number | undefined) {
     if (!canAdjustRequest || !detailRecording || sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
     const nextKey = key === 0 ? undefined : key;

@@ -9,6 +9,7 @@ import { mediaFailure, playFailure, type MediaFailure } from './media-error';
 import { KaraFunPlayer, type KaraFunPlayerEvent, type KaraFunStemSource } from './karafun-player';
 import { paintKaraFunLyrics } from './karafun-lyrics';
 import type { KaraFunTiming } from '../domain/karafun-kit-timing';
+import type { TpvKitTiming } from '../domain/tpvkit-timing';
 import type { KaraFunStemVolumes } from '../domain/karafun-mix';
 import { createSingerDisplayBranding, type SingerDisplayBranding } from './branding';
 import { liveQueueQrSvg } from '../domain/live-queue-qr';
@@ -19,9 +20,9 @@ import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import type { AudioRouteChange } from '../shared/audio-route-notice';
 import { SingerQueueBoard } from './singer-queue';
 type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'paused'; singer: string; title: string; position: number; volume: number; outputId: string };
-type NativePlayback = PlaybackCommon & { kind: 'karafun'; karaFun: { timing: KaraFunTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null };
+type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { timing: KaraFunTiming | TpvKitTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null; backdropKind?: 'image' | 'video' | 'cdg'; backdropLoop?: boolean };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
-const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun';
+const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun' || state?.kind === 'tpvkit';
 type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
@@ -63,6 +64,9 @@ const branding = createSingerDisplayBranding({ root: document.documentElement,
 window.addEventListener('beforeunload', () => { bannerSizeObserver?.disconnect(); branding.dispose(); });
 const lyrics = document.querySelector<HTMLCanvasElement>('#karafun-lyrics');
 const backdrop = document.querySelector<HTMLVideoElement>('#karafun-backdrop');
+const kitImage = document.querySelector<HTMLImageElement>('#tpvkit-backdrop');
+const nativeStage = document.querySelector<HTMLElement>('main');
+let kitBackdropPlayRequested = false;
 let current: PlaybackState | null = null;
 let outputPreference = '';
 let updateSequence = 0;
@@ -89,19 +93,74 @@ function nativeEvent(event: KaraFunPlayerEvent): void {
     window.tpvDisplay.event({ type: 'checkpoint', generation: event.generation, position: event.position });
   }
 }
+function clearNativeBackdrop(): void {
+  kitBackdropPlayRequested = false;
+  if (backdrop) {
+    backdrop.muted = true; backdrop.pause(); backdrop.removeAttribute('src'); backdrop.removeAttribute('data-tpvkit-cdg'); backdrop.load();
+  }
+  if (kitImage) { kitImage.hidden = true; kitImage.removeAttribute('src'); }
+}
 function stopNativeVisuals(): void {
   if (nativeAnimation !== null) window.cancelAnimationFrame(nativeAnimation);
   nativeAnimation = null;
-  if (backdrop) { backdrop.muted = true; backdrop.pause(); backdrop.removeAttribute('src'); backdrop.load(); }
+  clearNativeBackdrop();
+  if (nativeStage) nativeStage.style.backgroundColor = '';
   if (lyrics) lyrics.getContext('2d')?.clearRect(0, 0, lyrics.width, lyrics.height);
+}
+function syncKitBackdrop(position: number, playing: boolean): void {
+  if (!backdrop || !backdrop.hasAttribute('src') || !Number.isFinite(backdrop.duration) || backdrop.duration <= 0 || backdrop.readyState < 1) return;
+  const lastPosition = Math.max(0, backdrop.duration - 1 / 60);
+  const target = backdrop.loop ? position % backdrop.duration : Math.min(position, lastPosition);
+  const shouldPlay = playing && (backdrop.loop || position < lastPosition);
+  if (!shouldPlay) {
+    backdrop.pause();
+    kitBackdropPlayRequested = false;
+  }
+  // Avoid issuing a new seek before the previous decoder seek has completed.
+  // Paused seeks (including backward seeks) follow the authoritative audio clock
+  // more closely than routine playing drift corrections.
+  if (!backdrop.seeking && Math.abs(backdrop.currentTime - target) > (shouldPlay ? .15 : .01)) {
+    try { backdrop.currentTime = target; } catch { /* An optional visual cannot interrupt the audio. */ }
+  }
+  if (shouldPlay && backdrop.paused && !kitBackdropPlayRequested) {
+    kitBackdropPlayRequested = true;
+    void backdrop.play().catch(() => { /* An optional visual cannot interrupt the audio. */ });
+  }
 }
 function animateNativeLyrics(): void {
   if (!isNative(current) || !lyrics) { nativeAnimation = null; return; }
-  paintKaraFunLyrics(lyrics, current.karaFun.timing, nativePlayer.snapshot()?.position ?? current.position, { fontFamily });
+  const snapshot = nativePlayer.snapshot();
+  const position = snapshot?.generation === current.generation ? snapshot.position : current.position;
+  const timing = current.karaFun.timing;
+  const kit = current.kind === 'tpvkit';
+  if (kit) syncKitBackdrop(position, snapshot?.generation === current.generation && snapshot.status === 'playing');
+  const style = kit && 'tpvkitStyle' in timing ? timing.tpvkitStyle : undefined;
+  paintKaraFunLyrics(lyrics, timing, position, { fontFamily: style?.fontFamily ?? fontFamily,
+    ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : {}) });
   nativeAnimation = window.requestAnimationFrame(animateNativeLyrics);
 }
 function nativeVisuals(state: NativePlayback): void {
-  if (backdrop) {
+  if (state.kind === 'tpvkit') {
+    const timing = state.karaFun.timing;
+    if (nativeStage && 'tpvkitStyle' in timing) nativeStage.style.backgroundColor = timing.tpvkitStyle.backgroundColor;
+    const generation = encodeURIComponent(state.generation);
+    const src = state.backdropSrc === `tpv-media://tpvkit-backdrop/${generation}` ||
+      (state.backdropKind === 'video' && state.backdropSrc === `tpv-media://lyric-backdrop/${generation}`) ? state.backdropSrc : null;
+    if (state.backdropKind === 'image' && kitImage && src) {
+      if (backdrop?.hasAttribute('src')) clearNativeBackdrop();
+      if (kitImage.getAttribute('src') !== src) kitImage.src = src;
+      kitImage.hidden = false;
+    } else if (backdrop && src && (state.backdropKind === 'video' || state.backdropKind === 'cdg')) {
+      if (kitImage?.hasAttribute('src')) clearNativeBackdrop();
+      backdrop.muted = true; backdrop.volume = 0;
+      backdrop.loop = state.backdropKind !== 'cdg' && state.backdropLoop !== false;
+      backdrop.toggleAttribute('data-tpvkit-cdg', state.backdropKind === 'cdg');
+      if (backdrop.getAttribute('src') !== src) {
+        kitBackdropPlayRequested = false;
+        backdrop.pause(); backdrop.src = src; backdrop.load();
+      }
+    } else if (kitImage?.hasAttribute('src') || backdrop?.hasAttribute('src')) clearNativeBackdrop();
+  } else if (backdrop) {
     backdrop.muted = true; backdrop.volume = 0; backdrop.loop = true;
     if (state.backdropSrc && backdrop.getAttribute('src') !== state.backdropSrc) {
       backdrop.src = state.backdropSrc; backdrop.load();
@@ -434,6 +493,7 @@ window.tpvDisplay.subscribe(async (view) => {
   // Media errors poison an HTML media element. Only a later authorized Resume
   // can create a fresh decoder for the same performance and checkpoint.
   const retry = !changed && current?.status === 'paused' && state.status === 'playing' && failedVideo === video;
+  const retryKit = !changed && state.kind === 'tpvkit' && current?.status === 'paused' && state.status === 'playing' && nativePlayer.snapshot()?.status === 'error';
   const transportChanged = changed || current?.status !== state.status || current.outputId !== state.outputId;
   const previousOutput = current?.outputId;
   if (state.status === 'paused' || previousOutput !== undefined && previousOutput !== state.outputId) firstLoadVideo = null;
@@ -441,12 +501,13 @@ window.tpvDisplay.subscribe(async (view) => {
   current = state;
   waiting.hidden = true; caption.textContent = [state.singer, state.title].filter(Boolean).join(' · ');
   if (isNative(state)) {
-    if (changed) {
-      nativeRecovery = null; lastNativeCheckpoint = 0;
+    if (changed || retryKit) {
+      if (retryKit) nativePlayer.stop();
+      nativeRecovery = null; lastNativeCheckpoint = 0; stopNativeVisuals();
       lastVideoTempo = null;
       pitch?.dispose(); pitch = null; lastVideoKey = null;
       output.invalidate(videoOutput(video)); video.removeAttribute('src'); video.load();
-      nativeLoading = { generation: state.generation, promise: nativePlayer.load({ generation: state.generation,
+      nativeLoading = { generation: state.generation, promise: nativePlayer.load({ generation: state.generation, kind: state.kind,
         stems: state.karaFun.stems, durationSeconds: state.karaFun.durationSeconds, position: state.position,
         volume: state.volume, outputId: state.outputId, stemVolumes: state.karaFun.stemVolumes }) };
     } else {

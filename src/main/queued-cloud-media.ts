@@ -5,8 +5,8 @@ import type { StoredMedia } from './store';
 
 export type CloudRecording = { versionId: string; source: DropboxSource | ManagedLibrarySource };
 export type PreparedCloudMedia = { media: StoredMedia; identity: MediaIdentity };
-type Result = { phase: 'ready'; value: PreparedCloudMedia } | { phase: 'failed'; error: unknown };
-type Job = { key: string; provider: CloudRecording['source']['provider']; abort: AbortController; done: Promise<Result | undefined> };
+type Result<Value> = { phase: 'ready'; value: Value } | { phase: 'failed'; error: unknown };
+type Job<Value, Group> = { key: string; provider: Group; abort: AbortController; done: Promise<Result<Value> | undefined> };
 
 function recordingKey({ versionId, source }: CloudRecording): string {
   return JSON.stringify(source.provider === 'dropbox'
@@ -24,20 +24,22 @@ function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /** One worker shares verified results between queue lookahead and Play. */
-export class QueuedCloudMedia {
-  private candidates = new Map<string, CloudRecording>();
-  private readonly results = new Map<string, Result>();
-  private active?: Job;
+export class QueuedMediaPreparation<Recording extends { versionId: string }, Value, Group = string> {
+  private candidates = new Map<string, Recording>();
+  private readonly results = new Map<string, Result<Value>>();
+  private active?: Job<Value, Group>;
   private foreground = false;
   private closed = false;
 
-  constructor(private readonly load: (recording: CloudRecording, signal: AbortSignal) => Promise<PreparedCloudMedia>,
+  constructor(private readonly load: (recording: Recording, signal: AbortSignal) => Promise<Value>,
     private readonly changed: () => void,
-    private readonly failed: (recording: CloudRecording, error: unknown) => void) {}
+    private readonly failed: (recording: Recording, error: unknown) => void,
+    private readonly keyFor: (recording: Recording) => string,
+    private readonly groupFor: (recording: Recording) => Group) {}
 
-  reconcile(recordings: readonly CloudRecording[], priorityId?: string): void {
+  reconcile(recordings: readonly Recording[], priorityId?: string): void {
     if (this.closed) return;
-    this.candidates = new Map(recordings.map(recording => [recordingKey(recording), recording]));
+    this.candidates = new Map(recordings.map(recording => [this.keyFor(recording), recording]));
     for (const key of this.results.keys()) if (!this.candidates.has(key)) this.results.delete(key);
     const priority = [...this.candidates].find(([, entry]) => entry.versionId === priorityId);
     if (this.active && !this.foreground && (!this.candidates.has(this.active.key) ||
@@ -45,7 +47,9 @@ export class QueuedCloudMedia {
     this.pump();
   }
 
-  status(recording: CloudRecording): Result | undefined { return this.results.get(recordingKey(recording)); }
+  status(recording: Recording): Result<Value> | undefined { return this.results.get(this.keyFor(recording)); }
+
+  invalidate(recording: Recording): void { this.results.delete(this.keyFor(recording)); }
 
   retainedIds(): Set<string> {
     return new Set([...this.candidates.values()].map(recording => recording.versionId));
@@ -55,10 +59,14 @@ export class QueuedCloudMedia {
     return [...this.candidates].filter(([key]) => !this.results.has(key)).map(([, recording]) => recording.versionId);
   }
 
+  readyValues(): Value[] {
+    return [...this.results.values()].flatMap(result => result.phase === 'ready' ? [result.value] : []);
+  }
+
   hasWork(): boolean { return !!this.active; }
 
-  async resetProvider(provider: CloudRecording['source']['provider']): Promise<void> {
-    const removed = [...this.candidates].filter(([, entry]) => entry.source.provider === provider);
+  async resetProvider(provider: Group): Promise<void> {
+    const removed = [...this.candidates].filter(([, entry]) => this.groupFor(entry) === provider);
     const active = this.active;
     for (const [key] of removed) {
       this.candidates.delete(key);
@@ -70,10 +78,10 @@ export class QueuedCloudMedia {
     }
   }
 
-  async forPlayback(recording: CloudRecording, signal: AbortSignal, refresh = false): Promise<PreparedCloudMedia> {
+  async forPlayback(recording: Recording, signal: AbortSignal, refresh = false): Promise<Value> {
     signal.throwIfAborted();
     if (this.closed) throw new Error('KaraBooth is closing.');
-    const key = recordingKey(recording);
+    const key = this.keyFor(recording);
     if (!refresh) {
       const existing = this.results.get(key);
       if (existing?.phase === 'ready') return existing.value;
@@ -90,7 +98,7 @@ export class QueuedCloudMedia {
       const result = await waitFor(job.done, signal);
       if (result?.phase === 'ready') return result.value;
       if (result?.phase === 'failed') throw result.error;
-      throw new Error('Video preparation was cancelled.');
+      throw new Error('Media preparation was cancelled.');
     } finally {
       this.foreground = false;
       if (signal.aborted && this.active && !this.candidates.has(this.active.key)) this.active.abort.abort();
@@ -112,7 +120,7 @@ export class QueuedCloudMedia {
     if (candidate) this.start(candidate[0], candidate[1], true);
   }
 
-  private start(key: string, recording: CloudRecording, background: boolean): Job {
+  private start(key: string, recording: Recording, background: boolean): Job<Value, Group> {
     const abort = new AbortController();
     const done = Promise.resolve().then(async () => {
       abort.signal.throwIfAborted();
@@ -130,8 +138,15 @@ export class QueuedCloudMedia {
       this.pump();
       return abort.signal.aborted ? undefined : result;
     });
-    const job = { key, provider: recording.source.provider, abort, done };
+    const job = { key, provider: this.groupFor(recording), abort, done };
     this.active = job;
     return job;
+  }
+}
+
+export class QueuedCloudMedia extends QueuedMediaPreparation<CloudRecording, PreparedCloudMedia, CloudRecording['source']['provider']> {
+  constructor(load: (recording: CloudRecording, signal: AbortSignal) => Promise<PreparedCloudMedia>,
+    changed: () => void, failed: (recording: CloudRecording, error: unknown) => void) {
+    super(load, changed, failed, recordingKey, recording => recording.source.provider);
   }
 }

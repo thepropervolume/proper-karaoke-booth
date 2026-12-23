@@ -226,3 +226,22 @@ test('live channel adjustments ramp over 15 ms on the existing audio clock', asy
   assert.deepEqual(calls, [['hold', 2], ['ramp', 1, 2.015], ['hold', 2], ['ramp', 1, 2.015], ['hold', 2], ['ramp', .5, 2.015]]);
   assert.equal(context.sources.length, 3); assert.equal(player.snapshot()?.status, 'playing'); await player.dispose();
 });
+test('TPV Kit supports 24 separate stems with one shared clock and rejects foreign or out-of-generation media', async () => {
+  const { player, context } = setup();
+  context.decodeOperation = async () => ({ duration: 60, length: 48_000, numberOfChannels: 1 });
+  const kit: KaraFunPlaybackInput = { ...input('kit:2'), kind: 'tpvkit', stems: Array.from({ length: 24 }, (_, id) => ({
+    id, role: id === 0 ? 'instrumental' : 'lead', src: `tpv-media://tpvkit-stem/kit%3A2/${id}`,
+  })), stemVolumes: { 0: .8, 1: .5, 23: .7 } };
+  await player.load(kit);
+  await player.play(kit.generation);
+  assert.equal(context.sources.length, 24);
+  assert.ok(context.sources.every(source => source.started?.offset === 0 && source.started?.when === .025));
+  assert.deepEqual([context.gains[1].gain.value, context.gains[2].gain.value, context.gains.at(-1)!.gain.value], [.8, .5, .7]);
+  for (const src of ['https://example.test/stem', 'blob:private', 'tpv-media://tpvkit-stem/old/0', 'tpv-media://karafun-stem/kit%3A2/0']) {
+    await assert.rejects(player.load({ ...kit, stems: [{ ...kit.stems[0], src }] }), /Invalid prepared TPV Kit stem/);
+  }
+  await assert.rejects(player.load({ ...kit, stems: [...kit.stems, { id: 24, role: 'other', src: 'tpv-media://tpvkit-stem/kit%3A2/24' }] }), /Invalid native TPV Kit playback/);
+  await assert.rejects(player.load({ ...kit, kind: 'karafun' }), /Invalid native KaraFun playback/);
+  assert.equal(player.snapshot()?.status, 'playing');
+  await player.dispose();
+});

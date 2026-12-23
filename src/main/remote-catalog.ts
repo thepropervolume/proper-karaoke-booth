@@ -91,13 +91,14 @@ export function guestCatalogSong(version: Version, local?: LibraryResultMetadata
   const metadata = projectSongMetadata({
     djCode, brand: explicitBrand ?? branded?.brand ?? karaokeBrand(djCode)?.name ?? knownBrand?.name ?? brandSlug,
     trackNumber, catalogNumber: catalogNumber ?? (djCode && trackNumber ? djCode + '-' + trackNumber : undefined),
-    durationSeconds: local?.durationSeconds ?? libraryDuration(capture('duration')), bpm: local?.bpm ?? capture('bpm'),
+    durationSeconds: version.localDurationSeconds ?? local?.durationSeconds ?? libraryDuration(capture('duration')), bpm: local?.bpm ?? capture('bpm'),
     musicalKey: local?.musicalKey ?? capture('key'), dateAdded: guestCatalogDateAdded(version, local),
     releaseDate: local?.releaseDate ?? capture('release date') ?? version.releaseDate,
     uploadDate: capture('video publication date') ?? capture('video upload date'),
     channelName: capture('channel name'), language: capture('language'), genre: capture('genre'),
     releaseYear: Number(capture('release year')), isDuet: version.isDuet,
     explicit: rating === 'explicit' ? true : rating === 'clean' ? false : undefined,
+    requestAdjustmentsUnavailable: version.localFormat === 'tpvkit' ? true : undefined,
   });
   return { ...guestCatalogIdentity(version), ...(source?.provider !== 'singa' ? { source: guestSourceForVersion(version) } : {}), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
 }

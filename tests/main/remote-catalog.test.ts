@@ -191,6 +191,25 @@ test('host imports project catalog codes and supported detail fields without exp
   assert.ok(!JSON.stringify(song).includes('/private/'));
 });
 
+test('TPV Kit stays a requestable Filesystem song and advertises its native adjustment limit', () => {
+  const f = fixture();
+  try {
+    const state = f.store.load()!;
+    state.versions.push({ id: 'local-kit', title: 'Signal Check', artist: 'Fixture Studio', rating: 'clean',
+      localFormat: 'tpvkit', localDurationSeconds: 32 });
+    f.store.save(state);
+    const singer = f.join('Singer');
+    const page = f.queue.catalog(singer.session, 0, 50, '', '', 'local');
+    const projected = parseGuestCatalog(projectGuestResponse('catalog', 200, page)?.body, 0, 50);
+    const kit = projected.items.find(song => song.id === 'local-kit');
+    assert.equal(kit?.source, 'local');
+    assert.equal(kit?.metadata?.durationSeconds, 32);
+    assert.equal(kit?.metadata?.requestAdjustmentsUnavailable, true);
+    assert.equal(f.queue.submit(singer.session, { ...f.request(singer.session, 'local-kit'), adjustments: { key: 2 } }).ok, false);
+    assert.equal(f.queue.submit(singer.session, f.request(singer.session, 'local-kit')).ok, true);
+  } finally { f.store.close(); }
+});
+
 test('legacy imported names cannot invalidate an entire guest snapshot or catalog page', async () => {
   const f = fixture();
   try {
