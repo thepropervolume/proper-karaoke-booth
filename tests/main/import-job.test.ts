@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { hashImportFile, ImportFileError } from '../../src/main/import-hash';
 import { ImportJob } from '../../src/main/import-job';
+import { mediaIdentityMatches } from '../../src/main/media-verification';
 
 function fixture() { return mkdtempSync(join(tmpdir(), 'tpv-import-test-')); }
 function sparse(path: string, bytes: number) { const fd = openSync(path, 'w'); try { ftruncateSync(fd, bytes); } finally { closeSync(fd); } }
@@ -31,6 +32,43 @@ test('mixed file selection and recursive import send videos and lyric pairs to t
     assert.equal(folder?.imported, 2); assert.equal(folder?.duplicates, 1);
     assert.equal(folder?.directoriesScanned, 2);
     assert.deepEqual(calls.sort(), ['pair:CDG.zip', 'pair:Pair.LRC', 'video:Video.MP4']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('TPV Kits are directly fingerprinted in mixed selections and recursive folders', async () => {
+  const dir = fixture();
+  try {
+    const nested = join(dir, 'nested'); mkdirSync(nested);
+    const path = join(nested, 'Fixture.TPVKIT'); writeFileSync(path, 'synthetic portable kit');
+    let commits = 0;
+    const job = new ImportJob(async (file, fingerprint, directory, _signal, identity) => {
+      assert.equal(file, path); assert.ok(identity); assert.ok(await mediaIdentityMatches(file, identity));
+      assert.equal(fingerprint, createHash('sha256').update('synthetic portable kit').digest('hex'));
+      if (++commits === 2) assert.equal(directory, dir);
+      return { outcome: 'imported' };
+    }, undefined, undefined, { selectedExtensions: ['zip', 'lrc'], async convert() { assert.fail('A kit must not be treated as a lyric pair.'); } });
+    job.start('files', [path]); assert.equal((await job.wait())?.imported, 1);
+    job.start('folder', [dir]); assert.equal((await job.wait())?.imported, 1);
+    assert.equal(commits, 2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a TPV Kit changed after hashing is retried before metadata commit', async () => {
+  const dir = fixture();
+  try {
+    const path = join(dir, 'Fixture.tpvkit'); writeFileSync(path, 'old');
+    let attempts = 0, commits = 0;
+    const job = new ImportJob((file, fingerprint, _directory, _signal, identity) => {
+      assert.equal(file, path); assert.ok(identity);
+      assert.equal(fingerprint, createHash('sha256').update('new complete').digest('hex'));
+      commits++; return { outcome: 'imported' };
+    }, undefined, async (file, signal, progress) => {
+      const hash = await hashImportFile(file, signal, progress);
+      if (++attempts === 1) writeFileSync(file, 'new complete');
+      return hash;
+    });
+    job.start('files', [path]); assert.equal((await job.wait())?.imported, 1);
+    assert.equal(attempts, 2); assert.equal(commits, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

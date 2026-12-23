@@ -91,6 +91,26 @@ test('an unavailable download never stages ahead of a ready accepted request', (
   assert.equal(f.state().requests.find(request => request.id === 'waiting-turn')?.status, 'accepted');
 });
 
+test('a legacy staged Singa request is unlocked without consuming history and never starts again', () => {
+  const f = fixture();
+  const state = f.state();
+  state.versions.push({ id: 'legacy', title: 'Old browser song', artist: 'Fixture', rating: 'unrated',
+    source: { provider: 'singa', songUrl: 'https://singa.com/artists/fixture/old-song/xyz/' } });
+  state.requests.push({ id: 'legacy-turn', versionId: 'legacy', singerId: 'one', status: 'staged', round: 1, order: 1 });
+  state.stagedRequestId = 'legacy-turn';
+  state.nextOrder = 2;
+  const settings = { ...f.settings, sourceVisibility: { ...f.settings.sourceVisibility, singa: true } };
+  const released = stageNextApproved(state, settings, 1000);
+  assert.equal(released.stagedRequestId, null);
+  assert.equal(released.requests[0].status, 'accepted');
+  assert.equal(released.versions[1].source?.provider, 'singa');
+  f.install(released);
+  f.send({ type: 'request', requestId: 'local-turn', singerId: 'two', versionId: 'song' });
+  const staged = stageNextApproved(f.state(), settings, 1000);
+  assert.equal(staged.stagedRequestId, 'local-turn');
+  assert.equal(staged.requests[0].status, 'accepted');
+});
+
 test('a failed staged turn moves below the preserved manual queue and stays approved', () => {
   for (const rotationMode of ['singer', 'fifo'] as const) {
     const f = fixture();

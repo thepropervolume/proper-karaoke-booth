@@ -14,7 +14,9 @@ The host's bottom transport includes a playback-position slider, elapsed and rem
 
 Seeking a paused performance keeps it paused. Only the current generation may acknowledge a seek; stale events from an earlier performance cannot update the current position. An acknowledged position is saved through the existing authority and is restored paused after restart. Seeking very near the endpoint can still lead naturally to the song ending when it plays.
 
-A staged Singa song has a **Start Singa Turn** control. Its recording plays in the official browser player, with a separate **Complete Turn**, **Skip Turn** and **Return to Queue** workflow. Confirm that the browser is silent before marking the turn finished. Singa controls its own audio output, effects and timeline, so the normal Booth playback controls are unavailable during this turn. [Singa browser turns](host-workspace.md#singa-browser-turns)
+A legacy Singa song already active when updating has a recovery panel with **Complete Turn**, **Skip Turn** and **Return to Queue**. Confirm that the browser is silent before resolving that interrupted performance. New Singa turns cannot start; normal playback resumes with the next eligible song. [Singa browser turns](host-workspace.md#singa-browser-turns)
+
+Native TPV Kits use the same transport and timeline. Open **Vocal Mix** while playing a kit to control separate named audio stems and restore the authored levels. Synchronized lyrics, CD+G graphics and supported backgrounds follow playback and seeking. Key and tempo controls indicate that adjustments are unavailable for native kits. [Import TPV Kits](host-workspace.md#karastudio-tpv-kits)
 
 Imported MP4s and permanently downloaded YouTube videos use the same local player and host timeline. The separate embedded preview remains outside the show transport. Output routing, real-device audio/lyric synchronization and recovery on physical show hardware still require verification.
 

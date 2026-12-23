@@ -24,7 +24,14 @@ export type Rating = 'clean' | 'explicit' | 'unrated' | 'uncertain';
 export type Version = { id: string; title: string; artist: string; rating: Rating; removedFromLibrary?: true;
   source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
   metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean; hostAnnotations?: HostSongAnnotations;
-  releaseDate?: string; localAddedDate?: string };
+  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit'; localDurationSeconds?: number };
+
+/** Portable kits are local media with a bounded manifest duration. */
+export function validLocalKitMetadata(version: { source?: unknown; localFormat?: unknown; localDurationSeconds?: unknown }): boolean {
+  if (version.localFormat === undefined && version.localDurationSeconds === undefined) return true;
+  return version.source === undefined && version.localFormat === 'tpvkit' && typeof version.localDurationSeconds === 'number' &&
+    Number.isFinite(version.localDurationSeconds) && version.localDurationSeconds > 0 && version.localDurationSeconds <= 3600;
+}
 export type Singer = { id: string; name: string; unavailableUntilMs?: number; archived?: boolean; accountLinked?: true; remoteReplaced?: true };
 export type Policy = { ageRestricted: boolean; includeVersionIds: string[] | null; excludeVersionIds: string[] };
 export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'completed' | 'skipped' | 'removed' | 'rejected' | 'withdrawn';
@@ -138,7 +145,7 @@ export function versionAllowedByShowPolicy(policy: Policy, version: Pick<Version
     (!policy.ageRestricted || version.rating === 'clean');
 }
 function allowedVersion(state: ShowState, version: Version | undefined, blacklist: SongBlacklistMatcher): boolean {
-  return !!version && !version.removedFromLibrary && versionAllowedByShowPolicy(state.policy, version) && !blacklist.isBlocked(version);
+  return !!version && version.source?.provider !== 'singa' && !version.removedFromLibrary && versionAllowedByShowPolicy(state.policy, version) && !blacklist.isBlocked(version);
 }
 /** The same predicate must also guard catalog search and direct lookups. Host
  * blacklist rules remain in settings; they never become sticky show exclusions. */
@@ -290,7 +297,6 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   const blacklist = blacklistMatcher(settings);
   const versionAllowed = (versionId: string) => allowedVersion(state, state.versions.find(version => version.id === versionId), blacklist);
   const superseded = (id: string) => isVersionSuperseded(original.versions, id, settings);
-  const browserAssisted = (id: string) => state.versions.find(version => version.id === id)?.source?.provider === 'singa';
   const useLocalRecording = (versionId: string, hasPartners: boolean): string => {
     if (!localRecordingFor) return versionId;
     const remote = original.versions.find(version => version.id === versionId);
@@ -316,9 +322,10 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           (v.source !== undefined && !validStreamingSource(v.source)) || (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
           (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
           (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
-          !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.source !== undefined && v.localAddedDate !== undefined ||
+          !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.source !== undefined && v.localAddedDate !== undefined || !validLocalKitMetadata(v) ||
           (v.hostAnnotations !== undefined && (v.source !== undefined || !annotations)) ||
           (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube'))) reject('INVALID', 'Invalid version');
+      else if (v.source?.provider === 'singa') reject('NOT_AVAILABLE', 'Singa browser turns have been retired.');
       else if (state.versions.some(x => x.id === v.id)) reject('DUPLICATE', 'Version already exists');
       else state.versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}),
         ...(annotations ? { hostAnnotations: annotations } : {}) });
@@ -398,7 +405,6 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!nonempty(cmd.requestId) || cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Invalid request or singer');
       else if (state.requests.some(r => r.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
-      else if (envelope.actor.role !== 'host' && browserAssisted(cmd.versionId)) reject('NOT_AVAILABLE', 'Ask the host to add this song.');
       else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (!partners) reject('INVALID', 'Choose different singers currently in this show');
       else if (limitMessage) reject('LIMIT', limitMessage);
@@ -408,7 +414,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           reject('INVALID', 'Choose whole-number key and tempo values within the supported ranges.'); break;
         }
         const version = state.versions.find(v => v.id === versionId)!;
-        if (cmd.adjustments && !supportsSingerRequestAdjustments(sourceForVersion(version))) {
+        if (cmd.adjustments && !supportsSingerRequestAdjustments(sourceForVersion(version), version.localFormat === 'tpvkit')) {
           reject('NOT_AVAILABLE', 'Key and tempo changes are unavailable for this recording.'); break;
         }
         const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId,
@@ -427,7 +433,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           cmd.mode !== undefined && !isSongInvitationMode(cmd.mode) ||
           !state.singers.some(singer => singer.id === requesterId && !singer.archived) ||
           !state.singers.some(singer => singer.id === cmd.targetId && !singer.archived)) reject('INVALID', 'Choose another singer in this room.');
-      else if (!versionAllowed(cmd.versionId) || browserAssisted(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
       else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (allSongOffers(state).some(offer => offer.id === cmd.offerId) ||
           active.some(offer => offer.scope === cmd.scope && offer.requesterId === requesterId && offer.targetId === cmd.targetId && offer.versionId === cmd.versionId))
@@ -466,7 +472,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       const partners = mode === 'duet' ? [offer.requesterId] : [];
       const limit = assignmentLimit(state, actorId, partners, settings, nowMs);
       if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists.');
-      else if (!versionAllowed(offer.versionId) || browserAssisted(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (!versionAllowed(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
       else if (superseded(offer.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (limit) reject('LIMIT', limit);
       else {

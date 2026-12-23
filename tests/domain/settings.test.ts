@@ -59,6 +59,9 @@ test('settings have validated defaults and reject malformed or misspelled values
   assert.equal(parseSettings({}).includeBuiltInBumpers, true);
   assert.equal(parseSettings({ includeBuiltInBumpers: false }).includeBuiltInBumpers, false);
   assert.throws(() => parseSettings({ includeBuiltInBumpers: 'false' }));
+  assert.equal(parseSettings({}).photoReviewRequired, true);
+  assert.equal(parseSettings({ settingsVersion: 4, photoReviewRequired: false }).photoReviewRequired, false);
+  for (const photoReviewRequired of ['false', 0, null]) assert.throws(() => parseSettings({ photoReviewRequired }), /photo review setting/);
   assert.equal(parseSettings({}).applauseEnabled, true);
   assert.equal(parseSettings({ settingsVersion: 4, applauseEnabled: false }).applauseVolume, 0.75);
   for (const applauseVolume of [0, 0.65, 1]) assert.equal(parseSettings({ applauseVolume }).applauseVolume, applauseVolume);
@@ -173,7 +176,7 @@ test('FIFO follows request time when older pending requests are approved later',
 
 test('source visibility defaults on for old files and validates each persisted switch', () => {
   const defaults = parseSettings({}).sourceVisibility;
-  assert.deepEqual(defaults, { local: true, dropbox: true, 'google-drive': true, ftp: true, karaokenerds: true, youtube: true, karafun: true, partytyme: true, singa: true, sunfly: true, stingray: true });
+  assert.deepEqual(defaults, { local: true, dropbox: true, 'google-drive': true, ftp: true, karaokenerds: true, youtube: true, karafun: true, partytyme: true, singa: false, sunfly: true, stingray: true });
   const { 'google-drive': _drive, ftp: _ftp, singa: _singa, ...previous } = defaults;
   assert.deepEqual(parseSettings({ sourceVisibility: { ...previous, local: false } }).sourceVisibility, { ...defaults, local: false });
   for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {

@@ -3,11 +3,12 @@ import { lstat, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import type { ImportProgress, ImportResult, ImportResultsPage, ImportSelection } from '../domain/import-job';
 import { hashImportFile, ImportCancelled, ImportFileError } from './import-hash';
+import { mediaIdentityMatches, type MediaIdentity } from './media-verification';
 
 type Candidate = { path: string; name: string; kind: 'file' | 'directory'; error?: true; convert?: true; importDirectory?: string };
 type ImportCommitResult = { outcome: 'imported' | 'duplicate'; needsReview?: boolean };
 /** Optional metadata reading may yield before the atomic commit. */
-export type ImportCommit = (path: string, fingerprint: string, importDirectory?: string, signal?: AbortSignal) => ImportCommitResult | Promise<ImportCommitResult>;
+export type ImportCommit = (path: string, fingerprint: string, importDirectory?: string, signal?: AbortSignal, sourceIdentity?: MediaIdentity) => ImportCommitResult | Promise<ImportCommitResult>;
 type Conversion = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal, importDirectory?: string): Promise<ImportCommitResult> };
 export class KaraokeImportFileError extends Error {}
 type Hash = typeof hashImportFile;
@@ -87,12 +88,19 @@ export class ImportJob {
   private async importVideo(candidate: Candidate, signal: AbortSignal): Promise<ImportCommitResult> {
     const state = this.progress!;
     let fingerprint: string;
+    let sourceIdentity: MediaIdentity | undefined;
+    const kit = extname(candidate.path).toLowerCase() === '.tpvkit';
     let retries = 0;
     while (true) {
       try {
+        // The kit's manifest is read after hashing. Pin its observed identity
+        // across both operations without hashing large stems a second time.
+        const before = kit ? await lstat(candidate.path).catch(() => undefined) : undefined;
         fingerprint = await this.hash(candidate.path, signal, (bytesRead, bytesTotal) => {
           if (!signal.aborted && state.current) { state.current = { ...state.current, bytesRead, bytesTotal }; this.changed(); }
         });
+        if (kit && (!before?.isFile() || before.isSymbolicLink() || !await mediaIdentityMatches(candidate.path, before))) throw new ImportFileError('changed');
+        sourceIdentity = before;
         break;
       } catch (error) {
         if (signal.aborted || !(error instanceof ImportFileError) || error.reason !== 'changed' || retries >= changedRetryDelays.length) throw error;
@@ -102,7 +110,7 @@ export class ImportJob {
       }
     }
     if (signal.aborted) throw new ImportCancelled();
-    return this.commit(candidate.path, fingerprint, candidate.importDirectory, signal);
+    return this.commit(candidate.path, fingerprint, candidate.importDirectory, signal, sourceIdentity);
   }
   private async run(kind: ImportSelection, paths: string[], controller: AbortController): Promise<ImportProgress> {
     const state = this.progress!;
@@ -157,7 +165,7 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
       if (signal.aborted) throw new ImportCancelled();
       const extension = extname(path).toLowerCase();
       if (paired.has(extension) && extension !== '.zip' && !lyrics.has(extension) && lyricStems.has(stemKey(path))) continue;
-      yield { path, name: basename(path), kind: 'file', ...(extension === '.mp4' ? {} : paired.has(extension) ? { convert: true } : { error: true }) };
+      yield { path, name: basename(path), kind: 'file', ...(extension === '.mp4' || extension === '.tpvkit' ? {} : paired.has(extension) ? { convert: true } : { error: true }) };
     }
     return;
   }
@@ -182,7 +190,7 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
         if (!entry) break;
         const path = join(directory.path, entry.name);
         if (entry.isDirectory()) stack.push({ path, root: directory.root, importDirectory });
-        else if (entry.isFile() && extname(entry.name).toLowerCase() === '.mp4') yield { path, name: label(path), kind: 'file', importDirectory };
+        else if (entry.isFile() && ['.mp4', '.tpvkit'].includes(extname(entry.name).toLowerCase())) yield { path, name: label(path), kind: 'file', importDirectory };
         else if (entry.isFile() && paired.has(extname(entry.name).toLowerCase()) && (lyrics.has(extname(entry.name).toLowerCase()) || extname(entry.name).toLowerCase() === '.zip'))
           yield { path, name: label(path), kind: 'file', convert: true, importDirectory };
         else if (entry.isFile()) onScan('unsupported', label(path));

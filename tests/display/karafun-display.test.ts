@@ -13,13 +13,14 @@ test('native display isolates video events, serializes recovery, seeks, and cann
   let releaseFetch: (() => void) | null = null, fetchStarted: (() => void) | null = null, held: Promise<void> | null = null;
   let heldRoute: Promise<void> | null = null, routeStarted: (() => void) | null = null;
   class FakeMedia extends EventTarget {
-    id = ''; src = ''; muted = false; volume = 1; paused = true; playsInline = false; loop = false;
+    id = ''; src = ''; attributes = new Set<string>(); readyState = 4; muted = false; volume = 1; paused = true; playsInline = false; loop = false;
     error: { code: number } | null = null; played = { length: 0 }; seeking = false;
     currentTime = 0; duration = 10; seekable = { length: 1, start: () => 0, end: () => 10 };
     async setSinkId(_id: string) {} async play() { this.paused = false; }
     pause() { this.paused = true; this.dispatchEvent(new Event('pause')); }
-    removeAttribute(name: string) { if (name === 'src') this.src = ''; }
-    hasAttribute(name: string) { return name === 'src' && !!this.src; }
+    removeAttribute(name: string) { if (name === 'src') this.src = ''; else this.attributes.delete(name); }
+    hasAttribute(name: string) { return name === 'src' ? !!this.src : this.attributes.has(name); }
+    toggleAttribute(name: string, force: boolean) { if (force) this.attributes.add(name); else this.attributes.delete(name); }
     getAttribute(name: string) { return name === 'src' ? this.src : null; }
     load() {} replaceWith(next: FakeMedia) { video = next; }
   }
@@ -37,9 +38,20 @@ test('native display isolates video events, serializes recovery, seeks, and cann
       this.sink = id;
     }
   }
-  video = new FakeMedia(); const backdrop = new FakeMedia(), waiting = { hidden: false }, caption = { textContent: '' }, next = { textContent: '' };
-  const byId: Record<string, unknown> = { '#waiting': waiting, '#caption': caption, '#next': next, '#karafun-backdrop': backdrop, '#karafun-lyrics': null };
-  const fakeWindow = { addEventListener() {}, tpvDisplay: {
+  video = new FakeMedia(); const backdrop = new FakeMedia(), kitImage = { hidden: true, src: '', hasAttribute(name: string) { return name === 'src' && !!this.src; }, getAttribute(name: string) { return name === 'src' ? this.src : null; }, removeAttribute(name: string) { if (name === 'src') this.src = ''; } }, waiting = { hidden: false }, caption = { textContent: '' }, next = { textContent: '' };
+  const stage = { style: { backgroundColor: '' } };
+  const fakeCanvas = { width: 640, height: 360, clientWidth: 640, clientHeight: 360, getContext: () => ({
+    setTransform() {}, clearRect() {}, save() {}, restore() {},
+  }) };
+  const frames = new Map<number, () => void>();
+  let frameId = 0;
+  const tickFrame = () => { const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(); };
+  const byId: Record<string, unknown> = { '#waiting': waiting, '#caption': caption, '#next': next, main: stage,
+    '#karafun-backdrop': backdrop, '#tpvkit-backdrop': kitImage, '#karafun-lyrics': fakeCanvas };
+  const fakeWindow = { addEventListener() {},
+    requestAnimationFrame(callback: () => void) { frames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame(id: number) { frames.delete(id); },
+ tpvDisplay: {
     onSeek(callback: typeof seek) { seek = callback; return () => {}; }, onOutputRecovery(callback: typeof recover) { recover = callback; return () => {}; },
     subscribe(callback: typeof publish) { publish = callback; return () => {}; }, ready() {}, shortcut() {}, bumperAck() {}, bumperEvent() {}, onBumperCommand() {},
     event(value: unknown) { events.push(value); },
@@ -137,8 +149,38 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     assert.equal(context.gains[0].gain.value, 0);
     await publish(view({ ...replacement, status: 'paused', volume: .6 })); assert.equal(context.sources.length, afterPausedDecode);
     await publish(view(replacement)); assert.equal(context.sources.length, afterPausedDecode + 1);
+    const kit = { ...native, generation: 'kit', src: 'tpv-media://play/kit', kind: 'tpvkit',
+      status: 'paused', position: 3, outputId: '', backdropSrc: 'tpv-media://tpvkit-backdrop/kit',
+      backdropKind: 'cdg', backdropLoop: true,
+      karaFun: { ...native.karaFun, stemVolumes: { 0: .6 }, stems: [{ id: 0, role: 'instrumental', src: 'tpv-media://tpvkit-stem/kit/0' }],
+        timing: { ...native.karaFun.timing, tpvkitStyle: { backgroundColor: '#221133', outlineColor: '#101020', fontFamily: 'Arial, sans-serif' } } },
+    };
+    await publish(view(kit)); tickFrame();
+    assert.equal(backdrop.src, kit.backdropSrc);
+    assert.equal(backdrop.paused, true); assert.equal(backdrop.loop, false);
+    assert.equal(backdrop.hasAttribute('data-tpvkit-cdg'), true);
+    assert.equal(backdrop.currentTime, 3);
+    assert.equal(stage.style.backgroundColor, '#221133');
+    await publish(view({ ...kit, status: 'playing' })); tickFrame();
+    assert.equal(backdrop.paused, false);
+    context.currentTime += 2.025; tickFrame();
+    assert.equal(backdrop.currentTime, 5);
+    await publish(view(kit)); tickFrame();
+    assert.equal(backdrop.paused, true);
+    seek({ id: 'seek-kit', generation: 'kit', position: 1 });
+    await new Promise(resolve => setImmediate(resolve)); tickFrame();
+    assert.equal(backdrop.currentTime, 1, 'paused backward seek follows kit audio');
+    assert.equal(backdrop.paused, true);
+    const imageKit = { ...kit, generation: 'kit-image', src: 'tpv-media://play/kit-image', backdropKind: 'image',
+      backdropSrc: 'tpv-media://tpvkit-backdrop/kit-image', karaFun: { ...kit.karaFun, stems: [{ id: 0, role: 'instrumental', src: 'tpv-media://tpvkit-stem/kit-image/0' }] } };
+    await publish(view(imageKit)); tickFrame();
+    assert.equal(kitImage.hidden, false); assert.equal(kitImage.src, imageKit.backdropSrc);
+    assert.equal(backdrop.src, ''); assert.equal(backdrop.paused, true);
+    await publish(view({ ...imageKit, backdropSrc: 'https://example.test/image.png' })); tickFrame();
+    assert.equal(kitImage.hidden, true); assert.equal(kitImage.src, '', 'foreign backdrop discarded');
     await publish(view({ ...common, generation: 'new-video', kind: 'video' }));
     assert.equal(context.gains[0].gain.value, 0); assert.equal(video.paused, false); assert.equal(backdrop.paused, true);
+    assert.equal(kitImage.hidden, true); assert.equal(stage.style.backgroundColor, '');
     const reportFailure = (code: number, expectedInitialLoad: boolean) => {
       const count = events.filter(event => event.type === 'error').length;
       video.error = { code };

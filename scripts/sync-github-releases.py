@@ -25,6 +25,15 @@ END = "<!-- tpv-hosted-downloads:end -->"
 ARCHIVED = "The original installers have been retired from the download site."
 GALLERY_START = "<!-- tpv-screenshots:start -->"
 GALLERY_END = "<!-- tpv-screenshots:end -->"
+LEGACY_ANNUAL_SCREENSHOT = "screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png"
+
+
+def corrected_release_display(product, version, beta=False):
+    return product == "booth" and version == "1.1.0" and not beta
+
+
+def display_release_body(product, version, body, beta=False):
+    return body.replace("Karaoke Wrapped", "Year in Review") if corrected_release_display(product, version, beta) else body
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -284,7 +293,6 @@ def load_gallery(product, version, commit, beta=False):
         images[name] = row
     if sum(image["bytes"] for image in images.values()) > 64 * 1024 * 1024:
         raise ValueError("Screenshot gallery exceeds the total size bound.")
-    lines = [GALLERY_START, "## Screenshots"]
     for name, row in images.items():
         url = root + name
         content, headers = request(url, maximum=row["bytes"])
@@ -293,6 +301,12 @@ def load_gallery(product, version, commit, beta=False):
         mime = "image/png" if name.endswith(".png") else "image/jpeg"
         if headers.get("Content-Type", "").split(";")[0].strip() != mime:
             raise ValueError(f"Unexpected screenshot content type for {name}.")
+    # Every original image must pass verification before the display correction.
+    lines = [GALLERY_START, "## Screenshots"]
+    for name, row in images.items():
+        if corrected_release_display(product, version, beta) and name == LEGACY_ANNUAL_SCREENSHOT:
+            continue
+        url = root + name
         label = row.get("caption", row["alt"])
         width = 240 if row["platform"].split("-", 1)[0] in {"android", "ios", "mobile"} else 720
         lines.extend(["", f'<p><a href="{url}"><img src="{url}" alt="{escape(row["alt"], quote=True)}" width="{width}"></a><br>{escape(label)}</p>'])
@@ -323,7 +337,7 @@ def sync_gallery(product, apply, version, commit, token, beta_tag=None):
     gallery = load_gallery(product, version, commit, bool(beta_tag))
     if gallery is None:
         raise ValueError("The verified hosted screenshot gallery is missing.")
-    body = with_gallery(existing.get("body") or "", gallery)
+    body = display_release_body(product, version, with_gallery(existing.get("body") or "", gallery), bool(beta_tag))
     if body != existing.get("body"):
         print(f"Update screenshots for {product} {tag}.", flush=True)
         if apply:
@@ -461,6 +475,7 @@ def sync(product, apply, expected_version, expected_commit, token):
             body = release_body(existing.get("body") if existing else None, notes, block)
             if not archived:
                 body = with_gallery(body, load_gallery(product, version, commit))
+            body = display_release_body(product, version, body)
             target = api.tag_commit(tag)
             if (target and target != commit) or (existing and not target):
                 raise ValueError(f"Existing {tag} does not point to the verified source commit.")

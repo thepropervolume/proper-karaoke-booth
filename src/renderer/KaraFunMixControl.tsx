@@ -16,7 +16,7 @@ export function KaraFunMixControl({ bridge, generation }: { bridge: KaraFunMixBr
     return () => { alive = false; unsubscribe(); };
   }, [bridge]);
   const current = status?.generation === generation ? status : null;
-  const modified = current?.stems.some(stem => stem.volume !== DEFAULT_KARAFUN_MIX[stem.role]) ?? false;
+  const modified = current?.stems.some(stem => stem.volume !== (stem.defaultVolume ?? DEFAULT_KARAFUN_MIX[stem.role])) ?? false;
 
   function position() {
     const anchor = trigger.current?.getBoundingClientRect();
@@ -51,7 +51,7 @@ export function KaraFunMixControl({ bridge, generation }: { bridge: KaraFunMixBr
   }
 
   return <>
-    <Tooltip placement="above" text={current ? 'Vocal Mix — adjust vocal and instrumental levels' + (modified ? ' · Adjusted for this song' : '') : 'Vocal Mix is available during KaraFun playback'}>
+    <Tooltip placement="above" text={current ? 'Vocal Mix — adjust vocal and instrumental levels' + (modified ? ' · Adjusted for this song' : '') : 'Vocal Mix is available during playback with separate audio stems'}>
       <button ref={trigger} type="button" className="icon-button transport-setting" aria-label="Vocal Mix" aria-haspopup="dialog"
         data-modified={modified || undefined} aria-disabled={!current || undefined} popoverTarget={current ? id : undefined} onClick={position}>
         <Icon name="vocal-mix" />

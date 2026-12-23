@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MOBILE_PLATFORMS, PLANNING_NAMES, fileRecord, mobilePlatformNames, platformNames, releaseIdentity, sha256, versionChanged } from './release-artifacts.mjs';
 import { checkPublicBetaAssets } from './check-mac-downloads.mjs';
-import { readScreenshotGallery, screenshotManifest, screenshotPath, screenshotSourceTree } from './release-screenshots.mjs';
+import { isDisplayedScreenshot, readScreenshotGallery, screenshotManifest, screenshotPath, screenshotSourceTree } from './release-screenshots.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sshHost = '45.79.137.117';
@@ -53,6 +53,18 @@ async function verifyScreenshotInputs(version) {
   return { source, gallery };
 }
 
+export function assertDownloadPageScreenshots(html, gallery, beta = false) {
+  const galleryPath = screenshotPath(gallery.product, gallery.version, beta);
+  for (const image of gallery.screenshots) {
+    const displayed = html.includes(galleryPath + image.file);
+    if (isDisplayedScreenshot(gallery, image.file, beta)) {
+      assert.ok(displayed, 'The release download page is missing a published screenshot: ' + image.file);
+    } else {
+      assert.ok(!displayed, 'The release download page includes a retired screenshot: ' + image.file);
+    }
+  }
+}
+
 async function publishScreenshots({ source, gallery }, commit, runId, attempt, key, betaTag = null, latest = false) {
   const root = join(repo, 'release');
   await mkdir(root, { recursive: true });
@@ -78,9 +90,7 @@ async function publishScreenshots({ source, gallery }, commit, runId, attempt, k
   await Promise.all(pages.map(async page => {
     const result = await fetch(page, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
     assert.equal(result.status, 200, 'Could not check the release download page.');
-    const html = await result.text();
-    for (const file of images) assert.ok(html.includes(galleryPath + file),
-      'The release download page is missing a published screenshot: ' + file);
+    assertDownloadPageScreenshots(await result.text(), gallery, betaTag !== null);
   }));
 }
 

@@ -15,6 +15,12 @@ const post = (d: ControlDiscovery, body: unknown, options: { anonymous?: boolean
 test('settings definitions cover every persistent preference and expose defaults without current private file locations', async () => {
   const { definitions } = controlSettingsDefinitions(new URLSearchParams(), true);
   assert.deepEqual(definitions.filter(entry => !entry.key.includes('.')).map(entry => entry.key).sort(), Object.keys(DEFAULT_SETTINGS).sort());
+  const photoReview = definitions.find(entry => entry.key === 'photoReviewRequired');
+  assert.equal(photoReview?.defaultValue, true);
+  assert.equal(photoReview?.togglable, true);
+  assert.equal(parseSettings(applySettingsPatch(DEFAULT_SETTINGS, controlSettingsPatch(DEFAULT_SETTINGS, {
+    action: 'set', key: 'photoReviewRequired', value: false,
+  }, 1440))).photoReviewRequired, false);
   assert.deepEqual(definitions.find(entry => entry.key === 'sourceVisibility.karafun'), {
     key: 'sourceVisibility.karafun', type: 'boolean', description: 'Include the karafun source in song searches and lists.',
     writable: true, togglable: true, defaultValue: true,

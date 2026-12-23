@@ -133,3 +133,9 @@ test('unidentified older duet pages keep distinct secondary colors and lead-in b
   paintKaraFunLyrics(element, value, .5, { pixelRatio: 1 });
   assert.deepEqual(context.bars.map(bar => bar.color), ['#d5167a', '#007bff']);
 });
+test('portable kit uses every authored highlight color including the primary singer', () => {
+  const { context, element } = canvas(), value = timing();
+  value.countIns = [];
+  paintKaraFunLyrics(element, value, 2, { pixelRatio: 1, preserveAuthoredColors: true });
+  assert.deepEqual(context.draws.map(draw => draw.color), ['#FFFFFF', '#00FFFF']);
+});

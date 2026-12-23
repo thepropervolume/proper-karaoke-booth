@@ -16,7 +16,15 @@ KaraBooth saves the current show as you work and reopens it on launch. Use **Fil
 
 Find the rotating local `karabooth.log` in **Preferences → Advanced Settings → External Configuration**. It records timestamped event codes without account details, song names or media paths. KaraBooth keeps this log on the device.
 
-Use **File** to import videos, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. Use **Window → Panels → Choose Visible Panels…** to change several panels without reopening the editor. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
+Use **File** to import videos, KaraStudio kits, folders, and paired lyric files or to back up and restore your show. Search **Edit → Preferences** for a term such as `bumper music` or `screen port`. Hover or focus a question mark beside a control for details. Hold Alt or Option while opening a group to keep the others open. **Collapse All** keeps your unsaved edits. **View** changes appearance, accent color, font, and layout. **Playback** includes restart and 10-second seek actions. Use **Window → Panels → Choose Visible Panels…** to change several panels without reopening the editor. **Window** controls full screen separately for the host and singer display. **Help → Documentation** opens the [offline guides](help.md).
+
+## KaraStudio TPV Kits
+
+Use **File → Import Songs** and select `.tpvkit` files, or import their containing folder including subfolders. KaraBooth reads the kit's title, artist, timed lyrics and authored audio stems. Filename metadata still supplies the DJ code and track number. A kit is a Filesystem recording in the Song Library, and singers can request it from Live Queue.
+
+When a kit enters the queue, KaraBooth prepares its individual audio channels in the background using FFmpeg and FFprobe. Start the turn through the usual playback controls. Use **Vocal Mix** to adjust each named channel or reset to the kit's original levels. Play, pause, seek and restart use one synchronized audio clock. The singer display follows the kit's timed lyrics and words, or its CD+G graphics when included without editable lyrics. Supported image and video backgrounds are also shown.
+
+Keep the original kit accessible. If a cloud folder has only an online copy, allow it to sync. If you replaced the kit, choose **Relink File** and explicitly confirm the revised recording. The original files stay in your library folder. Prepared audio is temporary profile-owned cache data. A kit supports up to 24 channels subject to the audio memory limits, and key/tempo adjustments are unavailable for this playback format. KaraStudio custom fonts and title animations are not reproduced by the native player.
 
 ## App Updates
 
@@ -46,7 +54,7 @@ Branded Karaoke Nerds videos are stored under `karaokenerds/Brands/<brand-slug>/
 
 ## Choose Search Sources
 
-Open **Sources → Show in Search** to toggle Filesystem, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Singa, Sunfly or Stingray individually. The same switches appear under Local, Community, Commercial and Unmanaged in Preferences. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
+Open **Sources → Show in Search** to toggle Filesystem, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Sunfly or Stingray individually. The same switches appear under Local, Community, Commercial and Unmanaged in Preferences. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
 
 New unbranded Karaoke Nerds entries retain their catalog origin. Older saved YouTube recordings without a brand or stored origin cannot be reliably distinguished from Karaoke Nerds recordings and may be classified as YouTube; an existing YouTube identity is not silently reclassified if reused.
 
@@ -154,7 +162,7 @@ Changes apply immediately without restarting the track, including with the singe
 
 ## Navigation and Menus
 
-The larger sidebar links put **Library**, **Collections** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Singa browser-assisted turns, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
+The larger sidebar links put **Library**, **Collections** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
 
 Choose **Import Songs** in the Song Library toolbar, then choose files or a folder. Booth detects MP4 videos, CD+G and LRC pairs, and ZIPs containing one MP3/CDG pair. Folder imports scan subfolders. An explicitly selected audio file needs matching lyrics. CD+G and LRC conversion requires FFmpeg, and LRC also uses FFprobe. The **File** menu and keyboard shortcuts still offer direct entry points. **File → Save Session As…** saves the show database. Back up song media and preferences separately.
 
@@ -284,14 +292,9 @@ Search and right-click Party Tyme results to add them to the ordinary queue with
 
 ## Singa browser turns
 
-1. Open **Sources → Singa → Open Singa in Browser**. Sign in with the Singa account you want to use. Check **Account → Subscription** in Singa if your paid access is missing.
-2. Find the song in Singa. Copy its share link or the song page's address. Paste the final HTTPS Singa song-page URL (for example, `https://singa.com/artists/…/…/…/`) into **Song share link**, and enter the title and artist. Select **Save & Choose Singer** and add the request to the rotation. Saved entries can be found again in the host's Song Library and filtered by Singa.
-3. When the turn is staged, select **Start Singa Turn**. This stops Booth bumper audio, opens the stored song page in the default browser and reserves the singer's turn. In Singa choose the recording version and select **Sing**; use its pop-out presentation window on the singer's screen. Use the provider's own playback, pitch, volume and display controls.
-4. Stop or pause the song in Singa and ensure its player is silent. Back in KaraBooth, choose **Complete Turn**, **Skip Turn** or **Return to Queue** and confirm. Completion records the performance; return preserves the turn. KaraBooth then resumes its ordinary queue handling.
+Browser-assisted Singa turns from earlier releases are retired. Existing saved song references, singer history and playlist records are retained. They are unavailable for new requests, searches or playback; choose a different recording for any queued Singa request, or remove the unavailable request from the rotation.
 
-The browser manages authentication and playback. KaraBooth stores the canonical song-page link and manually entered song details, with no credentials, streaming URLs, protected media or lyrics. Use an appropriate Singa account and license for your event. Singa Premium is for private use; see [Singa's browser guide](https://help.singa.com/en/articles/9388797-how-does-the-singa-browser-app-work), [presentation window guide](https://help.singa.com/en/articles/5169076-how-do-i-connect-to-external-display-and-use-the-pop-up-player) and [usage terms](https://singa.com/en/terms/).
-
-No direct provider-catalog search, automated browser transport, automatic Singa starts, live duration, or guest/co-host requests for Singa songs are offered. When a browser song cannot start, return the turn or skip it. If KaraBooth restarts in a Singa turn, check the browser's playback state and finish or return the turn deliberately.
+If the app was closed during a Singa performance, first ensure the browser player is silent. Use **Complete Turn**, **Skip Turn** or **Return to Queue** in KaraBooth's recovery panel and confirm. Completion records the performance; return preserves the unavailable request. Previously staged Singa requests are unlocked so the next eligible recording can stage.
 
 ### Singers and playlists
 
@@ -334,9 +337,9 @@ Reports are stored on this computer in `show-reports.sqlite` in the app data fol
 
 ## Photo approval
 
-Open **Live Queue → Photos** to manage casts. **Review before display** is the default on launch and for each new show. Choose **Allow live photos** for the current show to let compatible guests send a photo straight to the open Singer Display. Guests see the live-display option before they send. Enabled singer-screen mirrors can also show the photo.
+Open **Live Queue → Photos** to manage casts. **Review before display** is enabled by default. Choose **Allow live photos** to let compatible guests send a photo straight to the open Singer Display. Your choice is saved across shows and app restarts, and is also available in **Preferences → Queue & Rooms → Photo Display**. Each pending photo produces a dismissible alert with a link to the review queue. Guests see the live-display option before they send. Enabled singer-screen mirrors can also show the photo.
 
-Photos already waiting for approval stay in the review queue. Choose **Review before display** to return to approval and clear a live photo. **Clear Display** removes the current photo at any time. Room Safety reports and blocking remain available.
+Photos already waiting for approval stay in the review queue. Choose **Review before display** to return to approval and clear a live photo. **Clear Display** removes the current photo at any time. Room Safety reports and blocking remain available. **Live Queue → Reports** appears when the current show has a singer-submitted report and retains resolved reports for review.
 
 ## Remote Host Controller
 

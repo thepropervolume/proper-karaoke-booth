@@ -69,7 +69,8 @@ import { DisplayToolbar } from './DisplayToolbar';
 import type { QueueDisplayBridge } from '../shared/singer-queue-display';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
-import { RoomReportsInbox, type RoomReportsBridge } from './RoomReportsInbox';
+import { RoomReportsInbox, useHostRoomReports, type RoomReportsBridge } from './RoomReportsInbox';
+import { PhotoReviewNotices } from './PhotoReviewNotices';
 import { RoomPhotoReviewPanel, useHostPhotoReview, type HostPhotoReviewBridge } from './RoomPhotoReviewPanel';
 import type { InternetSessionBridge, InternetSessionStatus } from '../remote/internet-session-control';
 import type { CoHostChange } from '../domain/cohost';
@@ -102,7 +103,7 @@ import { LibraryCatalogPaging } from './LibraryCatalogStatus';
 import { KaraFunPanel, useKaraFunAccount } from './KaraFunPanel';
 import { karaFunAccountReady, type KaraFunBridge, type KaraFunSearchReply } from '../domain/karafun';
 import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
-import { SingaPanel, SingaTurnControls } from './SingaPanel';
+import { SingaTurnControls } from './SingaPanel';
 import type { SingaBridge } from '../domain/singa-browser';
 import { ProviderReauthenticationNotice } from './ProviderReauthenticationNotice';
 import { DropboxCloudSettings, useDropboxStatus } from './DropboxCloudSettings';
@@ -317,6 +318,12 @@ function App() {
   const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports' | 'photos'>('room');
   const showId = state?.showId;
   const photoReview = useHostPhotoReview(showId, window.tpv.photoReview);
+  const roomReports = useHostRoomReports(showId, window.tpv.roomReports, screen === 'remote');
+  const hasRoomReports = !!roomReports.state?.reports?.length;
+  useEffect(() => {
+    if (liveQueueView === 'reports' && !hasRoomReports) setLiveQueueView('room');
+  }, [liveQueueView, hasRoomReports]);
+  const actualLiveQueueView = liveQueueView === 'reports' && !hasRoomReports ? 'room' : liveQueueView;
   const waitingPhotos = photoReview.review?.photos?.pending.length ?? 0;
   const photoReviewMessage = waitingPhotos > 0
     ? `${waitingPhotos} ${waitingPhotos === 1 ? 'photo is' : 'photos are'} waiting for review in Live Queue.`
@@ -655,10 +662,10 @@ function App() {
   const communityCatalogScope = JSON.stringify([settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility]);
   const dropboxSearchable = dropboxStatus.state === 'connected' && !!dropboxStatus.selection;
   const managedSources = managedLibraryStatus.sources;
-  const sourceChoices = settings.librarySourceOrder.filter(provider => settings.sourceVisibility[provider] && !isCatalogOnlySource(provider) &&
+  const sourceChoices = settings.librarySourceOrder.filter(provider => provider !== 'singa' && settings.sourceVisibility[provider] && !isCatalogOnlySource(provider) &&
     (provider !== 'dropbox' || dropboxSearchable) && (!isManagedLibraryProvider(provider) || managedSources[provider].connected));
   const savedSourceFilters = browseSession?.sources ?? settings.librarySourceFilters;
-  const sourceFilters = useMemo(() => savedSourceFilters.filter(provider => !isCatalogOnlySource(provider) &&
+  const sourceFilters = useMemo(() => savedSourceFilters.filter(provider => provider !== 'singa' && !isCatalogOnlySource(provider) &&
     (provider !== 'dropbox' || dropboxSearchable) && (!isManagedLibraryProvider(provider) || managedSources[provider].connected)),
   [savedSourceFilters, dropboxSearchable, managedSources]);
   const sourceFilterKey = sourceFilters.join(',');
@@ -925,7 +932,6 @@ function App() {
   const stagedBlocked = !!(state && staged && !hostVersionAllowed(staged.versionId));
   const active = state?.requests.find(r => r.id === state.playback?.requestId);
   const activeSinga = !!active && state?.versions.find(version => version.id === active.versionId)?.source?.provider === 'singa';
-  const stagedSinga = !active && !!staged && state?.versions.find(version => version.id === staged.versionId)?.source?.provider === 'singa';
   const stageOccupied = !!active?.singerId;
   const performancePaused = state?.playback?.status === 'paused';
   const pauseRemaining = state ? remainingPauseSeconds(state, clockMs) : 0;
@@ -985,7 +991,7 @@ function App() {
     const returnAt = Math.max(0, ...performers.map(singer => timedSingerReturnAt(singer.unavailableUntilMs)));
     const unavailable = state && !hostVersionAllowed(request.versionId);
     const wait = queueWaits.get(request.id);
-    const status = held ? 'Singer on hold'
+    const status = version?.source?.provider === 'singa' ? 'Singa retired · choose another song' : held ? 'Singer on hold'
       : request.status === 'staged' ? (unavailable ? 'Next · unavailable under current policy' : 'Next in queue')
       : returnAt > clockMs ? `Unavailable · back in ${Math.ceil((returnAt - clockMs) / 60000)} min`
       : unavailable ? 'Unavailable under current policy'
@@ -1023,7 +1029,7 @@ function App() {
         <div>
           <strong>{item.singer}</strong>
           <small>{item.title}</small>
-          <small>{status}{version?.source?.provider === 'singa' ? ' · Singa (browser)' : ''}</small>
+          <small>{status}</small>
           {preparation && <small className={preparation.failed ? 'queue-row__preparation is-failed' : 'queue-row__preparation'}>{preparation.label}</small>}
           {wait != null && <small aria-label={`Approximate wait ${formatQueueWait(wait)}`}>{formatQueueWait(wait)}</small>}
         </div>
@@ -1108,8 +1114,7 @@ function App() {
     }
     transportBusyRef.current = true; setTransportBusy(true);
     try {
-      const result: Result = stagedSinga && staged
-        ? await window.tpv.singa.start(staged.id) : await window.tpv.playPause();
+      const result: Result = await window.tpv.playPause();
       if (!result.ok && !result.noticeReported) setNotice(result.error || 'The action could not be completed.', result.preparing ? 'info' : 'error', result.mediaRecovery);
       else if (noticeRecovery) dismissNotice();
     }
@@ -1210,7 +1215,7 @@ function App() {
   });
   const chooseBuiltInLayout = (layout: Layout) => savePreferencePatch(builtInHostView(layout, panelSizesRef.current, viewport.width));
   const seekOffset = (seconds: number) => run(async () => {
-    if (activeSinga) return { ok: false, error: 'Seek in the Singa player.' };
+    if (activeSinga) return { ok: false, error: 'Resolve the interrupted Singa turn first.' };
     const timeline = await window.tpv.getTimeline();
     if (!timeline.generation || !timeline.seekable || timeline.seeking) return { ok: false, error: 'The current song is not ready to seek.' };
     return window.tpv.seek({ generation: timeline.generation, position: Math.max(0, Math.min(timeline.duration - .001, timeline.position + seconds)) });
@@ -1267,7 +1272,7 @@ function App() {
       case 'playPause': void playPause(); break;
       case 'toggleRemoteRoom': void toggleRemoteRoom(); break;
       case 'previous':
-        if (activeSinga) setNotice('Restart the song in the Singa player.', 'info');
+        if (activeSinga) setNotice('Resolve the interrupted Singa turn first.', 'info');
         else void run(() => window.tpv.restartTrack());
         break;
       case 'skip': skip(); break;
@@ -1334,7 +1339,7 @@ function App() {
       </div>
       <div className="topbar__status" role="status" aria-live="polite">
         <span className={`status-dot ${activeSinga ? '' : state?.playback?.status === 'playing' ? 'is-live' : state?.playback?.status === 'paused' ? 'is-paused' : ''}`} aria-hidden="true" />
-        <span>{activeSinga ? `Singa turn · ${current.singer}` : state?.playback?.status === 'playing' ? `On stage · ${current.singer}` : state?.playback?.status === 'paused' ? `Paused · ${current.singer}` : staged ? `Next · ${stage.singer}` : 'Player ready'}</span>
+        <span>{activeSinga ? `Interrupted Singa turn · ${current.singer}` : state?.playback?.status === 'playing' ? `On stage · ${current.singer}` : state?.playback?.status === 'paused' ? `Paused · ${current.singer}` : staged ? `Next · ${stage.singer}` : 'Player ready'}</span>
       </div>
       {busy && <span className="topbar__busy" role="status"><span className="spinner" aria-hidden="true" />Working…</span>}
       <div className="topbar__actions">
@@ -1369,7 +1374,7 @@ function App() {
           </button>)}
       </div>
     </nav>}
-    <span id="photo-review-announcement" className="room-photo-review__announcement" aria-live="polite" aria-atomic="true">{photoReviewMessage}</span>
+    <span id="photo-review-announcement" className="room-photo-review__announcement">{photoReviewMessage}</span>
     {hostVisiblePanels.navigation && (hostVisiblePanels.library || hasRightPanels) && <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />}
     <main ref={mainWorkspace} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
       onScroll={event => {
@@ -1378,20 +1383,20 @@ function App() {
       }}>
       {screen === 'remote' && <>
         <div className="live-queue-views" role="group" aria-label="Live Queue views">
-          <button type="button" aria-pressed={liveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
-          <button type="button" aria-pressed={liveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>
-          {window.tpv.photoReview && <button type="button" aria-pressed={liveQueueView === 'photos'}
+          <button type="button" aria-pressed={actualLiveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
+          {hasRoomReports && <button type="button" aria-pressed={actualLiveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>}
+          {window.tpv.photoReview && <button type="button" aria-pressed={actualLiveQueueView === 'photos'}
             aria-describedby={waitingPhotos ? 'photo-review-announcement' : undefined} onClick={() => setLiveQueueView('photos')}>
             Photos{waitingPhotos > 0 && <span className="room-photo-review__count" aria-hidden="true">{waitingPhotos}</span>}
           </button>}
         </div>
-        <div hidden={liveQueueView !== 'room'}>
+        <div hidden={actualLiveQueueView !== 'room'}>
           <InternetSessionPanel bridge={window.tpv.internetSessions} />
           <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
             onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
         </div>
-        {liveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} showId={state.showId} bridge={window.tpv.roomReports} />}
-        {liveQueueView === 'photos' && state && window.tpv.photoReview && <RoomPhotoReviewPanel key={state.showId} controller={photoReview} />}
+        {actualLiveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} controller={roomReports} />}
+        {actualLiveQueueView === 'photos' && state && window.tpv.photoReview && <RoomPhotoReviewPanel key={state.showId} controller={photoReview} />}
       </>}
       <ImportPanel bridge={window.tpv.imports} onActiveChange={setImportActive} />
       <CdgImportPanel bridge={window.tpv.cdg} showStart={false} />
@@ -1477,15 +1482,6 @@ function App() {
         {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
             <ManagedLibrarySettings bridge={window.tpv.managedLibrary} status={managedLibraryStatus} /></section>}
           <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} />
-          {window.tpv.singa && <SingaPanel bridge={window.tpv.singa} disabled={busy} onAdded={async id => {
-            const updated = await window.tpv.getState();
-            const version = updated.versions.find(item => item.id === id && !item.removedFromLibrary);
-            if (!version) throw new Error('The saved Singa song is no longer in the current show.');
-            setState(current => !current || updated.revision >= current.revision ? updated : current);
-            selectLibraryVersion(id);
-            setQueueVersion(version);
-            setNotice('Singa song saved. Choose a singer to add it to the queue.', 'success');
-          }} />}
           <CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
@@ -1564,6 +1560,8 @@ function App() {
             recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
+    {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
+      onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}
     {hasRightPanels && <aside className="host-queue-panel" aria-label={hostVisiblePanels.queue ? "Singer rotation" : "Singer preview"} data-preview-position={settings.hostPreviewPosition}>
       {settings.hostPreviewPosition === 'above' && <>{preview}{previewSeparator}</>}
@@ -1579,7 +1577,7 @@ function App() {
         <div className="on-stage__status"><span className={`status-dot ${active && stageOccupied && !performancePaused && !activeSinga ? 'is-live' : ''}`} aria-hidden="true" /><span className="eyebrow">On stage</span></div>
         {active ? <>
           <strong>{stageOccupied ? current.singer : 'No singer assigned'}</strong>
-          <small>{current.title} · {activeSinga ? 'Singa browser turn' : performancePaused ? 'Paused' : 'Playing'}</small>
+          <small>{current.title} · {activeSinga ? 'Interrupted Singa turn' : performancePaused ? 'Paused' : 'Playing'}</small>
         </> : <span className="muted">No singer on stage</span>}
       </div>
       <div className="rotation__queue" role="listbox" aria-label="Singer Rotation" data-queue-list>
@@ -1615,16 +1613,12 @@ function App() {
     <AudioOutputNotice subscribe={window.tpv.onAudioRouteNotice} onOpenPreferences={() => openPreferences('audio')} />
     {settingsPath && <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
       karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />}
-    {(activeSinga || stagedSinga) && window.tpv.singa && <SingaTurnControls active={activeSinga}
-      title={activeSinga ? current.title : stage.title} singer={activeSinga ? current.singer : stage.singer}
-      disabled={busy || transportBusy} canStart={canPlay}
-      status={!activeSinga && stagedBlocked ? 'This song is unavailable under the current show policy.' : !activeSinga && pauseRemaining > 0 ? `Next song in ${pauseRemaining}s` : undefined}
-      onStart={() => void playPause()}
-      onOpen={() => { if (playbackGeneration) void run(() => window.tpv.singa.openActive(playbackGeneration)); }}
+    {activeSinga && window.tpv.singa && <SingaTurnControls title={current.title} singer={current.singer}
+      disabled={busy || transportBusy}
       onFinish={outcome => {
         if (playbackGeneration) void run(() => window.tpv.singa.finish({ generationId: playbackGeneration, outcome }));
       }} />}
-    {hostVisiblePanels.playback && !activeSinga && !stagedSinga && <footer className="transport" aria-label="Playback controls">
+    {hostVisiblePanels.playback && !activeSinga && <footer className="transport" aria-label="Playback controls">
       <div className="transport__track"><span className="eyebrow">{active ? 'Now playing' : staged ? 'Next in queue' : 'Player ready'}</span><strong>{active ? current.title : staged ? stage.title : 'No song selected'}</strong><small>{active ? current.singer : staged ? stage.singer : 'Add a song to begin'}</small></div>
       <div className="transport__controls">
         <KaraFunMixControl bridge={window.tpv.karaFunMix} generation={playbackGeneration} />
