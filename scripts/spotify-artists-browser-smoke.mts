@@ -44,13 +44,9 @@ const prefix = '/v1/mobile/account/spotify/v2/';
 const artists = [{ id: 'D'.repeat(22), name: 'Synthetic Duet' }, { id: 'E'.repeat(22), name: 'Sample Quartet' }];
 const store = new SpotifyArtistImports('a'.repeat(32), origin, async code => code === 'previous'
   ? [{ id: 'C'.repeat(22), name: 'Previous Example' }] : artists, Date.now, async () => artists);
-const previous = store.start('A')!;
-store.acceptCallback(new URLSearchParams({ state: new URL(previous.authorizationUrl).searchParams.get('state')!, code: 'previous' }));
-await store.result('A', previous.flowId);
-store.save('A', 'A', previous.flowId);
-
 const browser = await chromium.launch({ executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
-let enabled = true, statusFailure: number | undefined, disconnectFailure = false, nativeAuth = false;
+let enabled = false, statusFailure: number | undefined, disconnectFailure = false, nativeAuth = false;
+let statusWait: Promise<void> | undefined;
 const calls: string[] = [], errors: string[] = [];
 const fixtureRoute = async (route: Route) => {
   const request = route.request(), path = new URL(request.url()).pathname;
@@ -70,6 +66,7 @@ const fixtureRoute = async (route: Route) => {
   let response: unknown, status = 200;
   const input = request.method() === 'POST' ? request.postDataJSON() : {};
   if (action === 'status') {
+    if (statusWait) await statusWait;
     if (statusFailure) { status = statusFailure; response = { error: 'NOT_FOUND' }; }
     else response = { enabled, nativeAuth, saved: store.list(account), ...(enabled ? { importEpoch: store.epoch(account) } : {}) };
   } else if (action === 'start') response = store.permitsStart(account, input.importEpoch) ? store.start(account, account, input.kind) : null;
@@ -86,6 +83,34 @@ const fixtureRoute = async (route: Route) => {
 };
 
 try {
+  const hidden = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await hidden.route(origin + '/**', fixtureRoute);
+  const hiddenPage = await hidden.newPage();
+  hiddenPage.on('pageerror', error => errors.push(error.message));
+  let releaseStatus!: () => void;
+  statusWait = new Promise(resolve => { releaseStatus = resolve; });
+  await hiddenPage.goto(origin + '/app/');
+  await hiddenPage.getByRole('heading', { name: 'Account' }).waitFor();
+  assert.equal(await hiddenPage.locator('.spotify-artists-card').count(), 0, 'Unknown capability never flashes Spotify UI.');
+  releaseStatus();
+  statusWait = undefined;
+  await hiddenPage.waitForLoadState('networkidle');
+  assert.equal(await hiddenPage.locator('.spotify-artists-card').count(), 0, 'Disabled capability hides Spotify.');
+  for (const status of [404, 503]) {
+    statusFailure = status;
+    await hiddenPage.reload();
+    await hiddenPage.waitForLoadState('networkidle');
+    assert.equal(await hiddenPage.locator('.spotify-artists-card').count(), 0, 'Status failure hides Spotify.');
+  }
+  await hidden.close();
+  assert.ok(calls.length > 0 && calls.every(action => action === 'status'), 'Hidden integration only checks first-party capability.');
+  statusFailure = undefined;
+  enabled = true;
+  const previous = store.start('A')!;
+  store.acceptCallback(new URLSearchParams({ state: new URL(previous.authorizationUrl).searchParams.get('state')!, code: 'previous' }));
+  await store.result('A', previous.flowId);
+  store.save('A', 'A', previous.flowId);
+
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   await context.route('https://accounts.spotify.com/**', async route => {
     const state = new URL(route.request().url()).searchParams.get('state');
@@ -100,6 +125,14 @@ try {
   await page.getByRole('button', { name: 'Refresh from Spotify' }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'Previous Example' }).getAttribute('href'), 'https://open.spotify.com/artist/' + 'C'.repeat(22));
   await page.screenshot({ path: resolve(evidence, 'spotify-temporary-list-390.png') });
+  statusFailure = 503;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.getByRole('region', { name: 'Spotify data removal' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Previous Example' }).count(), 0);
+  await page.getByRole('button', { name: 'Disconnect Spotify and Remove Data' }).waitFor();
+  statusFailure = undefined;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.getByRole('button', { name: 'Refresh from Spotify' }).waitFor();
   const popup = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Refresh from Spotify' }).click();
   const provider = await popup;
@@ -133,7 +166,7 @@ try {
   assert.equal(store.list('A'), null);
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-spotify-disconnect:' + 'a'.repeat(64))), null);
   await removal.getByRole('button', { name: 'Repeat Data Removal' }).waitFor();
-  await page.getByText('Spotify connection is currently unavailable.', { exact: false }).waitFor();
+  await page.getByRole('region', { name: 'Spotify data removal' }).waitFor();
   await removal.scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'spotify-disconnect-confirmed-320.png') });
   await removal.getByRole('button', { name: 'Repeat Data Removal' }).click();
@@ -141,8 +174,8 @@ try {
   assert.equal(store.list('A'), null);
   statusFailure = 404;
   await page.reload();
-  await page.getByText('Spotify connection is currently unavailable.', { exact: false }).waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Import from Spotify' }).count(), 0);
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('.spotify-artists-card').count(), 0);
   statusFailure = undefined;
   enabled = true;
   await context.close();
@@ -215,6 +248,8 @@ try {
   await native.close();
   assert.deepEqual(errors, []);
   await writeFile(resolve(evidence, 'result.json'), JSON.stringify({ calls, errors, checks: [
+    'Hidden while capability is unknown, disabled or unavailable; no OAuth or provider import attempted',
+    'Known account data removal remains available during status outages',
     'Private source link and temporary store', 'Browser consent and committed save', 'Offline disconnection survives reload',
     'Removal works when provider is disabled', 'Older server refuses import', 'Synthetic native app-first flow and browser fallback',
     'Late native grant and account switch cannot recreate disconnected data',

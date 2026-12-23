@@ -103,6 +103,16 @@ try {
   const artists = page.getByRole('region', { name: 'Favorite artists' });
   const sharing = page.getByRole('region', { name: 'Public profile sharing' });
   await page.getByRole('heading', { name: 'Taylor Test', exact: true }).waitFor();
+  await sharing.waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('.spotify-artists-card').count(), 0);
+  assert.doesNotMatch(await page.locator('.singer-account-view').innerText(), /Spotify/i);
+  await artists.evaluate(element => element.scrollIntoView({ block: 'start' }));
+  await page.screenshot({ path: resolve(evidence, 'spotify-disabled-after-390.png') });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await artists.evaluate(element => element.scrollIntoView({ block: 'start' }));
+  await page.screenshot({ path: resolve(evidence, 'spotify-disabled-after-320.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
   await artists.getByRole('textbox', { name: 'Artist name' }).fill('Chappell Roan');
   conflictOnce = true;
   await artists.getByRole('button', { name: 'Add', exact: true }).click();
