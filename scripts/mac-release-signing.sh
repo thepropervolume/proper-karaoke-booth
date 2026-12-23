@@ -117,7 +117,10 @@ fi
 export TPV_MAC_APPLICATION_IDENTITY="$application" TPV_MAC_INSTALLER_IDENTITY="$installer" TPV_MAC_KEYCHAIN="$keychain"
 unset TPV_MAC_CERTIFICATES TPV_MAC_CERTIFICATES_PASSWORD TPV_MAC_NOTARY_KEY TPV_MAC_NOTARY_KEY_ID TPV_MAC_NOTARY_ISSUER
 
+# Private credential files and their directory already have mode 0600/0700.
+# The published package output and installed payload must be user-readable.
+umask 022
 node scripts/package-app.mjs mac --developer-id
-if [[ "$(node scripts/mac-compatibility.mjs)" == 1 ]]; then
+if [[ "$(node scripts/mac-compatibility.mjs)" == 1 && "$(node -p 'Number(!Object.hasOwn(require("./package.json"), "releaseBeta"))')" == 1 ]]; then
   node scripts/package-app.mjs mac --developer-id --monterey
 fi
