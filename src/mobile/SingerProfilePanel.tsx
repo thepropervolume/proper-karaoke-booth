@@ -1,4 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { SignedInAccount } from './account';
+import type { AccountSongbook } from './useAccountSongbook';
+import { devicePlaylists, missingDevicePlaylists, offlinePlaylistView } from './songbook-operations';
 import {
   loadSingerProfile, parseSingerProfile, saveSingerProfile, singerRecordingIdentity, starredPlaylist, starredPlaylistName,
   type SingerPlaylistRecording, type SingerProfileAction,
@@ -6,13 +9,36 @@ import {
 
 const messageFrom = (error: unknown) => error instanceof Error ? error.message : 'That change could not be saved.';
 
-export function useSingerProfile(guestName?: string) {
+export function useSingerProfile(guestName?: string, account?: SignedInAccount | null, songbook?: AccountSongbook) {
   const [profile, setProfile] = useState(() => parseSingerProfile(undefined));
   const [loaded, setLoaded] = useState<{ guestName?: string } | null>(null);
   const [storageError, setStorageError] = useState('');
   const currentGuest = useRef(guestName);
   currentGuest.current = guestName;
-  const ready = loaded !== null && loaded.guestName === guestName;
+  const localReady = loaded !== null && loaded.guestName === guestName;
+  const cloud = account && songbook ? songbook : undefined;
+  const localPlaylists = useMemo(() => devicePlaylists(profile), [profile]);
+  const sourceJson = useMemo(() => JSON.stringify(localPlaylists), [localPlaylists]);
+  const [sourceHash, setSourceHash] = useState<{ source: string; signature: string }>();
+  const signature = sourceHash?.source === sourceJson ? sourceHash.signature : undefined;
+  useEffect(() => {
+    let active = true;
+    if (cloud && localReady) void crypto.subtle.digest('SHA-256', new TextEncoder().encode(sourceJson)).then(hash => {
+      if (active) setSourceHash({ source: sourceJson, signature: Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('') });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [sourceJson, localReady, !!cloud]);
+  const ready = cloud?.receipt ? cloud.ready : localReady;
+  const playlists = cloud?.receipt ? cloud.data.playlists : cloud ? offlinePlaylistView(localReady ? localPlaylists : [], cloud.data.playlists) : profile.playlists;
+  const migrationCount = cloud && localReady && signature && cloud.deviceImportSignature !== signature
+    ? missingDevicePlaylists(localPlaylists, cloud.data.playlists) : 0;
+  const canImport = !!cloud?.receipt && !!signature && cloud.status === 'synced' && !cloud.pending && migrationCount > 0;
+  useEffect(() => {
+    if (cloud?.receipt && cloud.status === 'synced' && !cloud.pending && localReady && localPlaylists.length &&
+        signature && cloud.deviceImportSignature !== signature && migrationCount === 0) {
+      void cloud.rememberImportedDevice(localPlaylists, signature).catch(() => {});
+    }
+  }, [cloud?.receipt, cloud?.status, cloud?.pending, cloud?.deviceImportSignature, localReady, localPlaylists, signature, migrationCount]);
   useEffect(() => {
     let active = true;
     setLoaded(null);
@@ -24,11 +50,24 @@ export function useSingerProfile(guestName?: string) {
   }, [guestName]);
   async function apply(action: SingerProfileAction): Promise<void> {
     if (!ready) throw new Error(storageError || 'Wait for your singer profile to load.');
+    const pendingAccountList = cloud && ('playlistId' in action ? cloud.data.playlists.some(item => item.id === action.playlistId) :
+      action.type === 'set-starred' && cloud.data.playlists.some(item => item.kind === 'starred'));
+    const newAccountList = action.type === 'create-playlist' || action.type === 'set-starred' && !starredPlaylist(profile);
+    if (cloud && action.type !== 'identity' && (cloud.receipt || pendingAccountList || newAccountList)) {
+      await cloud.apply({ type: 'playlist', action }); return;
+    }
     const next = await saveSingerProfile(action, guestName);
     if (currentGuest.current === guestName) setProfile(next);
   }
+  async function importDevicePlaylists() {
+    if (!canImport || !cloud || !signature) throw new Error('Wait for a successful account sync before importing device playlists.');
+    await cloud.apply({ type: 'import', playlists: localPlaylists, deviceSignature: signature });
+  }
   return {
-    profile, ready, storageError,
+    profile: cloud && account ? { format: 1 as const, displayName: account.account.name, email: account.account.email, playlists } : profile,
+    ready, storageError, deviceProfile: profile, deviceReady: localReady,
+    devicePlaylistCount: migrationCount, canImportDevicePlaylists: canImport, importDevicePlaylists,
+    devicePlaylistsAvailable: !!cloud && !cloud.receipt && localReady && !!localPlaylists.length,
     saveIdentity: (displayName: string, email: string) => apply({ type: 'identity', displayName, email }),
     createPlaylist: (name: string, recording?: SingerPlaylistRecording) => apply({ type: 'create-playlist', playlistId: crypto.randomUUID(), name, recording }),
     renamePlaylist: (playlistId: string, name: string) => apply({ type: 'rename-playlist', playlistId, name }),

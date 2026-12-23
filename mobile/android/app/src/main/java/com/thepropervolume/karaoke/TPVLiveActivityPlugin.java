@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.view.HapticFeedbackConstants;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
@@ -47,15 +48,28 @@ public class TPVLiveActivityPlugin extends Plugin {
         String artist = text(call, "artist", 85);
         String singer = text(call, "singer", 85);
         boolean paused = Boolean.TRUE.equals(call.getBoolean("paused", false));
-        String state = paused ? "Paused" : "Now Playing";
+        boolean hasPlaying = Boolean.TRUE.equals(call.getBoolean("hasPlaying", true));
+        String state = !hasPlaying ? "Between songs" : paused ? "Paused" : "Now Playing";
         String details = singer.isEmpty() ? artist : "Sung by " + singer;
+        String summary = details.isEmpty() ? state : state + " · " + details;
+        Integer nextPosition = call.getInt("nextPosition");
+        String nextTitle = text(call, "nextTitle", 110);
+        if (nextPosition != null && nextPosition >= 1 && nextPosition <= 30 && !nextTitle.isEmpty()) {
+            String turn = "Your turn · #" + nextPosition + " · " + nextTitle;
+            if (Boolean.TRUE.equals(call.getBoolean("nextPreparing", false))) turn += " · Preparing";
+            Integer wait = call.getInt("nextWaitMinutes");
+            if (wait != null && wait >= 0 && wait <= 1440) {
+                turn += wait == 0 ? " · Soon (estimate)" : " · ~" + wait + " min (estimate)";
+            }
+            summary = turn + "\n" + summary;
+        }
 
         // API 26+ can expire the notification even after the WebView is suspended.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             && manager.getNotificationChannel(CHANNEL_ID) == null) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID, "Room Now Playing", NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("The current song in a room you’re following");
+            channel.setDescription("The current song and your upcoming turn in a room you’re following");
             channel.setShowBadge(false);
             channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
             manager.createNotificationChannel(channel);
@@ -64,7 +78,8 @@ public class TPVLiveActivityPlugin extends Plugin {
         NotificationCompat.Builder notification = new NotificationCompat.Builder(getContext(), CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_room_now_playing)
             .setContentTitle(title)
-            .setContentText(details.isEmpty() ? state : state + " · " + details)
+            .setContentText(summary.replace('\n', ' '))
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(summary))
             .setSubText(room.isEmpty() ? "Karaoke Booth" : room)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setSilent(true)
@@ -96,6 +111,23 @@ public class TPVLiveActivityPlugin extends Plugin {
         NotificationManager manager = notificationManager();
         if (manager != null) manager.cancel(NOTIFICATION_ID);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void haptic(PluginCall call) {
+        String kind = call.getString("kind", "");
+        if (!"success".equals(kind) && !"turn".equals(kind)) {
+            call.reject("Invalid haptic kind.");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (getBridge().getWebView().hasWindowFocus()) {
+                int feedback = "success".equals(kind) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.CONTEXT_CLICK;
+                getBridge().getWebView().performHapticFeedback(feedback);
+            }
+            call.resolve();
+        });
     }
 
     private NotificationManager notificationManager() {

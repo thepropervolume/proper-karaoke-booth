@@ -42,8 +42,10 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
     ['resume', { resumeSecret: secret }, undefined],
     ['snapshot', {}, secret],
     ['song-offers', {}, secret],
+    ['song-invitations', {}, secret],
     ['cohost', {}, secret],
     ['account-contact', { action: 'read', accountKey: 'a'.repeat(64) }, secret],
+    ['moderation', {}, secret],
     ['catalog', { offset: 0, limit: 100 }, secret],
     ['outcome', { commandId: command.commandId }, secret],
     ['request', { command: { ...command, versionId: song.id } }, secret],
@@ -61,6 +63,63 @@ test('guest DTOs expose only the existing scoped guest operations and exact payl
   }
   for (const operation of ['host', 'play', 'stop', 'readFile', '/api/v1/request', '__proto__']) assert.equal(parseGuestRequest(operation, {}, secret), null);
   assert.equal(parseGuestRequest('join', { joinId: 'join-00001', resumeSecret: secret, name: 'Guest', expectedRevision: 0, invitation: secret }), null);
+});
+
+test('duet and challenge invite commands are available only through the separate negotiated operation', () => {
+  const offer = { ...command, action: 'offer', targetId: 'singer-0002', versionId: song.id, mode: 'duet' };
+  assert.equal(parseGuestRequest('song-offers', { command: offer }, secret), null);
+  assert.deepEqual(parseGuestRequest('song-invitations', { command: offer }, secret)?.payload, { command: offer });
+  assert.equal(parseGuestRequest('song-invitations', { command: { ...offer, mode: 'unknown' } }, secret), null);
+  assert.equal(parseGuestRequest('song-invitations', { command: { ...offer, requesterId: 'singer-0001' } }, secret), null);
+  assert.equal(parseGuestRequest('song-invitations', { command: { ...command, action: 'claim', offerId: requestId } }, secret), null);
+  const board = { revision: 3, pointsEnabled: true, singers: [], offers: [{
+    id: 'invite-0001', title: 'Amateur', artist: 'Nada Surf', requester: 'Other Singer', status: 'offered', direction: 'incoming', mode: 'duet',
+  }] };
+  assert.equal(projectGuestResponse('song-offers', 200, board), null, 'A legacy offer board cannot accept mode-specific fields.');
+  assert.deepEqual(projectGuestResponse('song-invitations', 200, board)?.body, board);
+  const eligibleBoard = { ...board, singers: [{ id: 'singer-0002', name: 'Other Singer', invitationEligible: true }] };
+  assert.deepEqual(projectGuestResponse('song-invitations', 200, eligibleBoard)?.body, eligibleBoard);
+  assert.equal(projectGuestResponse('song-offers', 200, { ...eligibleBoard, offers: [] }), null);
+  assert.equal(projectGuestResponse('song-invitations', 200, { ...eligibleBoard, singers: [
+    { ...eligibleBoard.singers[0], invitationEligible: false }] }), null);
+  assert.equal(projectGuestResponse('song-invitations', 200, { ...board, offers: [{ ...board.offers[0], status: 'open', direction: 'open' }] }), null);
+  const hostSnapshot = { ...snapshot, songOffersEnabled: true, songInvitationsEnabled: true };
+  assert.equal(projectGuestResponse('snapshot', 200, hostSnapshot)?.body?.songInvitationsEnabled, true);
+  const legacy = projectGuestResponse('snapshot', 200, hostSnapshot, true, true, true, true, true, true, true, true, true, true, true, true, false);
+  assert.equal(legacy?.body?.songInvitationsEnabled, undefined);
+  assert.equal(legacy?.body?.songOffersEnabled, true);
+});
+
+test('room moderation requests cannot supply actor identities or host actions', () => {
+  const { commandId, showId, hostEpoch } = command;
+  const report = { commandId, showId, hostEpoch, action: 'report',
+    target: { kind: 'photo', id: 'photo-event-0001' }, reason: 'inappropriate' };
+  assert.deepEqual(parseGuestRequest('moderation', { command: report }, secret),
+    { operation: 'moderation', payload: { command: report }, session: secret });
+  for (const change of [
+    { reporterId: 'singer-0002' }, { action: 'resolve' }, { reason: 'raw details' },
+    { target: { ...report.target, dataUrl: 'image-content' } },
+  ]) {
+    assert.equal(parseGuestRequest('moderation', { command: { ...report, ...change } }, secret), null);
+  }
+  for (const action of ['block', 'unblock']) {
+    const block = { commandId, showId, hostEpoch, action, singerId: 'singer-0002' };
+    assert.deepEqual(parseGuestRequest('moderation', { command: block }, secret)?.payload, { command: block });
+  }
+});
+
+test('room moderation responses expose only room references and a private submit receipt', () => {
+  const publicView = { members: [{ id: 'singer-0002', name: 'Example singer' }], blocked: [],
+    photos: [{ id: 'photo-event-0001', name: 'Example singer', displayedAt: 1_794_437_000_000 }] };
+  const reply = { view: publicView, receipt: { id: 'report-0001' } };
+  assert.deepEqual(projectGuestResponse('moderation', 200, reply), { status: 200, body: reply });
+  assert.equal(projectGuestResponse('moderation', 200, { ...reply, reports: [] }), null);
+  assert.equal(projectGuestResponse('moderation', 200, { view: { ...publicView,
+    photos: [{ ...publicView.photos[0], dataUrl: 'image-content' }] } }), null);
+  assert.equal(projectGuestResponse('moderation', 200, { view: { ...publicView,
+    blocked: [{ id: 'singer-0002', name: 'Example singer', accountKey: 'private' }] } }), null);
+  assert.deepEqual(projectGuestResponse('moderation', 400, { error: 'private error details' }),
+    { status: 400, body: { error: 'Request could not be completed.' } });
 });
 
 test('guest commands reject hidden host fields, invalid counters and unsafe bounds', () => {
@@ -100,6 +159,22 @@ test('paid catalog availability is a bounded optional subset negotiated by guest
     assert.equal(projectGuestResponse('snapshot', 200, { ...capable, subscribedSources }), null);
     assert.throws(() => parseGuestSnapshot({ ...capable, subscribedSources }));
   }
+});
+
+test('catalog source scoping validates the source and is negotiated without changing legacy snapshots', () => {
+  const query = { offset: 0, limit: 50, query: '  Nada Surf  ', source: 'local' };
+  assert.deepEqual(parseGuestRequest('catalog', query, secret)?.payload, { ...query, query: 'Nada Surf' });
+  for (const source of [null, '', [], 'all', 'host', '/private', 'LOCAL']) {
+    assert.equal(parseGuestRequest('catalog', { ...query, source }, secret), null);
+  }
+  assert.deepEqual(parseGuestRequest('catalog', { offset: 0, limit: 10, source: 'dropbox' }, secret)?.payload,
+    { offset: 0, limit: 10, source: 'dropbox' });
+  const capable = { ...snapshot, catalogSourceFilter: true };
+  assert.equal(parseGuestSnapshot(projectGuestResponse('snapshot', 200, capable)?.body).catalogSourceFilter, true);
+  const legacy = projectGuestResponse('snapshot', 200, capable, true, true, true, true, true, true, true, true, true, true, true, false);
+  assert.deepEqual(legacy?.body, snapshot);
+  assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot, catalogSourceFilter: false }), null);
+  assert.throws(() => parseGuestSnapshot({ ...snapshot, catalogSourceFilter: false }));
 });
 
 test('co-host replacement search preserves verified source tags and supports legacy replies', () => {
@@ -217,8 +292,16 @@ test('host reply envelope is bounded, strict and separately projects by the pend
 
 
 test('catalog search remains authenticated, bounded, and strictly scoped', () => {
-  assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50,query:'Nada Surf'},secret),{operation:'catalog',payload:{offset:0,limit:50,query:'Nada Surf'},session:secret});
-  for (const query of ['x'.repeat(201),'bad\nquery',12]) assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),null);
+  for (const [query, normalized] of [
+    ['Nada Surf', 'Nada Surf'], ['  Nada Surf  ', 'Nada Surf'], ['\u00a0Nada  Surf\u2003', 'Nada  Surf'],
+    ['', ''], ['   ', ''], ['x'.repeat(200), 'x'.repeat(200)],
+  ]) assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),
+    {operation:'catalog',payload:{offset:0,limit:50,query:normalized},session:secret});
+  assert.deepEqual(parseGuestRequest('catalog',{offset:0,limit:50},secret),
+    {operation:'catalog',payload:{offset:0,limit:50},session:secret});
+  for (const query of ['x'.repeat(201), ' '.repeat(201), ' ' + 'x'.repeat(199) + ' ',
+    'bad\nquery', '\tsong', 'song\r', '\u0000song', 'song\u007f', 'song\ufffd', 12, null])
+    assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query},secret),null);
   assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query:'song'}),null);
   assert.equal(parseGuestRequest('catalog',{offset:0,limit:50,query:'song',path:'/private'},secret),null);
 });
@@ -230,10 +313,12 @@ test('guest stage projection strips private metadata and tolerates legacy negoti
       timing: { position: 90, duration: 240 } },
     queue: [{ title: 'Next song', artist: 'Artist', singer: 'Singer', position: 1, status: 'preparing', ownRequestId }],
     queueTruncated: false,
+    playbackDeferrals: [{ requestId: ownRequestId, revision: snapshot.revision }],
   };
   const result = projectGuestResponse('snapshot', 200, { ...snapshot, stage: {
     ...stage, image: 'private-image', nowPlaying: { ...stage.nowPlaying, email: 'private@example.com', timing: { ...stage.nowPlaying.timing, generation: 'private-generation' } },
     queue: [{ ...stage.queue[0], session: secret, singerId: 'private-id' }],
+    playbackDeferrals: [{ ...stage.playbackDeferrals[0], reason: '/private/media.mp4' }],
   } });
   assert.deepEqual(result, { status: 200, body: { ...snapshot, stage } });
   assert.deepEqual(parseGuestSnapshot(result?.body).stage, stage);
@@ -242,4 +327,7 @@ test('guest stage projection strips private metadata and tolerates legacy negoti
   assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot,
     stage: { ...stage, nowPlaying: { ...stage.nowPlaying, timing: { position: 999, duration: 240 } } } }), null);
   assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot, stage: { ...stage, queue: Array(31).fill(stage.queue[0]) } }), null);
+  assert.equal(projectGuestResponse('snapshot', 200, { ...snapshot, stage: {
+    ...stage, playbackDeferrals: [stage.playbackDeferrals[0], stage.playbackDeferrals[0]],
+  } }), null);
 });

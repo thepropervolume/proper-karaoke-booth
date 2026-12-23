@@ -1,4 +1,6 @@
+import { isProfileSlug } from './room-profile-links';
 import { isGuestSource, isSubscribedCatalogSourceList, SUBSCRIBED_CATALOG_SOURCES, type SubscribedCatalogSource } from './guest-sources';
+import { canonicalAccountEmail } from './account-email';
 import type { SourceId } from './settings';
 
 export type CoHostScope = 'session' | 'permanent';
@@ -7,7 +9,7 @@ export type CoHostTurn = CoHostSong & { versionId: string; singerIds: string[] }
 export type CoHostShow = {
   showId: string; hostEpoch: string; revision: number; liveQueue: boolean; volume: number;
   subscribedSources?: SubscribedCatalogSource[];
-  singers: { id: string; name: string }[];
+  singers: { id: string; name: string; profileSlug?: string }[];
   upcoming: CoHostTurn[]; pending: CoHostTurn[];
   playback: (CoHostTurn & { generation: string; status: 'playing' | 'paused'; position: number; duration: number | null;
     stems: { id: string; label: string; volume: number }[] }) | null;
@@ -31,13 +33,15 @@ export type CoHostCommand = Action & { id: string; showId: string; hostEpoch: st
 export type CoHostAccess = {
   singers: { singerId: string; canMakePermanent: boolean; email?: string; scope?: CoHostScope }[];
   permanent: { key: string; name: string }[];
+  emailGrants?: { email: string; linked: boolean }[];
 };
 export type RoomEmailAction = 'read' | 'share' | 'clear';
 export function isRoomEmailAction(value: unknown): value is RoomEmailAction {
   return value === 'read' || value === 'share' || value === 'clear';
 }
 export type CoHostChange = { singerId: string; action: 'promote' | 'permanent' | 'revoke' } |
-  { key: string; action: 'remove-permanent' };
+  { key: string; action: 'remove-permanent' } |
+  { email: string; action: 'grant-email' | 'remove-email' };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const safe = (v: unknown, max: number, empty = false): v is string => typeof v === 'string' && v.length <= max &&
@@ -50,6 +54,10 @@ export const isCoHostAccountKey = (v: unknown): v is string => typeof v === 'str
 export function parseCoHostChange(value: unknown): CoHostChange | null {
   if (!record(value) || Object.keys(value).length !== 2) return null;
   const { action } = value;
+  if (action === 'grant-email' || action === 'remove-email') {
+    const email = canonicalAccountEmail(value.email);
+    return email ? { action, email } : null;
+  }
   if (action === 'remove-permanent' && isCoHostAccountKey(value.key)) return { action, key: value.key };
   if ((action === 'promote' || action === 'permanent' || action === 'revoke') && id(value.singerId))
     return { action, singerId: value.singerId };
@@ -102,11 +110,13 @@ function list<T>(v: unknown, max: number, parse: (value: unknown) => T | null): 
   }
   return result;
 }
-function show(v: unknown): CoHostShow | null {
+function show(v: unknown, includeProfileLinks: boolean): CoHostShow | null {
   if (!record(v) || !id(v.showId) || !id(v.hostEpoch) || !revision(v.revision) || typeof v.liveQueue !== 'boolean' || !gain(v.volume)) return null;
   const subscribedSources = v.subscribedSources;
   if (subscribedSources !== undefined && !isSubscribedCatalogSourceList(subscribedSources, SUBSCRIBED_CATALOG_SOURCES)) return null;
-  const active = list(v.singers, 1024, x => record(x) && id(x.id) && safe(x.name, 100) ? { id: x.id, name: x.name } : null);
+  const active = list(v.singers, 1024, x => record(x) && id(x.id) && safe(x.name, 100) &&
+    (!includeProfileLinks || x.profileSlug === undefined || isProfileSlug(x.profileSlug)) ?
+    { id: x.id, name: x.name, ...(includeProfileLinks && isProfileSlug(x.profileSlug) && { profileSlug: x.profileSlug }) } : null);
   const upcoming = list(v.upcoming, 1024, turn), pending = list(v.pending, 1024, turn);
   if (!active || !upcoming || !pending) return null;
   let playback: CoHostShow['playback'] = null;
@@ -122,11 +132,11 @@ function show(v: unknown): CoHostShow | null {
   return { showId: v.showId, hostEpoch: v.hostEpoch, revision: v.revision, liveQueue: v.liveQueue, volume: v.volume, singers: active, upcoming, pending, playback,
     ...(subscribedSources !== undefined ? { subscribedSources } : {}) };
 }
-export function projectCoHostReply(v: unknown): CoHostReply | null {
+export function projectCoHostReply(v: unknown, includeProfileLinks = true): CoHostReply | null {
   if (!record(v)) return null;
   if (v.role === 'guest') return { role: 'guest' };
   if (v.role !== 'session' && v.role !== 'permanent') return null;
-  const snapshot = show(v.show), outcome = v.outcome;
+  const snapshot = show(v.show, includeProfileLinks), outcome = v.outcome;
   if (!snapshot || (outcome !== undefined && outcome !== 'applied' && outcome !== 'conflict' && outcome !== 'unavailable')) return null;
   const songs = v.songs === undefined ? undefined : list(v.songs, 50, song);
   if (songs === null) return null;

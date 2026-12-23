@@ -8,6 +8,12 @@ on:
       apple_hosted_fallback:
         type: boolean
         default: false
+      apple_dedicated_runner:
+        type: boolean
+        default: false
+      github_assets:
+        type: boolean
+        default: false
     outputs:
       android-attempt:
         value: ${{ jobs.android.outputs.stage-attempt }}
@@ -66,13 +72,33 @@ jobs:
       - name: Prepare checksummed Android development packages
         run: node scripts/mobile-release.mjs stage android
       - name: Stage Android packages on the release server
+        if: ${{ !inputs.github_assets }}
         id: upload
         env:
           BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
           BOOTH_RELEASE_KNOWN_HOST: ${{ vars.BOOTH_RELEASE_KNOWN_HOST }}
         run: node scripts/upload-booth-release.mjs upload android
+      - name: Stage verified Android beta packages for GitHub publication
+        if: inputs.github_assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: beta-android-${{ github.run_attempt }}
+          path: release/ci-assets/android/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
   ios:
-    runs-on: ${{ inputs.apple_hosted_fallback && 'macos-26' || 'xcode-27' }}
+    # The desktop completes first; register a separate ephemeral runner with --no-default-labels and this job label.
+    if: >-
+      ${{
+      !inputs.apple_dedicated_runner ||
+      (github.repository == 'thepropervolume/proper-karaoke-booth' &&
+       github.event_name == 'workflow_dispatch' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+       github.workflow_ref == format('{0}/.github/workflows/release.yml@refs/heads/{1}', github.repository, github.event.repository.default_branch) &&
+       inputs.commit == github.sha)
+      }}
+    runs-on: ${{ inputs.apple_dedicated_runner && format('tpv-booth-release-arm64-{0}-{1}-ios', github.run_id, github.run_attempt) || inputs.apple_hosted_fallback && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 35
     outputs:
       stage-attempt: ${{ steps.upload.outputs.attempt }}
@@ -89,14 +115,16 @@ jobs:
       - run: npx cap sync ios
         working-directory: mobile
       - name: Verify macOS 26 simulator build environment
-        if: inputs.apple_hosted_fallback
+        if: inputs.apple_hosted_fallback || inputs.apple_dedicated_runner
+        env:
+          EXPECTED_XCODE_MAJOR: ${{ inputs.apple_dedicated_runner && '27' || '26' }}
         run: |
           sw_vers
           test "$(uname -m)" = arm64
           test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           xcode_version="$(xcodebuild -version)"
           printf '%s\n' "$xcode_version"
-          test "$(printf '%s\n' "$xcode_version" | awk 'NR == 1 && $1 == "Xcode" { print $2 }' | cut -d. -f1)" = 26
+          test "$(printf '%s\n' "$xcode_version" | awk 'NR == 1 && $1 == "Xcode" { print $2 }' | cut -d. -f1)" = "$EXPECTED_XCODE_MAJOR"
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Compile unsigned iOS Simulator app
         run: xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath release/mobile-ios CODE_SIGNING_ALLOWED=NO build
@@ -105,8 +133,18 @@ jobs:
       - name: Prepare checksummed iOS Simulator build
         run: node scripts/mobile-release.mjs stage ios
       - name: Stage iOS Simulator build on the release server
+        if: ${{ !inputs.github_assets }}
         id: upload
         env:
           BOOTH_RELEASE_SSH_KEY: ${{ secrets.BOOTH_RELEASE_SSH_KEY }}
           BOOTH_RELEASE_KNOWN_HOST: ${{ vars.BOOTH_RELEASE_KNOWN_HOST }}
         run: node scripts/upload-booth-release.mjs upload ios
+      - name: Stage verified iOS beta packages for GitHub publication
+        if: inputs.github_assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: beta-ios-${{ github.run_attempt }}
+          path: release/ci-assets/ios/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2

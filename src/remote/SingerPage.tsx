@@ -1,18 +1,24 @@
-import React, { useEffect, useState } from 'react';
-import { SingerClient, takeInvitation, type GuestView } from './client';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { canSubmitGuestPhoto, SingerClient, takeInvitation, type GuestView } from './client';
+import { ROOM_RULES_VERSION } from '../domain/room-rules';
+import { SingerProfileName, SingerProfileNames } from './SingerProfileName';
 import { SingerSongOfferComposer, SingerSongOffers } from './SingerSongOffers';
+import { SingerRoomModeration, type SingerOfferReport } from './SingerRoomModeration';
+import { SingerRoomRulesAgreement } from './SingerRoomRules';
 import { httpsGuestTransport } from './transport';
 import './singer-page.css';
-import { prepareGuestPhoto } from './photo';
+import { guestPhotoInstruction, prepareGuestPhoto } from './photo';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 import { SingerStarButton, useSingerProfile } from '../mobile/SingerProfilePanel';
 import { singerRecordingIdentity, starredPlaylist } from '../mobile/singer-profile';
-import { normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { playbackDeferralMessage } from './playback-deferral';
 
 /** Embeddable page; a secure server and asset bundle are still required to use it. */
 export function SingerPage({ client }: { client: SingerClient }) {
   const [view, setView] = useState<GuestView>(() => client.state());
   const [name, setName] = useState('');
+  const [rulesAgreed, setRulesAgreed] = useState(false);
   const [query, setQuery] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const [awayMinutes, setAwayMinutes] = useState(5);
@@ -21,7 +27,14 @@ export function SingerPage({ client }: { client: SingerClient }) {
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [safety, setSafety] = useState<true | SingerOfferReport | null>(null);
+  const safetyRegion = useId();
+  const safetyTitle = useId();
+  const safetyHeading = useRef<HTMLHeadingElement>(null);
   const singerProfile = useSingerProfile(view.snapshot?.singerName);
+  useEffect(() => {
+    if (safety) safetyHeading.current?.focus();
+  }, [safety]);
   useEffect(() => {
     if (!view.joined) return;
     const refresh = () => { if (!document.hidden) void client.refresh(setView); };
@@ -30,24 +43,61 @@ export function SingerPage({ client }: { client: SingerClient }) {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [client, view.joined]);
   const songs = view.songs;
-  const searchQuery = normalizeGuestCatalogQuery(query);
+  const searchQuery = prepareGuestCatalogQuery(query);
   const catalogActive = browsing || searchQuery.length >= 2;
   const catalogPending = view.searching || (view.catalogQuery ?? '') !== (browsing ? '' : searchQuery);
   const locked = view.busy || view.uncertain || view.connection !== 'live';
+  const roomRules = view.snapshot?.roomRules;
+  const photoLive = view.snapshot?.photoLive === true;
+  const photoLocked = locked || photoBusy || roomRules?.acceptedAt === null;
+  const sendPhoto = (live: boolean) => {
+    if (!photo || photoLocked) return;
+    setPhotoError('');
+    setPhotoBusy(true);
+    void prepareGuestPhoto(photo).then(dataUrl => client.sendPhoto(dataUrl, setView, live))
+      .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
+      .finally(() => setPhotoBusy(false));
+  };
   const starred = singerProfile.ready ? starredPlaylist(singerProfile.profile) : undefined;
   const held = view.snapshot?.unavailableUntilMs === SINGER_ON_HOLD;
   const availableIn = Math.ceil(((view.snapshot?.unavailableUntilMs ?? 0) - (view.snapshot?.serverNowMs ?? Date.now())) / 60000);
+  const playbackDeferrals = view.joined && view.connection === 'live' ? view.snapshot?.stage?.playbackDeferrals?.length ?? 0 : 0;
   return <main className="singer-page">
     <header><h1>The Proper Volume Karaoke</h1><p>Find a song and join the rotation.</p></header>
     {view.message && <p role="status" className="singer-message">{view.message}</p>}
-    {!view.joined ? <form onSubmit={event => { event.preventDefault(); void client.join(name, setView); }}>
+    {playbackDeferrals > 0 && <p role="status" className="singer-message">{playbackDeferralMessage(playbackDeferrals)}</p>}
+    {!view.joined ? <form onSubmit={event => {
+      event.preventDefault();
+      if (rulesAgreed) void client.join(name, setView, { roomRulesVersion: ROOM_RULES_VERSION }).then(() => {
+        if (client.state().joined) setRulesAgreed(false);
+      });
+    }}>
       <label>Your name<input autoComplete="nickname" maxLength={100} value={name} onChange={event => setName(event.target.value)} required /></label>
-      <button disabled={view.busy}>{view.joinUncertain ? 'Retry joining' : 'Join the show'}</button>
+      <SingerRoomRulesAgreement checked={rulesAgreed} disabled={view.busy} onChange={setRulesAgreed} />
+      <button disabled={view.busy || !rulesAgreed}>{view.joinUncertain ? 'Retry joining' : 'Join the show'}</button>
       <p>Your access lasts only for this open page. Ask the host for a new link if you close it.</p>
     </form> : <>
-      <div className="singer-toolbar"><strong>{view.snapshot ? `Hello, ${view.snapshot.singerName}!` : 'Connecting to the show…'}</strong>
+      <div className="singer-toolbar"><strong>{view.snapshot ? <>Hello, <SingerProfileName name={view.snapshot.singerName} profileSlug={view.snapshot.singerProfileSlug} />!</> : 'Connecting to the show…'}</strong>
         <button disabled={view.busy} onClick={() => void client.refresh(setView)}>Refresh</button>
-        <button disabled={view.busy} onClick={() => void client.reconnect(setView)}>Reconnect</button></div>
+        <button disabled={view.busy} onClick={() => void client.reconnect(setView)}>Reconnect</button>
+        {view.snapshot && <button type="button" aria-expanded={!!safety} aria-controls={safety ? safetyRegion : undefined}
+          onClick={() => setSafety(safety ? null : true)}>Room Safety</button>}
+      </div>
+      {roomRules?.acceptedAt === null && <section>
+        <h2>Room Rules</h2>
+        {roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
+          event.preventDefault();
+          if (rulesAgreed) void client.acceptRoomRules(setView);
+        }}>
+          <SingerRoomRulesAgreement checked={rulesAgreed} disabled={view.busy} onChange={setRulesAgreed} />
+          <button disabled={locked || !rulesAgreed}>Agree to Room Rules</button>
+        </form> : <p>Update KaraBooth to accept the current Room Rules.</p>}
+      </section>}
+      {safety && view.snapshot && <section id={safetyRegion} aria-labelledby={safetyTitle}>
+        <h2 id={safetyTitle} ref={safetyHeading} tabIndex={-1}>Room Safety</h2>
+        <SingerRoomModeration key={`${view.snapshot.showId}:${view.snapshot.hostEpoch}:${safety === true ? '' : safety.id}`}
+          client={client} view={view} offer={safety === true ? undefined : safety} listen={setView} />
+      </section>}
       {view.connection === 'stale' && <p>Room status is out of date. {view.lastUpdatedAt !== null &&
         <>Last updated <time dateTime={new Date(view.lastUpdatedAt).toISOString()}>{new Date(view.lastUpdatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>.</>}</p>}
       {view.uncertain && <section className="singer-warning"><p>A previous request may have been received. Check its outcome before making another request.</p>
@@ -55,18 +105,20 @@ export function SingerPage({ client }: { client: SingerClient }) {
         {view.retryAvailable && <><p>No outcome was found. You can retry the original action with its existing request ID.</p>
           <button disabled={view.busy} onClick={() => void client.retryPending(setView)}>Retry original action</button></>}</section>}
       {view.snapshot && <>
-        {view.snapshot.photoEnabled && <section>
+        {canSubmitGuestPhoto(view.snapshot) && <section>
           <h2>Share a photo</h2>
           <form onSubmit={event => {
             event.preventDefault();
-            if (!photo || photoBusy) return;
-            setPhotoError(''); setPhotoBusy(true);
-            void prepareGuestPhoto(photo).then(dataUrl => client.sendPhoto(dataUrl, setView))
-              .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
-              .finally(() => setPhotoBusy(false));
+            sendPhoto(false);
           }}>
-            <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
-            <button disabled={!photo || photoBusy || locked}>{photoBusy ? 'Preparing photo…' : 'Send to singer display'}</button>
+            <p>{guestPhotoInstruction(photoLive)}</p>
+            <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={photoLocked}
+              onChange={event => setPhoto(event.target.files?.[0] ?? null)} /></label>
+            {photoLive && <button type="button" className="singer-photo-primary" disabled={!photo || photoLocked}
+              onClick={() => sendPhoto(true)}>Show on Screen</button>}
+            <button type="submit" className={photoLive ? 'singer-photo-secondary' : 'singer-photo-primary'}
+              disabled={!photo || photoLocked}>Send for Review</button>
+            {photoBusy && <p role="status">Preparing and sending photo…</p>}
             {photoError && <p role="alert">{photoError}</p>}
           </form>
         </section>}
@@ -84,7 +136,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
             <button disabled={locked} onClick={() => void client.setAvailability(0, setView)}>I'm back</button>
           </>}
         </section>
-        <SingerSongOffers client={client} view={view} listen={setView} />
+        <SingerSongOffers client={client} view={view} listen={setView} onReport={setSafety} />
         <section><h2>Your requests</h2>{view.snapshot.requests.length ? <ul>{view.snapshot.requests.map(request => {
           const song = view.songs.find(item => item.id === request.versionId);
           const title = request.title ?? song?.title ?? 'Song';
@@ -94,11 +146,11 @@ export function SingerPage({ client }: { client: SingerClient }) {
         {!!view.snapshot.stage?.queue.some(turn => turn.participating) && <section>
           <h2>Your group turns</h2>
           <ul>{view.snapshot.stage.queue.filter(turn => turn.participating).map(turn =>
-            <li key={turn.position}><strong>{turn.title}</strong> · {turn.singer} · Queue position {turn.position}</li>)}</ul>
+            <li key={turn.position}><strong>{turn.title}</strong> · <SingerProfileNames label={turn.singer} performers={turn.performers} /> · Queue position {turn.position}</li>)}</ul>
         </section>}
         <section><h2>Song library</h2><label>Search host library<input type="search" disabled={!view.snapshot} maxLength={200} value={query} onChange={event => {
           const value = event.target.value;
-          const text = normalizeGuestCatalogQuery(value);
+          const text = prepareGuestCatalogQuery(value);
           setQuery(value);
           setBrowsing(false);
           void client.search(text.length >= 2 ? text : '', setView);

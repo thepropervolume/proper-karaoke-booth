@@ -11,13 +11,13 @@ Get packages from the [KaraBooth downloads page](https://release.thepropervolume
 | macOS 13 Ventura or later | Apple silicon or Intel PKG, DMG or ZIP | Choose the build for your Mac. The PKG installs the app in Applications. From the DMG or extracted ZIP, move the app to Applications before launching it. |
 | macOS 12 Monterey on Intel | Monterey Intel DMG, when available | Look for the file ending in `-mac-monterey-x64.dmg` on the matching tagged [KaraBooth GitHub Release](https://github.com/thepropervolume/proper-karaoke-booth/releases). |
 
-Windows development builds have no publisher signature. Public macOS builds through 0.10.39 used ad hoc signatures and can be rejected by Gatekeeper. The updated macOS release process requires a Developer ID signature and Apple notarization. The Android debug APK and unsigned App Bundle are development artifacts. The unsigned iOS Simulator ZIP runs in the simulator. See the [mobile singer guide](mobile-app.md) and [store release process](releasing.md#coordinate-ios-and-android-store-releases) for the corresponding workflows.
+Windows development builds have no publisher signature. Earlier public macOS builds through 1.1.0 used ad hoc signatures and can be rejected by Gatekeeper. The updated macOS release process requires a Developer ID signature and Apple notarization. The Android debug APK and unsigned App Bundle are development artifacts. The unsigned iOS Simulator ZIP runs in the simulator. See the [mobile singer guide](mobile-app.md) and [store release process](releasing.md#coordinate-ios-and-android-store-releases) for the corresponding workflows.
 
 ## Find Booth after installation
 
-Search for **The Proper Volume Karaoke Booth** in Windows Start, macOS Spotlight or your Linux app launcher. Launcher keyword support and ranking vary by desktop. AppImage launcher entries depend on desktop integration.
+Search for **KaraBooth** in Windows Start. Older Windows installers used **The Proper Volume Karaoke Booth** as the Start menu name. The macOS bundle declares **KaraBooth** as its display name and retains the existing application path (`proper-karaoke-booth.app` in Applications). Older Mac releases use the full product name. In Linux app launchers, search for **The Proper Volume Karaoke Booth** or **KaraBooth**. Launcher keyword support and ranking vary by desktop. AppImage launcher entries depend on desktop integration.
 
-In Windows Installed apps, the version is shown separately from the app name. Setup preserves the existing Start shortcut for an upgrade to the same installation folder. A pin made from another install location or a portable copy may need to be recreated. Windows controls what appears under **Recently added**. For unattended installation, use `/S` from an elevated process for a system install, or `/currentuser /S` for a per-user install.
+In Windows Installed apps, the version is shown separately from the app name. Setup preserves the Start shortcut's application identity when upgrading the same installation folder, including an upgrade that renames the shortcut to KaraBooth. A pin made from another install location or a portable copy may need to be recreated. Windows controls what appears under **Recently added**. For unattended installation, use `/S` from an elevated process for a system install, or `/currentuser /S` for a per-user install.
 
 ## Media tools
 
@@ -29,16 +29,20 @@ The Debian package installs FFmpeg as a dependency. For an AppImage, install it 
 
 Open a new terminal after installing KaraBooth and run `karabooth-cli --help`.
 
+Run `man karabooth-cli` after installing a desktop DEB or macOS PKG, or a standalone CLI package that installs the manual page. The portable archive includes `karabooth-cli.1`. The [CLI guide](local-control-api.md#cli-usage) also lists commands, options, and troubleshooting steps.
+
 Desktop installers bundle completion files in `control/completions` under their application resources. Use `karabooth-cli completion bash`, `zsh`, `fish` or `powershell` to print a copy for your shell. See the [setup examples](local-control-api.md#profiles-configuration-and-completion).
 
 | Package | CLI installation |
 | --- | --- |
-| Windows Setup EXE | **Add karabooth-cli to PATH** is selected by default on fresh installs. The command is in the install folder. Setup updates user PATH for a per-user install or system PATH for a system install. |
+| Windows Setup EXE | Under **Command Line Utility** on the Setup Options page, **Add karabooth-cli to PATH** is selected by default on fresh installs. The command is in the install folder. Setup updates user PATH for a per-user install or system PATH for a system install. |
 | Windows portable ZIP or macOS DMG/ZIP | Put the app where you plan to keep it, then use **Preferences → Advanced Settings → CLI → Install CLI to PATH**. This applies to your user account. |
 | Debian DEB | The package owns `/usr/bin/karabooth-cli`. Use the DEB if you need automatic CLI installation on Linux. |
 | macOS PKG | The package installs `/usr/local/bin/karabooth-cli` and its `tpv-karaoke-booth` compatibility launcher. If you remove the app, remove those package-installed launchers too. |
 
-Windows Setup also selects **Enable the local API for new profiles** by default. Existing profile settings are preserved. Change the setting in **Preferences → Advanced Settings → API**. The API accepts authenticated requests from the same computer. [Local API and CLI guide](local-control-api.md)
+Under **Local API** on the Setup Options page, Windows Setup selects **Enable the local API for new profiles** by default. Existing profile settings are preserved. Change the setting in **Preferences → Advanced Settings → API**. The API accepts authenticated requests from the same computer. [Local API and CLI guide](local-control-api.md)
+
+Under **Privacy**, **Share local show activity** is off by default. An interactive Setup can change this choice for the installing Windows account’s default profile when its existing preference can be read. Silent upgrades preserve the saved choice. The private TPV dashboard receives only an activity signal, without song or singer names. This is the same opt-in as **Preferences → Updates & Support → Analytics**. [Analytics and data processing](internet-sessions.md#analytics)
 
 ### Standalone CLI distribution
 
@@ -67,7 +71,7 @@ Select **Help → Check for Updates** for a manual check. Under **Preferences �
 
 For an installable release, **Upgrade Now** downloads and verifies the update, then starts the upgrade. Finish the show, imports and rooms before upgrading. Windows Setup can restart KaraBooth. A writable AppImage updates in place and relaunches. The DEB and macOS PKG open in the system installer and may require approval. For the Windows portable ZIP, use **Show Download** and extract the update manually.
 
-With KaraBooth 0.10.38 or later open and the Local API enabled, run `karabooth-cli upgrade` or `karabooth-cli update install` for the same verified upgrade of the desktop and its bundled CLI. Check `karabooth-cli --version` after the installer completes. Upgrade a separately installed CLI through its original package manager or archive. [CLI update commands](local-control-api.md#cli-usage)
+Run `karabooth-cli upgrade` or `karabooth-cli update install` with the CLI bundled with KaraBooth. Windows Setup, macOS PKG and Debian installations support verified upgrades with the desktop closed. When KaraBooth is already open with the Local API enabled, the CLI can request its normal upgrade handoff. Finish the show, imports and rooms first. Complete any system prompts and check `karabooth-cli --version` afterward. For Windows portable ZIPs, download and extract the verified package. For AppImage, apply the update from **Updates & Support**. Update an independently installed CLI through its package manager or archive. [CLI update commands](local-control-api.md#cli-usage)
 
 ## Upgrade and back up a show
 

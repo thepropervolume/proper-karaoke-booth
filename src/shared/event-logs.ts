@@ -9,6 +9,7 @@ export type BoothEvent = {
   category: string;
   message: string;
   context?: string;
+  source?: string;
 };
 export type EventLogAppearance = { theme: BoothTheme; accent: AccentColor };
 export type EventLogView = EventLogAppearance & { events: BoothEvent[]; context: string | null; focus: number };

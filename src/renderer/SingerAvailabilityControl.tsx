@@ -7,8 +7,9 @@ import type { CoHostAccess, CoHostChange } from '../domain/cohost';
 import type { SingerActivity } from './singer-activity';
 
 /** Singer actions are tucked into a keyboard-accessible context menu. */
-export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onRename, removeBlocked, points, credits, coHost, onCoHost, onCollection, activity }: {
+export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHold, onRemove, onDelete, onRename, removeBlocked, points, credits, coHost, onCoHost, onCollection, activity }: {
   singer: Singer; nowMs: number; busy: boolean; onChange: (minutes: number) => void; onHold: () => void; onRemove: () => void;
+  onDelete: () => Promise<{ ok: boolean; error?: string }>;
   onRename: (name: string) => Promise<boolean>;
   removeBlocked: boolean; points?: number; credits?: number;
   onCollection: (view: CollectionSingerTarget['view']) => void;
@@ -21,6 +22,15 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
   const [coHostOpen, setCoHostOpen] = useState(false);
   const [coHostBusy, setCoHostBusy] = useState(false);
   const [coHostError, setCoHostError] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteHeading = useId();
+  const deleteDescription = useId();
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (deleteOpen && !deleteDialog.current?.open) deleteDialog.current?.showModal();
+  }, [deleteOpen]);
   const coHostHeading = useId();
   const coHostDialog = useRef<HTMLDialogElement>(null);
   const coHostButton = useRef<HTMLButtonElement>(null);
@@ -124,10 +134,38 @@ export function SingerAvailabilityControl({ singer, nowMs, busy, onChange, onHol
         <button role="menuitem" disabled={busy} onClick={() => { onHold(); setMenu(null); }}>Hold until returned</button>
       </>}
       {(held || remaining > 0) && <button role="menuitem" disabled={busy} onClick={() => { onChange(0); setMenu(null); }}>Return now</button>}
-      {removeBlocked && <small>Remove or reassign this singer’s queued songs first.</small>}
       <button role="menuitem" disabled={busy || removeBlocked} onClick={() => { setMenu(null); onRemove(); }}>Remove from show…</button>
       </>}
+      {removeBlocked && <small>Remove or reassign this singer’s active and queued songs first.</small>}
+      <button role="menuitem" className="singer-actions-menu__delete" disabled={busy || removeBlocked} onClick={() => {
+        setMenu(null); setDeleteError(''); setDeleteOpen(true);
+      }}>Delete Singer…</button>
     </div>}
+    {deleteOpen && <dialog ref={deleteDialog} className="settings-dialog singer-delete-dialog"
+      aria-labelledby={deleteHeading} aria-describedby={deleteDescription}
+      onCancel={event => { if (deleting) event.preventDefault(); }}
+      onClose={() => { setDeleteOpen(false); menuButton.current?.focus(); }}>
+      <form method="dialog" onSubmit={event => { if (deleting) event.preventDefault(); }}>
+        <h2 id={deleteHeading}>Delete {singer.name}?</h2>
+        <p id={deleteDescription}>This permanently removes their singer record, personal song history, playlists and points from this KaraBooth. It ends their current room access. You can’t undo this.</p>
+        {linked && <p className="muted">Their KaraBooth account and any permanent co-host access are managed separately.</p>}
+        {removeBlocked && <p role="alert">Remove or reassign this singer’s active and queued songs first.</p>}
+        {deleteError && <p role="alert">{deleteError}</p>}
+        <div className="singer-roster__actions">
+          <button type="submit" autoFocus disabled={deleting}>Cancel</button>
+          <button type="button" className="singer-actions-menu__delete" disabled={deleting || busy || removeBlocked}
+            onClick={async () => {
+              setDeleting(true); setDeleteError('');
+              try {
+                const result = await onDelete();
+                if (result.ok) deleteDialog.current?.close();
+                else setDeleteError(result.error || 'Could not delete this singer.');
+              } catch { setDeleteError('Could not delete this singer. Try again.'); }
+              finally { setDeleting(false); }
+            }}>Delete Singer</button>
+        </div>
+      </form>
+    </dialog>}
     {coHostOpen && coHost && <dialog ref={coHostDialog} className="settings-dialog singer-account-dialog"
       aria-labelledby={coHostHeading}
       onCancel={event => { if (coHostBusy) event.preventDefault(); }}

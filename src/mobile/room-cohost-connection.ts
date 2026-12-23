@@ -1,9 +1,12 @@
 import type { CoHostCommand, CoHostReply, CoHostShow } from '../domain/cohost';
+import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
+import { listenForNativeAppState } from './native-room-invite';
 import type { SingerClient } from '../remote/client';
 import { canSelectCohostReplacement, cohostUnavailable, type CohostAction, type CohostConnection, type CohostSnapshot, type CohostState } from './cohost-connection';
 
 const controllerRefreshMs = 3_000;
 const guestRoleRefreshMs = 10_000;
+const suspendedReadMs = 20_000;
 const changed = 'The host changed the show. Review the current state and try again.';
 const accessEnded = 'Co-host access ended.';
 
@@ -24,6 +27,7 @@ function projectShow(show: CoHostShow): CohostSnapshot {
       title: playback.title,
       artist: playback.artist,
       singers: performers(playback.singerIds).map(singer => singer.name),
+      performers: performers(playback.singerIds),
       status: playback.status,
       positionSeconds: playback.position,
       durationSeconds: playback.duration,
@@ -78,7 +82,8 @@ function wireCommand(show: CoHostShow, action: CohostAction): CoHostCommand {
   }
 }
 
-export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>, accountToken?: string): CohostConnection {
+export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>, accountToken?: string,
+  observeAppState = listenForNativeAppState): CohostConnection {
   const listeners = new Set<() => void>();
   let state: CohostState = cohostUnavailable;
   let show: CoHostShow | undefined;
@@ -86,8 +91,14 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
   let lifecycle = 0;
   let issued = 0;
   let latest = 0;
-  let polling = false;
+  let polling: object | undefined;
   let writing = false;
+  let foreground = true;
+  let freshness = 0;
+  let schedule = 0;
+  let nativeActive: boolean | undefined;
+  let lastReadStartedAt: number | undefined;
+  let unsubscribeNative: (() => void) | undefined;
 
   function publish(next: CohostState) {
     if (state === next) return;
@@ -110,25 +121,57 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
   }
 
   async function refresh() {
-    if (polling || writing || !listeners.size || document.hidden) return;
-    const active = lifecycle, sequence = ++issued;
-    polling = true;
+    if (polling || writing || !listeners.size || !foreground) return;
+    const active = lifecycle, readFreshness = freshness, sequence = ++issued, poll = {};
+    polling = poll;
+    lastReadStartedAt = Date.now();
+    const current = () => lifecycle === active && freshness === readFreshness && polling === poll;
     try {
       const reply = await client.coHost(accountToken);
-      if (lifecycle === active && !writing) acceptReply(reply, sequence);
+      if (current() && !writing) acceptReply(reply, sequence);
     } catch {
-      if (lifecycle === active && !writing) connectionLost(sequence);
+      if (current() && !writing) connectionLost(sequence);
     } finally {
-      if (lifecycle === active) polling = false;
+      if (current()) polling = undefined;
     }
   }
 
-  function scheduleRefresh() {
-    const active = lifecycle;
-    timer = setTimeout(async () => {
-      await refresh();
-      if (lifecycle === active && listeners.size) scheduleRefresh();
-    }, state.kind === 'unavailable' ? guestRoleRefreshMs : controllerRefreshMs);
+  function startRefresh() {
+    clearTimeout(timer);
+    const active = lifecycle, task = ++schedule;
+    if (!foreground || !listeners.size) return;
+    void refresh().then(() => {
+      if (lifecycle === active && task === schedule && foreground && listeners.size)
+        timer = setTimeout(startRefresh, state.kind === 'unavailable' ? guestRoleRefreshMs : controllerRefreshMs);
+    });
+  }
+
+  function suspend() {
+    if (!foreground) return;
+    foreground = false;
+    ++freshness;
+    ++schedule;
+    clearTimeout(timer);
+    polling = undefined;
+    if (state.kind === 'ready') publish({ kind: 'stale', snapshot: state.snapshot });
+  }
+
+  function foregroundChanged() {
+    if (!(nativeActive ?? !document.hidden)) { suspend(); return; }
+    // An OS-suspended WebView may never deliver its inactive event. A late
+    // foreground signal still invalidates a read older than its transport bound.
+    if (foreground && lastReadStartedAt !== undefined && Date.now() - lastReadStartedAt >= suspendedReadMs) suspend();
+    foreground = true;
+    startRefresh();
+  }
+
+  function visibilityChanged() {
+    if (nativeActive === undefined) foregroundChanged();
+  }
+  function networkOffline() {
+    suspend();
+    // Native networking can still reach the host when WebView connectivity is stale.
+    if (nativeActive === true) foregroundChanged();
   }
 
   return {
@@ -136,19 +179,39 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) {
-        document.addEventListener('visibilitychange', refresh);
-        const active = lifecycle;
-        void refresh().then(() => {
-          if (lifecycle === active && listeners.size) scheduleRefresh();
+        foreground = !document.hidden;
+        document.addEventListener('visibilitychange', visibilityChanged);
+        if (typeof window !== 'undefined') {
+          window.addEventListener('pagehide', suspend);
+          window.addEventListener('pageshow', foregroundChanged);
+          window.addEventListener('offline', networkOffline);
+          window.addEventListener('online', foregroundChanged);
+        }
+        unsubscribeNative = observeAppState(active => {
+          nativeActive = active;
+          foregroundChanged();
         });
+        startRefresh();
       }
       return () => {
         listeners.delete(listener);
         if (listeners.size) return;
         clearTimeout(timer);
-        document.removeEventListener('visibilitychange', refresh);
+        document.removeEventListener('visibilitychange', visibilityChanged);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('pagehide', suspend);
+          window.removeEventListener('pageshow', foregroundChanged);
+          window.removeEventListener('offline', networkOffline);
+          window.removeEventListener('online', foregroundChanged);
+        }
+        unsubscribeNative?.();
+        unsubscribeNative = undefined;
+        nativeActive = undefined;
+        lastReadStartedAt = undefined;
         ++lifecycle;
-        polling = writing = false;
+        ++schedule;
+        polling = undefined;
+        writing = false;
         show = undefined;
         state = cohostUnavailable;
       };
@@ -157,19 +220,22 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
       if (!show || state.kind !== 'ready' || !listeners.size) throw new Error('Reconnect before changing the show.');
       if (writing || show.revision !== expectedRevision) throw new Error(changed);
       const command = wireCommand(show, action);
-      const active = lifecycle, sequence = ++issued;
+      const active = lifecycle, writeFreshness = freshness, sequence = ++issued;
       writing = true;
       let reply: CoHostReply;
       try {
         reply = await client.coHost(accountToken, command);
       } catch {
-        if (lifecycle === active) connectionLost(sequence);
+        if (lifecycle === active && freshness === writeFreshness) connectionLost(sequence);
         throw new Error('KaraBooth could not confirm the change. Check the show before trying again.');
       } finally {
-        if (lifecycle === active) writing = false;
+        if (lifecycle === active) {
+          writing = false;
+          if (freshness !== writeFreshness && foreground) startRefresh();
+        }
       }
       if (active !== lifecycle) throw new Error(accessEnded);
-      acceptReply(reply, sequence);
+      if (freshness === writeFreshness) acceptReply(reply, sequence);
       if (reply.role === 'guest') throw new Error(accessEnded);
       if (reply.outcome === 'conflict') throw new Error(changed);
       if (reply.outcome !== 'applied') throw new Error('The host could not apply that change.');
@@ -180,18 +246,21 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
         throw new Error('Reconnect to search the host library.');
       }
       if (show.subscribedSources === undefined) throw new Error('Update the desktop host to search for replacement songs.');
-      const active = lifecycle, sequence = ++issued;
-      const command = { ...commandBase(show), action: 'search' as const, query };
+      const text = prepareGuestCatalogQuery(query);
+      if (text.length < 2) return [];
+      const active = lifecycle, readFreshness = freshness, sequence = ++issued;
+      const command = { ...commandBase(show), action: 'search' as const, query: text };
       let reply: CoHostReply;
       try {
         reply = await client.coHost(accountToken, command);
       } catch {
         signal.throwIfAborted();
-        if (lifecycle === active && !writing) connectionLost(sequence);
+        if (lifecycle === active && freshness === readFreshness && !writing) connectionLost(sequence);
         throw new Error('KaraBooth could not search the host library.');
       }
       signal.throwIfAborted();
       if (active !== lifecycle) throw new Error(accessEnded);
+      if (freshness !== readFreshness) throw new Error('Reconnect to search the host library.');
       if (!writing) acceptReply(reply, sequence);
       if (reply.role === 'guest') throw new Error(accessEnded);
       if (reply.outcome === 'conflict') throw new Error(changed);

@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { releaseIdentity } from './release-artifacts.mjs';
 
 const repo = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const requireFromRepo = createRequire(join(repo, 'package.json'));
@@ -15,6 +16,7 @@ const { _electron: electron } = requireFromRepo('playwright-core');
 if (process.argv.length !== 3) throw new Error('Usage: node scripts/packaged-app-smoke.mjs <executable>');
 const executablePath = await realpath(resolve(process.argv[2]));
 const metadata = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
+const { betaTag } = releaseIdentity(metadata);
 const temporaryRoot = await realpath(tmpdir());
 const temp = await mkdtemp(join(temporaryRoot, 'tpv-packaged-qa-'));
 const profile = join(temp, 'profile');
@@ -63,7 +65,8 @@ try {
     await host.keyboard.press('Escape');
   }
   await host.getByLabel('Application version').waitFor();
-  assert.equal(await host.getByLabel('Application version').innerText(), `v${metadata.version}`);
+  assert.equal(await host.getByLabel('Application version').innerText(), betaTag ?? `v${metadata.version}`);
+  if (betaTag) assert.equal(await host.getByLabel('Application version').getAttribute('title'), `Build v${metadata.version}`);
   const initial = await host.evaluate(() => window.tpv.getState());
   assert.equal(initial.versions.length, 0);
   assert.equal(initial.playback, null);

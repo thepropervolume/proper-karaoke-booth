@@ -881,7 +881,7 @@ components:
               artist: {type: string}
               title: {type: string}
               rating: {type: string, enum: [clean, explicit, unrated, uncertain]}
-              source: {type: string, enum: [local, karaokenerds, youtube, karafun, partytyme, sunfly, stingray]}
+              source: {type: string, enum: [local, dropbox, google-drive, ftp, karaokenerds, youtube, karafun, partytyme, sunfly, stingray]}
     QueueView:
       type: object
       required: [showId, hostEpoch, revision, requests, truncated]
@@ -900,6 +900,12 @@ components:
               id: {type: string}
               versionId: {type: string}
               singerId: {type: [string, 'null']}
+              singerIds:
+                type: array
+                items: {type: string}
+              playbackDeferred:
+                const: true
+                description: The host held this approved request after a playback failure.
               status: {type: string, enum: [pending, queued]}
               title: {type: string}
               artist: {type: string}

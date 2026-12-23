@@ -14,6 +14,9 @@ test('the released Booth gallery matches its checked-in files and Debian metadat
   assert.equal((xml.match(/<screenshot[ >]/g) ?? []).length, desktop.length);
   assert.ok(xml.includes('<launchable type="desktop-id">proper-karaoke-booth.desktop</launchable>'));
   assert.ok(!xml.includes('android'));
+  const betaXml = boothAppStream(gallery, config, true);
+  assert.ok(desktop.every(image => betaXml.includes('/booth/beta/screenshots/' + metadata.version + '/' + image.file)));
+  assert.ok(!betaXml.includes('/booth/screenshots/'));
 });
 
 test('screenshot gallery rejects a different release and unsafe names, and escapes captions', async () => {
@@ -25,5 +28,6 @@ test('screenshot gallery rejects a different release and unsafe names, and escap
   assert.ok(html.includes('&lt;Sample&gt; &amp; screen'));
   assert.ok(html.includes('Preview of &quot;KaraBooth&quot;'));
   assert.ok(html.includes('/booth/screenshots/' + metadata.version + '/' + image.file));
+  assert.ok(renderScreenshotGallery({ ...gallery, screenshots: [image] }, true).includes('/booth/beta/screenshots/' + metadata.version + '/' + image.file));
   assert.equal(renderScreenshotGallery(null), '');
 });

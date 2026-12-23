@@ -4,13 +4,14 @@ import type { SourceVisibility } from './settings';
 import type { SongBlacklistMatcher } from './song-blacklist';
 import { sourceIsVisible } from './source-visibility';
 
-type PlaylistTrackStatus = 'available' | 'removed' | 'missing-file' | 'missing-recording' | 'source-unavailable' | 'hidden';
+type PlaylistTrackStatus = 'available' | 'removed' | 'missing-file' | 'missing-recording' | 'source-unavailable' | 'superseded' | 'hidden';
 export type PlaylistTrack = { id: string; title?: string; artist?: string; status: PlaylistTrackStatus };
 
 export type PlaylistAvailability = {
   show: Pick<ShowState, 'versions' | 'policy'>;
   availableVersions: Version[];
   missingMedia: ReadonlySet<string>;
+  superseded?: ReadonlySet<string>;
   blacklist: SongBlacklistMatcher;
   sourceVisibility: SourceVisibility;
 };
@@ -35,8 +36,8 @@ export function playlistTracks(items: readonly PlaylistItem[], history: readonly
         (metadata && blacklist.isBlocked(metadata)) ||
         (version && !sourceIsVisible(version, sourceVisibility))) return { id, status: 'hidden' };
     if (!version) return { id, title: metadata?.title, artist: metadata?.artist, status: 'missing-recording' };
-    const status = version.removedFromLibrary ? 'removed' : missingMedia.has(id) ? 'missing-file'
-      : availableIds.has(id) ? 'available' : 'source-unavailable';
+    const status = version.removedFromLibrary ? 'removed' : availability.superseded?.has(id) ? 'superseded'
+      : missingMedia.has(id) ? 'missing-file' : availableIds.has(id) ? 'available' : 'source-unavailable';
     return { id, title: version.title, artist: version.artist, status };
   });
 }

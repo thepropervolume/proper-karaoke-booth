@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../../src/domain/guest-sources';
+import { GUEST_CATALOG_SOURCE_FILTER_HEADER } from '../../src/domain/guest-catalog-search';
 import { projectGuestResponse } from '../../src/relay/protocol';
 import { parseGuestCatalog, parseGuestSnapshot } from '../../src/remote/guest-response';
 import { dispatchInternetGuestCallAsync } from '../../src/main/internet-queue-client';
-import { guestCatalogSong, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from '../../src/main/remote-catalog';
+import { LocalCommunityBrowser } from '../../src/main/karaokenerds-local-browser';
+import { guestCatalogSong, guestKaraokeNerdsPage, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from '../../src/main/remote-catalog';
 import { createGuestApiHandler } from '../../src/main/remote-guest-api';
 import type { RemoteStageTelemetry } from '../../src/main/remote-queue';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
@@ -84,6 +89,97 @@ test('authenticated room search returns private-library and exact public identit
   } finally { f.store.close(); }
 });
 
+test('source-scoped requests search before paging and queue only available recordings from that source', async () => {
+  const providerCalls: string[] = [], regularYouTube: RemoteCatalogTrack = { title: 'Wonderwall', artist: 'Oasis',
+    rating: 'unrated', source: { provider: 'youtube', videoId: 'abcdefghijl' } };
+  const f = fixture(async source => {
+    providerCalls.push(source);
+    return source === 'karafun' ? [karaFun] : source === 'partytyme' ? [partyTyme] : [regularYouTube];
+  }, true, async () => { throw new Error('the unrelated community catalog is unavailable'); });
+  try {
+    const state = f.store.load()!;
+    for (let index = 0; index < 60; index++) state.versions.push({
+      id: 'library-' + index, title: 'Wonderwall ' + index, artist: 'Oasis', rating: 'clean',
+    });
+    f.store.save(state);
+    const singer = f.join('Singer');
+    assert.equal(parseGuestSnapshot(f.queue.snapshot(singer.session)).catalogSourceFilter, true);
+    const library = await f.queue.searchCatalog(singer.session, 0, 10, 'Wonderwall', '', 'local');
+    assert.equal(library.items.length, 10); assert.equal(library.nextOffset, 10);
+    assert.ok(library.items.every(song => song.source === 'local'));
+    assert.deepEqual(providerCalls, []);
+    const paid = await f.queue.searchCatalog(singer.session, 0, 10, 'Wonderwall', '', 'karafun');
+    assert.deepEqual(paid.items.map(song => song.source), ['karafun']);
+    assert.deepEqual(providerCalls, ['karafun']);
+    const youtube = await f.queue.searchCatalog(singer.session, 0, 10, 'Wonderwall', '', 'youtube');
+    assert.deepEqual(youtube.items.map(song => song.source), ['youtube']);
+    assert.deepEqual(providerCalls, ['karafun', 'youtube']);
+    assert.equal(f.queue.submit(singer.session, f.request(singer.session, paid.items[0].id)).ok, true);
+    assert.equal(f.store.load()!.versions.at(-1)?.source?.provider, 'karafun');
+    f.paid.karafun = false;
+    assert.deepEqual((await f.queue.searchCatalog(singer.session, 0, 10, 'Wonderwall', '', 'karafun')).items, []);
+  } finally { f.store.close(); }
+});
+
+test('combined search returns available independent matches when Karaoke Nerds paging fails', async () => {
+  let failures = 2;
+  const f = fixture(async source => source === 'partytyme' ? [partyTyme] : [], false,
+    async () => {
+      if (failures-- > 0) throw new Error('private failure');
+      return { tracks: [karaokeNerds], nextCursor: null };
+    });
+  try {
+    const singer = f.join('Singer');
+    const first = await f.queue.searchCatalog(singer.session, 0, 50, 'Wonderwall');
+    assert.deepEqual(parseGuestCatalog(first, 0, 50).items.map(song => song.source), ['local', 'partytyme']);
+    assert.equal(first.nextOffset, null);
+    await assert.rejects(f.queue.searchCatalog(singer.session, 0, 50, 'Wonderwall', '', 'karaokenerds'));
+    const recovered = await f.queue.searchCatalog(singer.session, 0, 50, 'Wonderwall', '', 'karaokenerds');
+    assert.deepEqual(recovered.items.map(song => song.source), ['karaokenerds']);
+  } finally { f.store.close(); }
+});
+
+test('the host library includes connected cloud and FTP recordings and Dropbox has an independent scope', async () => {
+  const store = new Store<ShowState>(':memory:'), settings = structuredClone(DEFAULT_SETTINGS);
+  const state = createInitialState('show-room', 'host-epoch');
+  const hash = 'a'.repeat(64);
+  for (const provider of ['google-drive', 'ftp'] as const) state.versions.push({
+    id: 'remote-' + provider, title: 'Cloud Track', artist: 'Singer', rating: 'clean',
+    source: { provider, libraryId: hash, fileId: hash, contentRevision: hash },
+  });
+  state.versions.push({ id: 'local-track', title: 'Cloud Track', artist: 'Singer', rating: 'clean' },
+    { id: 'dropbox-track', title: 'Cloud Track', artist: 'Singer', rating: 'clean',
+      source: { provider: 'dropbox', fileId: 'id:fixture-file', folderId: 'id:fixture-folder', accountScope: hash } });
+  store.save(state);
+  const remote = new RemoteCatalog({ sources: () => ['local', 'dropbox'], generation: () => '1',
+    search: async () => { throw new Error('A host library query should not invoke a remote catalog.'); } }, () => 1000);
+  const queue = store.openRemoteQueue(() => ({ ...settings, versionAvailable: () => true }), () => {}, () => 1000,
+    undefined, undefined, undefined, remote);
+  try {
+    const singer = queue.join(queue.createInvitation(30000), randomUUID(), resumeSecret(), 'Singer', state.revision);
+    const local = await queue.searchCatalog(singer.session, 0, 50, 'Cloud Track', '', 'local');
+    assert.deepEqual(local.items.map(song => song.id).sort(), ['local-track', 'remote-ftp', 'remote-google-drive']);
+    const dropbox = await queue.searchCatalog(singer.session, 0, 50, 'Cloud Track', '', 'dropbox');
+    assert.deepEqual(dropbox.items.map(song => song.id), ['dropbox-track']);
+    const aggregateVersion = queue.snapshot(singer.session).catalogVersion;
+    const firstBrowse = queue.catalog(singer.session, 0, 1, '', '', 'local');
+    const dropboxBrowse = queue.catalog(singer.session, 0, 1, '', '', 'dropbox');
+    assert.ok(firstBrowse.catalogVersion); assert.ok(dropboxBrowse.catalogVersion);
+    assert.notEqual(firstBrowse.catalogVersion, aggregateVersion);
+    assert.notEqual(firstBrowse.catalogVersion, dropboxBrowse.catalogVersion);
+    assert.equal(queue.catalog(singer.session, 1, 1, '', '', 'local').catalogVersion, firstBrowse.catalogVersion);
+    assert.equal(queue.snapshot(singer.session).catalogVersion, aggregateVersion);
+    assert.doesNotMatch(JSON.stringify([...local.items, ...dropbox.items]), /fixture-file|fixture-folder|libraryId|fileId|accountScope|contentRevision/);
+    for (const song of [...local.items, ...dropbox.items]) {
+      const { showId, hostEpoch, revision } = queue.snapshot(singer.session);
+      settings.maxFutureRequestsPerSinger = 10;
+      assert.equal(queue.submit(singer.session, { showId, hostEpoch, expectedRevision: revision, commandId: randomUUID(), versionId: song.id }).ok, true);
+    }
+    settings.sourceVisibility.ftp = false;
+    assert.ok(!(await queue.searchCatalog(singer.session, 0, 50, 'Cloud Track', '', 'local')).items.some(song => song.id === 'remote-ftp'));
+  } finally { store.close(); }
+});
+
 test('host imports project catalog codes and supported detail fields without exposing their private captured fields', () => {
   const version = { id: 'local-song', title: 'Popular', artist: 'Nada Surf', rating: 'clean' as const, djCode: 'PVOL-0428',
     releaseDate: '2026-07-01', localAddedDate: '2026-07-03', metadataFields: [{ name: 'Filename', value: '/private/library/track.mp4' }] };
@@ -93,6 +189,33 @@ test('host imports project catalog codes and supported detail fields without exp
     durationSeconds: 220, bpm: 157, musicalKey: 'G major', dateAdded: '2026-07-03', releaseDate: '2026-07-01', explicit: false,
   });
   assert.ok(!JSON.stringify(song).includes('/private/'));
+});
+
+test('legacy imported names cannot invalidate an entire guest snapshot or catalog page', async () => {
+  const f = fixture();
+  try {
+    const state = f.store.load()!;
+    const title = 'Wonderwall\x00\ufffd ' + 'T'.repeat(600), artist = 'Oasis\nGuest';
+    state.versions.push({ id: 'legacy-song', title, artist, rating: 'clean' },
+      { id: 'short', title: 'Unqueueable legacy identity', artist: '', rating: 'clean' });
+    f.store.save(state);
+    const singer = f.join('Singer');
+    const malformed = f.store.load()!, malformedSinger = malformed.singers.find(row => row.id === singer.singerId)!;
+    malformedSinger.name = '\ufffd\x00';
+    f.store.save(malformed);
+    const snapshot = parseGuestSnapshot(projectGuestResponse('snapshot', 200, f.queue.snapshot(singer.session))?.body);
+    assert.equal(snapshot.singerName, 'Singer');
+    assert.equal(f.store.load()!.singers.find(row => row.id === singer.singerId)?.name, '\ufffd\x00');
+    const item = snapshot.catalog.find(song => song.id === 'legacy-song')!;
+    assert.ok(item.title.startsWith('Wonderwall'));
+    assert.equal(item.title.length, 500);
+    assert.equal(item.artist, 'Oasis Guest');
+    assert.equal(snapshot.catalog.some(song => song.id === 'short'), false);
+    const page = await f.queue.searchCatalog(singer.session, 0, 50, 'Wonderwall', '', 'local');
+    assert.equal(parseGuestCatalog(page, 0, 50).items.find(song => song.id === item.id)?.title, item.title);
+    assert.equal(f.queue.submit(singer.session, f.request(singer.session, item.id)).ok, true);
+    assert.equal(f.store.load()!.versions.find(version => version.id === item.id)?.title, title);
+  } finally { f.store.close(); }
 });
 
 test('losing the paid entitlement hides catalog rows and rejects new requests without hiding a committed performance', async () => {
@@ -182,6 +305,9 @@ test('the internet relay preserves authorized search results and provider failur
     assert.equal(response.status, 200);
     const relayed = parseGuestCatalog(projectGuestResponse('catalog', response.status, response.body)?.body, 0, 50);
     assert.deepEqual(relayed.items.map(song => song.source), ['local', 'karaokenerds', 'karafun']);
+    const scoped = await dispatchInternetGuestCallAsync(scope.authority, { ...call, requestId: randomUUID(), payload: { ...call.payload, source: 'karafun' } }, () => invitation);
+    assert.equal(scoped.status, 200);
+    assert.deepEqual(parseGuestCatalog(projectGuestResponse('catalog', scoped.status, scoped.body)?.body, 0, 50).items.map(song => song.source), ['karafun']);
     assert.doesNotMatch(JSON.stringify(response.body), /private account failure|brandSlug|session/);
     scope.close();
     assert.equal((await dispatchInternetGuestCallAsync(scope.authority, call, () => invitation)).status, 400);
@@ -201,10 +327,10 @@ test('the direct room HTTP handler uses external search and rejects a missing gu
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     assert.ok(address && typeof address === 'object');
-    const post = (session?: string) => fetch(`http://127.0.0.1:${address.port}/api/v1/catalog`, {
+    const post = (session?: string, source?: string) => fetch(`http://127.0.0.1:${address.port}/api/v1/catalog`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session}` } : {}) },
-      body: JSON.stringify({ offset: 0, limit: 50, query: 'Wonderwall' }),
+      body: JSON.stringify({ offset: 0, limit: 50, query: 'Wonderwall', ...(source ? { source } : {}) }),
     });
     assert.equal((await post()).status, 400);
     assert.equal(providerCalls, 0);
@@ -212,13 +338,19 @@ test('the direct room HTTP handler uses external search and rejects a missing gu
     assert.equal(response.status, 200);
     const result = parseGuestCatalog(await response.json(), 0, 50);
     assert.deepEqual(result.items.map(song => song.source), ['local', 'karaokenerds']);
+    const scoped = await post(guest.session, 'local');
+    assert.equal(scoped.status, 200);
+    assert.deepEqual(parseGuestCatalog(await scoped.json(), 0, 50).items.map(song => song.source), ['local']);
+    assert.equal((await post(guest.session, 'invalid')).status, 400);
     const snapshot = (negotiated: boolean) => fetch(`http://127.0.0.1:${address.port}/api/v1/snapshot`, {
       method: 'POST', body: '{}',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${guest.session}`,
-        ...(negotiated ? { [GUEST_SUBSCRIBED_CATALOG_HEADER]: '1' } : {}) },
+        ...(negotiated ? { [GUEST_SUBSCRIBED_CATALOG_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HEADER]: '1' } : {}) },
     }).then(response => response.json());
     assert.equal(Object.hasOwn(await snapshot(false), 'subscribedSources'), false);
+    assert.equal(Object.hasOwn(await snapshot(false), 'catalogSourceFilter'), false);
     assert.deepEqual((await snapshot(true)).subscribedSources, ['karafun', 'partytyme']);
+    assert.equal((await snapshot(true)).catalogSourceFilter, true);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     f.store.close();
@@ -264,6 +396,46 @@ test('room search uses desktop song matching to keep generic YouTube as fallback
     ]);
     assert.ok(f.store.load()!.versions.some(version => version.id === 'saved-youtube'), 'filtering leaves the library recording intact');
   } finally { f.store.close(); }
+});
+
+test('an absent local Karaoke Nerds catalog leaves saved and other provider matches searchable', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'booth-guest-catalog-'));
+  const browser = new LocalCommunityBrowser(join(directory, 'community.sqlite'));
+  const youtube: RemoteCatalogTrack = { title: 'Wonderwall Live', artist: 'Oasis', rating: 'unrated',
+    source: { provider: 'youtube', videoId: 'abcdefghijk' } };
+  const f = fixture(async source => source === 'partytyme' ? [partyTyme] : source === 'youtube' ? [youtube] : [], true,
+    async (query, cursor) => guestKaraokeNerdsPage(browser.search(query, cursor), cursor));
+  f.settings.sharedCatalogEnabled = false;
+  const scope = new RemoteRelayScope(f.queue);
+  try {
+    const invitation = scope.createInvitation(30000);
+    const guest = scope.authority.join(invitation, randomUUID(), resumeSecret(), 'Singer', 0);
+    assert.ok(scope.authority.snapshot(guest.session).sources?.includes('karaokenerds'));
+    const catalog = (offset: number) => dispatchInternetGuestCallAsync(scope.authority, {
+      requestId: randomUUID(), operation: 'catalog', session: guest.session,
+      payload: { query: 'Wonderwall', offset, limit: 2 },
+    }, () => invitation);
+    const first = await catalog(0);
+    assert.equal(first.status, 200);
+    const parsedFirst = parseGuestCatalog(projectGuestResponse('catalog', first.status, first.body)?.body, 0, 2);
+    assert.deepEqual(parsedFirst.items.map(song => song.source), ['local', 'partytyme']);
+    assert.equal(parsedFirst.nextOffset, 2);
+    const last = await catalog(2);
+    assert.equal(last.status, 200);
+    const parsedLast = parseGuestCatalog(projectGuestResponse('catalog', last.status, last.body)?.body, 2, 2);
+    assert.deepEqual(parsedLast.items.map(song => song.source), ['youtube']);
+    assert.equal(parsedLast.nextOffset, null);
+    const missing = browser.search('Wonderwall');
+    assert.equal(missing.status, 'missing');
+    assert.throws(() => guestKaraokeNerdsPage(missing, 'local-previous-page'), /Karaoke Nerds search is unavailable/);
+    assert.throws(() => guestKaraokeNerdsPage({ status: 'timed-out', tracks: [], limited: false, lastSuccess: null }, null),
+      /Karaoke Nerds search is unavailable/);
+  } finally {
+    scope.close();
+    f.store.close();
+    browser.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 const pagedTrack = (index: number): RemoteCatalogTrack => ({
@@ -325,13 +497,13 @@ test('paging resumes after a temporary failure and rejects data after the host d
   });
   try {
     const singer = f.join('Singer');
-    await assert.rejects(f.queue.searchCatalog(singer.session, 0, 2, 'Wonderwall'));
-    const first = await f.queue.searchCatalog(singer.session, 0, 2, 'Wonderwall');
+    await assert.rejects(f.queue.searchCatalog(singer.session, 0, 2, 'Wonderwall', '', 'karaokenerds'));
+    const first = await f.queue.searchCatalog(singer.session, 0, 2, 'Wonderwall', '', 'karaokenerds');
     assert.equal(first.nextOffset, 2);
-    assert.deepEqual(first.items.map(row => row.title), ['Wonderwall', 'Wonderwall Version 0']);
+    assert.deepEqual(first.items.map(row => row.title), ['Wonderwall Version 0', 'Wonderwall Version 1']);
     assert.deepEqual(positions, [null, '1', '1']);
     f.settings.sourceVisibility.karaokenerds = false;
-    await assert.rejects(f.queue.searchCatalog(singer.session, 2, 2, 'Wonderwall'));
+    await assert.rejects(f.queue.searchCatalog(singer.session, 2, 2, 'Wonderwall', '', 'karaokenerds'));
     const disabled = await f.queue.searchCatalog(singer.session, 0, 2, 'Wonderwall');
     assert.deepEqual(disabled.items.map(row => row.source), ['local']);
     assert.deepEqual(positions, [null, '1', '1']);
@@ -354,4 +526,17 @@ test('the next catalog page returns the latest revision after changes to the sho
     assert.equal(changed.nextOffset, null);
     assert.equal(calls, 1);
   } finally { f.store.close(); }
+});
+
+
+test('Singa is never a declared guest catalog source and saved metadata does not include its browser URL', () => {
+  const remote = new RemoteCatalog({ sources: () => ['local', 'singa', 'karaokenerds'],
+    generation: () => '1', search: async () => [] }, () => 1000);
+  assert.deepEqual(remote.sources(), ['local', 'karaokenerds']);
+  const version = { id: 'singa-song-1', title: 'Song', artist: 'Artist', rating: 'unrated' as const,
+    source: { provider: 'singa' as const, songUrl: 'https://singa.com/artists/artist/song/Ab12/' } };
+  const song = remote.savedSong(version);
+  assert.equal(song.source, undefined);
+  assert.equal(song.recordingId, undefined);
+  assert.doesNotMatch(JSON.stringify(song), /singa\.com|songUrl|Ab12/);
 });

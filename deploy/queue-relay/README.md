@@ -14,6 +14,12 @@ Version 0.9 adds `https://queue.thepropervolume.com/app/`. Build with `npm run b
 
 For account deletion, stage `account-deletion.html` and its same-origin stylesheet with the rest of the generated mobile bundle. Keep the existing Content Security Policy. Validate the Apache include before reloading it, and confirm the dedicated page and stylesheet return HTTP 200 while `/app/.vite/manifest.json` remains unavailable. Compare the app's HTML, hashed assets and `service-worker.js` against the staged build over public HTTPS. Verify the current shell in a fresh browser profile and an existing profile with the previous worker. `/app/?fresh=1` requests a fresh copy while preserving local user data.
 
+For native room links and website password association, generate the four public association files with `node deploy/queue-relay/build-mobile-associations.mjs release/mobile-associations`. Set `KARABOOTH_APPLE_APP_ID_PREFIX` to the prefix of the signed iOS app's `application-identifier` entitlement and `KARABOOTH_ANDROID_APP_SIGNING_SHA256` to the SHA-256 fingerprints of Google Play's **app signing key certificates**. Use the colon-separated format for each fingerprint and delimit multiple fingerprints with commas. Include the active classical and post-quantum certificates and the previous app signing certificate used for older Android devices when Play uses hybrid signing. The Play upload key signs uploads and has a different role. These public files contain app identifiers and certificate fingerprints. Keep signing private keys and profiles in the existing protected signing setup.
+
+Install the queue host's two files from its generated `.well-known/` directory into the root-owned, runtime-read-only `/opt/tpv-queue-relay/mobile-associations/` directory. Install the apex host's two files at `https://thepropervolume.com/.well-known/` via the website deployment. Merge any existing entries under their respective services. The queue host association claims `/join/*` for room links and the exact `/native/spotify/callback` path for optional native Spotify authorization. The apex host association advertises credential sharing with KaraBooth. Verify all four URLs return HTTP 200 with `Content-Type: application/json` and the correct body without redirects or access challenges. Apple's signed iOS App ID and provisioning profile need the Associated Domains capability.
+
+Deploy the `/join/<room>` browser fallback before distributing a desktop host that generates the new QR link. Without link handling, a QR opens the same room on the mobile web app. The legacy `/<room>` and `/app/?room=<room>` invitations retain their existing browser behavior. On iOS and Android, verify the installed release can receive a QR link at cold launch and in the foreground, and that the link respects the current Room Rules and singer identity. Verify saving and refilling a disposable account from the shared website domain with the platform password manager.
+
 Publish the deletion entry page with the reviewed relay that advertises `capabilities.deleteAccount: true` from `GET /v1/mobile/account/status`. Verify sign-in from the page and deletion using only a disposable account. The relay needs its existing Booth account store and credentials. The current account schema already supplies the cascade relationships.
 
 `TPV_QUEUE_MOBILE=yes` enables bounded same-origin catalog search, nearby suggestions and temporary mobile-host capabilities. The catalog adapter reads the existing public snapshot on fixed loopback port 8765; the service's localhost-only IP sandbox remains in force, and no upstream Karaoke Nerds feed call is made. Mobile owners use a reserved UUID namespace, one reserved slug each and a maximum 50 reservations within the existing 200 total. The store retains configured owner IDs explicitly; expired anonymous owner rows are removed only after both lease and open tombstones have expired. No database migration or new credentials are required.
@@ -23,6 +29,8 @@ Mobile Search starts with an empty results list. Browse Host Library shows the s
 Update the relay bundle with the companion client so the host's verified subscription sources reach updated singers. Legacy clients receive the original room response fields. The public mobile catalog now uses only the Karaoke Nerds snapshot. Older mobile requests for public KaraFun or Party Tyme rows get an empty page. The mobile relay no longer requires the loopback public-provider worker. Before restarting, verify there are no live rooms. Test disconnected Karaoke Nerds cursors, the empty legacy paid-source replies, and a desktop host’s source-aware search and request cycle.
 
 Before restart, check for live rooms and avoid interrupting a show. Back up the existing bundle, static files and configuration to a new private rollback directory, verify disposable MySQL tests, check Apache syntax, then atomically install the reviewed bundle/static files and restart the relay. Confirm health, catalog results, headers, a complete mobile-host/singer queue cycle and old-generation revocation. Keep rollback assets and all existing database credential exports. Native deployment requires the public player at this exact HTTPS path; store signing and device tests are independent of static deployment.
+
+Room Safety requires a supported desktop host and relay. The relay forwards moderation only after the room's authenticated host advertises support in a poll. Verify singers can still join a room hosted by an older desktop and submit queue requests after opening Room Safety. In a disposable room with the updated desktop, verify that a report reaches the host inbox.
 
 These assets serve `https://queue.thepropervolume.com` through an isolated relay
 on loopback port 8766. The desktop remains authoritative for show state, guests,
@@ -256,6 +264,23 @@ existing schema-scoped runtime grant covers the new table. Keep the existing
 secrets and take a private backup before upgrading. Check that an authenticated
 session can read and update only its own profile.
 
+The additive `booth_account_usernames` table stores only explicitly selected
+custom handles, unique across accounts and normalized to lowercase. Existing
+and new accounts without a handle use their canonical email as their private
+username; migration does not copy it into a publicly searchable field. Apply
+the reviewed idempotent `booth-accounts.sql` and verify the runtime's existing
+CRUD grant covers the new table before enabling username editing.
+Authenticated GET/POST `/v1/mobile/account/username` reads or updates only the
+signed-in account's handle; setting the account's own email removes the custom
+handle. Password authentication accepts handles or email and preserves
+the existing email-verification rules. A legacy schema retains email sign-in.
+Custom handles remain undiscoverable until the exact profile is approved for
+publication. The custom handle is included in the reviewed projection digest;
+an edit makes an earlier approval stale. `GET /v1/mobile/account/public-name/<handle>`
+applies the same publication and account block policy as lookup by opaque slug.
+No account email is exposed by that lookup. Rollback preserves the custom handle
+table; an earlier server may accept email sign-in only.
+
 One-time setup on Linode III:
 
 1. Keep the existing relay secrets and install the reviewed `booth-accounts.sql`
@@ -281,6 +306,61 @@ One-time setup on Linode III:
    independent of the existing queue lease dump. Protect account backups as
    user data. When retiring this beta feature, disabling the config and sidecar
    preserves the account data for a verified restore.
+
+### Account songbook and public profiles
+
+The additive `booth_account_songbooks` table in `booth-accounts.sql`
+stores each signed-in account's songbook, playlists, performance history,
+recording preferences, manually chosen favorite artists and rooms, and
+privately imported Spotify artist references. It also stores the publication
+settings, an opaque public profile identifier when published, a monotonic
+revision, and 128 recent operation identifiers. Its foreign key deletes all of
+this data on account deletion. The existing runtime grant needs SELECT,
+INSERT, UPDATE and DELETE for the new table; the relay itself does no DDL.
+Apply the idempotent reviewed account schema as the database administrator,
+using the coordinated private account backup and restore procedure. Do not
+change the queue lease or catalog schema. Confirm the new table and backup
+coverage before enabling this feature on a live server.
+
+The account service continues to work against the older schema. Once the
+additive table passes preflight, `GET /v1/mobile/account/status` includes
+`capabilities.songbook: true`.
+
+- `GET /v1/mobile/account/songbook` requires a current account bearer and
+  returns the caller's full private songbook receipt (including revision).
+- `POST /v1/mobile/account/songbook` requires the same bearer and a bounded
+  JSON mutation `{expectedRevision,operationId,data}` (1 MiB request ceiling).
+  Concurrent changes return HTTP 409 with the current receipt; clients reapply
+  only their pending operation against that revision. Reusing a retained
+  operation UUID acknowledges it without writing the supplied data again.
+  The receipt includes `receiptHistoryStartRevision`; an uncertain operation
+  attempted earlier than that floor must be reconciled rather than replayed.
+  A lost write authorization is rechecked after the account row is locked.
+- `GET /v1/mobile/account/public/<opaque slug>` is separately gated by the
+  public-profile safety system. The response contains the limited reviewed
+  public projection and its content checksum. A singer can independently choose
+  the manually favorited artists, titles and artists from history, individual
+  playlists, and profile photo to share. The public view excludes account email
+  and numeric IDs, timestamps, private room and recording IDs, song preferences,
+  and all Spotify-imported artist data. It excludes playlists and avatar unless
+  explicitly selected. Turning off publication revokes the link after sync;
+  turning it on again issues a new link and requires review. Reads are non-cacheable
+  and there is no public profile directory. When an account bearer is provided,
+  applicable account-pair blocks are enforced and only the viewer gets an own-profile
+  boolean. Anonymous access is limited to reviewed content.
+- `GET/POST /v1/mobile/account/public-safety` requires a verified account
+  session. It exposes private publication status and the account's own block
+  list, or accepts an exact versioned consent/report/block/unblock command.
+  Reports use an operation UUID, the viewed checksum and bounded reason/details.
+  An accepted report replays its original receipt, and a changed profile cannot
+  become substitute evidence for a first-time stale submission.
+
+Verify sign-in, private account isolation, a stale write and a retry after an
+intervening update, public publication and revocation, and the foreign-key
+cascade using disposable accounts. Do not use an actual singer's songbook for
+deployment checks. A production account privacy statement needs to describe
+this new storage and opt-in publication, including account backup retention
+and moderation handling for public content, before inviting live users.
 
 The HTTPS relay accepts credentials only on `/v1/mobile/account/` routes.
 Native clients can use the app's fixed webview origins; room APIs keep their
@@ -325,3 +405,87 @@ redeems it once. After email verification in a new tab, open
 `/app/?account=1&website=1` to start a new handoff. Guest admission and staff
 permissions remain on their existing authority boundaries. On rollback, remove
 the drop-in and keep the migration tables and credentials privately backed up.
+
+
+### Public profile review operations
+
+Public sharing is disabled by default. Private account Songbook sync does not
+require the public-profile safety tables. Apply the additional
+`booth_public_profile_reviews`, `booth_public_profile_blocks` and
+`booth_public_profile_reports` definitions in the reviewed account schema
+with the account administrator, following the private consistent-backup and
+isolated restore process. No room lease schema changes are involved.
+The relay enables public sharing only when `TPV_PUBLIC_PROFILES=yes` is set
+and the safety schema (columns, unique indexes and account-deletion cascades)
+and Songbook preflight pass. Leave the flag unset until the reviewer workflow,
+privacy/rules publication, and disposable tests below are verified.
+
+Use a private Linux operator account and separate local MySQL principal
+`tpv_public_profile_reviewer`. Grant only the necessary account ID/name,
+profile bio/photo, Songbook projection source columns and the custom username
+(`SELECT (account_id,username)` on `booth_account_usernames`), safety-table reads,
+review approval/suspension writes and report resolution/retention writes.
+The reviewer only locks the review row, so the account, profile, and Songbook
+tables need column-scoped SELECT privileges. Review writes can be limited to
+INSERT (account_id, suspended) and UPDATE (approved_hash, suspended). The
+reviewer must not grant the account's rules consent.
+Do not grant the moderator account password hashes, account sessions, room
+lease data, provider or website credentials, schema/admin privileges or an
+external database connection. The review process necessarily reads the private
+Songbook row to compute the explicitly selected projection; it never emits
+the private Songbook, passwords, email, or report author's identity. Keep both
+database passwords private. Individual authorized reviewers should invoke the
+fixed local tool through a root-managed restricted wrapper under its own
+non-root OS account, with a fixed private output directory, no direct database
+credential access, and audited individual access. There is no public or relay
+HTTP reviewer route. Provision the separate credential securely as a private
+regular 0600 file readable only by the reviewer service account.
+
+Build the pinned `scripts/public-profile-review.ts` entrypoint with the
+repository's local esbuild into a Node 24 CommonJS bundle (bundle
+`mysql2`, no desktop modules) or use the verified pinned source checkout
+with its local dependencies. Run under the restricted operator wrapper with
+`TPV_MYSQL_SOCKET` and `TPV_PUBLIC_PROFILE_REVIEW_PASSWORD_FILE` set to
+the private Unix socket and password file. Neither passwords nor account
+session tokens belong on the command line. Example commands below use
+`node /opt/tpv-public-profile-review.cjs`; replace the review account references,
+checksums, receipts and private file names with the actual operator results.
+
+- `queue [after-account-id]` scans up to 50 candidate records per page. Continue
+  from the returned `next` cursor until null. Only consented, unsuspended
+  profiles requiring review appear as candidates.
+- `show ACCOUNT_ID /private/review/candidate.html` creates one new 0600 offline
+  HTML preview of the actual candidate text and selected photo. Verify all
+  content against the Public Profile Rules. It contains the current checksum
+  and is escaped with external resources blocked. Never serve the review file
+  over HTTP or reuse a stale preview. Remove it after review under the existing
+  private-data procedure.
+- `approve ACCOUNT_ID CONTENT_CHECKSUM` approves only that exact contemporary
+  projection. A changed candidate, missing consent or suspension rejects the
+  action. Public edits immediately hide the previous link until the new
+  projection is approved, while private-only edits do not invalidate approval.
+- `reports [after-receipt]` lists open reports in pages of 50, and
+  `report RECEIPT /private/review/report.html` renders the exact content
+  captured when the signed-in viewer reported it and the private details.
+  Review promptly. `suspend ACCOUNT_ID` instantly hides the subject's public
+  profile across slug rotations, while `resume ACCOUNT_ID` removes suspension
+  and requires a new exact-content review. `resolve RECEIPT` records completion.
+  A report is not automatically a suspension.
+- `prune-resolved` removes up to 1,000 resolved reports older than 90 days;
+  run regularly. Unresolved reports remain available to reviewers, while
+  either involved account's deletion cascades its linked reports/blocks/
+  review state. The reported evidence is a snapshot of already-public
+  information, including the opted-in avatar if present. Protect it as
+  private safety data. Backup expiry remains a separate retention process.
+
+Before enabling the feature, verify the assigned reviewers and response
+workflow, published Public Profile Rules and app privacy disclosure, current
+private backup coverage/restore including new tables and deletion retention,
+locked-down operator access, and successful exact-content consent/review,
+report replay, stale-report rejection, suspension, block/unblock across a
+republished slug, and account deletion with disposable profiles. Test a signed-in
+viewer and anonymous visitor in the real application. Enable the environment
+flag during the next coordinated quiet relay window only after these operational
+steps are ready. Turning off the flag immediately disables access at the next
+relay start without deleting private Songbook or moderation data. The review
+feature is independent of existing room safety and room hosts.

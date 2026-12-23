@@ -18,12 +18,20 @@ import time
 
 
 VERSION = r'(?:0|[1-9][0-9]{0,11})\.(?:0|[1-9][0-9]{0,11})\.(?:0|[1-9][0-9]{0,11})'
+BETA_TAG = r'v(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})-beta\.[1-9][0-9]{0,8}'
 JOB = re.compile(rf'(?P<operation>upload|publish) (?P<version>{VERSION}) '
                  r'(?P<commit>[0-9a-f]{40}) (?P<run>[1-9][0-9]{0,19}) '
                  r'(?P<attempt>[1-9][0-9]{0,5}) (?P<scope>win|linux|mac|android|ios|planning|[0-9a-f]{64})')
 GALLERY_JOB = re.compile(rf'gallery-(?P<operation>upload|publish) (?P<version>{VERSION}) '
                          r'(?P<commit>[0-9a-f]{40}) (?P<run>[1-9][0-9]{0,19}) '
                          r'(?P<attempt>[1-9][0-9]{0,5})')
+BETA_JOB = re.compile(rf'beta-(?P<operation>upload|publish) (?P<version>{VERSION}) '
+                      r'(?P<commit>[0-9a-f]{40}) (?P<run>[1-9][0-9]{0,19}) '
+                      r'(?P<attempt>[1-9][0-9]{0,5}) (?P<scope>win|linux|mac|android|ios|planning|[0-9a-f]{64}) '
+                      rf'(?P<tag>{BETA_TAG})')
+BETA_GALLERY_JOB = re.compile(GALLERY_JOB.pattern.replace('gallery-', 'beta-gallery-', 1) + rf' (?P<tag>{BETA_TAG})')
+BETA_WEB_JOB = re.compile(GALLERY_JOB.pattern.replace('gallery-', 'beta-web-', 1) + rf' (?P<tag>{BETA_TAG})')
+BETA_WEB_FILES = {'release-manifest.json', 'SHA256SUMS.txt', 'RELEASE_NOTES.md'}
 STAGING = re.compile(rf'[1-9][0-9]{{0,19}}\.[1-9][0-9]{{0,5}}\.v{VERSION}\.[0-9a-f]{{40}}')
 SCOPES = ('win', 'linux', 'mac', 'android', 'ios', 'planning')
 RETAIN_RELEASES = 5
@@ -50,19 +58,22 @@ def asset_names(node_binary, version, scope):
     return set(json.loads(node(node_binary, 'publish-release.mjs', 'names', version, scope, capture=True)))
 
 
-def maintain_staging(incoming):
+def maintain_staging(incoming, beta_incoming=None):
     """Called with the staging lock while no upload or publication can modify the tree."""
     used = 0
     expires = time.time() - STAGING_TTL_SECONDS
-    for session in incoming.iterdir():
-        if not STAGING.fullmatch(session.name) or not session.is_dir() or session.is_symlink():
+    for root in (incoming, beta_incoming):
+        if root is None:
             continue
-        if session.stat().st_mtime < expires:
-            shutil.rmtree(session)
-            continue
-        for path in session.rglob('*'):
-            if path.is_file() and not path.is_symlink():
-                used += path.stat().st_size
+        for session in root.iterdir():
+            if not STAGING.fullmatch(session.name) or not session.is_dir() or session.is_symlink():
+                continue
+            if session.stat().st_mtime < expires:
+                shutil.rmtree(session)
+                continue
+            for path in session.rglob('*'):
+                if path.is_file() and not path.is_symlink():
+                    used += path.stat().st_size
     available = shutil.disk_usage(incoming).free
     return min(STAGING_LIMIT - used, available - DISK_RESERVE)
 
@@ -105,11 +116,12 @@ def extract_tar(stream, destination, names, budget):
         raise ValueError('The upload is incomplete or has trailing data.')
 
 
-def upload(session, version, scope, node_binary, budget):
+def upload(session, version, scope, node_binary, budget, names=None):
     target = session / scope
     if target.exists():
         raise ValueError('This build was already uploaded. Start a new full workflow attempt if needed.')
-    names = asset_names(node_binary, version, scope)
+    if names is None:
+        names = asset_names(node_binary, version, scope)
     with tempfile.TemporaryDirectory(dir=session, prefix='upload-') as scratch:
         candidate = Path(scratch) / 'verified-names'
         candidate.mkdir(mode=0o700)
@@ -137,6 +149,41 @@ def manifest_for(directory, version):
         raise ValueError('A release has inconsistent identity metadata.')
     if not isinstance(manifest.get('artifacts'), list):
         raise ValueError('A release has invalid artifact metadata.')
+    return manifest
+
+
+def channel_directory(parent, name, mode, *, create=False):
+    path = parent / name
+    if not path.exists() and not path.is_symlink():
+        if not create:
+            return None
+        path.mkdir(mode=mode)
+        path.chmod(mode)
+    if path.is_symlink() or not path.is_dir() or path.stat().st_dev != parent.stat().st_dev:
+        raise ValueError('Invalid release channel directory.')
+    return path
+
+
+def check_channel_version(public, version, beta_tag=None):
+    """An installer build version belongs to exactly one channel."""
+    beta = channel_directory(public, 'beta', 0o755)
+    if beta_tag:
+        archive = channel_directory(public, 'archive', 0o755)
+        candidates = [public / f'v{version}']
+        if archive is not None:
+            candidates.append(archive / f'v{version}')
+    else:
+        candidates = [beta / f'v{version}'] if beta is not None else []
+    if any(path.exists() or path.is_symlink() for path in candidates):
+        raise ValueError('This installer build version already belongs to the other release channel.')
+
+
+def beta_manifest(directory, version, commit, beta_tag):
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError('The beta release path is invalid.')
+    manifest = manifest_for(directory, version)
+    if manifest['sourceCommit'] != commit or manifest.get('tag') != beta_tag or manifest.get('channel') != 'beta':
+        raise ValueError('This beta build version already belongs to another release identity.')
     return manifest
 
 
@@ -282,7 +329,7 @@ def render_page(node_binary, manifest, destination, is_version_page=False, histo
     destination.chmod(0o644)
 
 
-def prepare_release(session, directory, node_binary, version, commit, source_hash):
+def prepare_release(session, directory, node_binary, version, commit, source_hash, beta_tag=None):
     directory.mkdir(mode=0o755)
     for scope in SCOPES:
         stage = session / scope
@@ -295,11 +342,93 @@ def prepare_release(session, directory, node_binary, version, commit, source_has
                 raise ValueError('The staged release contains an invalid file.')
             # The scratch tree and incoming uploads share the release filesystem.
             os.link(file, directory / name, follow_symlinks=False)
-    node(node_binary, 'publish-release.mjs', 'verify', version, directory, commit, source_hash)
+    node(node_binary, 'publish-release.mjs', 'verify', version, directory, commit, source_hash,
+         *([beta_tag] if beta_tag else []))
     render_page(node_binary, directory / 'release-manifest.json', directory / 'index.html', is_version_page=True)
     for entry in directory.iterdir():
         entry.chmod(0o444)
     directory.chmod(0o755)
+
+
+def verify_beta_web(source, candidate, version, commit, node_binary, beta_tag):
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError('Required beta website metadata upload is missing.')
+    candidate.mkdir(mode=0o755)
+    for name in BETA_WEB_FILES:
+        file = source / name
+        if file.is_symlink() or not file.is_file():
+            raise ValueError('The beta website metadata contains an invalid file.')
+        os.link(file, candidate / name, follow_symlinks=False)
+    node(node_binary, 'publish-release.mjs', 'verify-beta-web', version, candidate, commit, beta_tag)
+
+
+def refresh_stable_beta_link(public, scratch, node_binary):
+    versions = sorted(published_versions(public), key=version_parts, reverse=True)
+    if not versions:
+        return
+    destination = public / 'index.html'
+    if destination.is_symlink() or not destination.is_file():
+        raise ValueError('The regular release landing page is missing or invalid.')
+    latest = public / f'v{versions[0]}'
+    manifest_for(latest, versions[0])
+    archive = channel_directory(public, 'archive', 0o755)
+    archived = [version for version in published_versions(archive) if version not in versions] if archive else []
+    page = scratch / 'stable.html'
+    render_page(node_binary, latest / 'release-manifest.json', page,
+                history=versions[1:RETAIN_RELEASES], archived=archived, public=public)
+    page.replace(destination)
+
+
+def publish_beta(session, public, version, commit, source_hash, node_binary, beta_tag, web=False):
+    """Publish a verified beta outside the stable discovery and pruning root."""
+    beta_root = channel_directory(public, 'beta', 0o755)
+    beta = public / 'beta'
+    target = beta / f'v{version}'
+    latest = max(published_versions(beta_root), key=version_parts, default=None) if beta_root else None
+    with tempfile.TemporaryDirectory(dir=session, prefix='publish-') as scratch:
+        scratch = Path(scratch)
+        if target.exists() or target.is_symlink():
+            manifest = beta_manifest(target, version, commit, beta_tag)
+            if (manifest.get('hosting') == 'github') != web:
+                raise ValueError('This beta release already uses another asset hosting method.')
+            if web:
+                verify_beta_web(target, scratch / 'verification', version, commit, node_binary, beta_tag)
+            candidate = target
+        else:
+            if latest and version_parts(version) < version_parts(latest):
+                raise ValueError('A newer beta build is already published.')
+            candidate = scratch / 'release'
+            if web:
+                verify_beta_web(session / 'web', candidate, version, commit, node_binary, beta_tag)
+                render_page(node_binary, candidate / 'release-manifest.json', candidate / 'index.html', is_version_page=True)
+                for entry in candidate.iterdir():
+                    entry.chmod(0o444)
+                candidate.chmod(0o755)
+            else:
+                prepare_release(session, candidate, node_binary, version, commit, source_hash, beta_tag)
+        update_landing = latest is None or version_parts(version) >= version_parts(latest)
+        if update_landing:
+            index = scratch / 'index.html'
+            screenshots = channel_directory(beta, 'screenshots', 0o755) if beta_root else None
+            render_page(node_binary, candidate / 'release-manifest.json', index, screenshots=screenshots)
+        if candidate != target:
+            channel_directory(public, 'beta', 0o755, create=True)
+            candidate.rename(target)
+        if update_landing:
+            index.replace(beta / 'index.html')
+        refresh_stable_beta_link(public, scratch, node_binary)
+    shutil.rmtree(session)
+    print(f'Published Booth {beta_tag} (build {version}, {commit}).', flush=True)
+
+
+def pin_beta_session(session, beta_tag):
+    pin = session / 'beta-tag.txt'
+    if pin.exists() or pin.is_symlink():
+        if pin.is_symlink() or not pin.is_file() or pin.stat().st_size > 128 or pin.read_text('ascii') != beta_tag:
+            raise ValueError('This workflow attempt is already staged for another beta tag.')
+    else:
+        with pin.open('x', encoding='ascii') as output:
+            output.write(beta_tag)
 
 
 def publish(session, public, version, commit, source_hash, node_binary):
@@ -389,7 +518,31 @@ def refresh_gallery_pages(public, incoming, version, commit, node_binary):
         latest_page.replace(destinations[1])
 
 
-def gallery_command(args, operation, version, commit, run, attempt):
+def refresh_beta_gallery_pages(public, incoming, version, commit, node_binary, beta_tag):
+    beta = channel_directory(public, 'beta', 0o755)
+    target = beta / f'v{version}'
+    beta_manifest(target, version, commit, beta_tag)
+    screenshots = channel_directory(beta, 'screenshots', 0o755)
+    latest = max(published_versions(beta), key=version_parts)
+    pages = [(target / 'index.html', True)]
+    if latest == version:
+        pages.append((beta / 'index.html', False))
+    if screenshots is None or any(path.is_symlink() or not path.is_file() for path, _ in pages):
+        raise ValueError('A beta gallery or download page is missing or invalid.')
+    with tempfile.TemporaryDirectory(dir=incoming, prefix='beta-gallery-refresh-') as scratch:
+        rendered = []
+        for destination, version_page in pages:
+            page = Path(scratch) / ('version.html' if version_page else 'landing.html')
+            render_page(node_binary, target / 'release-manifest.json', page,
+                        is_version_page=version_page, screenshots=screenshots)
+            if version_page:
+                page.chmod(0o444)
+            rendered.append((page, destination))
+        for page, destination in rendered:
+            page.replace(destination)
+
+
+def gallery_command(args, operation, version, commit, run, attempt, beta_tag=None):
     """Keep presentation uploads outside the immutable package workflow."""
     # Import only for the separate gallery grammar: existing package commands do
     # not need the optional image validator or its dependencies installed.
@@ -407,11 +560,16 @@ def gallery_command(args, operation, version, commit, run, attempt):
     # overlap package promotion or pruning. Do not run package staging cleanup.
     with (incoming / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        check_channel_version(public, version, beta_tag)
+        options = {'beta_tag': beta_tag} if beta_tag else {}
         if operation == 'upload':
-            receipt = stage_gallery(state, 'booth', version, commit, session, sys.stdin.buffer)
+            receipt = stage_gallery(state, 'booth', version, commit, session, sys.stdin.buffer, **options)
         else:
-            receipt = promote_gallery(state, 'booth', version, commit, session)
-            refresh_gallery_pages(public, incoming, version, commit, args.node)
+            receipt = promote_gallery(state, 'booth', version, commit, session, **options)
+            if beta_tag:
+                refresh_beta_gallery_pages(public, incoming, version, commit, args.node, beta_tag)
+            else:
+                refresh_gallery_pages(public, incoming, version, commit, args.node)
     print(f"Gallery {receipt['status']} for Booth {version} ({receipt['count']} screenshots).", flush=True)
 
 
@@ -420,35 +578,54 @@ def main():
     parser.add_argument('--state', type=Path, default=Path('/srv/tpv-booth-releases'))
     parser.add_argument('--node', type=Path, default=Path('/opt/tpv-song-ratings/node'))
     args = parser.parse_args()
-    gallery = GALLERY_JOB.fullmatch(os.environ.get('SSH_ORIGINAL_COMMAND', ''))
+    original_command = os.environ.get('SSH_ORIGINAL_COMMAND', '')
+    gallery = BETA_GALLERY_JOB.fullmatch(original_command)
     if gallery is not None:
         gallery_command(args, *gallery.groups())
         return
-    command = JOB.fullmatch(os.environ.get('SSH_ORIGINAL_COMMAND', ''))
+    gallery = GALLERY_JOB.fullmatch(original_command)
+    if gallery is not None:
+        gallery_command(args, *gallery.groups())
+        return
+    web_command = BETA_WEB_JOB.fullmatch(original_command)
+    command = web_command or BETA_JOB.fullmatch(original_command) or JOB.fullmatch(original_command)
     if command is None:
         raise ValueError('Unrecognized release command.')
-    operation, version, commit, run, attempt, scope = command.groups()
-    if (operation == 'upload') != (scope in SCOPES):
+    operation, version, commit, run, attempt = command.groups()[:5]
+    scope = 'web' if web_command else command.group('scope')
+    beta_tag = command.groupdict().get('tag')
+    if not web_command and (operation == 'upload') != (scope in SCOPES):
         raise ValueError('The release command has an invalid scope.')
     state = args.state.resolve(strict=True)
     incoming, public = (state / 'incoming').resolve(strict=True), (state / 'public').resolve(strict=True)
     if incoming != state / 'incoming' or public != state / 'public' or incoming.stat().st_dev != public.stat().st_dev:
         raise ValueError('Private staging and public releases must share the configured filesystem.')
-    session = incoming / f'{run}.{attempt}.v{version}.{commit}'
     os.umask(0o077)
     signal.signal(signal.SIGALRM, timeout)
     signal.alarm(1500)
     with (incoming / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        budget = maintain_staging(incoming)
+        check_channel_version(public, version, beta_tag)
+        beta_incoming = channel_directory(state, 'beta-incoming', 0o700, create=bool(beta_tag))
+        budget = maintain_staging(incoming, beta_incoming)
+        staging = beta_incoming if beta_tag else incoming
+        session = staging / f'{run}.{attempt}.v{version}.{commit}'
+        if session.is_symlink():
+            raise ValueError('Invalid release staging session.')
         if operation == 'upload':
             if budget <= 0:
                 raise ValueError('There is no release staging space available.')
             session.mkdir(mode=0o700, exist_ok=True)
-            upload(session, version, scope, args.node, budget)
+            if beta_tag:
+                pin_beta_session(session, beta_tag)
+            upload(session, version, scope, args.node, budget, BETA_WEB_FILES if web_command else None)
         else:
             session.mkdir(mode=0o700, exist_ok=True)
-            publish(session, public, version, commit, scope, args.node)
+            if beta_tag:
+                pin_beta_session(session, beta_tag)
+                publish_beta(session, public, version, commit, scope, args.node, beta_tag, web=bool(web_command))
+            else:
+                publish(session, public, version, commit, scope, args.node)
 
 
 if __name__ == '__main__':

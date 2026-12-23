@@ -9,11 +9,11 @@ import desktopIdentity from '../../assets/branding/desktop-identity.json';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync } from 'node:fs';
-import { unlink, readFile, lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
+import { unlink, readFile, lstat, mkdir, open, rm } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
-import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
+import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, searchableVersions, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
 import { disambiguateSingerNames } from '../domain/singer-names';
@@ -24,6 +24,7 @@ import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
 import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
 import { Store, type StoredMedia, mediaPathKey } from './store';
+import { isVersionSuperseded, SUPERSEDED_RECORDING } from '../domain/preferred-recordings';
 import { readSettings, writeSettings } from './settings';
 import { nextAccentColor, type Settings } from '../domain/settings';
 import { SettingsUpdateQueue } from './settings-update-queue';
@@ -55,7 +56,7 @@ import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
-import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
+import { guestSourceForVersion, sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { LocalControlUiStatus } from '../renderer/LocalControlSettings';
 import { parseLaunchIntent, sessionLaunchFile, sessionSavePath } from './launch-intent';
@@ -67,16 +68,19 @@ import { effectiveBumperVolume } from '../domain/bumper-settings';
 import type { AudioRouteNotice } from '../shared/audio-route-notice';
 import { ApplauseOutput } from './applause-output';
 import { applauseGenerationUnchanged, captureApplauseGeneration } from './applause-generation';
-import { PhotoDisplayOutput } from './photo-display-output';
+import { normalizeGuestPhoto, PhotoDisplayOutput } from './photo-display-output';
+import { DesktopPhotoReview } from './desktop-photo-review';
 import { builtInBumperTracks } from './bumper-builtins';
 import { serveBumper } from './bumper-media';
 import { HostRemoteLifecycle } from './remote-host-lifecycle';
 import { createLanHostProvider } from './remote-provider';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
-import { RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
-import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
+import { guestKaraokeNerdsPage, RemoteCatalog, type RemoteCatalogProviders, type RemoteCatalogTrack } from './remote-catalog';
+import { projectSongMetadata, PROVIDER_RECORDING_METADATA } from '../domain/guest-song-metadata';
+import { karaFunAccountReady, karaFunCatalogNumber } from '../domain/karafun';
 import { InternetQueueClient, localPresenceIdentity } from './internet-queue-client';
 import { mobileCoHostRoomLink } from '../remote/internet-session-control';
+import { DjAlertDispatcher, type DjAlertRoom } from './dj-direct-alerts';
 import { PermanentCoHosts, type CoHostAuthority } from './cohost-access';
 import { parseCoHostChange, type CoHostShow, type CoHostTurn } from '../domain/cohost';
 import { matchesCatalogQuery, normalizeGuestCatalogQuery } from '../domain/guest-catalog-search';
@@ -90,12 +94,18 @@ import { startPolicyError } from './playback-policy';
 import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
 import { cachedVideoIdentityMatches, inspectCachedVideo, sameStoredMedia } from './cached-video-integrity';
 import { DropboxCloud } from './dropbox-cloud';
-import { dropboxAppKey } from './dropbox-authorization';
+import { DropboxApiError } from './dropbox-api';
+import { DROPBOX_PUBLIC_APP_KEY, dropboxAppKey } from './dropbox-authorization';
+import { isManagedLibraryProvider, isManagedLibrarySource, type ManagedLibraryProvider, type ManagedLibrarySourceState } from '../domain/managed-library';
+import { ManagedLibrary } from './managed-library';
+import { QueuedCloudMedia, type CloudRecording, type PreparedCloudMedia } from './queued-cloud-media';
+import { indexManagedLibrary, type ManagedLibraryEntry } from './managed-library-index';
 import { indexDropboxFolder } from './dropbox-library';
 import { isDropboxId } from '../domain/dropbox-cloud';
-import { containsDropboxFolder, dropboxDirectories, DropboxMediaChanged, fingerprintDropboxPlayback, snapshotDropboxMedia, type DropboxSnapshot } from './dropbox-media';
+import { DropboxMediaChanged, fingerprintDropboxPlayback } from './dropbox-media';
 import type { ImportSelection } from '../domain/import-job';
 import { mediaErrorDetail, mediaVerificationDetail } from './media-error-message';
+import { isInitialVideoFailure } from '../display/media-error';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { CdgImport } from './cdg-import';
@@ -111,7 +121,7 @@ import { projectSingerQueue, showFullQueueBetweenSongs } from './singer-queue-pr
 import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import { selectSingerDisplay } from './display-placement';
 import { readSingerDisplayId, writeSingerDisplayId } from './display-placement-store';
-import { HostTransport, PlaybackPreparationPending, type MediaRecovery, type TransportResult } from './host-transport';
+import { HostTransport, PlaybackPreparationPending, type MediaRecovery, type PlaybackDeferral, type TransportResult } from './host-transport';
 import { parseCatalogBrowseFilter, type CatalogBrowseFilter } from '../domain/catalog-browse';
 import { LocalCommunityBrowser, type LocalCatalogResult, type LocalCatalogTrack } from './karaokenerds-local-browser';
 import { SharedCatalogConnection } from './shared-catalog-connection';
@@ -146,7 +156,8 @@ import { ManagedMediaTools, ManagedMediaToolsError, pinnedYtDlp } from './manage
 import { ffmpegStatus, installMissingFfmpeg } from './ffmpeg-setup';
 import { DEFAULT_YOUTUBE_COOKIES_FILENAME, isYtDlpChannel, type YtDlpChannel } from '../domain/media-tools';
 import { youtubeCookieDefaultAvailable } from './youtube-cookies';
-import { youtubeIdentity } from '../domain/streaming-source';
+import { isSingaSource, streamingSourceLabel, youtubeIdentity } from '../domain/streaming-source';
+import { parseSingaSongInput, singaFinishCommand, singaRecording, singaTransportError, SINGA_CATALOG_URL, type SingaResult } from '../domain/singa-browser';
 import { PlaybackTimeline } from './playback-timeline';
 import { LocalShowPresence } from './local-show-presence';
 import { ShowReports } from './show-reports';
@@ -184,6 +195,19 @@ const photoOutput = new PhotoDisplayOutput(request => {
   if (!display || display.isDestroyed() || !displayReady) throw new Error('The singer player is unavailable.');
   display.webContents.send('display:photo', request);
 });
+let photoClearId: string | undefined;
+const photoReview = new DesktopPhotoReview(() => {
+  if (shuttingDown || !host || host.isDestroyed()) return;
+  try { host.webContents.send('host:photo-review-changed'); } catch { /* Refresh can reload the review queue. */ }
+}, () => {
+  photoOutput.clear();
+  if (display && !display.isDestroyed() && displayReady) {
+    photoClearId = randomUUID();
+    try { display.webContents.send('display:photo-clear', photoClearId); }
+    catch { photoClearId = undefined; }
+  }
+  singerCapture.invalidate();
+});
 let displayFullscreen: DisplayFullscreen | null = null;
 let displayId: number | null = null;
 let displayOutputIds = new Set<number>();
@@ -212,16 +236,69 @@ let karaFunHost: KaraFunHost;
 let activeKaraFun: { generation: string; versionId: string; media: KaraFunPreparedMedia; revision: number } | null = null;
 let hostRatings: HostSongRatings;
 let dropboxCloud: DropboxCloud | undefined;
-function dropboxAvailable(version: Version): boolean {
+let managedLibrary: ManagedLibrary | undefined;
+const managedPlaybackMedia = new Map<string, StoredMedia>();
+let clearingTransferCache = false;
+function cloudPreparationError(error: unknown): string {
+  if (error instanceof Error && error.name === 'TimeoutError') return 'Preparing the video timed out.';
+  if (error instanceof Error && error.name === 'Error' && !('code' in error)) return error.message;
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  if (code === 'ENOENT' || code === 'ENOTDIR') return 'The source file could not be found. Refresh its folder in My Sources.';
+  return mediaVerificationDetail(error, false);
+}
+function reportCloudPreparationFailure(recording: CloudRecording, error: unknown): void {
+  if (shuttingDown) return;
+  const version = state.versions.find(item => item.id === recording.versionId);
+  const label = streamingSourceLabel(recording.source);
+  const detail = safePlaybackError(cloudPreparationError(error));
+  const song = version ? ' for “' + version.title + '”' : '';
+  eventLog?.record('error', 'Playback', 'Preparation failed' + song + '. ' + detail, undefined, label);
+  if (host && !host.isDestroyed())
+    host.webContents.send('host:show-notice', label + ' · Could not prepare a queued song. ' + detail, 'error', recoveryForMedia(recording.versionId));
+}
+const queuedCloudMedia = new QueuedCloudMedia(async (recording, signal) => {
+  const { versionId, source } = recording;
+  const check = AbortSignal.any([signal, AbortSignal.timeout(300_000)]);
+  // Another request for the current Dropbox recording can share its verified
+  // path. Redownloading it would delete the file used by the live player.
+  const alreadyPlaying = state.requests.some(request => request.id === state.playback?.requestId && request.versionId === versionId);
+  const dropbox = source.provider === 'dropbox'
+    ? (alreadyPlaying ? dropboxCloud?.mediaFor(versionId) : undefined) ?? await dropboxCloud!.prepare(versionId, source, check).catch(error => {
+      // Dropbox publishes its lost authorization before rejecting this download,
+      // fencing future queue work for the same account.
+      if (error instanceof DropboxApiError && error.reason === 'auth') reportCloudPreparationFailure(recording, error);
+      throw error;
+    }) : undefined;
+  const path = source.provider === 'dropbox' ? dropbox!.path : await managedLibrary!.file(source, check);
+  const { identity, fingerprint } = await fingerprintPlaybackMedia(path, check);
+  if (dropbox && dropbox.fingerprint !== fingerprint) throw new Error('The Dropbox video did not pass its integrity check.');
+  if (!await hasMp4MediaBoxes(path, identity)) throw new Error('The video is not a complete MP4. Wait for the download or sync to finish and try again.');
+  check.throwIfAborted();
+  return { media: dropbox ?? { id: versionId, path, fingerprint }, identity };
+}, () => {
+  if (shuttingDown) return;
+  if (!playbackTransition) {
+    try { broadcast(); } catch { /* Preparation is still available to the playback path. */ }
+  } else showAdvance.changed();
+}, reportCloudPreparationFailure);
+function cloudRecording(version: Version | undefined): CloudRecording | undefined {
+  const source = version?.source;
+  if (version && (source?.provider === 'dropbox' || isManagedLibrarySource(source))) return { versionId: version.id, source };
+}
+function connectedRecordingAvailable(version: Version): boolean {
+  if (isManagedLibrarySource(version.source)) return managedLibrary?.available(version.source) === true;
   return version.source?.provider !== 'dropbox' || dropboxCloud?.available(version.source) === true;
 }
 
 function playbackMedia(id: string): StoredMedia | undefined {
-  return dropboxCloud?.mediaFor(id) ?? store.media(id);
+  return managedPlaybackMedia.get(id) ?? dropboxCloud?.mediaFor(id) ?? store.media(id);
 }
 
-function pruneDropboxMedia(): void {
-  if (!playbackTransition) dropboxCloud?.prune(state.requests.find(request => request.id === state.playback?.requestId)?.versionId);
+function pruneConnectedMedia(): void {
+  if (playbackTransition) return;
+  const activeId = state.requests.find(request => request.id === state.playback?.requestId)?.versionId;
+  dropboxCloud?.prune(activeId, queuedCloudMedia.retainedIds());
+  for (const id of managedPlaybackMedia.keys()) if (id !== activeId) managedPlaybackMedia.delete(id);
 }
 
 let communityBrowser: LocalCommunityBrowser | null = null;
@@ -324,7 +401,7 @@ let queueDisplayResetKey = 0;
 function installShowState(next: ShowState, origin: 'desktop' | 'live-queue' = 'desktop'): void {
   const previous = state;
   const sameShow = previous?.showId === next.showId && previous?.hostEpoch === next.hostEpoch;
-  if (!sameShow) queueDisplayResetKey++;
+  if (!sameShow) { queueDisplayResetKey++; photoReview.reset(); }
   state = next;
   if (settings) startIntentFence.observe(state, settings, Date.now());
   if (!sameShow || previous === next) return;
@@ -387,39 +464,44 @@ function recordShowEvents(previous: ShowState, next: ShowState, origin: 'desktop
     eventLog.record('debug', 'Queue', next.manualQueueOrder?.length ? 'Manual rotation order updated.' : 'Automatic rotation order restored.');
 }
 
-const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabled: settings.providerCatalogEnabled, providerCatalogProfiles: settings.providerCatalogProfiles, sourceVisibility: settings.sourceVisibility, policy: state.policy, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist, karaFunConnected: karaFunAccount?.status().state === 'connected' }));
+const providerCatalog = new ProviderCatalogService(() => ({ providerCatalogEnabled: settings.providerCatalogEnabled, providerCatalogProfiles: settings.providerCatalogProfiles, sourceVisibility: settings.sourceVisibility, policy: state.policy, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist, karaFunConnected: karaFunAccountReady(karaFunAccount?.status()) }));
 const youtubeSearch = new YouTubeSearchService(() => ({ ...settings, youtubeSearchEnabled: settings.youtubeSearchEnabled && settings.sourceVisibility.youtube, policy: state.policy }), { resolveExecutable: resolveMediaDownloader });
 // In-flight discovery replies must not reappear after a source is toggled.
 let sourceVisibilityRevision = 0;
-function guestCommunityTracks(tracks: LocalCatalogTrack[]): RemoteCatalogTrack[] {
-  return tracks.flatMap(track => track.youtubeId ? [{ title: track.title, artist: track.artist, rating: 'unrated', discoveryOrigin: 'karaokenerds',
-    metadata: karaokeNerdsSongMetadata(track),
-    source: { provider: 'youtube', videoId: track.youtubeId,
-      ...(track.brandSlug && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(track.brandSlug) ? { brandSlug: track.brandSlug } : {}) } }] : []);
-}
 const guestProviderCatalog: RemoteCatalogProviders = {
   localMetadata: id => libraryMediaMetadata.cachedFor(id, () => store.media(id)),
   localAddedDates: () => libraryMediaMetadata.guestAddedDates(),
   sources: () => {
     const { sourceVisibility } = settings;
     return [
-      ...(sourceVisibility.local ? ['local' as const] : []),
+      ...(sourceVisibility.local || sourceVisibility['google-drive'] && managedLibrary?.connected('google-drive') ||
+        sourceVisibility.ftp && managedLibrary?.connected('ftp') ? ['local' as const] : []),
       ...(sourceVisibility.dropbox && dropboxCloud?.hasSelection() ? ['dropbox' as const] : []),
       ...(sourceVisibility.karaokenerds ? ['karaokenerds' as const] : []),
+      ...(sourceVisibility.karafun && karaFunAccount.guestPremiumAvailable() ? ['karafun' as const] : []),
       ...(sourceVisibility.partytyme && partyTymeAccount.guestPremiumAvailable() ? ['partytyme' as const] : []),
       ...(sourceVisibility.youtube ? ['youtube' as const] : []),
     ];
   },
   generation: source => JSON.stringify([sourceVisibilityRevision,
-    source === 'karafun' ? karaFunAccount.revision() :
+    source === 'karafun' ? [karaFunAccount.revision(), karaFunAccount.guestPremiumGeneration()] :
       source === 'partytyme' ? partyTymeAccount.revision() :
         source === 'karaokenerds' ? [settings.sharedCatalogEnabled, settings.sharedCatalogConfigFile] :
           [settings.youtubeSearchEnabled, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]]),
   async search(source, query, signal): Promise<RemoteCatalogTrack[]> {
     signal.throwIfAborted();
-    // KaraFun validates sign-in and authorizes individual recordings. Neither
-    // confirms an active paid account for advertising its catalog to guests.
-    if (source === 'karafun') return [];
+    if (source === 'karafun') {
+      if (!settings.sourceVisibility.karafun) return [];
+      const rows = await karaFunAccount.guestSearch(query, signal);
+      return rows.map(song => {
+        const recording = { provider: 'karafun', catalog: song.catalog, songId: song.songId } as const;
+        return { title: song.title, artist: song.artist, rating: song.explicit === false ? 'clean' : song.explicit === true ? 'explicit' : 'unrated',
+          source: recording, metadata: projectSongMetadata({ ...PROVIDER_RECORDING_METADATA.karafun, durationSeconds: song.durationSeconds,
+            bpm: song.bpm, musicalKey: song.musicalKey, dateAdded: song.dateAdded, releaseDate: song.releaseDate,
+            isDuet: song.isDuet, explicit: song.explicit, catalogNumber: karaFunCatalogNumber(recording),
+            trackNumber: song.catalog === 'catalog' ? song.songId : undefined }) };
+      });
+    }
     if (source === 'partytyme') {
       if (!settings.sourceVisibility.partytyme || !partyTymeAccount.guestPremiumAvailable()) return [];
       const rows = await partyTymeAccount.search(query, signal);
@@ -438,8 +520,7 @@ const guestProviderCatalog: RemoteCatalogProviders = {
   },
   async pageKaraokeNerds(query, cursor, signal) {
     const result = await searchKaraokeNerds(query, cursor ?? undefined, signal);
-    if (result.status !== 'ready') throw new Error('Karaoke Nerds search is unavailable.');
-    return { tracks: guestCommunityTracks(result.tracks), nextCursor: result.nextCursor ?? null };
+    return guestKaraokeNerdsPage(result, cursor);
   },
 };
 const singerFrames = new SingerScreenFrameHub();
@@ -457,9 +538,9 @@ const singerCapture = new SingerScreenCapture(singerFrames, {
   hasDemand: () => !shuttingDown && (!!settings && settings.hostVisiblePanels.preview && !!host && !host.isDestroyed() && host.isVisible() || singerScreenServer.status().viewers > 0 || !!internetQueue?.screenSharing),
   capture: async () => {
     const window = display;
-    if (!window || window.isDestroyed() || !displayReady) return null;
+    if (!window || window.isDestroyed() || !displayReady || photoClearId) return null;
     const image = await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-    if (window !== display || window.isDestroyed() || !displayReady || image.isEmpty()) return null;
+    if (window !== display || window.isDestroyed() || !displayReady || photoClearId || image.isEmpty()) return null;
     const size = image.getSize(), scale = Math.min(1, 1600 / size.width, 1000 / size.height);
     const scaled = image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)), quality: 'best' });
     return { jpeg: scaled.toJPEG(80), ...scaled.getSize() };
@@ -652,6 +733,9 @@ function playbackFileQuery(generation: string): string {
   return refreshedPlaybackFile?.generation === generation ? refreshedPlaybackFile.query : '';
 }
 let reportedMediaError = '';
+let queuedVideoStart: {
+  generation: string; requestId: string; current: () => boolean; automatic?: 'advance' | 'queued';
+} | null = null;
 let youtubeDownloads: YouTubeDownloads | null = null;
 let youtubeDownloadConfig = '';
 let preparingDownload = false;
@@ -816,9 +900,17 @@ function mediaIsBeingTrashed(path: string): boolean {
 function queueMediaReady(versionId: string): boolean {
   const media = store.media(versionId);
   if (media) return !mediaIsBeingTrashed(media.path) && existsSync(media.path);
-  if (!dropboxCloud?.hasSelection()) return false;
   const version = state.versions.find(item => item.id === versionId);
-  return version?.source?.provider === 'dropbox' && !version.removedFromLibrary && dropboxAvailable(version);
+  return !!version && !version.removedFromLibrary &&
+    (isSingaSource(version.source) || (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source)) && connectedRecordingAvailable(version));
+}
+function queueStageReady(versionId: string): boolean {
+  const version = state.versions.find(item => item.id === versionId);
+  const recording = cloudRecording(version);
+  if (!version || !recording) return queueMediaReady(versionId);
+  // Stage known failures so recovery can defer them and notify their singers.
+  // A transfer still in progress can yield a turn to an already ready recording.
+  return !connectedRecordingAvailable(version) || queuedCloudMedia.status(recording) !== undefined;
 }
 function availableQueueVideo(id: string) {
   const media = store.media(id);
@@ -829,10 +921,13 @@ function availableQueueVideo(id: string) {
     if (file?.isFile() && file.size > 0) return { ...media, ...libraryMediaMetadata.catalogTagFor(media, file) };
   } catch { /* Let an inaccessible file use the normal remote preparation path. */ }
 }
+const recordingFilenames = () => store.mediaFilenames();
+
 function preferExactLocalRecording(remote: Version, snapshot: ShowState): string | undefined {
   if (remote.source?.provider !== 'youtube') return;
   const number = confirmedCommunityRecordings.numberFor(communityRecordingScope(), remote, Date.now());
-  return exactLocalRecording(snapshot, remote, settings, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
+  const local = exactLocalRecording(snapshot, remote, settings, number, () => !!availableQueueVideo(remote.id), availableQueueVideo);
+  return local && !isVersionSuperseded(snapshot.versions, local, { recordingFilenames }) ? local : undefined;
 }
 function downloadStatus() {
   const sources = new Set(state.versions.filter(version => version.source?.provider === 'youtube').map(version => version.id));
@@ -920,6 +1015,24 @@ function syncQueuedDownloads(): void {
       return !media || !mediaIsBeingTrashed(media.path) && !existsSync(media.path);
     }));
 }
+function syncQueuedCloudMedia(): void {
+  if (shuttingDown || !settings || restorePending || restoreRequest) return;
+  const future = orderedFuture(state, settings.rotationMode, Date.now());
+  const pending = state.requests.filter(request => request.status === 'pending');
+  const versions = new Map(state.versions.map(version => [version.id, version]));
+  const candidates = new Map<string, CloudRecording>();
+  for (const request of [...future, ...pending]) {
+    if (candidates.has(request.versionId)) continue;
+    const version = versions.get(request.versionId);
+    const recording = cloudRecording(version);
+    if (!version || !recording || recording.source.provider === 'ftp' && clearingTransferCache ||
+        !isVersionAllowed(state, version.id, settings) || !connectedRecordingAvailable(version)) continue;
+    candidates.set(version.id, recording);
+    if (candidates.size === 3) break;
+  }
+  const stagedId = future.find(request => request.id === state.stagedRequestId)?.versionId;
+  queuedCloudMedia.reconcile([...candidates.values()], stagedId);
+}
 function playableBumpers(): BumperTrack[] {
   return [...(settings.includeBuiltInBumpers ? builtInBumpers : []), ...(bumperCatalog?.forPlayback() ?? [])];
 }
@@ -940,46 +1053,105 @@ const automaticBumper = new AutomaticBumper(automaticBumperEligible, stillEligib
 const showAdvance = new ShowAdvance(reason => {
   const request = state?.requests.find(item => item.id === state.stagedRequestId);
   const version = state?.versions.find(item => item.id === request?.versionId);
+  const recording = cloudRecording(version);
   const media = request && store?.media(request.versionId);
   const mediaPresent = !!media && existsSync(media.path);
-  let error: string | undefined, recovery: MediaRecovery | undefined;
+  let ready = mediaPresent;
+  let error: string | undefined, recovery: MediaRecovery | undefined, recordingFailed: true | undefined;
+  const manualSinga = isSingaSource(version?.source);
+  const unavailable = version && queuedSourceProblem(version);
   if (request && !isVersionAllowed(state, request.versionId, settings)) error = 'The next song is blocked by the show policy. Review the queue and press Play.';
-  if (version?.source?.provider === 'karafun') {
+  else if (unavailable) {
+    ready = false;
+    if (!unavailable.preparing) ({ error, mediaRecovery: recovery, recordingFailed } = unavailable);
+  } else if (version?.source?.provider === 'karafun') {
     const failed = karaFunHost?.status().find(item => item.versionId === version.id && item.phase === 'failed');
-    if (karaFunAccount?.status().state !== 'connected') error = 'Sign in to KaraFun in Sources, then press Play to continue.';
-    else if (failed) error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.';
-    else if (media && !mediaPresent) error = 'The prepared KaraFun recording is missing. Retry its preparation in Sources, then press Play.';
+    if (failed) { error = failed.message || 'The next KaraFun song could not be prepared. Retry it in Sources.'; recordingFailed = true; }
+    else if (media && !mediaPresent) { error = 'The prepared KaraFun recording is missing. Retry its preparation in Sources, then press Play.'; recordingFailed = true; }
+    if (recordingFailed) recovery = recoveryForMedia(version.id);
   } else if (version?.source?.provider === 'partytyme') {
     const failed = partyTymeHost?.status().find(item=>item.versionId===version.id&&item.phase==='failed');
-    if(partyTymeAccount?.status().state!=='connected'||!partyTymeAccount.status().premium)error='Connect Party Tyme Premium in Sources, then press Play.';
-    else if(failed)error=failed.message||'Party Tyme preparation failed. Retry in Sources.';
-    else if(media&&!mediaPresent)error='The prepared Party Tyme video is missing. Retry in Sources.';
+    if (failed) { error = failed.message || 'Party Tyme preparation failed. Retry in Sources.'; recordingFailed = true; }
+    else if (media && !mediaPresent) { error = 'The prepared Party Tyme video is missing. Retry in Sources.'; recordingFailed = true; }
+    if (recordingFailed) recovery = recoveryForMedia(version.id);
   } else if (version?.source?.provider === 'youtube') {
     const failed = queuedDownloads.snapshot().failures.find(item => item.versionId === version.id);
-    if (failed) error = 'The next video could not download. Retry the download, then press Play.';
+    if (failed) error = failed.message || 'The next video could not download.';
     else if (media && !mediaPresent) error = 'The saved video is missing. Download it again, then press Play.';
-    if (error) recovery = recoveryForMedia(version.id);
-  } else if (request && (!media || !existsSync(media.path))) {
-    error = 'The next song file is unavailable. Relink it, then press Play.';
+    if (error) { recordingFailed = true; recovery = recoveryForMedia(version.id); }
+  } else if (version && recording) {
+    const preparation = queuedCloudMedia.status(recording);
+    ready = preparation?.phase === 'ready';
+    if (preparation?.phase === 'failed') {
+      error = cloudPreparationError(preparation.error);
+      recovery = recoveryForMedia(version.id);
+      recordingFailed = true;
+    }
+  } else if (manualSinga) {
+    // The host starts the browser turn deliberately; it has no Booth media file.
+    ready = false;
+  } else if (request && !mediaPresent) {
+    error = 'The saved song file is unavailable. Relink it to try again.';
     recovery = recoveryForMedia(request.versionId);
+    recordingFailed = true;
   }
   return { enabled: !!(reason === 'queued' ? settings?.autoStartQueued : settings?.autoAdvance) &&
-      !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest,
+      !settings?.hostSetupPending && !shuttingDown && !outputRecovery && !restorePending && !restoreRequest &&
+      request?.playbackDeferredAt === undefined && !manualSinga,
     playing: !!state?.playback, requestId: request?.id ?? null, notBeforeMs: state?.nextStartAtMs ?? 0,
-    ready: !!request && mediaPresent && requestSingersAvailable(state, request, Date.now()) && !error,
-    ...(error ? { error, mediaRecovery: recovery } : {}) };
+    ready: !!request && ready && requestSingersAvailable(state, request, Date.now()) && !error,
+    ...(error ? { error, mediaRecovery: recovery, recordingFailed } : {}) };
 }, async (requestId, current) => {
   const intent = startIntentFence.capture(state, settings, Date.now());
   await ensureSingerDisplayReady(false);
   if (!current() || intent?.requestId !== requestId || !startIntentFence.current(state, settings, Date.now(), intent)) return { ok: false, error: 'The next song changed. Review the queue and press Play.' };
   return executeHostCommand({ type: 'start', generationId: randomUUID() }, false, null, current);
-}, (message, preparing, recovery) => {
+}, reportQueuedStartProblem, undefined, deferStagedPlayback);
+function safePlaybackError(message: string): string {
+  const firstLine = message.split(/[\r\n]/, 1)[0].replace(/https?:\/\/\S+/gi, '[URL]')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\|\/(?:home|Users|var|tmp|mnt|Volumes|media)\/)[^"'<>\r\n]*/g, '[path]');
+  return /\b(?:authorization|bearer|password|cookie|access.token|refresh.token|api.key)\s*[:= ]/i.test(firstLine)
+    ? 'The source could not prepare this song.' : firstLine.slice(0, 400);
+}
+function reportQueuedStartProblem(message: string, preparing?: true, recovery?: MediaRecovery, requestId?: string, deferred?: true): void {
+  let notice = message;
   if (!preparing) {
-    eventLog?.record('error', 'Playback', 'The automatic start stopped. Review the queued song and the playback notice.');
-    bumperError = message; publishBumper();
+    const request = state.requests.find(item => item.id === (requestId ?? state.stagedRequestId));
+    const versionId = recovery?.versionId ?? request?.versionId;
+    const version = state.versions.find(item => item.id === versionId);
+    const source = version ? version.discoveryOrigin === 'karaokenerds' ? 'Karaoke Nerds' : version.source ? streamingSourceLabel(version.source)
+      : store.media(version.id)?.dropbox ? 'Dropbox' : 'Filesystem' : undefined;
+    // Keep host-facing error detail, excluding raw stack frames and credentials
+    // from unexpected system or provider failures.
+    const detail = safePlaybackError(message);
+    const title = version?.title ? `“${version.title}”` : undefined;
+    const explanation = [detail, deferred && 'Moved to the end of the queue.'].filter(Boolean).join(' ');
+    notice = [!recovery && title, source, explanation].filter(Boolean).join(' · ');
+    eventLog?.record('error', 'Playback', [title, explanation].filter(Boolean).join(' · '), undefined, source);
+    if (!deferred) { bumperError = notice; publishBumper(); }
   }
-  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', message, preparing ? 'info' : 'error', recovery);
-});
+  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', notice, preparing ? 'info' : 'error', recovery);
+}
+function deferStagedPlayback(requestId: string, generationId?: string): PlaybackDeferral | undefined {
+  if (shuttingDown || restorePending || restoreRequest || outputRecovery) return;
+  const now = Date.now();
+  const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch,
+    expectedRevision: state.revision, actor: { role: 'host', id: 'playback-recovery' },
+    command: { type: 'deferPlayback', requestId, ...(generationId ? { generationId } : {}) } }, settings, now);
+  if (!result.outcome.ok) return;
+  const next = stageNextApproved(result.state, settings, now, queueStageReady);
+  store.save(next);
+  installShowState(next);
+  if (generationId) {
+    verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activePartyTyme = null;
+    bumper?.karaokeEnded();
+  }
+  try { broadcast(); } catch { /* The recovered queue has already been saved. */ }
+  const waiting = orderedFuture(next, settings.rotationMode, now).some(request =>
+    request.status === 'accepted' && request.playbackDeferredAt === undefined &&
+    requestSingersAvailable(next, request, now) && isVersionAllowed(next, request.versionId, settings));
+  return next.stagedRequestId || waiting ? 'continue' : 'held';
+}
 async function startLaunchBumper(): Promise<void> {
   if (!startupBumperPending || !displayReady || shuttingDown || settings.hostSetupPending) return;
   startupBumperPending = false;
@@ -1113,7 +1285,7 @@ function queueDisplaySnapshot(surface: 'venue' | 'intermission'): SingerQueueDis
   const showSongsSung = venue ? settings.showQueueDisplaySongsSung : settings.showIntermissionSongsSung;
   const now = Date.now();
   const queue = projectSingerQueue(state, settings, now, { content, showPoints, showSongsSung }, (id, provider) => {
-    if (provider === 'karafun' && karaFunAccount?.status().state !== 'connected') return false;
+    if (provider === 'karafun' && !karaFunAccountReady(karaFunAccount?.status())) return false;
     if (provider === 'partytyme') {
       const account = partyTymeAccount?.status();
       if (account?.state !== 'connected' || !account.premium) return false;
@@ -1226,12 +1398,13 @@ function effectiveApplauseVolume(): number {
 function broadcast(): void {
   if (shuttingDown) return;
   startIntentFence.observe(state, settings, Date.now());
-  if (!autoStageSuspended) {
-    const prepared = stageNextApproved(state, settings, Date.now(), queueMediaReady);
+  if (!autoStageSuspended && !showAdvance.hasStagedFailure()) {
+    const prepared = stageNextApproved(state, settings, Date.now(), queueStageReady);
     if (prepared !== state) { store.save(prepared); installShowState(prepared); }
   }
+  syncQueuedCloudMedia();
   refreshAvailabilityDeadline();
-  pruneDropboxMedia();
+  pruneConnectedMedia();
   publishTimeline();
   if (host && !host.isDestroyed()) host.webContents.send('host:state', state);
   publishDisplay();
@@ -1269,7 +1442,7 @@ function publishDisplay(): void {
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
   const media = version && playbackMedia(version.id);
   const singer = request && singerNames(performerIds(request));
-  const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube' || version.source.provider === 'dropbox');
+  const adjustableVideo = !!media && (!version?.source || version.source.provider === 'youtube' || version.source.provider === 'dropbox' || isManagedLibrarySource(version.source));
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
     trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint || version.id),
@@ -1292,8 +1465,8 @@ function publishDisplay(): void {
   const native = currentNativeKaraFun();
   const backdrop = native ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
   const partyReady = playback && activePartyTyme?.generation === playback.generationId && activePartyTyme.versionId === version?.id && activePartyTyme.revision === partyTymeAccount?.revision() && partyTymeAccount.status().state === 'connected';
-  const dropboxReady = !media?.dropbox || verifiedPlayback?.generation === playback?.generationId;
-  const current = playback && request && version && media && dropboxReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
+  const fileReady = !(media?.dropbox || isManagedLibrarySource(version?.source)) || verifiedPlayback?.generation === playback?.generationId;
+  const current = playback && request && version && media && fileReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) ? { generation: playback.generationId, status: playback.status,
     kind: native ? 'karafun' : 'video',
     ...(native ? { karaFun: { timing: native.media.kit.timing, durationSeconds: native.media.kit.timing.durationSeconds,
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
@@ -1301,7 +1474,8 @@ function publishDisplay(): void {
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
-  display.webContents.send('display:state', { playback: current, queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily,
+  const external = playback && isSingaSource(version?.source) && version ? { title: version.title, singer: singer || '' } : undefined;
+  display.webContents.send('display:state', { playback: current, ...(external ? { externalPlayback: external } : {}), queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -1310,10 +1484,12 @@ function publishDisplay(): void {
 }
 // The state transition and completion history are committed together. A renderer
 // callback from an older generation must never consume the current singer's turn.
-function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: ControlQueueEnvelope): ReturnType<typeof applyCommand>['outcome'] {
+function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: ControlQueueEnvelope, browserTurn = false): ReturnType<typeof applyCommand>['outcome'] {
+  const sourceBlock = !browserTurn && singaTransportError(state, command);
+  if (sourceBlock) return { ok: false, code: 'INVALID_STATE', message: sourceBlock, revision: state.revision };
   const previousGeneration = state.playback?.generationId;
   const expected = control ?? { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision };
-  const result = applyCommand(state, { ...expected, actor: { role: actor, id: control ? 'local-cli' : actor }, command }, settings, Date.now(),
+  const result = applyCommand(state, { ...expected, actor: { role: actor, id: control ? 'local-cli' : actor }, command }, { ...settings, recordingFilenames }, Date.now(),
     { songSeenBefore: version => store.songSeenBefore(version) }, preferExactLocalRecording);
   // Returning a saved CLI receipt must not repeat any post-commit effects.
   if (result.state === state) return result.outcome;
@@ -1329,8 +1505,13 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
         outcome: command.type === 'complete' ? 'completed' : 'skipped', at: new Date().toISOString() };
     }
   }
-  store.save(result.state, [], history);
+  const deletedSinger = result.outcome.ok && command.type === 'deleteSinger' ? command.singerId : null;
+  if (deletedSinger) store.deleteSinger(result.state, deletedSinger);
+  else store.save(result.state, [], history);
   installShowState(result.state);
+  if (deletedSinger) {
+    try { internetQueue?.forgetSinger(deletedSinger); } catch { /* The committed guest access is already revoked. */ }
+  }
   if (result.outcome.ok && (command.type === 'pause' || command.type === 'stop' || command.type === 'release')) { showAdvance.cancel(); cancelPendingPlayback(); }
   if (result.outcome.ok && command.type === 'stop') localShowPresence?.stopShow();
   if (result.outcome.ok && command.type === 'release') autoStageSuspended = true;
@@ -1346,7 +1527,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
 
 function commitCatalogRequest(input: unknown, discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds') {
     if(shuttingDown)return {ok:false,error:'The application is closing.'};
-    const planned=catalogRequest(state,input,settings,{versionId:randomUUID(),commandId:randomUUID()},Date.now(),
+    const planned=catalogRequest(state,input,{ ...settings, recordingFilenames },{versionId:randomUUID(),commandId:randomUUID()},Date.now(),
       { songSeenBefore: version => store.songSeenBefore(version) }, discoveryOrigin, preferExactLocalRecording);
     if(!planned.result.ok)return planned.result;
     if(planned.state === state)return planned.result;
@@ -1597,6 +1778,11 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
       .catch(() => dialog.showErrorBox('Release notes unavailable', 'Booth could not open the release notes in your browser.'));
     return;
   }
+  if (action === 'getMobileApp') {
+    void shell.openExternal(new URL('#mobile', boothReleasePage).href)
+      .catch(() => dialog.showErrorBox('Mobile page unavailable', 'KaraBooth could not open the mobile download page in your browser.'));
+    return;
+  }
   if (action === 'showHostWindow') { showHostWindow(); return; }
   if (action === 'zoomIn' || action === 'zoomOut' || action === 'resetZoom') {
     void settingsUpdates.run(() => {
@@ -1711,7 +1897,7 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
   if (changingOutput || !proposed.autoAdvance && showAdvance.isArmed('advance') ||
       !proposed.autoStartQueued && showAdvance.isArmed('queued')) showAdvance.cancel();
   if (changingOutput && playbackTransition) throw new Error('Wait for the current playback transition.');
-  if (changingOutput) { playbackTransition = true; publishBumper(); }
+  if (changingOutput) { queuedVideoStart = null; playbackTransition = true; publishBumper(); }
   try {
     if (changingOutput) {
       const wasAvailable = bumper?.isOutputAvailable();
@@ -1874,9 +2060,9 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
   if (!exact()) return { role, show: coHostShow(), outcome: 'conflict' };
   const savedLibrary = () => {
     const sources = guestProviderCatalog.sources();
-    return visibleVersions(state, settings).filter(version => {
+    return searchableVersions(state, { ...settings, recordingFilenames }).filter(version => {
       const provider = sourceForVersion(version);
-      return sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
+      return provider !== 'singa' && sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (provider !== 'karafun' && provider !== 'partytyme' || sources.includes(provider));
     });
   };
@@ -1936,7 +2122,7 @@ const operateCoHost: CoHostAuthority = async (role, authorized, command) => {
       const query = normalizeGuestCatalogQuery(command.query);
       const songs = query ? savedLibrary().filter(version => matchesCatalogQuery(version, query)).slice(0, 50).map(version => ({
         id: version.id, title: coHostText(version.title, 500, 'Unknown song'), artist: coHostText(version.artist, 500),
-        source: sourceForVersion(version),
+        source: guestSourceForVersion(version),
       })) : [];
       return { ...result(true), songs };
     }
@@ -2123,9 +2309,16 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
         partyTyme: retainedProviderCacheDirectory('partytyme') });
     case 'providers.status': {
       const partyTyme = partyTymeAccount?.status();
+      const sources = managedLibrary?.status([]).sources;
+      const cloudSource = (source: ManagedLibrarySourceState | undefined) =>
+        ({ supported: source?.supported ?? false, connected: source?.connected ?? false, indexedTracks: source?.count ?? 0 });
       return {
         karaFun: { state: karaFunAccount?.status().state ?? 'unavailable' },
         partyTyme: { state: partyTyme?.state ?? 'unavailable', premium: partyTyme?.premium === true },
+        singa: { mode: 'browser', savedTracks: state.versions.filter(version => !version.removedFromLibrary && isSingaSource(version.source)).length },
+        dropbox: dropboxCloud?.connectionStatus() ?? { state: 'unavailable', folderSelected: false },
+        googleDrive: cloudSource(sources?.['google-drive']),
+        ftp: cloudSource(sources?.ftp),
         enabledSources: settings.sourceVisibility,
       };
     }
@@ -2167,8 +2360,8 @@ async function reconcileLocalControl(): Promise<void> {
     applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);
-      const saved = visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility) && dropboxAvailable(version) &&
-        (version.source?.provider !== 'karafun' || karaFunAccount?.status().state === 'connected') &&
+      const saved = searchableVersions(state, { ...settings, recordingFilenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
+        (version.source?.provider !== 'karafun' || karaFunAccountReady(karaFunAccount?.status())) &&
         (version.source?.provider !== 'partytyme' || partyTymeAccount?.status().state === 'connected'));
       return projectControlLibrary(state, saved, query);
     },
@@ -2195,6 +2388,7 @@ function createHost(): void {
   host = new BrowserWindow({ width: 1440, height: 900, minWidth: 780, minHeight: 600, title: BOOTH_PRODUCT_NAME, icon: applicationIcon,
     show: !startupSplash,
     webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+      additionalArguments: ['--tpv-host-workspace'],
       zoomMode: 'isolated', zoomFactor: settings.hostZoom / 100 } });
   const window = host;
   restrictWindow(window);
@@ -2339,7 +2533,8 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     singerCapture.invalidate(); outputRecovery = null;
     fullscreen.close(); if (displayFullscreen === fullscreen) displayFullscreen = null;
     if (display !== window) return;
-    display = null; displayReady = false; trackAdjustments.outputLost(); displayId = null; displayOutputIds.clear(); applauseOutput.clear(); photoOutput.clear();
+    display = null; displayReady = false; trackAdjustments.outputLost(); displayId = null; displayOutputIds.clear(); applauseOutput.clear();
+    photoClearId = undefined; photoReview.clearDisplay();
     if (!shuttingDown) refreshApplicationMenu();
     automaticBumper.cancel(); showAdvance.cancel(); bumperOutput?.displayDestroyed(); void bumper?.setOutputAvailable(false).catch(error => { bumperError = String(error); publishBumper(); });
     if (pauseForOutputLoss()) warnDisplayLoss(); publishBumper();
@@ -2425,52 +2620,56 @@ function requestApplause(actor: Actor, commandId: string, showId: string, hostEp
   return work;
 }
 
-const photoInFlight = new Map<string, { fingerprint: string; work: Promise<Outcome> }>();
-function requestPhoto(singerId: string, commandId: string, showId: string, hostEpoch: string, expectedRevision: number,
-  dataUrl: string, stillAuthorized: () => boolean): Promise<Outcome> {
+async function requestPhoto(singerId: string, commandId: string, showId: string, hostEpoch: string, expectedRevision: number,
+  dataUrl: string, stillAuthorized: () => boolean, onDisplayed: () => void, live?: true): Promise<Outcome> {
   const photoHash = createHash('sha256').update(dataUrl).digest('hex');
   const fingerprint = JSON.stringify([singerId, showId, hostEpoch, expectedRevision, photoHash]);
-  const existing = photoInFlight.get(commandId);
-  if (existing) return existing.fingerprint === fingerprint ? existing.work :
-    Promise.resolve({ ok: false, code: 'COMMAND_ID_REUSED', message: 'Command ID was reused with different content', revision: state.revision });
   const envelope = { commandId, showId, hostEpoch, expectedRevision, actor: { role: 'singer' as const, id: singerId },
     command: { type: 'photo' as const, photoHash } };
   const preview = applyCommand(state, envelope, settings, Date.now());
-  if (!preview.outcome.ok || state.receipts.some(receipt => receipt.id === commandId)) return Promise.resolve(preview.outcome);
-  const work = (async (): Promise<Outcome> => {
-    try {
-      if (shuttingDown || !stillAuthorized()) return { ok: false, code: 'UNAVAILABLE', message: 'Photo sharing is unavailable.', revision: state.revision };
-      // A photo earns points only when it is sent to an actual visible display.
-      await ensureSingerDisplayReady();
-      if (!stillAuthorized() || state.showId !== showId || state.hostEpoch !== hostEpoch)
-        return { ok: false, code: 'UNAVAILABLE', message: 'The show is no longer available.', revision: state.revision };
-      const ready = applyCommand(state, { ...envelope, expectedRevision: state.revision }, settings, Date.now());
-      if (!ready.outcome.ok) return ready.outcome;
-      await photoOutput.show(dataUrl);
-      if (!stillAuthorized() || state.showId !== showId || state.hostEpoch !== hostEpoch)
-        return { ok: false, code: 'UNAVAILABLE', message: 'The show is no longer available.', revision: state.revision };
-      const result = applyCommand(state, { ...envelope, expectedRevision: state.revision }, settings, Date.now());
-      if (!result.outcome.ok) return result.outcome;
-      const receipt = result.state.receipts.find(item => item.id === commandId);
-      const originalReceipt = preview.state.receipts.find(item => item.id === commandId);
-      if (!receipt || !originalReceipt) throw new Error('Could not record the photo.');
-      receipt.fingerprint = originalReceipt.fingerprint;
-      store.save(result.state);
-      installShowState(result.state);
-      writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
-      const sender = state.singers.find(singer => singer.id === singerId)?.name;
-      eventLog?.record('info', 'Show', sender ? '"' + sender + '" shared a photo on the singer display.' : 'A photo appeared on the singer display.');
-      try { broadcast(); } catch { /* The photo award is already committed. */ }
-      return result.outcome;
-    } catch (error) {
-      return { ok: false, code: 'PHOTO', message: error instanceof Error ? error.message : 'Could not show the photo.', revision: state.revision };
-    }
-  })();
-  photoInFlight.set(commandId, { fingerprint, work });
-  void work.finally(() => photoInFlight.delete(commandId)).catch(() => {});
-  return work;
+  if (!preview.outcome.ok || state.receipts.some(receipt => receipt.id === commandId)) return preview.outcome;
+  const originalFingerprint = preview.state.receipts.find(item => item.id === commandId)?.fingerprint;
+  const singer = state.singers.find(item => item.id === singerId)?.name;
+  if (!originalFingerprint || !singer)
+    return { ok: false, code: 'PHOTO', message: 'This photo could not be submitted.', revision: state.revision };
+  const authorized = () => !shuttingDown && state.showId === showId && state.hostEpoch === hostEpoch && stillAuthorized();
+  try {
+    const submission: Parameters<DesktopPhotoReview['submit']>[0] = {
+      commandId, singerId, singer, dataUrl, fingerprint, authorized,
+      present: async (clean, current) => {
+        if (live) {
+          if (!display || display.isDestroyed() || !displayReady)
+            throw new Error('The singer display is closed. Ask the host to open it or send your photo for review.');
+        } else await ensureSingerDisplayReady();
+        if (!current()) throw new Error('The photo is no longer available for display.');
+        const command = { ...envelope, expectedRevision: state.revision };
+        const ready = applyCommand(state, command, settings, Date.now());
+        if (!ready.outcome.ok) throw new Error(ready.outcome.message);
+        await photoOutput.show(clean);
+        if (!current()) throw new Error('The photo is no longer available for display.');
+        const result = applyCommand(state, { ...command, expectedRevision: state.revision }, settings, Date.now());
+        if (!result.outcome.ok) throw new Error(result.outcome.message);
+        const receipt = result.state.receipts.find(item => item.id === commandId);
+        if (!receipt) throw new Error('Could not record the photo.');
+        receipt.fingerprint = originalFingerprint;
+        store.save(result.state);
+        installShowState(result.state);
+        try { onDisplayed(); } catch { /* The display and award are already committed. */ }
+        writeShowReport(reports => reports.engagement(showId, 'photo', commandId, Date.now()));
+        eventLog?.record('info', 'Show', live ? 'A live photo appeared on the singer display.' : 'A reviewed photo appeared on the singer display.');
+        try { broadcast(); } catch { /* The photo award is already committed. */ }
+      },
+    };
+    if (live) await photoReview.showLive(submission, normalizeGuestPhoto);
+    else photoReview.submit(submission, normalizeGuestPhoto);
+    return { ok: true, revision: state.revision };
+  } catch (error) {
+    return { ok: false, code: 'PHOTO', message: error instanceof Error ? error.message : 'Could not submit the photo.', revision: state.revision };
+  }
 }
 function hostPlayPause(authorized = () => true): Promise<TransportResult> {
+  if (singaRecording(state, state.playback?.requestId)) return Promise.resolve({ ok: false, error: 'Use Singa’s browser and the local Singa turn controls.' });
+  queuedVideoStart = null;
   showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; autoStageSuspended = false;
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
   const playbackIntent = state.playback ? { ...state.playback } : null;
@@ -2498,13 +2697,119 @@ function hostPlayPause(authorized = () => true): Promise<TransportResult> {
     if (!current()) return { ok: false, error: 'Playback was cancelled.' };
     if (generation ? state.playback?.generationId !== generation || state.playback.status !== 'paused' : !startIntentFence.current(state, settings, Date.now(), startIntent))
       return { ok: false, error: 'The selected track changed while opening the player. Review the queue and press Play again.' };
-    return executeHostCommand(generation ? { type: 'resume' } : { type: 'start', generationId: randomUUID() }, true, recoveryIntent, undefined, current);
+    if (generation) return executeHostCommand({ type: 'resume' }, true, recoveryIntent, undefined, current);
+    let requestId = stagedId;
+    const attempts = state.requests.filter(request => request.status === 'accepted' || request.status === 'staged').length;
+    for (let remaining = attempts; requestId && remaining > 0; remaining--) {
+      const result = await executeHostCommand({ type: 'start', generationId: randomUUID() }, true, recoveryIntent, undefined, current);
+      if (!current() || !result.recordingFailed || result.preparing) return result;
+      const deferred = deferStagedPlayback(requestId);
+      if (!deferred) return result;
+      reportQueuedStartProblem(result.error || 'Could not prepare this recording.', undefined, result.mediaRecovery, requestId, true);
+      if (deferred === 'held') return { ...result, noticeReported: true };
+      requestId = state.stagedRequestId;
+      if (!requestId) {
+        showAdvance.arm();
+        return { ok: false, preparing: true, noticeReported: true };
+      }
+    }
+    return { ok: false, error: 'Press Play to start another queued song.', noticeReported: true };
   });
 }
+function addSingaSong(input: unknown): SingaResult {
+  if (shuttingDown || restorePending || restoreRequest) return { ok: false, error: 'Wait for the current show operation to finish.' };
+  if (!settings.sourceVisibility.singa) return { ok: false, error: 'Enable Singa in Sources before saving a song.' };
+  const parsed = parseSingaSongInput(input);
+  if (!parsed) return { ok: false, error: 'Enter a shared Singa song link, title and artist.' };
+  const existing = state.versions.find(version => !version.removedFromLibrary &&
+    isSingaSource(version.source) && version.source.songUrl === parsed.songUrl);
+  if (existing) return { ok: true, versionId: existing.id };
+  const id = randomUUID();
+  const result = perform({ type: 'addVersion', version: {
+    id, title: parsed.title, artist: parsed.artist, rating: 'unrated',
+    source: { provider: 'singa', songUrl: parsed.songUrl },
+  } });
+  return result.ok ? { ok: true, versionId: id } : { ok: false, error: result.message };
+}
+
+function startSingaTurn(requestId: unknown): Promise<SingaResult> {
+  if (!shortString(requestId)) return Promise.resolve({ ok: false, error: 'Choose the staged Singa request.' });
+  return hostTransport.run('playPause', async current => {
+    const recording = singaRecording(state, requestId);
+    if (!recording || state.stagedRequestId !== requestId || state.playback)
+      return { ok: false, error: 'The staged Singa request changed. Review the rotation.' };
+    if (shuttingDown || restorePending || restoreRequest || playbackTransition || youtubeAudioGate.playbackBlocked() || youtubeAudioGate.bumperStartPending())
+      return { ok: false, error: 'Finish the current player or show operation before starting Singa.' };
+    const policyError = startPolicyError(state, { type: 'start' }, requestId, settings);
+    if (policyError) return { ok: false, error: policyError };
+    const intent = startIntentFence.capture(state, settings, Date.now());
+    const stillCurrent = () => current() && !shuttingDown && !state.playback &&
+      startIntentFence.current(state, settings, Date.now(), intent);
+    showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
+    playbackTransition = true;
+    publishBumper();
+    try {
+      // Stop Booth audio before the user takes over in the external player.
+      await bumper?.karaokeStarting();
+      if (!stillCurrent()) return { ok: false, error: 'The staged Singa request changed.' };
+      const generationId = randomUUID();
+      const result = perform({ type: 'start', generationId }, 'host', undefined, true);
+      if (!result.ok) return { ok: false, error: result.message };
+      try {
+        await shell.openExternal(recording.source.songUrl);
+      } catch {
+        if (singaFinishCommand(state, { generationId, outcome: 'return' })) perform({ type: 'stop' }, 'host', undefined, true);
+        return { ok: false, error: 'Could not open Singa in your browser. The request remains in the rotation.' };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Could not start the Singa browser turn. Check the current player and try again.' };
+    } finally {
+      if (!state.playback) bumper?.karaokeEnded();
+      playbackTransition = false;
+      publishBumper();
+      publishDisplay();
+    }
+  });
+}
+
+async function openActiveSinga(generationId: unknown): Promise<SingaResult> {
+  const playback = state.playback;
+  const recording = typeof generationId === 'string' && playback && playback.generationId === generationId && singaRecording(state, playback.requestId);
+  if (!recording || shuttingDown || playbackTransition) return { ok: false, error: 'This Singa turn is no longer active.' };
+  try {
+    await shell.openExternal(recording.source.songUrl);
+    return { ok: true };
+  } catch { return { ok: false, error: 'Could not open Singa in your browser.' }; }
+}
+
+function finishSingaTurn(input: unknown): SingaResult {
+  if (shuttingDown || playbackTransition || hostTransport.busy())
+    return { ok: false, error: 'Wait for the current player operation.' };
+  const command = singaFinishCommand(state, input);
+  if (!command) return { ok: false, error: 'This Singa turn is no longer active.' };
+  const generation = state.playback?.generationId;
+  const request = state.requests.find(item => item.id === state.playback?.requestId);
+  const version = singaRecording(state, request?.id);
+  const showId = state.showId;
+  const result = perform(command, command.type === 'complete' ? 'engine' : 'host', undefined, true);
+  if (result.ok && command.type === 'complete' && generation && request && version) {
+    writeShowReport(reports => reports.recordExternalCompletion(showId, {
+      generation, version, singerIds: performerIds(request),
+    }, Date.now()));
+  }
+  // The local host has explicitly confirmed the external player is silent.
+  if (result.ok && generation && command.type !== 'stop') void automaticBumper.acknowledge(generation);
+  return result.ok ? { ok: true } : { ok: false, error: result.message };
+}
+
 function hostPlayNow(versionId: string): Promise<TransportResult> {
+  if (singaRecording(state, state.playback?.requestId) || isSingaSource(state.versions.find(item => item.id === versionId)?.source))
+    return Promise.resolve({ ok: false, error: 'Finish the active Singa performance or add the Singa song to the rotation and start its browser turn.' });
   if (shuttingDown || playbackTransition || hostTransport.busy() || playbackTimeline.snapshot().seeking)
     return Promise.resolve({ ok: false, error: 'Wait for the current playback action to finish.' });
   if (!isVersionAllowed(state, versionId, settings)) return Promise.resolve({ ok: false, error: 'The song is unavailable under the current show policy.' });
+  if (isVersionSuperseded(state.versions, versionId, { recordingFilenames })) return Promise.resolve({ ok: false, error: SUPERSEDED_RECORDING });
   if (!queueMediaReady(versionId)) {
     const version = state.versions.find(item => item.id === versionId);
     return Promise.resolve(fileProblem(versionId, version?.source?.provider === 'dropbox'
@@ -2540,11 +2845,13 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
     }
     if (!version || !isVersionAllowed(state, version.id, settings))
       return { ok: false, error: 'The song is unavailable under the current show policy.' };
+    if (isVersionSuperseded(state.versions, version.id, { recordingFilenames })) return { ok: false, error: SUPERSEDED_RECORDING };
     if (shortString(input)) {
       const localId = preferExactLocalRecording(version, state);
       if (localId) return hostPlayNow(localId);
     }
-    if (queueMediaReady(version.id) || !version.source || version.source.provider === 'dropbox') return hostPlayNow(version.id);
+    if (queueMediaReady(version.id) || !version.source || version.source.provider === 'dropbox' || isManagedLibrarySource(version.source))
+      return hostPlayNow(version.id);
     const source = version.source.provider;
     let prepared: Promise<void>;
     if (source === 'youtube') {
@@ -2568,6 +2875,11 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
         return { ok: true, versionId: version.id, notice: 'Song saved to the library. Choose Play Song Now again to start it.' };
       if (ready) {
         if (queueMediaReady(version.id)) return hostPlayNow(version.id);
+        const sourceProblem = queuedSourceProblem(version);
+        if (sourceProblem) return { ...sourceProblem, versionId: version.id };
+        const failure = (source === 'karafun' ? karaFunHost.status() : source === 'partytyme' ? partyTymeHost.status() : [])
+          .find(item => item.versionId === version.id && item.phase === 'failed');
+        if (failure?.message) return { ...fileProblem(version.id, failure.message), versionId: version.id };
         return { ...fileProblem(version.id, 'This song could not be prepared.'), versionId: version.id };
       }
     }
@@ -2577,11 +2889,13 @@ async function hostPlayLibrarySong(input: unknown): Promise<TransportResult & { 
   }
 }
 function restartCurrentTrack(): Promise<TransportResult> {
+  if (singaRecording(state, state.playback?.requestId)) return Promise.resolve({ ok: false, error: 'Restart the song in the Singa player.' });
   const recoveryIntent = outputRecovery ? { ...outputRecovery } : null;
   return hostTransport.run('restart', async current => {
     if (shuttingDown || playbackTransition || !displayReady || !display || display.isDestroyed()) return { ok: false, error: 'The singer player is not ready. Open it and resume the song before restarting.' };
     const generation = state.playback?.generationId;
     if (!generation) return { ok: false, error: 'There is no active song to restart.' };
+    queuedVideoStart = null;
     timelineState();
     const result = await playbackTimeline.seek({ generation, position: 0 });
     if (!current()) return { ok: false, error: 'Playback was cancelled.' };
@@ -2613,6 +2927,8 @@ function validateCommand(value: unknown): Command | null {
       return shortString(value.singerId) && shortString(value.name) ? { type: 'renameSinger', singerId: value.singerId, name: value.name } : null;
     case 'removeSinger':
       return shortString(value.singerId) ? { type: 'removeSinger', singerId: value.singerId } : null;
+    case 'deleteSinger':
+      return shortString(value.singerId) ? { type: 'deleteSinger', singerId: value.singerId } : null;
     case 'request':
     case 'editRequest': {
       const { requestId, singerId, versionId, coSingerId, additionalSingerIds } = value;
@@ -2650,13 +2966,34 @@ function recoveryForMedia(versionId: string | undefined): MediaRecovery | undefi
   const filename = media?.path.split(/[\\/]/).pop();
   const recording = { versionId: version.id, ...(filename ? { filename } : {}) };
   if (provider === 'youtube') return { kind: 'retry-download', ...recording };
-  if (provider === 'karafun' || provider === 'partytyme' || provider === 'dropbox') return { kind: 'sources', ...recording };
+  if (provider === 'karafun' || provider === 'partytyme' || provider === 'dropbox' || isManagedLibraryProvider(provider)) return { kind: 'sources', ...recording };
   if (!provider && media) return { kind: 'relink', ...recording };
 }
 
 function fileProblem(versionId: string | undefined, error: string): TransportResult {
   const mediaRecovery = recoveryForMedia(versionId);
   return { ok: false, error, ...(mediaRecovery ? { mediaRecovery } : {}) };
+}
+function recordingFileProblem(versionId: string | undefined, error: string): TransportResult {
+  return { ...fileProblem(versionId, error), recordingFailed: true };
+}
+
+/** An unavailable provider affects this turn; a connection already in progress is still preparing. */
+function queuedSourceProblem(version: Version): TransportResult | null {
+  const provider = version.source?.provider;
+  if (provider === 'karafun' || provider === 'partytyme') {
+    const account = provider === 'karafun' ? karaFunAccount?.status() : partyTymeAccount?.status();
+    const name = provider === 'karafun' ? 'KaraFun' : 'Party Tyme';
+    if (account?.state === 'connecting') return { ok: false, preparing: true, error: `Connecting to ${name}.` };
+    if (provider === 'karafun' && !karaFunAccountReady(account)) return recordingFileProblem(version.id,
+      account?.message ?? 'Sign in to KaraFun in Sources before playing this recording.');
+    if (account?.state !== 'connected') return recordingFileProblem(version.id, `Sign in to ${name} in Sources before playing this recording.`);
+    if (provider === 'partytyme' && !partyTymeAccount?.status().premium)
+      return recordingFileProblem(version.id, 'Connect Party Tyme Premium in Sources before playing this recording.');
+  }
+  if (!connectedRecordingAvailable(version)) return recordingFileProblem(version.id, provider === 'dropbox'
+    ? 'Connect Dropbox and choose this recording’s folder in My Sources.' : 'Reconnect this recording’s source in My Sources.');
+  return null;
 }
 
 function saveRevisedLocalFile(version: Version, media: StoredMedia, checked: { fingerprint: string; identity: MediaIdentity }): StoredMedia | undefined {
@@ -2684,17 +3021,16 @@ function playbackBlocker(command: PlaybackCommand): TransportResult | null {
   if (command.type === 'start' && remaining) return { ok: false, error: `Wait ${remaining} seconds before starting the next song.` };
   if (!display || display.isDestroyed() || !displayReady) return { ok: false, error: 'Open the singer display before starting or resuming.' };
   const { versionId } = playbackSelection(command);
-  const streaming = state.versions.find(version => version.id === versionId)?.source;
+  const version = state.versions.find(item => item.id === versionId);
+  const streaming = version?.source;
   const media = versionId && playbackMedia(versionId);
-  if (streaming?.provider === 'dropbox') {
-    if (command.type === 'resume' && media && existsSync(media.path)) return null;
-    if (dropboxCloud?.available(streaming)) return null;
-    return fileProblem(versionId, 'Connect Dropbox and choose this recording’s folder in My Sources.');
-  }
-  if (streaming?.provider === 'partytyme' && partyTymeAccount?.status().state !== 'connected')
-    return fileProblem(versionId, 'Sign in to Party Tyme in Sources before playing this recording.');
+  const cloud = streaming?.provider === 'dropbox' || isManagedLibrarySource(streaming);
+  if (cloud && command.type === 'resume' && media && existsSync(media.path)) return null;
+  const unavailable = version && queuedSourceProblem(version);
+  if (unavailable) return unavailable;
+  if (cloud) return null;
   if (streaming?.provider === 'youtube' && !media) return null;
-  if (!media || streaming && !existsSync(media.path)) return fileProblem(versionId, 'The saved song file could not be found.');
+  if (!media || streaming && !existsSync(media.path)) return recordingFileProblem(versionId, 'The saved song file could not be found.');
   return null;
 }
 function playbackPolicyError(command: Command, requestId?: string | null): string | null {
@@ -2704,7 +3040,7 @@ function playbackPolicyError(command: Command, requestId?: string | null): strin
 }
 async function localQueueMediaError(versionId: string): Promise<TransportResult | null> {
   const version = state.versions.find(item => item.id === versionId);
-  if (version && !dropboxAvailable(version)) return { ok: false, error: 'Choose this recording’s Dropbox folder in My Sources.' };
+  if (version && !connectedRecordingAvailable(version)) return { ok: false, error: 'Reconnect this recording’s source in My Sources.' };
   if (!version || version.source) return null;
   const media = store.media(versionId);
   const reason = media ? await inspectMediaLocation(media.path) : 'missing';
@@ -2713,9 +3049,13 @@ async function localQueueMediaError(versionId: string): Promise<TransportResult 
   return reason === 'missing' || reason === 'invalid' ? fileProblem(versionId, 'The saved song file is unavailable.') : null;
 }
 async function executeHostCommand(command: Command, transportOwned = false, observedRecovery?: { generation: string; revision: number } | null, automaticCurrent?: () => boolean, transportCurrent?: () => boolean): Promise<TransportResult> {
+  const sourceBlock = singaTransportError(state, command);
+  if (sourceBlock) return { ok: false, error: sourceBlock };
   // Invalidate delayed work at the host's intent, including while an async file
   // check is busy, so Stop can never be followed by a late automatic start.
-  if (!automaticCurrent && ['pause', 'stop', 'release', 'start', 'resume', 'playNow'].includes(command.type)) { showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false; }
+  if (!automaticCurrent && ['pause', 'stop', 'release', 'start', 'resume', 'playNow'].includes(command.type)) {
+    queuedVideoStart = null; showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
+  }
   if (['pause', 'stop', 'release'].includes(command.type)) cancelPendingPlayback();
   const intentCurrent = transportCurrent ?? hostTransport.capture();
   const startIntent = command.type === 'start' ? startIntentFence.capture(state, settings, Date.now()) : null;
@@ -2738,6 +3078,9 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
   const initialPolicyError = playbackPolicyError(command);
   if (initialPolicyError) return { ok: false, error: initialPolicyError };
   if (command.type === 'request' || command.type === 'editRequest') {
+    const existing = command.type === 'editRequest' && state.requests.find(request => request.id === command.requestId)?.versionId;
+    if (existing !== command.versionId && isVersionSuperseded(state.versions, command.versionId, { recordingFilenames }))
+      return { ok: false, error: SUPERSEDED_RECORDING };
     const { showId, hostEpoch } = state;
     const error = await localQueueMediaError(command.versionId);
     if (state.showId !== showId || state.hostEpoch !== hostEpoch) return { ok: false, error: 'The show changed. Add the song again in the current show.' };
@@ -2747,10 +3090,14 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     const requestId = command.type === 'start' ? state.stagedRequestId : state.playback?.requestId;
     const version = state.versions.find(item => item.id === state.requests.find(request => request.id === requestId)?.versionId);
     if (version?.source?.provider === 'partytyme' && (!store.media(version.id) || !existsSync(store.media(version.id)!.path))) {
+      const unavailable = queuedSourceProblem(version);
+      if (unavailable) return unavailable;
       try { partyTymeHost.retry(version.id); return { ok: false, preparing: true, error: 'Preparing the Party Tyme video. Press Play when it’s ready.' }; }
       catch(error){return{ok:false,error:error instanceof Error?error.message:'Connect Party Tyme in Sources.'};}
     }
     if (version?.source?.provider === 'karafun' && !store.media(version.id)) {
+      const unavailable = queuedSourceProblem(version);
+      if (unavailable) return unavailable;
       try { karaFunHost.retry(version.id); return { ok: false, preparing: true, error: 'Preparing KaraFun audio. Press Play when it’s ready.' }; }
       catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Sign in to KaraFun in Sources.' }; }
     }
@@ -2772,33 +3119,59 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
     try {
       const { requestId, versionId } = playbackSelection(command);
       let media = versionId && playbackMedia(versionId);
-      const source = state.versions.find(version => version.id === versionId)?.source;
-      if (source?.provider === 'dropbox' && versionId && dropboxCloud && (!media || !existsSync(media.path))) {
+      const version = state.versions.find(version => version.id === versionId);
+      const source = version?.source;
+      const managedSource = isManagedLibrarySource(source) ? source : undefined;
+      const recording = cloudRecording(version);
+      let preparedCloud: PreparedCloudMedia | undefined;
+      if (recording?.source.provider === 'ftp' && clearingTransferCache)
+        return { ok: false, preparing: true, error: 'Wait for the remote video cache to finish clearing.' };
+      if (recording && (command.type !== 'resume' || !media || !existsSync(media.path))) {
         const download = new AbortController();
         mediaChecks.add(download);
-        try { media = await dropboxCloud.prepare(versionId, source, download.signal); }
-        catch (error) {
+        try {
+          preparedCloud = await queuedCloudMedia.forPlayback(recording, download.signal);
+          if (!await mediaIdentityMatches(preparedCloud.media.path, preparedCloud.identity))
+            preparedCloud = await queuedCloudMedia.forPlayback(recording, download.signal, true);
+          if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+          media = preparedCloud.media;
+        } catch (error) {
           if (!current() || download.signal.aborted) return { ok: false, error: 'Playback was cancelled.' };
-          const message = error instanceof Error && error.name === 'Error' && !('code' in error) ? error.message : 'Dropbox could not prepare this video. Try again.';
-          return fileProblem(versionId, message);
+          return (version && queuedSourceProblem(version)) ?? recordingFileProblem(versionId, cloudPreparationError(error));
         } finally { mediaChecks.delete(download); }
-        if (!current()) return { ok: false, error: 'Playback was cancelled.' };
       }
-      if (!media) return fileProblem(versionId, 'The song has no playable file linked.');
-      const version = state.versions.find(version => version.id === versionId);
+      if (!media) return recordingFileProblem(versionId, 'The song has no playable file linked.');
       const nativeVersion = version?.source?.provider === 'karafun';
       const nativeRevision = karaFunAccount.revision();
       const pinned = command.type === 'resume' && activeKaraFun && activeKaraFun.generation === state.playback?.generationId &&
         activeKaraFun.versionId === versionId ? activeKaraFun.media : undefined;
-      const nativeMedia = nativeVersion ? await karaFunHost.authorizeStart(versionId!, pinned) : null;
       const partyVersion = version?.source?.provider === 'partytyme';
       const partyRevision = partyTymeAccount.revision();
-      const partyMedia = partyVersion ? await partyTymeHost.authorizeStart(versionId!) : null;
+      let nativeMedia: Awaited<ReturnType<KaraFunHost['authorizeStart']>> | null = null;
+      let partyMedia: Awaited<ReturnType<PartyTymeHost['authorizeStart']>> | null = null;
+      try {
+        if (nativeVersion) nativeMedia = await karaFunHost.authorizeStart(versionId!, pinned);
+        if (partyVersion) partyMedia = await partyTymeHost.authorizeStart(versionId!);
+      } catch (error) {
+        if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+        if (error instanceof PlaybackPreparationPending) throw error;
+        return (version && queuedSourceProblem(version)) ?? recordingFileProblem(versionId,
+          error instanceof Error ? error.message : 'This provider could not authorize the recording. Try again in Sources.');
+      }
       if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+      // Authorization may have verified and installed a newer protected cache
+      // entry. Check the actual authorized recording before hashing it.
+      if (nativeMedia && versionId) {
+        const authorized = store.media(versionId);
+        if (!authorized || authorized.path !== nativeMedia.path || authorized.fingerprint !== nativeMedia.fingerprint)
+          return recordingFileProblem(versionId, 'The KaraFun recording changed while authorizing playback. Retry preparation in Sources.');
+        media = authorized;
+      }
       const check = new AbortController(); mediaChecks.add(check);
       let sourceIdentity: MediaIdentity;
       try {
-        if (command.type === 'resume' && state.playback && verifiedPlayback?.generation === state.playback.generationId &&
+        if (preparedCloud) sourceIdentity = preparedCloud.identity;
+        else if (command.type === 'resume' && state.playback && verifiedPlayback?.generation === state.playback.generationId &&
             verifiedPlayback.id === media.id && verifiedPlayback.path === media.path && verifiedPlayback.fingerprint === media.fingerprint &&
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
         else {
@@ -2814,15 +3187,17 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
           if (indexedDropbox) {
             if (!cachedVideoIdentityMatches(media.path, checked.identity) || !store.bindDropboxFingerprint(media, checked.fingerprint))
-              return fileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
+              return recordingFileProblem(versionId, 'The Dropbox link changed while preparing the video. Try again.');
+            media = { ...media, fingerprint: checked.fingerprint };
+          } else if (managedSource && !media.fingerprint) {
             media = { ...media, fingerprint: checked.fingerprint };
           } else if (checked.fingerprint !== media.fingerprint) {
-            if (!version || version.source) return fileProblem(versionId, 'The saved song file has changed since it was added.');
+            if (!version || version.source) return recordingFileProblem(versionId, 'The saved song file has changed since it was added.');
             const completeVideo = await hasMp4MediaBoxes(media.path, checked.identity);
             if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-            if (!completeVideo) return fileProblem(versionId, 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.');
+            if (!completeVideo) return recordingFileProblem(versionId, 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.');
             const refreshed = saveRevisedLocalFile(version, media, checked);
-            if (!refreshed) return fileProblem(versionId, 'The video changed while preparing it. Wait for the update to finish and try again.');
+            if (!refreshed) return recordingFileProblem(versionId, 'The video changed while preparing it. Wait for the update to finish and try again.');
             media = refreshed;
             revisedFile = true;
             if (!isVersionAllowed(state, version.id, settings)) {
@@ -2831,16 +3206,23 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
           }
           sourceIdentity = checked.identity;
         }
+        // Check the container before committing a staged turn. Once a
+        // generation starts, decoder errors are handled by the display.
+        if (command.type === 'start' && !nativeVersion && !revisedFile && extname(media.path).toLowerCase() === '.mp4') {
+          const complete = await hasMp4MediaBoxes(media.path, sourceIdentity);
+          if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+          if (!complete) return recordingFileProblem(versionId, 'The video is not a complete MP4. Wait for the download or sync to finish and try again.');
+        }
       } catch (error) {
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-        if (!existsSync(media.path)) return fileProblem(versionId, 'The saved song file could not be found.');
-        if (media.dropbox) return fileProblem(versionId, error instanceof DropboxMediaChanged
+        if (!existsSync(media.path)) return recordingFileProblem(versionId, 'The saved song file could not be found.');
+        if (media.dropbox) return recordingFileProblem(versionId, error instanceof DropboxMediaChanged
           ? error.message : 'Dropbox could not prepare this video. Check that Dropbox is running, connected and able to open the file, then try again.');
-        return fileProblem(versionId, mediaVerificationDetail(error, command.type === 'resume'));
+        return recordingFileProblem(versionId, mediaVerificationDetail(error, command.type === 'resume'));
       } finally { mediaChecks.delete(check); }
       const verified = await mediaIdentityMatches(media.path, sourceIdentity);
       if (shuttingDown || !current()) return { ok: false, error: 'Playback was cancelled.' };
-      if (!verified) return fileProblem(versionId, 'The song file changed during verification.');
+      if (!verified) return recordingFileProblem(versionId, 'The song file changed during verification.');
       if (playbackSelection(command).versionId !== versionId) return { ok: false, error: 'The selected recording changed. Review the queue and press Play.' };
       const policyBeforeBumper = playbackPolicyError(command, requestId);
       if (policyBeforeBumper) return { ok: false, error: policyBeforeBumper };
@@ -2854,13 +3236,17 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (shuttingDown) return { ok: false, error: 'The application is closing.' };
       const policyBlock = playbackPolicyError(command, requestId);
       const blocked = policyBlock ? { ok: false, error: policyBlock } : playbackBlocker(command);
-      const currentMedia = versionId && playbackMedia(versionId);
+      const existingManagedMedia = managedSource && versionId ? managedPlaybackMedia.get(versionId) : undefined;
+      const currentVersion = state.versions.find(item => item.id === versionId);
+      const validManagedMedia = managedSource && currentVersion?.source === managedSource &&
+        (connectedRecordingAvailable(currentVersion) || existingManagedMedia === media);
+      const currentMedia = validManagedMedia ? media : !managedSource && versionId && playbackMedia(versionId);
       if (blocked || !currentMedia || !sameStoredMedia(media, currentMedia) || !stillMatches ||
           playbackSelection(command).versionId !== versionId || !current()) {
         if (!state.playback) bumper?.karaokeEnded();
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
         if (playbackSelection(command).versionId !== versionId) return { ok: false, error: 'The selected recording changed. Review the queue and press Play.' };
-        return blocked ?? fileProblem(versionId, 'The song file changed during verification.');
+        return blocked ?? recordingFileProblem(versionId, 'The song file changed during verification.');
       }
       if (command.type === 'resume' && outputRecovery) {
         if (!recoveryAtIntent || recoveryAtIntent.generation !== outputRecovery.generation || recoveryAtIntent.revision !== outputRecovery.revision)
@@ -2874,16 +3260,30 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       const previousParty = activePartyTyme;
       const generation = command.type === 'resume' ? state.playback!.generationId : command.generationId;
       const previousVerification = verifiedPlayback;
-      if (media.dropbox || source?.provider === 'dropbox' || revisedFile) verifiedPlayback = { ...media, generation, identity: sourceIdentity };
+      if (managedSource) managedPlaybackMedia.set(media.id, media);
+      if (media.dropbox || source?.provider === 'dropbox' || managedSource || revisedFile)
+        verifiedPlayback = { ...media, generation, identity: sourceIdentity };
       if(partyMedia)activePartyTyme={generation,versionId:versionId!,media:partyMedia,revision:partyRevision};
       else if (command.type === 'playNow') activePartyTyme = null;
       if (nativeMedia) activeKaraFun = { generation,
         versionId: versionId!, media: nativeMedia, revision: nativeRevision };
       else if (command.type === 'playNow') activeKaraFun = null;
+      if (command.type === 'start' && requestId && !nativeMedia && (automaticCurrent || transportCurrent) &&
+          extname(media.path).toLowerCase() === '.mp4') {
+        queuedVideoStart = { generation, requestId, current: intentCurrent,
+          ...(automaticCurrent ? { automatic: showAdvance.isArmed('queued') ? 'queued' : 'advance' } : {}) };
+      }
       let result: ReturnType<typeof perform> | undefined;
       try { result = perform(command); }
       finally {
-        if (!result?.ok) { activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification; }
+        if (!result?.ok) {
+          if (queuedVideoStart?.generation === generation) queuedVideoStart = null;
+          if (managedSource) {
+            if (existingManagedMedia) managedPlaybackMedia.set(media.id, existingManagedMedia);
+            else managedPlaybackMedia.delete(media.id);
+          }
+          activeKaraFun = previousNative; activePartyTyme = previousParty; verifiedPlayback = previousVerification;
+        }
       }
       if (result.ok && state.playback) {
         verifiedPlayback = { ...media, generation: state.playback.generationId, identity: sourceIdentity }; reportedMediaError = ''; outputRecovery = null;
@@ -2900,7 +3300,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     } finally {
       playbackTransition = false;
-      pruneDropboxMedia();
+      pruneConnectedMedia();
       if (revisedFile) broadcast();
       else {
         publishBumper();
@@ -2933,21 +3333,11 @@ async function importFiles(kind: ImportSelection | 'choose') {
       if (chosen.response === 2 || shuttingDown || host.isDestroyed()) return null;
       kind = chosen.response === 1 ? 'folder' : 'files';
     }
-    const dropbox = kind === 'dropbox' ? await dropboxDirectories() : undefined;
-    if (dropbox && !dropbox.length) throw new Error('Open the Dropbox desktop app and sign in before choosing a Dropbox folder.');
     if (shuttingDown || host.isDestroyed()) return null;
-    const selection = await dialog.showOpenDialog(host, dropbox
-      ? { title: 'Add a Dropbox desktop folder to your song library', defaultPath: dropbox[0], properties: ['openDirectory'] }
-      : kind === 'folder'
+    const selection = await dialog.showOpenDialog(host, kind === 'folder'
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
       : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, paired lyrics and ZIP', extensions: ['mp4', ...LYRIC_FILE_EXTENSIONS] }] });
     if (selection.canceled || shuttingDown || !selection.filePaths.length) return null;
-    if (dropbox) {
-      const selected = await realpath(selection.filePaths[0]).catch(() => null);
-      if (!selected || !containsDropboxFolder(dropbox, selected)) throw new Error('Choose a folder inside your Dropbox desktop folder.');
-      selection.filePaths = [selected];
-      if (shuttingDown || host.isDestroyed()) return null;
-    }
     batchImportSettings = structuredClone(settings);
     importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
     return importJob.start(kind, selection.filePaths);
@@ -3066,7 +3456,7 @@ async function serveMedia(request: Request): Promise<Response> {
   try {
     let certificate = verifiedPlayback;
     if (!certificate || certificate.generation !== playback.generationId || certificate.id !== media.id || certificate.path !== media.path || certificate.fingerprint !== media.fingerprint) {
-      if (media.dropbox || dropboxCloud?.mediaFor(media.id)) return new Response(null, { status: 404 });
+      if (media.dropbox || dropboxCloud?.mediaFor(media.id) || managedPlaybackMedia.has(media.id)) return new Response(null, { status: 404 });
       // A restored paused generation can open its display before an explicit
       // resume verifies it. Verify once here as well, without starting audio.
       const key = JSON.stringify([playback.generationId, media.id, media.path, media.fingerprint]);
@@ -3287,9 +3677,28 @@ else {
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
   });
+  let karaFunSessionRevision = karaFunAccount.revision();
+  let karaFunWasReady = karaFunAccountReady(karaFunAccount.status());
+  let karaFunNeededReauthentication = false;
+  let karaFunOfferedReconnect = false;
   karaFunAccount.subscribe(value => {
-    if (activeKaraFun) { pauseForOutputLoss(); activeKaraFun = null; publishDisplay(); }
-    karaFunHost.accountChanged();
+    const ready = karaFunAccountReady(value);
+    if (value.reauthenticationRequired && !karaFunNeededReauthentication)
+      eventLog?.record('warning', 'Source sign-in', 'KaraFun requires a renewed connection. Re-authenticate in Sources.', undefined, 'KaraFun');
+    if (value.playbackReconnectAvailable && !karaFunOfferedReconnect)
+      eventLog?.record('warning', 'Playback', 'KaraFun accepted the account session but rejected a recording. Confirm availability or re-authenticate in Sources.', undefined, 'KaraFun');
+    karaFunNeededReauthentication = value.reauthenticationRequired === true;
+    karaFunOfferedReconnect = value.playbackReconnectAvailable === true;
+    if (value.revision !== karaFunSessionRevision) {
+      karaFunSessionRevision = value.revision;
+      if (activeKaraFun) { pauseForOutputLoss(); activeKaraFun = null; publishDisplay(); }
+      karaFunHost.accountChanged();
+    } else if (ready !== karaFunWasReady) {
+      // A playback-route warning may leave the account session and current
+      // authorized performance intact while requiring reauthentication for new turns.
+      karaFunHost.invalidateSearch(); karaFunHost.sync(); showAdvance.changed(); publishDisplay();
+    }
+    karaFunWasReady = ready;
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-account', value);
   });
   partyTymeAccount = new PartyTymeAccount({
@@ -3308,19 +3717,10 @@ else {
     if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
   });
   const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string },
-    releaseDate?: string, dropbox?: DropboxSnapshot) => {
+    releaseDate?: string) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
-    const linked = store.mediaReferences(path);
-    if (dropbox && linked.length) {
-      for (const id of linked) {
-        const version = state.versions.find(item => item.id === id && !item.source && !item.removedFromLibrary);
-        const media = version && store.media(id);
-        if (media && mediaPathKey(path) === mediaPathKey(media.path)) store.markDropboxMedia(media, dropbox);
-      }
-      return { outcome: 'duplicate' as const };
-    }
-    if (linked.some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
+    if (store.mediaReferences(path).some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
     const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { artist, title, djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
@@ -3336,7 +3736,7 @@ else {
         ...(releaseDate ? { releaseDate } : {}), ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
-    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}), ...(dropbox ? { dropbox } : {}) }], importDirectory);
+    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
     installShowState(result.state);
     // A UI notification must not make a successful durable import look failed.
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
@@ -3370,23 +3770,20 @@ else {
         throw new KaraokeImportFileError(result?.message || 'The karaoke pair could not be imported. Check the audio, lyric and ZIP files.');
       } finally { signal.removeEventListener('abort', cancel); }
     },
-  }, async (path, directory, signal) => {
-    const metadata = await snapshotDropboxMedia(path).catch(() => null);
-    if (!metadata) throw new KaraokeImportFileError('Dropbox did not report this video’s size. Check that the folder is synced and try again.');
-    signal.throwIfAborted();
-    return commitImported(path, '', directory, undefined, undefined, metadata);
   });
   cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, directory) =>
     commitImported(path, fingerprint, directory, { metadataPath: metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', sourcePath }).outcome);
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
-    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, versionAvailable: dropboxAvailable }), installCommitted,
+    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, recordingFilenames,
+      versionAvailable: connectedRecordingAvailable, photoReviewRequired: photoReview.requiresReview() }), installCommitted,
       (singerId, commandId, showId, hostEpoch, revision, authorized) => requestApplause({ role: 'singer', id: singerId }, commandId, showId, hostEpoch, revision, authorized),
       requestPhoto, new RemoteCatalog(guestProviderCatalog, Date.now), () => {
         const downloads = queuedDownloads.snapshot();
         return { timeline: playbackTimeline.snapshot(), applause: stageApplause, preparingVersionIds: new Set([
           ...downloads.pendingVersionIds, ...(downloads.activeVersionId ? [downloads.activeVersionId] : []),
+          ...queuedCloudMedia.preparingIds(),
         ]) };
       }, preferExactLocalRecording);
     let permanentCoHosts: PermanentCoHosts | undefined;
@@ -3437,12 +3834,13 @@ else {
     try {
       const info = await lstat(keyFile);
       if (info.isFile() && info.size <= 128) cloudKey = dropboxAppKey(await readFile(keyFile, 'utf8'));
-    } catch { /* A Dropbox App key is optional for this build. */ }
+    } catch { /* The built-in public Dropbox key remains available. */ }
   }
   if (shuttingDown) return;
-  const cloud = dropboxCloud = new DropboxCloud({ key: cloudKey, profile, openBrowser: url => shell.openExternal(url),
+  const cloud = dropboxCloud = new DropboxCloud({ key: cloudKey ?? DROPBOX_PUBLIC_APP_KEY, profile, openBrowser: url => shell.openExternal(url),
     versions: () => state.versions, changed: value => {
       if (shuttingDown || restorePending || restoreRequest) return;
+      void queuedCloudMedia.resetProvider('dropbox');
       sourceVisibilityRevision++;
       if (host && !host.isDestroyed()) host.webContents.send('host:dropbox-status', value);
       try { broadcast(); } catch { /* The cloud connection has already been saved. */ }
@@ -3452,6 +3850,71 @@ else {
     guardHost(sender);
     if (shuttingDown || restorePending || restoreRequest) throw new Error('Wait for the current show operation to finish.');
   }
+  const managed = managedLibrary = new ManagedLibrary(profile, () => {
+    if (shuttingDown || restorePending || restoreRequest) return;
+    sourceVisibilityRevision++;
+    if (host && !host.isDestroyed()) host.webContents.send('host:managed-library-status', managed.status(state.versions));
+    try { broadcast(); } catch { /* The source index has already been saved. */ }
+  }, path => shell.readShortcutLink(path).target);
+  function guardManaged(sender: number): void {
+    guardCloud(sender);
+    if (playbackTransition) throw new Error('Wait for the recording to finish preparing.');
+  }
+  function providerFromInput(value: unknown): ManagedLibraryProvider {
+    if (!isManagedLibraryProvider(value)) throw new Error('Choose a library source.');
+    return value;
+  }
+  const commitManaged = (sender: number, provider: ManagedLibraryProvider) => {
+    const { showId, hostEpoch } = state;
+    return (libraryId: string, files: readonly ManagedLibraryEntry[]) => {
+      guardManaged(sender);
+      if (state.showId !== showId || state.hostEpoch !== hostEpoch) throw new Error('The show changed. Refresh the source again.');
+      const next = indexManagedLibrary(state, provider, libraryId, files, settings);
+      store.save(next);
+      installShowState(next);
+    };
+  };
+  ipcMain.handle('host:managed-library-status', event => { guardHost(event.sender.id); return managed.status(state.versions); });
+  ipcMain.handle('host:managed-library-drive', async event => {
+    guardManaged(event.sender.id);
+    if (!host || !managed.status([]).sources['google-drive'].supported) throw new Error('Google Drive for desktop is unavailable.');
+    const commit = commitManaged(event.sender.id, 'google-drive');
+    const chosen = await dialog.showOpenDialog(host, { title: 'Choose a Google Drive Folder', properties: ['openDirectory'] });
+    guardManaged(event.sender.id);
+    if (!chosen.canceled && chosen.filePaths[0]) await managed.chooseDrive(chosen.filePaths[0], commit);
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-connect', async (event, input: unknown) => {
+    guardManaged(event.sender.id);
+    await managed.connect(input, commitManaged(event.sender.id, 'ftp'));
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-refresh', async (event, input: unknown) => {
+    guardManaged(event.sender.id);
+    const provider = providerFromInput(input);
+    await managed.refresh(provider, commitManaged(event.sender.id, provider));
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-disconnect', async (event, input: unknown) => {
+    guardManaged(event.sender.id);
+    await managed.disconnect(providerFromInput(input));
+    return managed.status(state.versions);
+  });
+  ipcMain.handle('host:managed-library-clear-cache', async event => {
+    guardManaged(event.sender.id);
+    const active = state.requests.find(request => request.id === state.playback?.requestId)?.versionId;
+    if (state.versions.some(version => version.id === active && version.source?.provider === 'ftp'))
+      throw new Error('Stop the current server video before clearing its cache.');
+    clearingTransferCache = true;
+    try {
+      await queuedCloudMedia.resetProvider('ftp');
+      await managed.clearTransferCache();
+    } finally {
+      clearingTransferCache = false;
+      syncQueuedCloudMedia();
+    }
+    return managed.status(state.versions);
+  });
   ipcMain.handle('host:dropbox-status', event => { guardHost(event.sender.id); return cloud.status(); });
   ipcMain.handle('host:dropbox-connect', event => { guardCloud(event.sender.id); return cloud.connect(); });
   ipcMain.handle('host:dropbox-disconnect', event => { guardCloud(event.sender.id); return cloud.disconnect(); });
@@ -3693,6 +4156,53 @@ else {
     guardHost(event.sender.id);
     const singers = shuttingDown ? [] : remoteAuthority?.connectedSingers() ?? [];
     return { showId: state.showId, singers };
+  });
+  ipcMain.handle('host:room-reports-list', (event, showId: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || event.senderFrame !== event.sender.mainFrame || !remoteAuthority || showId !== state.showId)
+      throw new Error('Reports are unavailable for this show.');
+    return remoteAuthority.getAuthority().listModerationReports();
+  });
+  ipcMain.handle('host:room-report-resolve', (event, showId: unknown, reportId: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || event.senderFrame !== event.sender.mainFrame || !remoteAuthority || showId !== state.showId)
+      throw new Error('Reports are unavailable for this show.');
+    const authority = remoteAuthority.getAuthority();
+    authority.resolveModerationReport(reportId);
+    return authority.listModerationReports();
+  });
+  function guardPhotoReview(event: Electron.IpcMainInvokeEvent, showId: unknown): void {
+    guardHost(event.sender.id);
+    if (shuttingDown || event.senderFrame !== event.sender.mainFrame || showId !== state.showId)
+      throw new Error('Photo review is unavailable for this show.');
+  }
+  ipcMain.handle('host:photo-review-list', (event, showId: unknown) => {
+    guardPhotoReview(event, showId);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-set-required', (event, showId: unknown, required: unknown) => {
+    guardPhotoReview(event, showId);
+    if (restorePending || restoreRequest || typeof required !== 'boolean') throw new Error('The photo display setting is unavailable.');
+    photoReview.setRequired(required);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-show', async (event, showId: unknown, id: unknown) => {
+    guardPhotoReview(event, showId);
+    if (typeof id !== 'string' || id.length !== 36) throw new Error('Invalid photo.');
+    await photoReview.show(id);
+    guardPhotoReview(event, showId);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-discard', (event, showId: unknown, id: unknown) => {
+    guardPhotoReview(event, showId);
+    if (typeof id !== 'string' || id.length !== 36) throw new Error('Invalid photo.');
+    photoReview.discard(id);
+    return photoReview.snapshot();
+  });
+  ipcMain.handle('host:photo-review-clear', (event, showId: unknown) => {
+    guardPhotoReview(event, showId);
+    photoReview.clearDisplay();
+    return photoReview.snapshot();
   });
   ipcMain.handle('host:karaokenerds-cache-start', event => { guardHost(event.sender.id); return !shuttingDown && desktopBulkCache.start(); });
   ipcMain.handle('host:karaokenerds-cache-stop', event => { guardHost(event.sender.id); return desktopBulkCache.stop(); });
@@ -3947,6 +4457,11 @@ else {
     if (scope === 'account-services') return providerCatalog.search(query, ACCOUNT_CATALOG_IDS);
     throw new Error('Choose a valid catalog search scope.');
   });
+  ipcMain.handle('host:singa-open-catalog', async event => { guardHost(event.sender.id); await shell.openExternal(SINGA_CATALOG_URL); });
+  ipcMain.handle('host:singa-add-song', (event, input: unknown) => { guardHost(event.sender.id); return addSingaSong(input); });
+  ipcMain.handle('host:singa-start', (event, requestId: unknown) => { guardHost(event.sender.id); return startSingaTurn(requestId); });
+  ipcMain.handle('host:singa-open-active', (event, generationId: unknown) => { guardHost(event.sender.id); return openActiveSinga(generationId); });
+  ipcMain.handle('host:singa-finish', (event, input: unknown) => { guardHost(event.sender.id); return finishSingaTurn(input); });
   ipcMain.handle('host:open-karaoke-on-demand-catalog', async event => {
     guardHost(event.sender.id);
     await shell.openExternal('https://karaokeondemand.com/catalog');
@@ -4178,7 +4693,7 @@ else {
   ipcMain.handle('host:internet-cohost', (event, input: unknown) => {
     guardHost(event.sender.id);
     const change = parseCoHostChange(input);
-    if (shuttingDown || !internetQueue || !change) throw new Error('Choose a current co-host or singer.');
+    if (shuttingDown || !internetQueue || !change) throw new Error('Choose a co-host or enter a valid account email.');
     internetQueue.changeCoHost(change);
   });
   ipcMain.handle('host:internet-choose-connection', async event => {
@@ -4225,6 +4740,22 @@ else {
   ipcMain.handle('host:remote-invite', (event, ttl: unknown) => { guardHost(event.sender.id); return remoteHost.createInvitation(ttl); });
   ipcMain.handle('host:remote-revoke-invites', event => { guardHost(event.sender.id); return remoteHost.revokeInvitations(); });
   ipcMain.handle('host:remote-revoke-guest', (event, singerId: unknown) => { guardHost(event.sender.id); return remoteHost.revokeGuest(singerId); });
+  const djAlerts = new DjAlertDispatcher(() => {
+    const localHost = remoteHost, local = localHost.status(), onlineHost = internetQueue, online = onlineHost?.status();
+    const rooms: DjAlertRoom[] = [];
+    if (local.room === 'open' && local.roomId) rooms.push({ key: 'lan:' + local.roomId, label: 'LAN', available: true,
+      guests: local.guests, send: alert => localHost.sendDjAlert(alert) });
+    const onlineKey = onlineHost?.djAlertRoomKey();
+    if (onlineHost && onlineKey && online) rooms.push({ key: onlineKey, label: 'Internet', available: !!online.joinUrl,
+      guests: online.guests, send: alert => onlineHost.sendDjAlert(alert) });
+    return rooms;
+  });
+  ipcMain.handle('host:dj-alert-recipients', event => {
+    guardHost(event.sender.id); return djAlerts.context();
+  });
+  ipcMain.handle('host:send-dj-alert', (event, input: unknown) => {
+    guardHost(event.sender.id); return djAlerts.send(input);
+  });
   ipcMain.handle('host:desktop-update-status', event => {
     guardHost(event.sender.id);
     return desktopUpdates?.status() ?? { phase: 'unavailable', message: 'Update checks are unavailable for this build.' };
@@ -4343,7 +4874,7 @@ else {
   });
   ipcMain.handle('host:import', async (event, kind: unknown) => {
     guardHost(event.sender.id);
-    if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'dropbox' && kind !== 'choose') throw new Error('Invalid import type.');
+    if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'choose') throw new Error('Invalid import type.');
     return importFiles(kind ?? 'files');
   });
   ipcMain.handle('host:import-status', event => { guardHost(event.sender.id); return importJob?.snapshot() ?? null; });
@@ -4371,6 +4902,7 @@ else {
   ipcMain.on('queue-display:ready', event => queueDisplay.rendererReady(event));
   ipcMain.on('display:ready', event => {
     if (!shuttingDown && senderIsDisplay(event.sender.id)) {
+      queuedVideoStart = null;
       if (!displayReady) trackAdjustments.outputReady();
       displayReady = true; bumperOutput?.displayReady();
       void (bumper?.setOutputAvailable(true) ?? Promise.resolve()).then(startLaunchBumper).catch(error => { bumperError = String(error); publishBumper(); });
@@ -4379,7 +4911,14 @@ else {
   });
   ipcMain.on('display:bumper-ack', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) bumperOutput?.acknowledge(value); });
   ipcMain.on('display:applause-result', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) applauseOutput.acknowledge(value); });
-  ipcMain.on('display:photo-result', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) photoOutput.acknowledge(value); });
+  ipcMain.on('display:photo-result', (event, value: unknown) => {
+    if (senderIsDisplay(event.sender.id) && event.senderFrame === event.sender.mainFrame) photoOutput.acknowledge(value);
+  });
+  ipcMain.on('display:photo-cleared', (event, id: unknown) => {
+    if (!photoClearId || id !== photoClearId || !senderIsDisplay(event.sender.id) || event.senderFrame !== event.sender.mainFrame) return;
+    photoClearId = undefined;
+    singerCapture.invalidate();
+  });
   ipcMain.on('display:bumper-event', (event, value: unknown) => {
     if (!senderIsDisplay(event.sender.id) || !bumper || !isRecord(value) || typeof value.generation !== 'string') return;
     if (value.type === 'ended') void bumper.ended(value.generation).catch(error => { bumperError = String(error); publishBumper(); });
@@ -4423,6 +4962,7 @@ else {
   ipcMain.handle('host:seek', async (event, input: unknown) => {
     guardHost(event.sender.id);
     if (shuttingDown || playbackTransition || !displayReady) return { ok: false, error: 'The player is not ready to seek.' };
+    queuedVideoStart = null;
     timelineState();
     return playbackTimeline.seek(input);
   });
@@ -4437,7 +4977,9 @@ else {
       if (value.route === 'system' || value.route === 'fallback' || value.route === 'selected') publishAudioRoute(value.route);
       return;
     }
-    if(!state.playback || value.generation !== state.playback.generationId) return;
+    if(!state.playback || value.generation !== state.playback.generationId || singaRecording(state, state.playback.requestId)) return;
+    if (queuedVideoStart?.generation === value.generation &&
+        typeof value.position === 'number' && value.position > 0) queuedVideoStart = null;
     if (value.type === 'tempoApplied' || value.type === 'tempoUnavailable' || value.type === 'keyApplied' || value.type === 'keyUnavailable') {
       if (displayReady) trackAdjustments.acknowledge(value);
       return;
@@ -4480,6 +5022,7 @@ else {
       const pending = outputRecovery?.generation === state.playback.generationId ? outputRecovery : null;
       if (pending && value.revision <= pending.revision) return;
       const failed = value.preferenceChanged !== true;
+      queuedVideoStart = null;
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
       outputRecovery = { generation: state.playback.generationId, revision: value.revision, reported: failed || pending?.reported === true };
       singerCapture.invalidate();
@@ -4489,12 +5032,40 @@ else {
         publishAudioRoute(paused ? 'paused' : 'unavailable');
       }
     } else if (value.type === 'error') {
+      const startup = queuedVideoStart;
+      queuedVideoStart = null;
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
+      const { generationId, requestId, status } = state.playback;
+      if (startup?.generation === generationId && startup.requestId === requestId &&
+          status === 'playing' && displayReady && event.senderFrame === event.sender.mainFrame &&
+          !playbackTransition && !hostTransport.busy() && !playbackTimeline.snapshot().seeking &&
+          isInitialVideoFailure(value) && store.position(generationId) === 0 && startup.current() &&
+          (startup.automatic === 'queued' ? settings.autoStartQueued : startup.automatic !== 'advance' || settings.autoAdvance)) {
+        try {
+          const deferred = deferStagedPlayback(requestId, generationId);
+          if (deferred) {
+            const versionId = state.requests.find(item => item.id === requestId)?.versionId;
+            const detail = value.code === 'MEDIA_ERR_SRC_NOT_SUPPORTED'
+              ? 'The file or its video codec is unsupported.' : 'The video could not be decoded before playback started.';
+            reportQueuedStartProblem(detail, undefined,
+              recoveryForMedia(versionId), requestId, true);
+            if (deferred === 'continue') {
+              if (startup.automatic) showAdvance.arm(startup.automatic);
+              else if (startup.current()) void hostPlayPause(startup.current).then(result => {
+                if (!result.ok && !result.noticeReported && !shuttingDown)
+                  reportQueuedStartProblem(result.error || 'The next song could not start.', result.preparing, result.mediaRecovery);
+              });
+            }
+            return;
+          }
+        } catch { /* Preserve the current turn if the queue update could not be saved. */ }
+      }
       verifiedPlayback = null;
       pauseForOutputLoss();
-      if (reportedMediaError !== value.generation && host && !host.isDestroyed()) {
+      if (reportedMediaError !== value.generation) {
         reportedMediaError = value.generation as string;
-        void dialog.showMessageBox(host, { type: 'warning', message: 'Song playback paused', detail: mediaErrorDetail(value.code) }).catch(() => {});
+        const versionId = state.requests.find(item => item.id === requestId)?.versionId;
+        reportQueuedStartProblem('Playback paused. ' + mediaErrorDetail(value.code), undefined, recoveryForMedia(versionId), requestId);
       }
     }
   });
@@ -4513,6 +5084,7 @@ else {
   void karaFunAccount.restore();
   void partyTymeAccount.restore();
   void dropboxCloud?.restore().catch(() => {});
+  void managedLibrary?.restore().catch(() => {});
   void ensureSingerDisplayReady(false).catch(error => { bumperError = error instanceof Error ? error.message : 'The preview player could not start.'; publishBumper(); });
   try { await reconcileLocalControl(); } catch { /* Core local show operation remains available. */ }
   void homeAssistantUpdates.run(reconcileHomeAssistant);
@@ -4564,13 +5136,16 @@ app.on('before-quit', event => {
   showReports = undefined;
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
-  shuttingDown = true; desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
+  shuttingDown = true; photoReview.reset(); desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   queueDisplay.close();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
   if (display && !display.isDestroyed() && displayReady) display.webContents.send('display:state', { playback: null, next: [], logo: null, shortcuts, bumperVolume: 0, applauseVolume: 0 });
   const nativePending = (karaFunHost?.needsShutdownWait() ?? false) || (partyTymeHost?.needsShutdownWait() ?? false);
   const dropboxPending = dropboxCloud?.hasShutdownWork() ?? false;
-  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), dropboxCloud?.shutdown()]);
+  const managedPending = queuedCloudMedia.hasWork() || (managedLibrary?.hasWork() ?? false);
+  const cloudPreparationShutdown = queuedCloudMedia.close();
+  const nativeShutdown = Promise.all([karaFunHost?.shutdown(), partyTymeHost?.shutdown(), cloudPreparationShutdown,
+    dropboxCloud?.shutdown(), managedLibrary?.shutdown()]);
   void karaFunAccount?.close(); activeKaraFun = null;
   partyTymeAccount?.close();activePartyTyme=null;
   youtubeSearch.cancel(); singerCapture.stop(); mobileRoomBeacon.close();
@@ -4586,7 +5161,7 @@ app.on('before-quit', event => {
   // Abort first, synchronously preventing guest calls even if startup is still in progress.
   const convertingCdg = !!cdgImport?.active();
   const cdgShutdown = cdgImport?.shutdown() ?? Promise.resolve();
-  const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || dropboxPending || !!cacheTrashWork;
+  const downloading = !!youtubeDownloads?.active() || preparingDownload || !!queuedDownloads.snapshot().activeVersionId || nativePending || dropboxPending || managedPending || !!cacheTrashWork;
   const controlShutdown = localControl?.stop().then(() => true, () => false) ?? Promise.resolve(true);
   const homeAssistantShutdown = homeAssistantMqtt.running() ? homeAssistantMqtt.stop() : undefined;
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);

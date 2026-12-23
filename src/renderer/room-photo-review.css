@@ -1,0 +1,88 @@
+.room-photo-review__header,
+.room-photo-review__display,
+.room-photo-review__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.room-photo-review__header,
+.room-photo-review__display { justify-content: space-between; }
+.room-photo-review__header h2,
+.room-photo-review__details h3,
+.room-photo-review__display p { margin: 0; }
+.room-photo-review [role='alert'] { color: var(--danger); }
+
+.room-photo-review__mode {
+  min-inline-size: 0;
+  margin: 16px 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line);
+}
+
+.room-photo-review__mode legend { padding-inline: 5px; font-weight: 700; }
+.room-photo-review__options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.room-photo-review__options label {
+  display: inline-flex;
+  min-block-size: 32px;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+}
+.room-photo-review__options input {
+  flex: none;
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.room-photo-review__mode p { margin: 4px 0 0; }
+
+.room-photo-review__list {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  margin: 16px 0 0;
+  list-style: none;
+}
+
+.room-photo-review__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  min-inline-size: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  overflow-wrap: anywhere;
+}
+
+.room-photo-review__item img {
+  display: block;
+  inline-size: 180px;
+  max-inline-size: 100%;
+  block-size: 120px;
+  object-fit: contain;
+  background: var(--panel);
+}
+
+.room-photo-review__details { flex: 1 1 145px; min-inline-size: 0; }
+.room-photo-review__details p { margin: 4px 0 8px; }
+.room-photo-review__count { color: var(--accent); font-weight: 700; margin-inline-start: 7px; }
+
+.nav-item.nav-item--photo-review { gap: 6px; padding-inline: 8px; }
+.nav-item--photo-review .nav-item__count { min-width: 18px; padding-inline: 4px; }
+
+.room-photo-review__announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.room-photo-review { margin-block-end: 16px; }

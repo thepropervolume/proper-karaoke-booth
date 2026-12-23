@@ -3,12 +3,15 @@ import { isCoHostAccountKey, isRoomEmailAction, parseCoHostCommand, projectCoHos
 import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatalogSourceList } from '../domain/guest-sources';
 import { MAX_PHOTO_BODY_BYTES, MAX_PHOTO_DATA_URL, validPhotoDataUrl } from '../domain/photo';
 import { parseSongOfferBoard, parseSongOfferInput } from '../domain/song-offers';
+import { parseRoomModerationCommand, parseRoomModerationReply } from '../domain/room-moderation';
 import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
-import { isGuestCatalogVersion } from '../domain/guest-catalog-search';
+import { isGuestCatalogVersion, parseGuestCatalogRequest } from '../domain/guest-catalog-search';
 import type { Song } from '../remote/client';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
-export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'cohost', 'account-contact'] as const;
+import { isRoomRulesVersion, parseGuestRoomRules } from '../domain/room-rules';
+import { parseSingerInboxEvents } from '../domain/singer-inbox';
+export const RELAY_OPERATIONS = ['admission', 'join', 'resume', 'snapshot', 'catalog', 'outcome', 'request', 'withdraw', 'availability', 'missing-request', 'applause', 'photo', 'song-offers', 'song-invitations', 'cohost', 'account-contact', 'moderation'] as const;
 export type RelayOperation = typeof RELAY_OPERATIONS[number];
 export const RESERVED_SLUGS = ['api', 'v1', 'assets', 'singer', 'healthz', 'admin', 'host', 'login', 'logout', 'account', 'settings', 'status', 'help', 'support', 'robots', 'favicon', 'app', 'mobile'] as const;
 export const MAX_GUEST_BODY_BYTES = 8192;
@@ -19,7 +22,8 @@ export const REQUEST_STATUSES = ['pending', 'accepted', 'staged', 'playing', 'co
 export type HostOpen = { slug: string; openId: string };
 export type RoomIdentity = { roomId: string; generation: string };
 export type GuestRequest = { operation: RelayOperation; payload: Record<string, unknown>; session?: string };
-export type GuestResponse = { status: 200 | 400 | 409; body: Record<string, unknown> | null };
+export type GuestResponse = { status: 200 | 400 | 409; body: Record<string, unknown> | null;
+  privateProfileLinks?: import('../domain/room-profile-links').RoomProfileMetadata };
 export type HostReply = RoomIdentity & { responses: { requestId: string; status: 200 | 400 | 409; body: unknown }[] };
 
 const BAD_TEXT = /[\x00-\x1f\x7f\ufffd]/u;
@@ -74,7 +78,7 @@ export function parseRoomIdentity(input: unknown): RoomIdentity | null {
 }
 
 /** Mirrors the desktop guest API, with admission scoped by the public relay room. */
-export function parseGuestRequest(op: unknown, input: unknown, session?: unknown, trustedJoinIdentity = false): GuestRequest | null {
+export function parseGuestRequest(op: unknown, input: unknown, session?: unknown, trustedGuestMetadata = false): GuestRequest | null {
   try {
     if (!operation(op) || !record(input) || !boundedJson(input, op === 'photo' ? MAX_PHOTO_BODY_BYTES : MAX_GUEST_BODY_BYTES,
       op === 'photo' ? MAX_PHOTO_DATA_URL : 65_536)) return null;
@@ -83,11 +87,14 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
     let payload: Record<string, unknown>;
     switch (op) {
       case 'cohost': {
-        if (Object.keys(input).some(key => key !== 'accountKey' && key !== 'command') ||
-            (Object.hasOwn(input, 'accountKey') && !isCoHostAccountKey(input.accountKey))) return null;
+        if (Object.keys(input).some(key => key !== 'accountKey' && key !== 'command' && key !== 'emailProof') ||
+            (Object.hasOwn(input, 'accountKey') && !isCoHostAccountKey(input.accountKey)) ||
+            (Object.hasOwn(input, 'emailProof') &&
+              (!trustedGuestMetadata || !isCoHostAccountKey(input.accountKey) || !isCoHostAccountKey(input.emailProof)))) return null;
         const command = Object.hasOwn(input, 'command') ? parseCoHostCommand(input.command) : undefined;
         if (command === null) return null;
-        payload = { ...(input.accountKey ? { accountKey: input.accountKey } : {}), ...(command ? { command } : {}) };
+        payload = { ...(input.accountKey ? { accountKey: input.accountKey } : {}), ...(command ? { command } : {}),
+          ...(typeof input.emailProof === 'string' ? { emailProof: input.emailProof } : {}) };
         break;
       }
       case 'account-contact': {
@@ -103,34 +110,54 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
         break;
       }
       case 'admission':
-      case 'snapshot':
         if (!exact(input, [])) return null;
         payload = {}; break;
+      case 'snapshot': {
+        const rules = trustedGuestMetadata && input.roomRules === true;
+        const accepted = rules && Object.hasOwn(input, 'roomRulesVersion');
+        const inbox = trustedGuestMetadata && input.singerInbox === true;
+        const fields = [...(rules ? ['roomRules'] : []), ...(accepted ? ['roomRulesVersion'] : []), ...(inbox ? ['singerInbox'] : [])];
+        if (!exact(input, fields) || accepted && !isRoomRulesVersion(input.roomRulesVersion)) return null;
+        payload = { ...(rules ? { roomRules: true } : {}), ...(accepted ? { roomRulesVersion: input.roomRulesVersion } : {}),
+          ...(inbox ? { singerInbox: true } : {}) };
+        break;
+      }
       case 'join': {
         const fields = ['joinId', 'resumeSecret', 'name', 'expectedRevision'];
-        const singerIdentity = trustedJoinIdentity && input.singerIdentity === true;
+        const singerIdentity = trustedGuestMetadata && input.singerIdentity === true;
         const hasDevice = singerIdentity && Object.hasOwn(input, 'deviceProof');
         const hasAccount = singerIdentity && Object.hasOwn(input, 'accountKey');
+        const hasRules = trustedGuestMetadata && Object.hasOwn(input, 'roomRulesVersion');
         if (singerIdentity) fields.push('singerIdentity');
         if (hasDevice) fields.push('deviceProof');
         if (hasAccount) fields.push('accountKey');
+        if (hasRules) fields.push('roomRulesVersion');
         if (!exact(input, fields) || hasDevice && !isRelaySecret(input.deviceProof) ||
-            hasAccount && !isCoHostAccountKey(input.accountKey) || !domainId(input.joinId) ||
+            hasAccount && !isCoHostAccountKey(input.accountKey) || hasRules && !isRoomRulesVersion(input.roomRulesVersion) || !domainId(input.joinId) ||
             !isRelaySecret(input.resumeSecret) || !text(input.name, 100) || !integer(input.expectedRevision)) return null;
         payload = { joinId: input.joinId, resumeSecret: input.resumeSecret, name: input.name, expectedRevision: input.expectedRevision,
           ...(singerIdentity ? { singerIdentity: true } : {}),
+          ...(hasRules ? { roomRulesVersion: input.roomRulesVersion } : {}),
           ...(hasDevice ? { deviceProof: input.deviceProof } : {}), ...(hasAccount ? { accountKey: input.accountKey } : {}) };
         break;
       }
       case 'resume':
         if (!exact(input, ['resumeSecret']) || !isRelaySecret(input.resumeSecret)) return null;
         payload = { resumeSecret: input.resumeSecret }; break;
-      case 'catalog':
-        if (!(exact(input, ['offset', 'limit']) || exact(input, ['offset', 'limit', 'query'])) || (input.query !== undefined && !text(input.query, 200, true)) || !integer(input.offset) || !integer(input.limit) || input.limit < 1 || input.limit > 100) return null;
-        payload = { offset: input.offset, limit: input.limit, ...(input.query === undefined ? {} : { query: input.query }) }; break;
-      case 'song-offers': {
+      case 'catalog': {
+        const catalog = parseGuestCatalogRequest(input);
+        if (!catalog) return null;
+        payload = catalog; break;
+      }
+      case 'song-offers': case 'song-invitations': {
         if (exact(input, [])) { payload = {}; break; }
-        const command = exact(input, ['command']) ? parseSongOfferInput(input.command) : null;
+        const command = exact(input, ['command']) ? parseSongOfferInput(input.command, op === 'song-invitations') : null;
+        if (!command) return null;
+        payload = { command }; break;
+      }
+      case 'moderation': {
+        if (exact(input, [])) { payload = {}; break; }
+        const command = exact(input, ['command']) ? parseRoomModerationCommand(input.command) : null;
         if (!command) return null;
         payload = { command }; break;
       }
@@ -151,10 +178,12 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
             expectedRevision: command.expectedRevision } }; break;
         }
         if (op === 'photo') {
-          if (!exact(command, ['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'dataUrl']) || !domainId(command.commandId) ||
+          const live = Object.hasOwn(command, 'live');
+          if (!exact(command, ['commandId', 'showId', 'hostEpoch', 'expectedRevision', 'dataUrl', ...(live ? ['live'] : [])]) ||
+              live && command.live !== true || !domainId(command.commandId) ||
               !domainId(command.showId) || !domainId(command.hostEpoch) || !integer(command.expectedRevision) || !validPhotoDataUrl(command.dataUrl)) return null;
           payload = { command: { commandId: command.commandId, showId: command.showId, hostEpoch: command.hostEpoch,
-            expectedRevision: command.expectedRevision, dataUrl: command.dataUrl } }; break;
+            expectedRevision: command.expectedRevision, dataUrl: command.dataUrl, ...(live ? { live: true } : {}) } }; break;
         }
         const field = op === 'request' ? 'versionId' : op === 'withdraw' ? 'requestId' : 'minutes';
         const adjustments = op === 'request' && Object.hasOwn(command, 'adjustments');
@@ -196,7 +225,8 @@ function outcome(input: unknown): Record<string, unknown> | null {
 /** Strip all unapproved fields. Exceptions are generic and never forward raw Error messages. */
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
-  includeSingerIdentity = true, includeCatalogOrder = true): GuestResponse | null {
+  includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true,
+  includeCatalogSourceFilter = true, includeSongInvitations = true, includeSingerInbox = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -216,7 +246,7 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         body = { shared: input.shared };
         break;
       case 'cohost':
-        body = projectCoHostReply(input); if (!body) return null;
+        body = projectCoHostReply(input, false); if (!body) return null;
         break;
       case 'admission':
         if (!domainId(input.showId) || !domainId(input.hostEpoch) || !integer(input.revision)) return null;
@@ -233,8 +263,12 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
         body = { revision: input.revision, items, nextOffset: input.nextOffset,
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}) }; break;
       }
-      case 'song-offers':
-        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input);
+      case 'song-offers': case 'song-invitations':
+        body = Object.hasOwn(input, 'ok') ? outcome(input) : parseSongOfferBoard(input, op === 'song-invitations', false);
+        if (!body) return null;
+        break;
+      case 'moderation':
+        body = parseRoomModerationReply(input, false); if (!body) return null;
         break;
       case 'snapshot': {
         const catalog = songs(input.catalog, includeSources, includeMetadata);
@@ -245,8 +279,12 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
             (input.requestsTruncated !== undefined && typeof input.requestsTruncated !== 'boolean') ||
             (input.applauseEnabled !== undefined && typeof input.applauseEnabled !== 'boolean') ||
             (input.photoEnabled !== undefined && typeof input.photoEnabled !== 'boolean') ||
+            (input.photoReviewRequired !== undefined && (input.photoReviewRequired !== true || input.photoEnabled !== true)) ||
+            (input.photoLive !== undefined && (input.photoLive !== true || input.photoEnabled !== true || input.photoReviewRequired !== undefined)) ||
             (input.sources !== undefined && !isGuestSourceList(input.sources)) ||
             (input.subscribedSources !== undefined && !isSubscribedCatalogSourceList(input.subscribedSources, input.sources)) ||
+            (input.catalogSourceFilter !== undefined && input.catalogSourceFilter !== true) ||
+            (input.songInvitationsEnabled !== undefined && input.songInvitationsEnabled !== true) ||
             (input.applauseCredits !== undefined && (!integer(input.applauseCredits) || input.applauseCredits > 5)) ||
             (input.points !== undefined && !integer(input.points))) return null;
         const requests: Record<string, unknown>[] = [], ids = new Set<string>();
@@ -258,19 +296,31 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ids.add(request.id); requests.push({ id: request.id, versionId: request.versionId, status: request.status,
             ...(includeSources && metadata ? { title: request.title, artist: request.artist } : {}) });
         }
-        const stage = includeRotation && input.stage !== undefined ? projectGuestStage(input.stage) : undefined;
+        const stage = includeRotation && input.stage !== undefined ? projectGuestStage(input.stage, false) : undefined;
         if (stage === null) return null;
+        const roomRules = includeRoomRules && input.roomRules !== undefined ? parseGuestRoomRules(input.roomRules) : undefined;
+        if (roomRules === null) return null;
+        const singerInbox = includeSingerInbox && input.singerInbox !== undefined ? parseSingerInboxEvents(input.singerInbox, false) : undefined;
+        if (singerInbox === null) return null;
         body = { showId: input.showId, hostEpoch: input.hostEpoch, revision: input.revision, singerId: input.singerId, singerName: input.singerName,
           catalog, catalogNextOffset: input.catalogNextOffset, requests, ...(stage ? { stage } : {}),
+          ...(roomRules ? { roomRules } : {}),
+          ...(singerInbox ? { singerInbox } : {}),
           ...(includeCatalogOrder && (input.catalogOrder === 'recent' || input.catalogOrder === 'title') ? { catalogOrder: input.catalogOrder } : {}),
           ...(includeCatalogOrder && isGuestCatalogVersion(input.catalogVersion) ? { catalogVersion: input.catalogVersion } : {}),
+          ...(includeCatalogSourceFilter && input.catalogSourceFilter === true ? { catalogSourceFilter: true } : {}),
           ...(includeSongOffers && input.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
+          ...(includeSongInvitations && includeSongOffers && input.songOffersEnabled === true && input.songInvitationsEnabled === true
+            ? { songInvitationsEnabled: true } : {}),
           ...(includeAdjustments && input.requestAdjustments === true ? { requestAdjustments: true } : {}),
           ...(input.unavailableUntilMs === undefined ? {} : { unavailableUntilMs: input.unavailableUntilMs }),
           ...(input.serverNowMs === undefined ? {} : { serverNowMs: input.serverNowMs }),
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),
           ...(input.applauseEnabled === undefined ? {} : { applauseEnabled: input.applauseEnabled }),
           ...(input.photoEnabled === undefined ? {} : { photoEnabled: input.photoEnabled }),
+          ...(includePhotoReview && (input.photoReviewRequired === true || input.photoLive === true && !includePhotoLive)
+            ? { photoReviewRequired: true } : {}),
+          ...(includePhotoLive && input.photoLive === true ? { photoLive: true } : {}),
           ...(includeSources && input.sources !== undefined ? { sources: input.sources } : {}),
           ...(includeSources && includeSubscribedSources && input.subscribedSources !== undefined ? { subscribedSources: input.subscribedSources } : {}),
           ...(input.applauseCredits === undefined ? {} : { applauseCredits: input.applauseCredits }),

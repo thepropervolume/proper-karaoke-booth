@@ -6,7 +6,7 @@ Starting in 0.10.14, the packaged desktop app reads the signed update feed for i
 
 ## Publish an update
 
-1. Increase the root and mobile package versions and platform version metadata together. Use semantic `0.x.y` versions; **1.0.0** remains the approved official release target.
+1. Increase the root and mobile package versions and platform version metadata together. Use numeric semantic `major.minor.patch` versions. KaraBooth 1.0.0 starts the official stable series.
 2. Commit and push or merge to the default branch. The workflow compares the package version with the preceding push; unchanged versions skip packaging and downgrades fail.
 3. Windows, Linux, macOS, Android, iOS Simulator and planning jobs use the same commit. The Apple silicon job builds and verifies both Mac editions and stages both on Linode. The Intel job verifies the build manifest and launches the exact x64 release ZIP on a native Intel runner. Publication waits for all required packages and both Mac launch checks.
 4. After the host publishes, the workflow checks the Mac DMG, ZIP and PKG downloads for both architectures against the versioned manifest and checksum list. It checks the latest aliases while this version is current. The workflow then creates the matching `vVERSION` tag and GitHub release with links to the versioned files.
@@ -14,17 +14,37 @@ Starting in 0.10.14, the packaged desktop app reads the signed update feed for i
 
 Before release, add reviewed notes at `docs/release-notes/vVERSION.md`. The workflow includes that text as `RELEASE_NOTES.md` in the verified release; if the file is absent it uses an explicit no-notes message.
 
+### Publish a beta for testing
+
+Use a new numeric desktop and mobile build version, such as `0.10.48`, and add this release metadata to the root package:
+
+```json
+"releaseBeta": {
+  "version": "0.10.48",
+  "tag": "v1.0.0-beta.1",
+  "hosting": "github"
+}
+```
+
+The host identifies itself by the beta tag. The internal numeric version keeps native installer metadata and signed desktop update compatibility intact, so a later regular release can upgrade the beta normally. Increment both the build version and the beta tag for subsequent candidates.
+
+Beta publication verifies the same complete package set, records the release as a GitHub prerelease, and places its download page and gallery under `/booth/beta/`. With GitHub hosting, the workflow collects the same-attempt platform artifacts and the page links to the checksum-verified release assets. The regular `/booth/latest/` aliases and signed desktop feeds continue to serve the existing release. Download and install the beta manually from its versioned page and publish the regular version after maintainer approval. Beta publication does not submit a mobile build to an app store.
+
+Remove the `releaseBeta` property when cutting the regular release. The release check rejects metadata that still identifies a different build version.
+
+If a failure occurs after GitHub publishes the beta, preserve the existing tag and files. The `beta-site-metadata` workflow artifact provides the verified metadata and screenshot gallery for resuming origin publication from the same source, and the screenshot workflow can refresh the existing GitHub entry once the beta gallery is live.
+
 ### Release screenshots
 
 1. Capture the version being released. Build the desktop app, have FFmpeg on PATH and run `node --import tsx scripts/capture-release-screenshots.mts` from the repository root. The capture opens a disposable, muted show and writes PNGs to `release/screenshots/`. Review the host, singer display and Day-mode Preferences at full size. Use the native iOS and Android candidate builds for store screenshots. Keep the original device-sized files for their respective stores.
 2. Curate the public images in `docs/screenshots/` and update the README gallery. Use `screenshot-booth-<screen>-<first 12 SHA-256 characters>.png` or `.jpg` and update `screenshots.json` with the version, captured source commit, platforms, themes, dimensions, byte counts, checksums and plain-text descriptions. Keep private song libraries, singer identities, device paths and room invitation codes out of the images. Attach relevant screenshots to the PR.
 3. Record the capture inputs as `captureTree`. Compute it from the same commit used to build the screenshots with `node --input-type=module -e "import { screenshotSourceTree } from './scripts/release-screenshots.mjs'; console.log(screenshotSourceTree('.'))"`. The release checks that app inputs match this digest and that the gallery and README match the release version. This permits a later screenshot-only commit without changing what was captured.
-4. The regular release publishes the gallery to `/booth/screenshots/VERSION/` after the installers exist. The hosted version page and latest page display the screenshots. GitHub release sync embeds the verified images. The Debian package includes the desktop images and AppStream metadata pointing software centers to the versioned HTTPS originals.
+4. The regular release publishes the gallery to `/booth/screenshots/VERSION/` after the installers exist. Beta releases use `/booth/beta/screenshots/VERSION/`. The hosted version page and channel page display the screenshots. GitHub release sync embeds the verified images. The Debian package includes the desktop images and AppStream metadata pointing software centers to the versioned HTTPS originals.
 5. Share the verified gallery with the [official site](https://thepropervolume.com/) showcase and update the editable Apple and Google store listings for the matching mobile build. Store submission and rollout follow the respective store process.
 
 To update gallery content for the current hosted version, use **Refresh screenshots for an existing Booth release** with the published source SHA from its `release-manifest.json`. It updates the gallery and existing GitHub release body. The restricted Linode gallery commands must be installed before using either publication workflow.
 
-CI uses `BOOTH_RELEASE_SSH_KEY` and the pinned `BOOTH_RELEASE_KNOWN_HOST`. The key is for restricted uploads and publication, not for download access. GitHub Actions does not need to store the mobile artifacts. See the [server runbook](../deploy/booth-downloads/README.md) for operation and recovery.
+CI uses `BOOTH_RELEASE_SSH_KEY` and the pinned `BOOTH_RELEASE_KNOWN_HOST`. The key authorizes restricted uploads and publication. The regular channel uploads mobile artifacts directly to Linode. See the [server runbook](../deploy/booth-downloads/README.md) for operation and recovery.
 
 ## What the downloads contain
 
@@ -34,7 +54,7 @@ The verifier expands each PKG and checks the app bundle, CLI launcher and instal
 
 ### macOS signing and compatibility
 
-Before the first release under the new workflow, configure the repository’s Actions secrets with credentials from The Proper Volume’s Apple Developer team.
+The GitHub-hosted Mac workflow uses the following repository Actions secrets from The Proper Volume’s Apple Developer team. The dedicated Mac route uses the locally provisioned Developer ID keychain and notary profile described below.
 
 | Secret | Value |
 | --- | --- |
@@ -46,7 +66,9 @@ Before the first release under the new workflow, configure the repository’s Ac
 
 Use an approved secure channel for signing materials. Apple’s Account Holder issues the Developer ID certificates on the [Apple Developer Certificates page](https://developer.apple.com/account/resources/certificates/list). See [Apple notarization setup](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow) for the API key.
 
-The Apple silicon release runner signs each app and disk image with Developer ID Application and each PKG with Developer ID Installer. It submits the apps, disk images and installer packages to Apple, staples the tickets and rebuilds the DMG block maps before calculating hashes. The verification stage checks Gatekeeper and the stapled tickets. Each disposable native Mac runner installs its own PKG and checks the installer receipt and CLI. The workflow stops if credentials or verification are missing. Local `npm run package:mac` still builds ad hoc development packages.
+The Apple silicon release runner signs each app and disk image with Developer ID Application and each PKG with Developer ID Installer. It submits the apps, disk images and installer packages to Apple, staples the tickets and rebuilds the DMG block maps before calculating hashes. The verification stage checks Gatekeeper and the stapled tickets. Each disposable GitHub-hosted native Mac runner installs its own PKG and checks the installer receipt and CLI. On the authorized dedicated Apple silicon build runner, verification expands the exact signed PKG and launches its app and bundled CLI using a disposable profile. It preserves the machine’s real installation. The workflow stops if credentials or verification are missing. Local `npm run package:mac` still builds ad hoc development packages.
+
+For the dedicated Mac release option, use a repository-only ephemeral runner registered for the specific desktop job. The existing signing keychain, password file, and notary profile reside under the runner account’s protected real home (.config/karabooth-mac-release). Only the signing process uses the real home for Apple keychain lookup. The runner retains its isolated build cache and verification profiles. The signer uses the shared local signing lock, restores the prior keychain search list, and keeps credentials on the Mac.
 
 For a local signed rehearsal, use `node scripts/package-app.mjs mac --developer-id`. Set `TPV_MAC_APPLICATION_IDENTITY` to the Application identity fingerprint, `TPV_MAC_INSTALLER_IDENTITY` to the Installer identity name and `TPV_MAC_KEYCHAIN` to the unlocked signing keychain. Supply `APPLE_KEYCHAIN_PROFILE` for an existing `notarytool` credential and `APPLE_KEYCHAIN` if that profile lives in a specific keychain. The app and both installer formats use the same notary profile.
 

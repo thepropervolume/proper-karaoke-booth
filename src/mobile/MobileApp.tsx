@@ -1,13 +1,18 @@
+import { unregisterBackgroundAlerts } from './BackgroundAlertsControl';
 import { useEffect, useLayoutEffect, useState, useRef } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { SingerWorkspace } from './SingerWorkspace';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { SingerWorkspace, type RoomInviteRequest } from './SingerWorkspace';
 import { AccountAccess, Welcome } from './MobileOnboarding';
 import { MobileHttpError } from './api';
+import { roomSlug } from './discovery';
+import { parsePublicProfileLink } from './SingerCommunity';
+import { MOBILE_ORIGIN } from './api';
+import { listenForNativeRoomInvites } from './native-room-invite';
 import type { ConnectCohost } from './cohost-connection';
-import { readSingerVibe, saveSingerVibe, type SingerVibe } from './SingerVibe';
+import { readSingerVibe, saveSingerVibe, readSingerAppearance, saveSingerAppearance, type SingerVibe, type SingerAppearance } from './SingerVibe';
 import {
-  accountLinkToken, knownSessionToken, readAccount, rememberSessionToken, signOut,
-  type SignedInAccount,
+  accountLinkToken, forgetDeviceSession, knownSessionToken, rememberAccountDevice, rememberSessionToken,
+  restoreAccountSession, signOut, type MobileAccount, type SignedInAccount,
 } from './account';
 
 const enteredKey = 'tpv-mobile-welcome-complete';
@@ -19,7 +24,14 @@ function welcomeComplete(): boolean {
 
 function entersRooms(): boolean {
   const params = new URLSearchParams(location.search);
-  return location.pathname === '/app/' && (params.get('rooms') === '1' || params.has('room'));
+  return location.pathname === '/app/' && (params.get('rooms') === '1' || params.has('room') ||
+    !!parsePublicProfileLink(MOBILE_ORIGIN + '/app/' + location.search));
+}
+
+function webRoomInvite(): RoomInviteRequest | undefined {
+  if (location.pathname !== '/app/') return;
+  const slug = roomSlug(new URLSearchParams(location.search).get('room') ?? '');
+  return slug ? { slug, autoJoin: false } : undefined;
 }
 
 /** Read a mail link once and remove its credential from the browser address bar. */
@@ -32,17 +44,29 @@ function takeAccountLink(): string | undefined {
 
 export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } = {}) {
   const [link, setLink] = useState(takeAccountLink);
+  const [roomInvite, setRoomInvite] = useState(webRoomInvite);
   const [entered, setEntered] = useState(() => entersRooms() || welcomeComplete());
   const [showAccount, setShowAccount] = useState(() => !!link ||
     location.pathname === '/app/' && new URLSearchParams(location.search).get('account') === '1');
   const [session, setSession] = useState<SignedInAccount | null>(null);
-  const [accountStatus, setAccountStatus] = useState<'checking' | 'unavailable'>();
+  const [accountStatus, setAccountStatus] = useState<'checking' | 'unavailable' | undefined>(
+    () => knownSessionToken() ? 'checking' : undefined);
   const [accountRetry, setAccountRetry] = useState(0);
   const [accountDashboardRequest, setAccountDashboardRequest] = useState(0);
   const [vibe, setVibe] = useState(readSingerVibe);
+  const [appearance, setAppearance] = useState(readSingerAppearance);
   const restore = useRef<AbortController | null>(null);
 
   useLayoutEffect(() => { document.documentElement.dataset.mobileVibe = vibe; }, [vibe]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.mobileAppearance = appearance;
+    if (Capacitor.isNativePlatform()) void SystemBars.setStyle({ style: appearance === 'light' ? SystemBarsStyle.Light : SystemBarsStyle.Dark }).catch(() => {});
+  }, [appearance]);
+
+  useEffect(() => listenForNativeRoomInvites(slug => {
+    setRoomInvite({ slug, autoJoin: true });
+    setEntered(true);
+  }), []);
 
   useEffect(() => {
     if (Capacitor.getPlatform() !== 'ios') return;
@@ -71,13 +95,16 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
       lastCheck = Date.now();
       setAccountStatus('checking');
       const current = () => !controller.signal.aborted && knownSessionToken() === token;
-      void readAccount(token, controller.signal).then(account => {
+      void restoreAccountSession(token, controller.signal).then(restored => {
         if (!current()) return;
-        setSession({ token, account });
+        if (!restored) void unregisterBackgroundAlerts(token);
+        rememberSessionToken(restored?.token ?? null);
+        setSession(restored);
         setAccountStatus(undefined);
       }).catch(error => {
         if (!current()) return;
         if (error instanceof MobileHttpError && error.status === 401) {
+          void unregisterBackgroundAlerts(token);
           rememberSessionToken(null);
           setSession(null);
           setAccountStatus(undefined);
@@ -133,6 +160,11 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
     setVibe(next);
   }
 
+  function changeAppearance(next: SingerAppearance) {
+    saveSingerAppearance(next);
+    setAppearance(next);
+  }
+
   function enter() {
     try { localStorage.setItem(enteredKey, 'yes'); } catch { /* Guest access does not require storage. */ }
     setEntered(true);
@@ -142,10 +174,18 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
   function signedIn(next: SignedInAccount) {
     restore.current?.abort();
     rememberSessionToken(next.token);
+    void rememberAccountDevice(next);
     setSession(next);
     setAccountStatus(undefined);
     setAccountDashboardRequest(current => current + 1);
     enter();
+  }
+
+  function updateAccount(token: string, account: MobileAccount) {
+    if (knownSessionToken() !== token) return;
+    restore.current?.abort();
+    setAccountStatus(undefined);
+    setSession(current => current?.token === token ? { token, account } : current);
   }
 
   function handleSignOut() {
@@ -154,6 +194,7 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
     if (knownSessionToken() === token) rememberSessionToken(null);
     setSession(null);
     setAccountStatus(undefined);
+    void unregisterBackgroundAlerts(token ?? undefined);
     if (token) void signOut(token).catch(() => {});
   }
 
@@ -161,6 +202,8 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
     if (knownSessionToken() === token) {
       restore.current?.abort();
       rememberSessionToken(null);
+      void forgetDeviceSession();
+      void unregisterBackgroundAlerts(token);
       setAccountStatus(undefined);
     }
     setSession(current => current?.token === token ? null : current);
@@ -170,7 +213,8 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
     {entered && <div className="intro-hidden" hidden={showAccount} inert={showAccount}>
       <SingerWorkspace accountSession={session} connectCohost={connectCohost} onSignIn={() => setShowAccount(true)} onSignOut={handleSignOut}
         accountDashboardRequest={accountDashboardRequest} onAccountSessionEnded={endAccountSession}
-        vibe={vibe} onVibeChange={changeVibe} notificationInvitationBlocked={showAccount}
+        onAccountUpdated={updateAccount} roomInvite={showAccount || accountStatus === 'checking' ? undefined : roomInvite}
+        vibe={vibe} onVibeChange={changeVibe} appearance={appearance} onAppearanceChange={changeAppearance} notificationInvitationBlocked={showAccount}
         accountStatus={accountStatus} onRetryAccount={() => setAccountRetry(attempt => attempt + 1)} />
     </div>}
     {showAccount

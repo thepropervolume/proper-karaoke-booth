@@ -46,9 +46,9 @@ export function DropboxCloudSettings({ bridge, status }: { bridge: DropboxCloudB
   return <div className="dropbox-settings">
     <p className="dropbox-settings__status" role="status">
       {busy || (connected ? status.selection
-        ? status.availableVersionIds.length + ' MP4 tracks · ' + status.selection.path
+        ? `${status.availableVersionIds.length} MP4 ${status.availableVersionIds.length === 1 ? 'track' : 'tracks'} · ${status.selection.path}`
         : 'Connected. Choose a cloud folder to add its MP4 tracks.'
-        : status.state === 'unavailable' ? 'Dropbox couldn’t restore your connection.' : 'Connect your Dropbox account to choose a cloud folder.')}
+        : status.state === 'unavailable' ? 'Dropbox couldn’t restore your connection.' : 'Sign in to Dropbox in your browser to choose a cloud folder.')}
     </p>
     {!connected ? <button type="button" disabled={!!busy}
       onClick={() => void run('Finish signing in to Dropbox in your browser…', bridge.connect)}>Connect Dropbox…</button>

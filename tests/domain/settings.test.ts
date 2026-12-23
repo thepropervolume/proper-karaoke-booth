@@ -173,7 +173,9 @@ test('FIFO follows request time when older pending requests are approved later',
 
 test('source visibility defaults on for old files and validates each persisted switch', () => {
   const defaults = parseSettings({}).sourceVisibility;
-  assert.deepEqual(defaults, { local: true, dropbox: true, karaokenerds: true, youtube: true, karafun: true, partytyme: true, sunfly: true, stingray: true });
+  assert.deepEqual(defaults, { local: true, dropbox: true, 'google-drive': true, ftp: true, karaokenerds: true, youtube: true, karafun: true, partytyme: true, singa: true, sunfly: true, stingray: true });
+  const { 'google-drive': _drive, ftp: _ftp, singa: _singa, ...previous } = defaults;
+  assert.deepEqual(parseSettings({ sourceVisibility: { ...previous, local: false } }).sourceVisibility, { ...defaults, local: false });
   for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
     const changed = { ...defaults, [key]: false };
     assert.equal(parseSettings({ sourceVisibility: changed }).sourceVisibility[key], false);

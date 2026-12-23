@@ -1,75 +1,141 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "0.10.45",
-  "sourceCommit": "f85bc73972a255599bb2b3243863d27c0ac7d865",
+  "version": "1.1.0",
+  "sourceCommit": "6a2ac740c4305c2a4fe741c993e0e9dbde1b61ce",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-6c6baa28b2ae.png",
+      "file": "screenshot-booth-desktop-host-58d1d54ef891.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 194855,
-      "sha256": "6c6baa28b2ae044148a87591f3f26042ae04bb6646eebe02052f99d7427b89e2",
+      "bytes": 194454,
+      "sha256": "58d1d54ef891fea8af308da76fe4d3f2cb4c116865264fae07e0eae893b1f5f8",
       "alt": "KaraBooth host workspace with a sample song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-0e63507abeea.png",
+      "file": "screenshot-booth-desktop-singer-aa26472f1e0d.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145259,
-      "sha256": "0e63507abeea95a1b44b09ef29b514bec72425df82337b395afab2e8e9b5032e",
+      "bytes": 145286,
+      "sha256": "aa26472f1e0d2d29ae7022741d47ba3a8b5360ee47ccc27f933102092df33ff6",
       "alt": "KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.",
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-5ca2300495ff.png",
+      "file": "screenshot-booth-desktop-preferences-76ccca70ab1a.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115344,
-      "sha256": "5ca2300495fffa216d3f0e09e5f5bbc1849e2848c3f9fe2ee6229ee7ee21a5ee",
+      "bytes": 115126,
+      "sha256": "76ccca70ab1a0b4b1c2c482f4667abe2dfdf0aae63bae612acf6feade03bfcd4",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings.",
-      "caption": "Manage Live Queue from Preferences."
+      "caption": "Set up the room and singer access."
     },
     {
-      "file": "screenshot-booth-mobile-web-search-770c66d64df7.png",
-      "platform": "mobile-web",
+      "platform": "desktop",
       "theme": "night",
-      "width": 320,
-      "height": 640,
-      "bytes": 38677,
-      "sha256": "770c66d64df705c994d67bfdf2271e7f53e384eb664e3a92466dfe6530ffdc45",
-      "alt": "KaraBooth mobile Search in a sample room with Host Library and Karaoke Nerds browse options before any results.",
-      "caption": "Search for a song or choose a library to browse."
+      "width": 1440,
+      "height": 810,
+      "alt": "KaraBooth Sources with the Singa browser-assisted form filled with fictional song details.",
+      "caption": "Save a shared Singa song link and choose a singer.",
+      "file": "screenshot-booth-desktop-singa-source-df5603df71ee.png",
+      "bytes": 126170,
+      "sha256": "df5603df71ee9272267257643921b2180fcc10507815812cf6f1b4956b62bcc0"
     },
     {
-      "file": "screenshot-booth-mobile-web-library-f632b818ef4f.png",
-      "platform": "mobile-web",
+      "platform": "desktop",
       "theme": "night",
-      "width": 320,
-      "height": 640,
-      "bytes": 55826,
-      "sha256": "f632b818ef4fb05648c2fe70e8a69580ea6bbe0b024ad3a6785a348543898084",
-      "alt": "KaraBooth mobile Search showing a sample room’s library after choosing to browse.",
-      "caption": "Browse the shared host catalog."
+      "width": 1440,
+      "height": 810,
+      "alt": "KaraBooth host workspace showing a staged fictional Singa song ready for a manual browser-assisted start.",
+      "caption": "Start a staged Singa turn when the singer is ready.",
+      "file": "screenshot-booth-desktop-singa-staged-faa70326cb8a.png",
+      "bytes": 105493,
+      "sha256": "faa70326cb8addd567e532b520ee6de77b108cffe85bfc3ab033f3067c4eabec"
     },
     {
-      "file": "screenshot-booth-mobile-web-song-details-6c697d896816.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1440,
+      "height": 810,
+      "alt": "KaraBooth host workspace with a fictional active Singa turn and explicit completion, skip and return controls.",
+      "caption": "Manage the turn in KaraBooth while playback stays in Singa.",
+      "file": "screenshot-booth-desktop-singa-active-aa893e1736f0.png",
+      "bytes": 114240,
+      "sha256": "aa893e1736f09467af67ba5affd17bde67426c0b30a034d58b1fe8bcb47b84ef"
+    },
+    {
+      "file": "screenshot-booth-mobile-web-karafun-search-a9ff7d937e08.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 29502,
-      "sha256": "6c697d896816549344abb9eeb1c4c32f2654297fd4ef599499a30d5d95cf3ffe",
-      "alt": "KaraBooth mobile song details with key and speed controls and queue and playlist actions.",
-      "caption": "Open song details to queue or save a recording."
+      "bytes": 77795,
+      "sha256": "a9ff7d937e085d11568e060868ed33f3fc2ab07992ccb609ba60c3d8dd43c8ca",
+      "alt": "KaraBooth mobile Search with the enabled KaraFun source selected and fictional results.",
+      "caption": "Search a specific connected catalog."
+    },
+    {
+      "file": "screenshot-booth-mobile-web-song-details-4d50e07ddb7f.png",
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "bytes": 41326,
+      "sha256": "4d50e07ddb7fe8c45516179ed112e6694816a4ca4b19ba735c83144b5d0e929a",
+      "alt": "KaraBooth mobile song details showing a fictional KaraFun recording with its metadata and request controls.",
+      "caption": "Review recording details and add a song to the live queue."
+    },
+    {
+      "file": "screenshot-booth-mobile-web-host-library-3fdc7f24a642.png",
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "bytes": 86966,
+      "sha256": "3fdc7f24a642ab50b1e17b430953eaceeaca294fbc69d6842d96044f285f65a8",
+      "alt": "KaraBooth mobile Search with the host library selected and fictional song results.",
+      "caption": "Browse the host library independently of online catalogs."
+    },
+    {
+      "file": "screenshot-booth-mobile-web-queue-cb89490598f7.png",
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "bytes": 74922,
+      "sha256": "cb89490598f723a5abfd59317581d371d5bf4caa26a325b6a3d58d16b14e900f",
+      "alt": "KaraBooth mobile Live Queue showing a fictional performance, upcoming singers and the guest’s own turn.",
+      "caption": "Follow the live rotation and see your upcoming turn."
+    },
+    {
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "alt": "KaraBooth mobile Songbook recommendations and annual performance summary with sample data.",
+      "caption": "Discover recommended songs and review confirmed karaoke history.",
+      "file": "screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png",
+      "bytes": 91699,
+      "sha256": "f76a93b416b4ec094e3018c49023a0e9e55ed25c758abb58dcc32662a992fce3"
+    },
+    {
+      "platform": "mobile-web",
+      "theme": "night",
+      "width": 390,
+      "height": 844,
+      "alt": "KaraBooth mobile public profile approved in an isolated review fixture, with sample favorites, playlist and performance history.",
+      "caption": "Share selected, reviewed Songbook content and access profile safety controls.",
+      "file": "screenshot-booth-mobile-web-public-profile-4d5e3abfe759.png",
+      "bytes": 58766,
+      "sha256": "4d5e3abfe75980c54b3eac56f5c36aca41c7040aebbc33234c11e06fb433e972"
     }
   ],
-  "captureTree": "da7aab9d2d3b25d57ad63ddb5bdb166894dc1444c495ea08dfe4472048c8b320"
+  "captureTree": "b8c77b6edc8bdb9f8f8e51a2f2827cb1265d2ed45eff682abf16514d25fdaaf2"
 }

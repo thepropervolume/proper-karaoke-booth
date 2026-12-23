@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { IonButton, IonIcon } from '@ionic/react';
 import { cameraOutline, createOutline, imagesOutline } from 'ionicons/icons';
 import { EMPTY_SINGER_PROFILE, MAX_PROFILE_AVATAR_BYTES, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
+import { canonicalAccountUsername } from '../domain/account-username';
 import { prepareGuestPhoto } from '../remote/photo';
 import type { SignedInAccount } from './account';
 import { MobileHttpError, mobileJson } from './api';
@@ -10,6 +11,15 @@ import { SingerSheet } from './SingerSheet';
 import './singer-profile.css';
 
 const profilePath = '/v1/mobile/account/profile';
+const usernamePath = '/v1/mobile/account/username';
+
+function usernameFromServer(result: unknown, email: string): string {
+  const value = result as { username?: unknown; custom?: unknown } | null;
+  if (typeof value?.username === 'string' &&
+      (value.custom === false && value.username === email ||
+        value.custom === true && canonicalAccountUsername(value.username) === value.username)) return value.username;
+  throw new Error('Your username could not be verified.');
+}
 
 function fromServer(result: unknown) {
   const profile = parseSingerProfileDetails((result as { profile?: unknown } | null)?.profile);
@@ -25,17 +35,25 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
   closeEditor: () => void;
 }) {
   const token = accountSession?.token;
+  const email = accountSession?.account.email ?? '';
   const displayNameId = useId();
+  const usernameHelpId = useId();
   const choosePhoto = useRef<HTMLInputElement>(null);
   const takePhoto = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<SingerProfileDetails>(EMPTY_SINGER_PROFILE);
   const [saved, setSaved] = useState<SingerProfileDetails>(EMPTY_SINGER_PROFILE);
   const [ready, setReady] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState(email);
+  const [savedUsername, setSavedUsername] = useState(email);
+  const [usernameReady, setUsernameReady] = useState(false);
+  const [usernameUnavailable, setUsernameUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
   const working = useRef(false);
-  const edited = draft.bio.trim() !== saved.bio || draft.avatar !== saved.avatar;
+  const profileEdited = draft.bio.trim() !== saved.bio || draft.avatar !== saved.avatar;
+  const usernameEdited = usernameReady && usernameDraft.trim() !== savedUsername;
+  const edited = profileEdited || usernameEdited;
   const supportsCapture = Capacitor.isNativePlatform() && 'capture' in HTMLInputElement.prototype;
 
   useEffect(() => {
@@ -53,6 +71,25 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
     });
     return () => controller.abort();
   }, [token, attempt]);
+
+  useEffect(() => {
+    setSavedUsername(email);
+    setUsernameDraft(email);
+    setUsernameReady(false);
+    setUsernameUnavailable(false);
+    if (!token) return;
+    const controller = new AbortController();
+    void mobileJson(usernamePath, undefined, { token, signal: controller.signal }).then(result => {
+      if (controller.signal.aborted) return;
+      const username = usernameFromServer(result, email);
+      setSavedUsername(username);
+      setUsernameDraft(username);
+      setUsernameReady(true);
+    }).catch(() => {
+      if (!controller.signal.aborted) setUsernameUnavailable(true);
+    });
+    return () => controller.abort();
+  }, [token, email, attempt]);
 
   async function selectPhoto(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.item(0);
@@ -78,7 +115,24 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
     working.current = true;
     setBusy(true);
     setMessage('');
+    let usernameSaved = false;
     try {
+      if (usernameEdited) {
+        const candidate = usernameDraft.trim();
+        const username = candidate.toLowerCase() === email.toLowerCase() ? email : canonicalAccountUsername(candidate);
+        if (!username) {
+          setMessage('Use 3–30 letters, numbers, periods, hyphens or underscores. Start and end with a letter or number.');
+          return;
+        }
+        const accepted = usernameFromServer(await mobileJson(usernamePath, { username }, { token }), email);
+        setSavedUsername(accepted);
+        setUsernameDraft(accepted);
+        usernameSaved = true;
+      }
+      if (!profileEdited) {
+        setMessage('Profile saved.');
+        return;
+      }
       const changes = {
         ...(draft.bio.trim() !== saved.bio && { bio: draft.bio }),
         ...(draft.avatar !== saved.avatar && { avatar: draft.avatar }),
@@ -98,7 +152,12 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
       setDraft(profile);
       setSaved(profile);
       setMessage('Profile saved.');
-    } catch { setMessage('Couldn’t save your profile. Try again.'); }
+    } catch (error) {
+      setMessage(error instanceof MobileHttpError && error.code === 'USERNAME_TAKEN'
+        ? 'That username is already taken. Choose another.'
+        : usernameSaved ? 'Your username was saved. Could not save your other profile changes. Try again.'
+        : 'Couldn’t save your profile. Try again.');
+    }
     finally {
       working.current = false;
       setBusy(false);
@@ -111,6 +170,7 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
       <div className="singer-profile-identity">
         <h2 id={displayNameId}>{displayName}</h2>
         <p>{accountSession?.account.email ?? 'Guest profile'}</p>
+        {usernameReady && savedUsername !== email && <p>@{savedUsername}</p>}
         {saved.bio && <p className="singer-profile-bio">{saved.bio}</p>}
       </div>
       {token && <button type="button" className="singer-profile-edit" aria-haspopup="dialog" onClick={openEditor}>
@@ -118,7 +178,7 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
       </button>}
     </section>
 
-    {token && editorOpen && <SingerSheet title="Edit Singing Profile" dismiss={closeEditor} busy={busy}>
+    {token && editorOpen && <SingerSheet title="Edit Singing Profile" dismiss={closeEditor} busy={busy} fullHeight>
       <form className="singer-profile-editor" onSubmit={event => void save(event)}>
         <ProfilePortrait name={displayName} photo={draft.avatar} preview />
         <div className="singer-profile-photo-actions" role="group" aria-label="Profile photo">
@@ -140,10 +200,20 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
             setDraft(previous => ({ ...previous, avatar: null }));
             setMessage(saved.avatar ? 'Save to remove your photo.' : '');
           }}>Remove Photo</button>}
-        <label className="singer-profile-field"><span className="singer-visually-hidden">Bio</span>
-          <input value={draft.bio} maxLength={160} disabled={!ready || busy} placeholder="Bio"
+        <label className="singer-profile-field">Username
+          <input value={usernameDraft} maxLength={254} required disabled={!usernameReady || busy}
+            aria-label="Username" aria-describedby={usernameHelpId} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
+            onChange={event => { setUsernameDraft(event.target.value); setMessage(''); }} />
+          <span id={usernameHelpId} className="mobile-quiet">Your email stays private. A custom username is discoverable when your public profile is published.</span>
+        </label>
+        {usernameUnavailable && <p role="status">Username editing is temporarily unavailable.</p>}
+        {usernameUnavailable && <button className="singer-profile-text-action" type="button" disabled={busy || edited}
+          onClick={() => setAttempt(value => value + 1)}>Retry Username</button>}
+        <label className="singer-profile-field">Biography
+          <textarea aria-label="Biography" value={draft.bio} rows={3} maxLength={160} disabled={!ready || busy}
+            placeholder="Tell other singers about yourself"
             onChange={event => {
-              setDraft({ ...draft, bio: event.target.value });
+              setDraft({ ...draft, bio: event.target.value.replace(/[\r\n]/g, ' ') });
               setMessage(!draft.avatar && saved.avatar ? 'Save to remove your photo.' : '');
             }} />
         </label>
@@ -153,6 +223,7 @@ export function SingerAccountProfile({ accountSession, displayName, editorOpen, 
           </IonButton>
           {ready && edited && <button type="button" className="singer-profile-text-action" disabled={busy} onClick={() => {
             setDraft(saved);
+            setUsernameDraft(savedUsername);
             setMessage('Changes discarded.');
           }}>Discard Changes</button>}
           {!ready && message && <button type="button" onClick={() => {

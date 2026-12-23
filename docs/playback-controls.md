@@ -1,8 +1,8 @@
-# Track position and seeking
+# Playback controls
 
-Version 0.7.0 prepares approved requests automatically. Press **Play/Pause** to begin the staged first turn; it reveals the singer window on its remembered connected monitor, then the closest non-host screen, then the host screen. Preview works before that window is shown because one hidden singer renderer already exists. Closing the visible window hides it and retains the same preview/audio authority.
+KaraBooth prepares approved requests automatically. Press **Play/Pause** to begin the staged first turn. The singer window opens on its remembered connected monitor, then the closest non-host screen, then the host screen. Closing the visible singer window keeps the preview and current playback available.
 
-**Automatically play queued requests** in Playback Settings defaults on. A newly approved request can start idle playback as soon as the performer and media are ready. Pending requests still need approval, and an active paused performance stays paused. Turn this setting off to start an idle queue manually.
+**Automatically play queued requests** under **Preferences → Queue & Rooms** defaults on. A newly approved request can start idle playback as soon as the performer and media are ready. Pending requests still need approval, and a paused performance stays paused. Turn this setting off to start an idle queue manually.
 
 Natural completion or confirmed Skip automatically starts the next eligible song after the saved gap and required media preparation when automatic advancement is enabled. Pending requests still need acceptance in moderation mode. A positive gap can play bumper music. Zero permits a seamless next start. Stop cancels pending advancement and bumper audio even without an active karaoke generation. Pause retains the active turn. Launch and restart leave karaoke stopped. Startup bumper is a separate enabled-by-default preference.
 
@@ -14,11 +14,19 @@ The host's bottom transport includes a playback-position slider, elapsed and rem
 
 Seeking a paused performance keeps it paused. Only the current generation may acknowledge a seek; stale events from an earlier performance cannot update the current position. An acknowledged position is saved through the existing authority and is restored paused after restart. Seeking very near the endpoint can still lead naturally to the song ending when it plays.
 
+A staged Singa song has a **Start Singa Turn** control. Its recording plays in the official browser player, with a separate **Complete Turn**, **Skip Turn** and **Return to Queue** workflow. Confirm that the browser is silent before marking the turn finished. Singa controls its own audio output, effects and timeline, so the normal Booth playback controls are unavailable during this turn. [Singa browser turns](host-workspace.md#singa-browser-turns)
+
 Imported MP4s and permanently downloaded YouTube videos use the same local player and host timeline. The separate embedded preview remains outside the show transport. Output routing, real-device audio/lyric synchronization and recovery on physical show hardware still require verification.
 
 The singer video fits within the window viewport with preserved aspect ratio and no page scrolling, including portrait and 4:3 videos. Optional branding and singer captions overlay the picture; they do not add height. The viewport regression checks three video shapes across four large, small and portrait window sizes.
 
 Developer notes: `PlaybackTimeline` validates finite positions and duration, serializes seeks, requires decoder/provider acknowledgement and ignores telemetry during a pending seek. Display requests/acknowledgements have an unpredictable request ID and performance generation. Closing the app gives an in-flight seek a bounded chance to settle before the database closes; an unacknowledged seek is not promised durable.
+
+## Keep the show going after a recording fails
+
+Dropbox, Google Drive and FTP/SFTP recordings begin preparing in a bounded background queue. KaraBooth prioritizes the staged and approved requests. Karaoke Nerds and YouTube downloads begin after approval. The host can fix issues discovered during preparation without waiting for the singer's turn.
+
+When a queued recording cannot start, KaraBooth moves the approved request to the back and tries the next available performance. Check the host notice for the reason, and use **View Logs** to filter by source. A song that has already played can pause on a media or output error so the host can recover that performance. See [Troubleshooting](troubleshooting.md#a-song-does-not-play).
 
 ## Queue Display
 

@@ -14,6 +14,7 @@ test('native display isolates video events, serializes recovery, seeks, and cann
   let heldRoute: Promise<void> | null = null, routeStarted: (() => void) | null = null;
   class FakeMedia extends EventTarget {
     id = ''; src = ''; muted = false; volume = 1; paused = true; playsInline = false; loop = false;
+    error: { code: number } | null = null; played = { length: 0 }; seeking = false;
     currentTime = 0; duration = 10; seekable = { length: 1, start: () => 0, end: () => 10 };
     async setSinkId(_id: string) {} async play() { this.paused = false; }
     pause() { this.paused = true; this.dispatchEvent(new Event('pause')); }
@@ -138,6 +139,31 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     await publish(view(replacement)); assert.equal(context.sources.length, afterPausedDecode + 1);
     await publish(view({ ...common, generation: 'new-video', kind: 'video' }));
     assert.equal(context.gains[0].gain.value, 0); assert.equal(video.paused, false); assert.equal(backdrop.paused, true);
+    const reportFailure = (code: number, expectedInitialLoad: boolean) => {
+      const count = events.filter(event => event.type === 'error').length;
+      video.error = { code };
+      video.dispatchEvent(new Event('error'));
+      video.dispatchEvent(new Event('error'));
+      assert.equal(events.filter(event => event.type === 'error').length, count + 1, 'a decoder reports only one failure');
+      assert.equal(events.at(-1).type, 'error');
+      assert.equal(events.at(-1).initialLoad === true, expectedInitialLoad);
+    };
+    reportFailure(4, true);
+    const retry = { ...common, generation: 'new-video', kind: 'video' };
+    await publish(view({ ...retry, status: 'paused' }));
+    await publish(view(retry));
+    reportFailure(3, false);
+    await publish(view({ ...common, generation: 'already-started' }));
+    video.dispatchEvent(new Event('playing'));
+    reportFailure(3, false); // The decoder may have reset currentTime to zero.
+    await publish(view({ ...common, generation: 'already-played' }));
+    video.played = { length: 1 };
+    reportFailure(3, false);
+    await publish(view({ ...common, generation: 'manual-seek' }));
+    video.dispatchEvent(new Event('seeking'));
+    reportFailure(3, false);
+    await publish(view({ ...common, generation: 'paused-restore', status: 'paused' }));
+    reportFailure(3, false);
     await publish(view(null));
   } finally {
     if (publish) await publish(view(null));

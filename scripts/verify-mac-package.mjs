@@ -93,7 +93,10 @@ const onlyApp = async directory => {
 const inspect = async (app, architecture) => {
   const contents = join(app, 'Contents');
   const information = plist(join(contents, 'Info.plist'));
+  assert.equal(basename(app), config.executableName + '.app');
   assert.equal(information.CFBundleIdentifier, config.appId);
+  assert.equal(information.CFBundleName, config.productName);
+  assert.equal(information.CFBundleDisplayName, config.mac.extendInfo.CFBundleDisplayName);
   assert.equal(information.CFBundleShortVersionString, metadata.version);
   assert.equal(information.CFBundleExecutable, config.executableName);
   assert.equal(information.LSMinimumSystemVersion, monterey ? montereyMinimum : config.mac.minimumSystemVersion);
@@ -165,7 +168,7 @@ async function inspectZip(architecture, zipName) {
 }
 
 async function verifyNativeApp({ executable, wrapper }) {
-  const toolDirectory = join(temporary, 'cli-tools'); await mkdir(toolDirectory);
+  const toolDirectory = await mkdtemp(join(temporary, 'cli-tools-'));
   await symlink('/usr/bin/dirname', join(toolDirectory, 'dirname'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('TPV_') && key !== 'ELECTRON_RUN_AS_NODE'));
   env.PATH = toolDirectory; // No Node executable; wrapper uses Electron's runtime.
@@ -260,6 +263,12 @@ try {
       await writeFile(isoLauncher, systemLauncher);
       assert.equal(checkInstall().status, 0, 'A previous Booth PKG launcher must remain upgradeable.');
       result.pkgPayloadVerified = true;
+      // The dedicated runner never installs over its real machine. Launch the
+      // checked PKG app itself from its expanded payload in a disposable profile.
+      if (process.env.TPV_VERIFY_MAC_PKG_PAYLOAD === '1' && architecture === process.arch) {
+        await verifyNativeApp(pkgInspection);
+        result.nativePkgPayloadLaunch = true;
+      }
     }
     if (architecture === process.arch) {
       await verifyNativeApp(zipInspection);
@@ -270,6 +279,9 @@ try {
     console.log(`Verified ${architecture} DMG/ZIP${result.pkgPayloadVerified ? '/PKG' : ''}${result.nativeLaunch ? ', native UI/restart/branding and CLI' : ' (static validation only; architecture differs from runner)'}.`);
   }
   if (!intelZipOnly && !monterey) {
+    if (process.env.TPV_VERIFY_MAC_PKG_PAYLOAD === '1') {
+      assert.ok(packages.some(result => result.nativePkgPayloadLaunch), 'Native PKG payload must launch on the dedicated runner.');
+    }
     assert.ok(packages.some(result => result.nativeLaunch && result.cliWithoutNode), 'A native architecture must pass actual launch and CLI checks.');
     const verification = { version: metadata.version, platform: 'mac', createdAt: new Date().toISOString(),
       sourceCommit: buildReceipt.sourceCommit, buildReceiptSha256: await hash(receiptPath),

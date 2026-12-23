@@ -4,9 +4,12 @@ import { isGuestRecordingId, isGuestSource, isGuestSourceList, isSubscribedCatal
 import type { SourceId } from '../domain/settings';
 import type { RecordingKey } from '../domain/song-rating';
 import type { GuestAdmission, GuestSnapshot, GuestTransport, Song } from './client';
+import { isBoothName, isProfileSlug } from '../domain/room-profile-links';
 import { projectGuestStage } from '../domain/guest-stage';
 import { projectSongMetadata } from '../domain/guest-song-metadata';
 import { isGuestCatalogVersion } from '../domain/guest-catalog-search';
+import { parseGuestRoomRules } from '../domain/room-rules';
+import { parseSingerInboxEvents } from '../domain/singer-inbox';
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const fields = (value: Record<string, unknown>, required: string[], optional: string[] = []) =>
@@ -59,16 +62,21 @@ export function parseGuestCatalog(value: unknown, offset: number, limit: number)
 }
 
 export function parseGuestSnapshot(value: unknown): GuestSnapshot {
-  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'sources', 'stage', 'songOffersEnabled', 'requestAdjustments', 'subscribedSources', 'catalogOrder', 'catalogVersion']) ||
+  if (!record(value) || !fields(value, ['showId', 'hostEpoch', 'revision', 'singerId', 'singerName', 'catalog', 'catalogNextOffset', 'requests'], ['unavailableUntilMs', 'serverNowMs', 'requestsTruncated', 'applauseEnabled', 'applauseCredits', 'points', 'photoEnabled', 'photoReviewRequired', 'photoLive', 'sources', 'stage', 'songOffersEnabled', 'songInvitationsEnabled', 'requestAdjustments', 'subscribedSources', 'catalogOrder', 'catalogVersion', 'catalogSourceFilter', 'roomRules', 'singerInbox', 'roomBrand', 'singerProfileSlug']) ||
       !id(value.showId) || !id(value.hostEpoch) || !integer(value.revision) || !id(value.singerId) || !text(value.singerName, 100) ||
+      value.roomBrand !== undefined && !isBoothName(value.roomBrand) || value.singerProfileSlug !== undefined && !isProfileSlug(value.singerProfileSlug) ||
       value.unavailableUntilMs !== undefined && !integer(value.unavailableUntilMs) || value.serverNowMs !== undefined && !integer(value.serverNowMs) ||
       value.requestsTruncated !== undefined && typeof value.requestsTruncated !== 'boolean' ||
       value.applauseEnabled !== undefined && typeof value.applauseEnabled !== 'boolean' ||
       value.photoEnabled !== undefined && typeof value.photoEnabled !== 'boolean' ||
+      value.photoReviewRequired !== undefined && (value.photoReviewRequired !== true || value.photoEnabled !== true) ||
+      value.photoLive !== undefined && (value.photoLive !== true || value.photoEnabled !== true || value.photoReviewRequired !== undefined) ||
       value.songOffersEnabled !== undefined && value.songOffersEnabled !== true ||
+      value.songInvitationsEnabled !== undefined && (value.songInvitationsEnabled !== true || value.songOffersEnabled !== true) ||
       value.requestAdjustments !== undefined && value.requestAdjustments !== true ||
       value.catalogOrder !== undefined && value.catalogOrder !== 'recent' && value.catalogOrder !== 'title' ||
       value.catalogVersion !== undefined && !isGuestCatalogVersion(value.catalogVersion) ||
+      value.catalogSourceFilter !== undefined && value.catalogSourceFilter !== true ||
       value.sources !== undefined && !isGuestSourceList(value.sources) ||
       value.subscribedSources !== undefined && !isSubscribedCatalogSourceList(value.subscribedSources, value.sources) ||
       value.applauseCredits !== undefined && (!integer(value.applauseCredits) || value.applauseCredits > 5) ||
@@ -85,17 +93,28 @@ export function parseGuestSnapshot(value: unknown): GuestSnapshot {
   }
   const stage = value.stage === undefined ? undefined : projectGuestStage(value.stage);
   if (stage === null) return invalid();
+  const roomRules = value.roomRules === undefined ? undefined : parseGuestRoomRules(value.roomRules);
+  if (roomRules === null) return invalid();
+  const singerInbox = value.singerInbox === undefined ? undefined : parseSingerInboxEvents(value.singerInbox);
+  if (singerInbox === null) return invalid();
   return { showId: value.showId, hostEpoch: value.hostEpoch, revision: value.revision, singerId: value.singerId, singerName: value.singerName,
+    ...(isBoothName(value.roomBrand) && { roomBrand: value.roomBrand }), ...(isProfileSlug(value.singerProfileSlug) && { singerProfileSlug: value.singerProfileSlug }),
     catalog: catalog.items, catalogNextOffset: catalog.nextOffset, requests, ...(stage ? { stage } : {}),
+    ...(singerInbox === undefined ? {} : { singerInbox }),
     ...(value.catalogOrder ? { catalogOrder: value.catalogOrder } : {}),
     ...(value.catalogVersion ? { catalogVersion: value.catalogVersion } : {}),
+    ...(value.catalogSourceFilter === true ? { catalogSourceFilter: true } : {}),
     ...(value.songOffersEnabled === true ? { songOffersEnabled: true } : {}),
+    ...(value.songInvitationsEnabled === true ? { songInvitationsEnabled: true } : {}),
     ...(value.requestAdjustments === true ? { requestAdjustments: true } : {}),
     ...(value.unavailableUntilMs !== undefined ? { unavailableUntilMs: value.unavailableUntilMs as number } : {}),
     ...(value.serverNowMs !== undefined ? { serverNowMs: value.serverNowMs as number } : {}),
     ...(value.requestsTruncated !== undefined ? { requestsTruncated: value.requestsTruncated as boolean } : {}),
     ...(value.applauseEnabled !== undefined ? { applauseEnabled: value.applauseEnabled as boolean } : {}),
     ...(value.photoEnabled !== undefined ? { photoEnabled: value.photoEnabled as boolean } : {}),
+    ...(value.photoReviewRequired === true ? { photoReviewRequired: true } : {}),
+    ...(value.photoLive === true ? { photoLive: true } : {}),
+    ...(roomRules ? { roomRules } : {}),
     ...(value.sources !== undefined ? { sources: value.sources as SourceId[] } : {}),
     ...(value.subscribedSources !== undefined ? { subscribedSources: value.subscribedSources as SubscribedCatalogSource[] } : {}),
     ...(value.applauseCredits !== undefined ? { applauseCredits: value.applauseCredits as number } : {}),

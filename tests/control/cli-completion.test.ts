@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { renderShellCompletion } from '@thepropervolume/karaoke-core/shell-completion';
 import {
   CONTROL_COMPLETION_FILENAMES, CONTROL_COMPLETION_SHELLS, formatControlCompletions, isControlCompletionShell,
   renderControlCompletion, suggestControlCompletions, type ControlCompletionNode,
@@ -118,6 +119,45 @@ test('PowerShell parses its generated script', { skip: spawnSync('pwsh', ['-NoPr
     '$script=[Console]::In.ReadToEnd(); $tokens=$null; $errors=$null; $null=[System.Management.Automation.Language.Parser]::ParseInput($script,[ref]$tokens,[ref]$errors); if ($errors) { $errors | Out-String | Write-Error; exit 1 }'],
   { input: renderControlCompletion('powershell'), encoding: 'utf8' });
   assert.equal(parsed.status, 0, parsed.stderr);
+  const loaded = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command',
+    '. ([ScriptBlock]::Create([Console]::In.ReadToEnd())); [Console]::Write($env:TPV_COMPLETION_KARABOOTH_CLI)'],
+  { input: renderControlCompletion('powershell'), encoding: 'utf8' });
+  assert.equal(loaded.status, 0, loaded.stderr);
+  assert.match(loaded.stdout.trim(), /^v1:powershell:[a-f0-9]{64}$/);
+});
+
+test('help reports stale loaded or installed completions without changing files or connecting to the desktop', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'karabooth-completion-help-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const options = { home, env: { APPDATA: home }, platform: 'win32' as const };
+  const shell = 'powershell';
+  const installed = await installControlCompletion(shell, options);
+  const current = renderControlCompletion(shell);
+  const stamp = (script: string) => /'(v1:[a-z]+:[a-f0-9]{64})'\n$/.exec(script)?.[1];
+  const invoke = async (args: string[], version?: string) => {
+    const output: string[] = [], errors: string[] = [];
+    const code = await runControlCli(args, { ...options,
+      env: { ...options.env, TPV_COMPLETION_KARABOOTH_CLI: version },
+      out: value => output.push(value), err: value => errors.push(value),
+      fetch: async () => assert.fail('Help must not contact the desktop.'),
+    });
+    assert.equal(code, 0);
+    return { stdout: output.join(''), stderr: errors.join('') };
+  };
+  const fresh = await invoke(['upgrade', '--help'], stamp(current));
+  assert.equal(fresh.stderr, '');
+  const old = renderShellCompletion(shell, { commandName: 'karabooth-cli' });
+  const loaded = await invoke(['upgrade', '--help'], stamp(old));
+  assert.equal(loaded.stdout, fresh.stdout);
+  assert.match(loaded.stderr, /out of date.*completion generate powershell/);
+  assert.equal((await invoke(['upgrade', '--help', '--quiet'], stamp(old))).stderr, '');
+  const original = current.replace(/[^\n]+\n$/, '');
+  await writeFile(installed.path, original);
+  assert.match((await invoke(['--help'])).stderr, /out of date.*completion install powershell/);
+  assert.equal(await readFile(installed.path, 'utf8'), original);
+  await writeFile(installed.path, '# my own script');
+  assert.equal((await invoke(['--help'])).stderr, '');
+  assert.equal(await readFile(installed.path, 'utf8'), '# my own script');
 });
 
 test('the real CLI generates with both spellings and offers the new actions in completion', async () => {

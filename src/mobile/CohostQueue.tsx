@@ -1,3 +1,4 @@
+import { SingerProfileName, SingerProfileNames, type OpenSingerProfile } from '../remote/SingerProfileName';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { IonButton, IonIcon, IonReorder, IonReorderGroup, type ReorderEndCustomEvent } from '@ionic/react';
 import { createOutline, ellipsisHorizontal, personOutline, reorderThreeOutline } from 'ionicons/icons';
@@ -6,6 +7,7 @@ import { SINGER_SOURCE_LABELS } from './browse-catalog';
 import { canSelectCohostReplacement, type CohostAction, type CohostQueueEntry, type CohostSinger, type CohostSnapshot, type CohostSong } from './cohost-connection';
 import { SingerSheet } from './SingerSheet';
 import { SongArtwork } from './SingerSongArtwork';
+import type { OpenSingerSong } from './SingerRoomActions';
 import './cohost-queue.css';
 
 type Props = {
@@ -14,12 +16,14 @@ type Props = {
   live: boolean;
   dispatch: (action: CohostAction) => Promise<boolean>;
   searchSongs: (query: string, signal: AbortSignal) => Promise<readonly CohostSong[]>;
+  onOpenSong?: OpenSingerSong;
+  onOpenProfile?: OpenSingerProfile;
 };
 
 type Editor = { kind: 'request'; initial: CohostQueueEntry } | { kind: 'singer'; initial: CohostSinger };
 type Move = Extract<CohostAction, { type: 'move-request' }>;
 
-export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }: Props) {
+export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs, onOpenSong, onOpenProfile }: Props) {
   const { queue, singers } = snapshot;
   const [editor, setEditor] = useState<Editor | null>(null);
   const [moveError, setMoveError] = useState('');
@@ -58,15 +62,24 @@ export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }:
         onIonReorderEnd={finishDrag}>
         {queue.map((entry, index) => {
           const names = entry.singers.map(value => value.name).join(' & ');
+          const hasLinks = entry.singers.some(value => value.profileSlug);
           const canManage = entry.canEdit || entry.canRemove || (entry.canMove && movable.length > 1);
-          return <div className="singer-result-row cohost-track-row" key={entry.id} role="listitem">
-            <span className="cohost-position">{index + 1}</span>
+          const song = <>
             <SongArtwork source={entry.song.source} />
             <span className="singer-copy">
               <strong>{entry.song.title}</strong>
               {entry.song.artist && <small>{entry.song.artist}</small>}
-              <small>{names || 'Unassigned'}{entry.status === 'staged' ? ' · Staged' : ''}</small>
+              {!hasLinks && <small>{names || 'Unassigned'}{entry.status === 'staged' ? ' · Staged' : ''}</small>}
             </span>
+          </>;
+          return <div className="singer-result-row cohost-track-row" key={entry.id} role="listitem">
+            <span className="cohost-position">{index + 1}</span>
+            <div className="singer-profile-row-copy">
+              {onOpenSong ? <button type="button" className="singer-song-link"
+                aria-label={'Song details for ' + entry.song.title + (entry.song.artist ? ' by ' + entry.song.artist : '')}
+                onClick={event => onOpenSong(entry.song, event.currentTarget)}>{song}</button> : song}
+              {hasLinks && <small><SingerProfileNames label={names} performers={entry.singers} onOpen={onOpenProfile} />{entry.status === 'staged' ? ' · Staged' : ''}</small>}
+            </div>
             {canManage && <button type="button" className="singer-icon-button singer-icon-quiet"
               aria-label={'Edit ' + entry.song.title} aria-haspopup="dialog" disabled={disabled || moving}
               onClick={() => setEditor({ kind: 'request', initial: entry })}>
@@ -87,7 +100,7 @@ export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }:
       {singers.length ? <ul className="cohost-roster">
         {singers.map(value => <li className="singer-queue-row cohost-track-row" key={value.id}>
           <span className="singer-list-icon"><IonIcon icon={personOutline} aria-hidden="true" /></span>
-          <span className="singer-copy"><strong>{value.name}</strong></span>
+          <span className="singer-copy"><strong><SingerProfileName name={value.name} profileSlug={value.profileSlug} onOpen={onOpenProfile} /></strong></span>
           <button type="button" className="singer-icon-button singer-icon-quiet" aria-label={'Rename ' + value.name}
             aria-haspopup="dialog" disabled={disabled || moving} onClick={() => setEditor({ kind: 'singer', initial: value })}>
             <IonIcon icon={createOutline} aria-hidden="true" />
@@ -97,7 +110,7 @@ export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }:
     </section>
     {/* Keep the open sheet mounted if an acknowledged snapshot removes its row. */}
     {editor?.kind === 'request' && <QueueEditor key={editor.initial.id} request={request ?? editor.initial}
-      requestPresent={!!request} movable={movable} singers={singers} disabled={disabled}
+      requestPresent={!!request} movable={movable} singers={singers} disabled={disabled} onOpenProfile={onOpenProfile}
       live={live} subscribedSources={snapshot.subscribedSources}
       dismiss={() => setEditor(null)} dispatch={dispatch} searchSongs={searchSongs} />}
     {editor?.kind === 'singer' && <SingerNameEditor key={editor.initial.id} singer={singer ?? editor.initial}
@@ -105,11 +118,12 @@ export function CohostQueue({ snapshot, disabled, live, dispatch, searchSongs }:
   </>;
 }
 
-function QueueEditor({ request, requestPresent, movable, singers, disabled, live, subscribedSources, dispatch, searchSongs, dismiss }: {
+function QueueEditor({ request, requestPresent, movable, singers, disabled, live, subscribedSources, dispatch, searchSongs, dismiss, onOpenProfile }: {
   request: CohostQueueEntry;
   requestPresent: boolean;
   movable: readonly CohostQueueEntry[];
   singers: readonly CohostSinger[];
+  onOpenProfile?: OpenSingerProfile;
   disabled: boolean;
   live: boolean;
   subscribedSources: CohostSnapshot['subscribedSources'];
@@ -268,14 +282,15 @@ function QueueEditor({ request, requestPresent, movable, singers, disabled, live
             </div>
           </fieldset> : <p role="status">No songs found in the host library.</p>)}
         </div>}
-        <p>Lead singer: {lead?.name ?? 'Unassigned'}</p>
+        <p>Lead singer: {lead ? <SingerProfileName {...lead} onOpen={onOpenProfile} /> : 'Unassigned'}</p>
         {request.leadSingerId && <fieldset disabled={locked}>
           <legend>Additional singers ({partners.length} of {MAX_QUEUE_PERFORMERS - 1})</legend>
           {partners.length > 0 && <ul className="cohost-partners">
             {partners.map(id => {
-              const name = singers.find(value => value.id === id)?.name ?? request.singers.find(value => value.id === id)?.name ?? 'Singer unavailable';
+              const member = singers.find(value => value.id === id) ?? request.singers.find(value => value.id === id);
+              const name = member?.name ?? 'Singer unavailable';
               return <li key={id}>
-                <span>{name}</span>
+                <span><SingerProfileName name={name} profileSlug={member?.profileSlug} onOpen={onOpenProfile} /></span>
                 <button type="button" className="singer-icon-button singer-icon-quiet" aria-label={'Remove ' + name}
                   onClick={() => setPartners(ids => ids.filter(value => value !== id))}>&times;</button>
               </li>;

@@ -47,6 +47,56 @@ test('failed media stops automatic advancement without silently consuming a turn
   assert.deepEqual(errors, ['Relink the missing song.']); assert.equal(f.state.requestId, 'next'); assert.equal(automation.isArmed(), false); automation.close();
 });
 
+test('automatic playback defers a track-specific failure with exact context and starts the next turn', async () => {
+  const f = fixture(), attempted: string[] = [], reported: unknown[][] = [];
+  const recovery = { kind: 'sources' as const, versionId: 'failed-version' };
+  f.state.requestId = 'failed'; f.state.notBeforeMs = 0;
+  const advance = new ShowAdvance(() => f.state, async requestId => {
+    attempted.push(requestId);
+    return requestId === 'failed' ? { ok: false, error: 'The server moved this file.', recordingFailed: true, mediaRecovery: recovery } : { ok: true };
+  }, (...args) => { reported.push(args); }, f.clock, requestId => {
+    assert.equal(requestId, 'failed'); f.state.requestId = 'next'; return 'continue';
+  });
+  advance.arm(); await f.advance(0); await f.advance(0); await f.advance(5000);
+  assert.deepEqual(attempted, ['failed', 'next']);
+  assert.deepEqual(reported, [['The server moved this file.', undefined, recovery, 'failed', true]]);
+  assert.equal(advance.isArmed(), false);
+});
+
+test('automatic playback holds a sole failed turn once and preserves its actual error', async () => {
+  const f = fixture(), deferred: string[] = [], reported: unknown[][] = [];
+  Object.assign(f.state, { requestId: 'solo', notBeforeMs: 0, ready: false, error: 'The saved video is missing.', recordingFailed: true });
+  const advance = new ShowAdvance(() => f.state, async () => assert.fail('Do not start a missing recording'),
+    (...args) => { reported.push(args); }, f.clock, requestId => { deferred.push(requestId); f.state.requestId = null; return 'held'; });
+  assert.equal(advance.hasStagedFailure(), false);
+  advance.arm();
+  assert.equal(advance.hasStagedFailure(), true);
+  await f.advance(0); await f.advance(5000);
+  assert.deepEqual(deferred, ['solo']);
+  assert.deepEqual(reported, [['The saved video is missing.', undefined, undefined, 'solo', true]]);
+  assert.equal(advance.isArmed(), false);
+  assert.equal(advance.hasStagedFailure(), false);
+});
+
+test('window errors, preparation and cancelled starts leave the effective queue untouched', async () => {
+  for (const result of [{ ok: false, error: 'Cannot open singer display' }, { ok: false, preparing: true as const, error: 'Preparing video' }]) {
+    const f = fixture(); f.state.notBeforeMs = 0;
+    const advance = new ShowAdvance(() => f.state, async () => result, undefined, f.clock, () => assert.fail('Do not defer a global or pending result'));
+    advance.arm(); await f.advance(0);
+    assert.equal(f.state.requestId, 'next');
+    assert.equal(advance.isArmed(), false);
+  }
+  const f = fixture(); f.state.notBeforeMs = 0;
+  let finish!: () => void;
+  const starting = new Promise<void>(resolve => { finish = resolve; });
+  const advance = new ShowAdvance(() => f.state, async () => {
+    await starting;
+    return { ok: false, error: 'The file disappeared.', recordingFailed: true };
+  }, () => assert.fail('Cancelled starts cannot report a stale error'), f.clock, () => assert.fail('Cancelled starts cannot change the queue'));
+  advance.arm(); await f.advance(0); advance.cancel(); finish(); await f.advance(0);
+  assert.equal(f.state.requestId, 'next');
+});
+
 test('an expected preparation delay is reported as informational', async () => {
   const f = fixture();
   f.state.notBeforeMs = 0;
@@ -59,4 +109,30 @@ test('an expected preparation delay is reported as informational', async () => {
   assert.equal(automation.isArmed(), false);
   assert.equal(f.state.requestId, 'next');
   automation.close();
+});
+
+
+test('a provider disconnecting during preflight defers the same turn and allows the next recording', async () => {
+  const f = fixture(), deferred: string[] = [], starts: string[] = [];
+  f.state.notBeforeMs = 0;
+  const advance = new ShowAdvance(() => f.state, async (requestId, current) => {
+    starts.push(requestId);
+    if (requestId === 'replacement') return { ok: true };
+    Object.assign(f.state, { ready: false, error: 'Sign in again in Sources.', recordingFailed: true });
+    assert.equal(current(), false);
+    return { ok: false, error: 'Playback was cancelled.' };
+  }, (error, pending, _recovery, requestId, moved) => {
+    assert.equal(error, 'Sign in again in Sources.');
+    assert.equal(pending, undefined);
+    assert.equal(requestId, 'next');
+    assert.equal(moved, true);
+  }, f.clock, requestId => {
+    deferred.push(requestId);
+    Object.assign(f.state, { requestId: 'replacement', ready: true, error: undefined, recordingFailed: undefined });
+    return 'continue';
+  });
+  advance.arm(); await f.advance(0); await f.advance(0);
+  assert.deepEqual(deferred, ['next']);
+  assert.deepEqual(starts, ['next', 'replacement']);
+  assert.equal(advance.isArmed(), false);
 });

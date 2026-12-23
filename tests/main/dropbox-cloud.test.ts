@@ -21,7 +21,7 @@ const video = { '.tag': 'file', id: 'id:track', name: 'Demo Artist - Demo Song.m
   rev: 'a12345', size: videoBytes.length, content_hash: sha(Buffer.concat([sha(videoBytes.subarray(0, 4 * 1024 * 1024)),
     sha(videoBytes.subarray(4 * 1024 * 1024))])).toString('hex'), server_modified: '2026-11-12T20:00:00Z' };
 
-test('Dropbox indexes cloud metadata, preserves versions and downloads only at playback', async t => {
+test('Dropbox indexes metadata, preserves versions and retains prepared queued media', async t => {
   const profile = await mkdtemp(join(tmpdir(), 'tpv-dropbox-test-'));
   t.after(() => rm(profile, { recursive: true, force: true }));
   let state: ShowState = createInitialState('test-show', 'test-epoch');
@@ -78,11 +78,13 @@ test('Dropbox indexes cloud metadata, preserves versions and downloads only at p
   const cloud = new DropboxCloud(options);
   t.after(() => cloud.shutdown());
   await cloud.connect();
+  assert.deepEqual(cloud.connectionStatus(), { state: 'connected', folderSelected: false });
   assert.deepEqual(await cloud.folders(null), [{ id: folder.id, name: folder.name, path: folder.path_display }]);
   const select = () => cloud.select(folder.id, (selected, owner, videos) => {
     state = indexDropboxFolder(state, selected.id, owner, videos, DEFAULT_SETTINGS);
   });
   await select();
+  assert.deepEqual(cloud.connectionStatus(), { state: 'connected', folderSelected: true });
   const [song] = state.versions;
   assert.equal(song.title, 'Demo Song');
   assert.equal(song.artist, 'Demo Artist');
@@ -109,6 +111,9 @@ test('Dropbox indexes cloud metadata, preserves versions and downloads only at p
   assert.equal(media.fingerprint, sha(videoBytes).toString('hex'));
   assert.deepEqual(await readFile(media.path), videoBytes);
   assert.equal(downloads, 2);
+  cloud.prune(undefined, new Set([song.id]));
+  assert.equal(cloud.mediaFor(song.id), media);
+  assert.deepEqual(await readFile(media.path), videoBytes);
   cloud.prune();
   assert.equal(cloud.mediaFor(song.id), undefined);
   includeVideo = false;

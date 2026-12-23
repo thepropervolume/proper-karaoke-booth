@@ -8,9 +8,17 @@ import { RelayBroker } from '../src/relay/broker';
 import { startQueueRelayService, type RelayOwner } from '../src/relay/http';
 import { MobileAccounts } from '../src/relay/mobile-accounts';
 import { MySqlMobileAccountStore } from '../src/relay/mysql-mobile-accounts';
+import { MySqlPublicProfileSafety } from '../src/relay/public-profile-safety';
 import { createSiteAccountAuthority } from '../src/relay/site-account-proof';
 import { relayAdminActivityConfig } from '../src/relay/admin-activity';
 import { LocalShowPresence } from '../src/relay/local-presence';
+import { SpotifyArtistImports } from '../src/relay/spotify-artists';
+import { SPOTIFY_NATIVE_CLIENT_ID } from '../src/domain/spotify-artists';
+import { spotifyGatewayNativeProvider, spotifyGatewayProvider } from '../src/relay/spotify-artists-gateway';
+import { BackgroundAlerts } from '../src/relay/background-alerts';
+import { gatewayPushProvider } from '../src/relay/background-push-provider';
+import { MySqlBackgroundPushStore } from '../src/relay/mysql-background-alerts';
+import { isPushPlatform, type PushPlatform } from '../src/domain/background-alerts';
 
 const validPath = (value: string | undefined): value is string => !!value && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 function privateValue(file: string | undefined): string {
@@ -71,6 +79,9 @@ async function configureAccounts(socketPath: string): Promise<{ pool: Pool; acco
       charset: 'utf8mb4', connectionLimit: 4, waitForConnections: true, queueLimit: 32, multipleStatements: false, connectTimeout: 5000 });
     const store = new MySqlMobileAccountStore(pool);
     await store.check();
+    const safety = process.env.TPV_PUBLIC_PROFILES === 'yes' && store.songbookEnabled ? new MySqlPublicProfileSafety(pool) : undefined;
+    const publicProfiles = safety && await safety.check().catch(() => false) ? safety : undefined;
+    if (safety && !publicProfiles) console.error('Public profile sharing disabled: safety schema not verified.');
     const site = configureSiteAccountAuthority();
     if (site) await store.checkSite();
     const accounts = new MobileAccounts(store, async (email, purpose, proof) => {
@@ -78,7 +89,7 @@ async function configureAccounts(socketPath: string): Promise<{ pool: Pool; acco
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, purpose, token: proof }), signal: AbortSignal.timeout(15000) });
       if (response.status !== 204) throw new Error('Account mail is unavailable.');
-    }, Date.now, site);
+    }, Date.now, site, publicProfiles);
     return { pool, accounts };
   } catch {
     if (pool) await pool.end();
@@ -121,16 +132,45 @@ async function main(): Promise<void> {
   let started = false;
   let mobile: Awaited<ReturnType<typeof configureAccounts>>;
   let closed: Promise<void> | undefined;
-  const closeDependencies = () => closed ??= (async () => { await Promise.all([pool.end(), mobile?.pool.end()]); })();
+  let backgroundAlerts: BackgroundAlerts | undefined;
+  const closeDependencies = () => closed ??= (async () => { backgroundAlerts?.stop(); await Promise.all([pool.end(), mobile?.pool.end()]); })();
   try {
     const store = new MySqlRelayStore(pool, { publicOrigin, retainedOwnerIds: (parsed.owners as RelayOwner[]).map(owner => owner.id) });
     await store.initializeRuntime();
     const broker = new RelayBroker(store);
     const localPresence = adminActivity && localPresenceRequested ? new LocalShowPresence({ now: store.now }) : undefined;
     mobile = await configureAccounts(socketPath);
+    let spotifyArtists: SpotifyArtistImports | undefined;
+    if (mobile && process.env.TPV_SPOTIFY_ARTISTS === 'yes') {
+      try {
+        const credential = privateValue(process.env.TPV_SPOTIFY_ARTISTS_TOKEN_FILE);
+        spotifyArtists = new SpotifyArtistImports(process.env.TPV_SPOTIFY_CLIENT_ID ?? '', publicOrigin,
+          spotifyGatewayProvider(credential), Date.now, spotifyGatewayNativeProvider(credential));
+      } catch {
+        console.error('Spotify artist import disabled: verify private configuration.');
+      }
+    }
+    let backgroundAlertPlatforms: PushPlatform[] = [];
+    if (mobile && process.env.TPV_BACKGROUND_ALERTS === 'yes') {
+      try {
+        const platforms = (process.env.TPV_PUSH_PLATFORMS ?? '').split(',');
+        if (!platforms.length || !platforms.every(isPushPlatform) || new Set(platforms).size !== platforms.length)
+          throw new Error('Invalid push configuration.');
+        const pushStore = new MySqlBackgroundPushStore(mobile.pool);
+        await pushStore.check();
+        const provider = gatewayPushProvider(privateValue(process.env.TPV_PUSH_GATEWAY_TOKEN_FILE));
+        backgroundAlerts = new BackgroundAlerts(pushStore, provider, async room => {
+          const live = await broker.lookup(room.slug);
+          return !!live?.online && live.roomId === room.roomId && live.generation === room.generation;
+        });
+        backgroundAlertPlatforms = platforms;
+      } catch { console.error('Background alerts disabled: verify schema and private configuration.'); }
+    }
     const service = await startQueueRelayService({ publicOrigin, screenOrigin, owners: parsed.owners as RelayOwner[], broker, staticHandler, trustProxy: true,
       port: Number(rawPort), adminActivity, localPresence, closeDependencies,
-      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts,
+      isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists,
+      spotifyNativeAuth: process.env.TPV_SPOTIFY_NATIVE_AUTH === 'yes' && process.env.TPV_SPOTIFY_CLIENT_ID === SPOTIFY_NATIVE_CLIENT_ID,
+      backgroundAlerts, backgroundAlertPlatforms,
       onAdminActivityFailure: () => console.error('Queue administration activity listener unavailable.'),
       onFailure: () => { process.exitCode = 1; console.error('Queue relay stopped unexpectedly.'); } });
     started = true;

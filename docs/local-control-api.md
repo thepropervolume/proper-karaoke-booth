@@ -31,6 +31,8 @@ Usage:
 
 Square brackets indicate optional arguments, parentheses group alternatives, and `|` separates choices. Run the CLI without a command for `status`. Use `COMMAND --help` for subcommands, or `COMMAND SUBCOMMAND --help` for the exact operands. Help, version information, and completion generation work without a running host or a discovery file.
 
+On supported Linux and macOS package installs, use `man karabooth-cli` for the manual page. Portable CLI downloads include the manual file.
+
 | Command | Function |
 | --- | --- |
 | `status`, `capabilities`, `state` | Verify the running desktop profile, inspect advertised operations, or read its current show snapshot. |
@@ -50,16 +52,16 @@ Square brackets indicate optional arguments, parentheses group alternatives, and
 | `bumper [status]`, `bumper (on \| off \| toggle)` | Read the current bumper status, play the configured bumper track, or stop bumper music. Uses the independent bumper music volume. |
 | `quit` | Request a clean desktop shutdown. Finish active songs, rooms, or imports first. |
 | `tempo [status]`, `tempo set PERCENT [--generation ID]`, `tempo (reset \| check) [--generation ID]`, `tempo save [--scope track\|singer] [--generation ID]` | Inspect playback adjustments, change or check the current performance’s tempo, or save the confirmed tempo as a default for the track or its singer. |
-| `cache [status]`, `providers [status]` | Read cache counts and bytes or provider connection state. These results omit filesystem paths and credentials. |
+| `cache [status]`, `providers [status]` | Read cache counts and bytes or provider connection state. Provider status covers KaraFun, Party Tyme, Singa browser mode and saved song count, Dropbox, Google Drive and FTP/SFTP. These results omit filesystem paths and credentials. |
 | `reports [list] [--period all\|30\|90] [--page N]`, `reports tracks SHOW_ID [--page N]` | Read reports and tracks stored on the desktop. Pages start at zero. |
 | `update [status]`, `update (check \| download)`, `update install`, `upgrade` | Inspect, check, download, or install a signed desktop update. `upgrade` is an alias for `update install` and updates the CLI bundled with the desktop. |
 | `open (settings \| keybindings)` | Open the requested desktop view. The legacy `--settings` and `--keybindings` shortcuts remain available. |
 
 For a group, pass the primary singer with `--singer` and up to five more with `--with`. The older `--co-singer` flag remains available for one partner. The queue API accepts `additionalSingerIds` on request and edit commands. Use an empty array to remove all additional singers, or omit both partner fields to preserve them in an API edit. Group rows include an ordered `singerIds` array.
 
-Run `karabooth-cli upgrade` from the bundled CLI of a Windows Setup, macOS PKG, or Debian installation with KaraBooth closed. It checks the signed feed, verifies the package, and hands off to your system installer. Complete any installer prompts and run `karabooth-cli --version` to check the installed version. Use `update check` or `update download` to prepare an update with the app closed. For the portable Windows ZIP, use `update download` and extract the verified package. AppImage users can upgrade through KaraBooth’s Updates & Support preferences. Use your package manager to upgrade a standalone CLI. When the Local API is enabled and running, the CLI uses the existing desktop handoff so playback, rooms, imports, and profile state are handled before quitting. Playback, queue and live show actions require the desktop because it owns the current show.
+Run `karabooth-cli upgrade` from the bundled CLI of a Windows Setup, macOS PKG, or Debian installation with KaraBooth closed. It checks the signed feed, verifies the package, and hands off to your system installer. Complete any installer prompts and run `karabooth-cli --version` to check the installed version. Use `update check` or `update download` to prepare an update with the app closed. For the portable Windows ZIP, use `update download` and extract the verified package. AppImage users can upgrade through KaraBooth’s Updates & Support preferences. When the Local API is enabled and running, the CLI uses the desktop handoff so playback, rooms, imports, and profile state are handled before quitting. Playback, queue and live show actions require the desktop because it owns the current show.
 
-Windows portable ZIPs require manual extraction. Update independently installed CLI packages through their package manager or archive. If your bundled CLI predates closed-app updates, use **Preferences → Updates & Support** or install the current package once.
+Update independently installed CLI packages through their package manager or archive. If your bundled CLI predates closed-app updates, use **Preferences → Updates & Support** or install the current package once.
 
 ```sh
 karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
@@ -70,6 +72,7 @@ karabooth-cli settings explain sourceVisibility.karaokenerds
 karabooth-cli settings toggle sourceVisibility.karaokenerds
 karabooth-cli settings set hostZoom 120
 karabooth-cli settings set librarySourceFilters '["local","karaokenerds"]'
+karabooth-cli providers status --json
 karabooth-cli room start my-room
 karabooth-cli room status
 karabooth-cli tempo status
@@ -80,6 +83,10 @@ karabooth-cli reports list --period 30 --page 0 --json
 Use IDs from `library search`, `singers list`, `queue list`, and `reports list` for the corresponding commands. An explicit room code must be 3–48 lowercase letters, digits, or internal hyphens. Reserved codes are rejected. Live Queue returns its public singer URL, which can differ from the desktop’s custom QR destination.
 
 Tempo uses 75–125 percent in one-percentage-point increments. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
+
+Use `settings explain` for the running desktop's full list of preference keys and write restrictions. `providers status` reports connection state, whether a Dropbox folder is selected, and the indexed track counts for Google Drive and FTP/SFTP. Refresh folders, change provider sign-in, approve photos, and manage permanent co-hosts in the desktop. Singa reports browser mode and its saved song count, not an account connection or subscription state. Begin, reopen, complete, skip or return Singa browser turns from the desktop host controls.
+
+The desktop prepares queued cloud tracks from its workspace, the CLI, and Live Queue. `queue list --json` includes `playbackDeferred: true` on requests held after a playback failure. The desktop's Event Logs show the reason. After fixing the issue, run `queue promote REQUEST_ID` to return the request to the front. Use `queue edit REQUEST_ID VERSION_ID` with the appropriate singer flags to replace the recording.
 
 ### Global options and output
 
@@ -135,6 +142,8 @@ Tab completion works with the desktop closed. Use `completion [SHELL]` to print 
 
 Use `karabooth-cli completion install SHELL` to install the script in a user folder. Fish loads it automatically. Bash can load it through the `bash-completion` package. For Zsh, PowerShell, or Bash without that package, the command prints the activation line on stderr. Add that line to your own profile to load it in future sessions. Installation leaves startup files alone, refuses a different existing script, and can be repeated safely. `--json` includes the path and activation command. Help and generation work without accessing the desktop.
 
+When `--help` recognizes an older loaded or installed completion script, it prints a refresh hint on stderr. Regenerate and source scripts you exported yourself. For a file installed by `completion install`, follow the hint to move the old file aside and install the new one. Reload your shell afterward. `--quiet` suppresses the hint. An older unmarked export in a custom location must be refreshed manually.
+
 To load without installing, source the generated script for the current Bash or Zsh session with the appropriate command. Add the matching line to your shell startup file to keep it. In Zsh, load it after `compinit`.
 
 ```sh
@@ -159,6 +168,17 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $completion) | Out-Null
 karabooth-cli completion powershell | Set-Content -Encoding utf8 -LiteralPath $completion
 . $completion
 ```
+
+### Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Cannot find `karabooth-cli` | Open a new terminal and confirm which copy resolves using `Get-Command karabooth-cli` in PowerShell or `command -v karabooth-cli` in Bash or Zsh. Check [CLI installation](installation.md#install-the-cli). |
+| Local host unavailable | Start KaraBooth for show commands and enable its Local API. Run `status` with the profile you intend to manage. For a closed-app upgrade, use the CLI bundled with the installed desktop. |
+| CLI uses a different profile or endpoint | Check `--profile-dir`, `--discovery` and `KARABOOTH_*` overrides, and the current directory's `.karaboothrc`. Remove a stale `--endpoint` pin after the host port changes. |
+| Permission or capability denied | Verify which operations are advertised with `capabilities`. Enable queue or playback permission in the desktop as needed. Configure private provider and authorization settings in the desktop. |
+| Busy or stale queue response | Read `state` or `queue list`, then retry on the current revision. Finish active playback, rooms and imports before quitting or installing an update. |
+| No verified update for this copy | Check the installed version and package. Run `update check` with the bundled CLI. A standalone CLI gets updated through its package manager. |
 
 ## HTTP contract
 
@@ -195,7 +215,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `singers.list` | Zero-based `page`. Returns the current show’s unarchived singers as `{singers,total,nextPage}`, 100 per page. |
 | `shortcuts.set`, `shortcuts.reset` | `action` naming a registered shortcut. Set also accepts a `bindings` array of up to 16 canonical accelerators. An empty array disables it. |
 | `cache.status` | No arguments. Returns `bytes`, `videos`, `lyricKits`, and a `partial` Boolean that indicates incomplete measurement. |
-| `providers.status` | No arguments. Returns KaraFun and Party Tyme connection state and enabled library sources. |
+| `providers.status` | No arguments. Returns provider status, including Singa browser mode and saved song count, and enabled library sources. |
 | `reports.list` | `period` of `all`, `30` or `90`, and zero-based `page`. Returns totals and up to 25 summaries per page with duration, track count, singers, photos, applause, and active state. |
 | `reports.tracks` | `reportId` and zero-based `page`. Returns up to 50 tracks per page. Both report operations accept page numbers through 1,000,000. |
 | `update.status`, `update.check`, `update.download` | No arguments. Check/download schedule the operation and immediately return current status with `phase` and optional `version`, `message`, and `installable`. Poll `update.status` to confirm the outcome. |

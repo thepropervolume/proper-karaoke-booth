@@ -5,10 +5,12 @@ import { assignPartners, partnerIds, performerIds, samePartners, validAdditional
 import { compileSongBlacklist, type SongBlacklistMatcher } from './song-blacklist';
 import { applyPointsEvent, newPointsLedger, type PointsLedger, type PointsEvent } from './points';
 import { sameSong } from './song-identity';
+import { isVersionSuperseded, supersededRecordingIds, SUPERSEDED_RECORDING, type RecordingSelection } from './preferred-recordings';
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
-import { MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS, type SongOffer } from './song-offers';
+import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS,
+  type SongOffer, type SongInvitation, type SongInvitationMode } from './song-offers';
 import { validTrackDate } from './latest-tracks';
 import { sourceForVersion } from './source-visibility';
 import { availableSingerName } from './singer-names';
@@ -29,7 +31,7 @@ export type RequestStatus = 'pending' | 'accepted' | 'staged' | 'playing' | 'com
 // null means a song has no assigned person. Do not create a shared "anonymous"
 // singer: that would accidentally share request limits and fair-rotation turns.
 export type SongRequest = SingerPartners & { id: string; singerId: string | null; versionId: string; status: RequestStatus; round: number | null; order: number | null;
-  catalogRequestVideoId?: string; adjustments?: SingerRequestAdjustments };
+  catalogRequestVideoId?: string; adjustments?: SingerRequestAdjustments; playbackDeferredAt?: number };
 export type Playback = { requestId: string; generationId: string; status: 'playing' | 'paused' };
 export type Command =
   | { type: 'addVersion'; version: Version }
@@ -38,11 +40,12 @@ export type Command =
   | { type: 'addSinger'; singer: Singer }
   | { type: 'renameSinger'; singerId: string; name: string }
   | { type: 'removeSinger'; singerId: string }
+  | { type: 'deleteSinger'; singerId: string }
   | { type: 'setSingerAvailability'; singerId: string; minutes: number; releaseStaged?: boolean }
   | { type: 'holdSinger'; singerId: string }
   | ({ type: 'request'; requestId: string; singerId: string | null; versionId: string; adjustments?: SingerRequestAdjustments } & SingerPartners)
-  | { type: 'offerSong'; offerId: string; versionId: string; targetId: string; scope: string }
-  | { type: 'respondToSongOffer'; offerId: string; response: 'accept' | 'decline' | 'claim'; requestId: string; scope: string }
+  | { type: 'offerSong'; offerId: string; versionId: string; targetId: string; scope: string; mode?: SongInvitationMode }
+  | { type: 'respondToSongOffer'; offerId: string; response: 'accept' | 'decline' | 'claim'; requestId: string; scope: string; invitation?: true }
   | { type: 'accept'; requestId: string }
   | { type: 'removeRequest'; requestId: string }
   | { type: 'promoteRequest'; requestId: string }
@@ -53,6 +56,7 @@ export type Command =
   | { type: 'withdrawRequest'; requestId: string }
   | { type: 'stage'; requestId?: string }
   | { type: 'release' }
+  | { type: 'deferPlayback'; requestId: string; generationId?: string }
   | { type: 'start'; generationId: string }
   | { type: 'playNow'; versionId: string; requestId: string; generationId: string }
   | { type: 'pause' } | { type: 'resume' } | { type: 'stop' } | { type: 'applause' } | { type: 'photo'; photoHash: string }
@@ -76,9 +80,45 @@ export type ShowState = {
   /** Missing in older shows; each show starts its own scores and credits. */
   points?: PointsLedger;
   songOffers?: SongOffer[];
+  /** Separate from legacy public requests; older clients never see or accept these as standalone requests. */
+  songInvitations?: SongInvitation[];
   receipts: Receipt[];
 };
 export type CommandResult = { state: ShowState; outcome: Outcome };
+
+function deleteSingerFromRoster(state: ShowState, singerId: string): void {
+  state.singers = state.singers.filter(singer => singer.id !== singerId);
+  const requestIds = new Set<string>();
+  state.requests = state.requests.filter(request => {
+    const performers = performerIds(request);
+    if (!performers.includes(singerId)) return true;
+    const remaining = performers.filter(id => id !== singerId);
+    if (!remaining.length) { requestIds.add(request.id); return false; }
+    request.singerId = remaining[0];
+    assignPartners(request, remaining.slice(1));
+    return true;
+  });
+  if (state.songOffers) state.songOffers = state.songOffers.filter(offer =>
+    offer.requesterId !== singerId && offer.targetId !== singerId && offer.claim?.singerId !== singerId);
+  if (state.songInvitations) state.songInvitations = state.songInvitations.filter(offer =>
+    offer.requesterId !== singerId && offer.targetId !== singerId && offer.claim?.singerId !== singerId);
+  const points = state.points;
+  if (!points) return;
+  points.accounts = points.accounts.filter(account => account.singerId !== singerId);
+  if (points.duetAwards) points.duetAwards = points.duetAwards.filter(award => award.singerId !== singerId);
+  if (points.queueAwards) points.queueAwards = points.queueAwards.filter(award => award.singerId !== singerId);
+  if (points.queueFacts) points.queueFacts = points.queueFacts.filter(fact => !requestIds.has(fact.requestId))
+    .map(fact => ({ ...fact, sungBy: fact.sungBy.filter(id => id !== singerId) }));
+  points.performances = points.performances.filter(turn => turn.performers.length !== 1 || turn.performers[0] !== singerId);
+  for (const turn of points.performances) {
+    turn.performers = turn.performers.filter(id => id !== singerId);
+    turn.eligibleListeners = turn.eligibleListeners.filter(id => id !== singerId);
+    turn.singerApplause = turn.singerApplause.filter(entry => entry.singerId !== singerId);
+    // Keep the active turn's distinct prior applause independent of roster membership.
+    if (turn.generationId !== state.playback?.generationId)
+      turn.applauders = turn.applauders.filter(key => key !== `singer:${singerId}`);
+  }
+}
 
 export function createInitialState(showId: string, hostEpoch: string): ShowState {
   return { showId, hostEpoch, revision: 0, singers: [], versions: [], requests: [],
@@ -108,6 +148,12 @@ export function isVersionAllowed(state: ShowState, versionId: string, settings: 
 export function visibleVersions(state: ShowState, settings: BlacklistSettings = {}): Version[] {
   const blacklist = blacklistMatcher(settings);
   return state.versions.filter(version => allowedVersion(state, version, blacklist));
+}
+
+/** Library selection excludes older recordings while queue/history keep their IDs. */
+export function searchableVersions(state: ShowState, settings: BlacklistSettings & RecordingSelection = {}): Version[] {
+  const superseded = supersededRecordingIds(state.versions, settings.recordingFilenames?.());
+  return visibleVersions(state, settings).filter(version => !superseded.has(version.id));
 }
 
 /** The clock comes from the caller; the gap never starts playback itself. */
@@ -183,8 +229,10 @@ export function orderedFuture(state: ShowState, mode: Settings['rotationMode'], 
   return future.sort((left, right) => {
     const a = left.request, b = right.request;
     return (a.status === 'staged' ? -1 : 0) - (b.status === 'staged' ? -1 : 0) ||
+      Number(a.playbackDeferredAt !== undefined) - Number(b.playbackDeferredAt !== undefined) ||
       (requestAvailable(a) ? 0 : 1) - (requestAvailable(b) ? 0 : 1) ||
       (!requestAvailable(a) && !requestAvailable(b) ? requestDeadline(a) - requestDeadline(b) : 0) ||
+      (a.playbackDeferredAt ?? 0) - (b.playbackDeferredAt ?? 0) ||
       (a.id === state.promotedRequestId ? -1 : 0) - (b.id === state.promotedRequestId ? -1 : 0) ||
       (manual.get(a.id) ?? Infinity) - (manual.get(b.id) ?? Infinity) ||
       // Request arrays are append-only, so this also preserves FIFO for older
@@ -226,7 +274,7 @@ export type LocalRecordingFor = (remote: Version, state: ShowState) => string | 
 
 // This is the pure decision layer: validate the actor/revision, deduplicate the
 // command, and return a new state. The main process persists it before replying.
-export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext, localRecordingFor?: LocalRecordingFor): CommandResult {
+export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } & RecordingSelection = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext, localRecordingFor?: LocalRecordingFor): CommandResult {
   const fail = (code: string, message: string): Outcome => ({ ok: false, code, message, revision: original.revision });
   // These checks are deliberately before receipt lookup: untrusted callers must not
   // learn stored outcomes or occupy command IDs. The service still authenticates actors.
@@ -241,13 +289,15 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   let state: ShowState = JSON.parse(JSON.stringify(original));
   const blacklist = blacklistMatcher(settings);
   const versionAllowed = (versionId: string) => allowedVersion(state, state.versions.find(version => version.id === versionId), blacklist);
+  const superseded = (id: string) => isVersionSuperseded(original.versions, id, settings);
+  const browserAssisted = (id: string) => state.versions.find(version => version.id === id)?.source?.provider === 'singa';
   const useLocalRecording = (versionId: string, hasPartners: boolean): string => {
     if (!localRecordingFor) return versionId;
     const remote = original.versions.find(version => version.id === versionId);
     if (!remote?.source) return versionId;
     const localId = localRecordingFor(remote, original);
     const local = localId && state.versions.find(version => version.id === localId);
-    return local && !local.source && (!hasPartners || !remote.isDuet || local.isDuet) && allowedVersion(state, local, blacklist) ? local.id : versionId;
+    return local && !local.source && (!hasPartners || !remote.isDuet || local.isDuet) && allowedVersion(state, local, blacklist) && !superseded(local.id) ? local.id : versionId;
   };
   const error: { value: { code: string; message: string } | null } = { value: null };
   const reject = (code: string, message: string) => { error.value = { code, message }; };
@@ -311,12 +361,15 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else singer.name = availableSingerName(cmd.name, state.singers, singer.id);
       break;
     }
-    case 'removeSinger': {
-      const singer = state.singers.find(s => s.id === cmd.singerId && !s.archived);
+    case 'removeSinger': case 'deleteSinger': {
+      const deleting = cmd.type === 'deleteSinger';
+      const singer = state.singers.find(s => s.id === cmd.singerId && (deleting || !s.archived));
       if (!singer) reject('INVALID', 'Singer is not in this show');
-      else if (state.requests.some(request => ['pending', 'accepted', 'staged', 'playing'].includes(request.status) &&
+      else if (state.requests.some(request => (['pending', 'accepted', 'staged', 'playing'].includes(request.status) ||
+        request.id === state.stagedRequestId || request.id === state.playback?.requestId) &&
         performerIds(request).includes(singer.id)))
         reject('LOCKED', 'Remove or reassign this singer’s active and queued songs first');
+      else if (deleting) deleteSingerFromRoster(state, singer.id);
       else { singer.archived = true; delete singer.unavailableUntilMs; }
       break;
     }
@@ -345,6 +398,8 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!nonempty(cmd.requestId) || cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Invalid request or singer');
       else if (state.requests.some(r => r.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
+      else if (envelope.actor.role !== 'host' && browserAssisted(cmd.versionId)) reject('NOT_AVAILABLE', 'Ask the host to add this song.');
+      else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (!partners) reject('INVALID', 'Choose different singers currently in this show');
       else if (limitMessage) reject('LIMIT', limitMessage);
       else {
@@ -367,46 +422,56 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     }
     case 'offerSong': {
       const requesterId = envelope.actor.id;
-      const active = (state.songOffers ?? []).filter(offer => ['offered', 'open', 'claimed'].includes(offer.status));
+      const active = allSongOffers(state).filter(offer => ['offered', 'open', 'claimed'].includes(offer.status));
       if (envelope.actor.role !== 'singer' || !nonempty(cmd.offerId) || !nonempty(cmd.scope) || cmd.targetId === requesterId ||
+          cmd.mode !== undefined && !isSongInvitationMode(cmd.mode) ||
           !state.singers.some(singer => singer.id === requesterId && !singer.archived) ||
           !state.singers.some(singer => singer.id === cmd.targetId && !singer.archived)) reject('INVALID', 'Choose another singer in this room.');
-      else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
-      else if (state.songOffers?.some(offer => offer.id === cmd.offerId) ||
+      else if (!versionAllowed(cmd.versionId) || browserAssisted(cmd.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
+      else if (allSongOffers(state).some(offer => offer.id === cmd.offerId) ||
           active.some(offer => offer.scope === cmd.scope && offer.requesterId === requesterId && offer.targetId === cmd.targetId && offer.versionId === cmd.versionId))
         reject('DUPLICATE', 'This song request is already active.');
       else if (active.filter(offer => offer.scope === cmd.scope).length >= MAX_OPEN_SONG_OFFERS ||
           active.filter(offer => offer.scope === cmd.scope && offer.requesterId === requesterId).length >= MAX_OFFERS_PER_REQUESTER)
         reject('LIMIT', 'The room or your active song requests are full.');
       else {
-        if (state.songOffers && state.songOffers.length >= MAX_SONG_OFFERS) {
-          const terminal = state.songOffers.findIndex(offer => offer.status === 'closed' || offer.status === 'fulfilled');
-          if (terminal >= 0) state.songOffers.splice(terminal, 1);
+        const offers = cmd.mode ? state.songInvitations : state.songOffers;
+        if (offers && offers.length >= MAX_SONG_OFFERS) {
+          const terminal = offers.findIndex(offer => offer.status === 'closed' || offer.status === 'fulfilled');
+          if (terminal >= 0) offers.splice(terminal, 1);
         }
         // A full retained history with no terminal entries may span old rooms.
         // Keep active or claimed entries intact.
-        if ((state.songOffers?.length ?? 0) >= MAX_SONG_OFFERS) reject('LIMIT', 'This show has reached its song request limit.');
-        else (state.songOffers ??= []).push({ id: cmd.offerId, scope: cmd.scope, versionId: cmd.versionId, requesterId, targetId: cmd.targetId, status: 'offered' });
+        const offer: SongOffer = { id: cmd.offerId, scope: cmd.scope, versionId: cmd.versionId, requesterId, targetId: cmd.targetId, status: 'offered' };
+        if ((offers?.length ?? 0) >= MAX_SONG_OFFERS) reject('LIMIT', 'This show has reached its song request limit.');
+        else if (cmd.mode) (state.songInvitations ??= []).push({ ...offer, mode: cmd.mode });
+        else (state.songOffers ??= []).push(offer);
       }
       break;
     }
     case 'respondToSongOffer': {
       const actorId = envelope.actor.id;
-      const offer = state.songOffers?.find(item => item.id === cmd.offerId && item.scope === cmd.scope);
+      const offer = (cmd.invitation ? state.songInvitations : state.songOffers)?.find(item => item.id === cmd.offerId && item.scope === cmd.scope);
+      const mode = offer && 'mode' in offer ? offer.mode : undefined;
       if (envelope.actor.role !== 'singer' || !offer || offer.requesterId === actorId ||
           !state.singers.some(singer => singer.id === actorId && !singer.archived) ||
+          mode !== undefined && !state.singers.some(singer => singer.id === offer.requesterId && !singer.archived) ||
           !(offer.status === 'open' ? cmd.response === 'claim' : offer.status === 'offered' && offer.targetId === actorId &&
-            (cmd.response === 'accept' || cmd.response === 'decline'))) {
+            (cmd.response === 'accept' || cmd.response === 'decline')) || mode !== undefined && cmd.response === 'claim') {
         reject('NOT_AVAILABLE', 'This request is no longer available to you.');
         break;
       }
-      if (cmd.response === 'decline') { offer.status = 'open'; break; }
-      const limit = singerRequestLimit(state, actorId, settings.maxFutureRequestsPerSinger, nowMs);
+      if (cmd.response === 'decline') { offer.status = mode ? 'closed' : 'open'; break; }
+      const partners = mode === 'duet' ? [offer.requesterId] : [];
+      const limit = assignmentLimit(state, actorId, partners, settings, nowMs);
       if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) reject('DUPLICATE', 'Request already exists.');
-      else if (!versionAllowed(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (!versionAllowed(offer.versionId) || browserAssisted(offer.versionId)) reject('NOT_AVAILABLE', 'This song is unavailable.');
+      else if (superseded(offer.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else if (limit) reject('LIMIT', limit);
       else {
         audienceQueue = { id: cmd.requestId, singerId: actorId, versionId: offer.versionId, status: 'pending', round: null, order: null };
+        assignPartners(audienceQueue, partners);
         state.requests.push(audienceQueue);
         if (settings.autoApprove) acceptRequest(state, audienceQueue);
         offer.status = 'claimed';
@@ -430,7 +495,9 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       break;
     }
     case 'withdrawRequest': {
-      const request = state.requests.find(r => r.id === cmd.requestId && r.singerId === envelope.actor.id);
+      const request = state.requests.find(r => r.id === cmd.requestId && (r.singerId === envelope.actor.id ||
+        state.songInvitations?.some(offer => offer.mode === 'duet' && offer.status === 'claimed' && offer.claim?.requestId === r.id &&
+          offer.requesterId === envelope.actor.id && invitationMatchesRequest(offer, r))));
       if (!request) reject('FORBIDDEN', 'Request is not available');
       else if (!['pending', 'accepted', 'staged'].includes(request.status)) reject('INVALID_STATE', 'Only a pending or queued request can be withdrawn');
       else { request.status = 'withdrawn'; if (state.stagedRequestId === request.id) state.stagedRequestId = null; if (state.promotedRequestId === request.id) state.promotedRequestId = null; }
@@ -453,6 +520,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else {
         const staged = state.requests.find(r => r.id === state.stagedRequestId && r.status === 'staged');
         if (staged && staged.id !== request.id) { staged.status = 'accepted'; state.stagedRequestId = null; }
+        delete request.playbackDeferredAt;
         state.promotedRequestId = request.id;
       }
       break;
@@ -474,6 +542,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         // Keep an interrupted/active turn's place for Stop, without changing playback.
         const active = state.playback?.requestId;
         state.manualQueueOrder = [...(active ? [active] : []), ...order];
+        delete request.playbackDeferredAt;
         state.promotedRequestId = null;
       }
       break;
@@ -489,6 +558,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!request || !['pending', 'accepted', 'staged'].includes(request.status)) reject('LOCKED', 'Stop the active performance before editing');
       else if (cmd.singerId !== null && !state.singers.some(s => s.id === cmd.singerId && !s.archived)) reject('INVALID', 'Choose a singer in this show or leave it unassigned');
       else if (!versionAllowed(cmd.versionId)) reject('NOT_AVAILABLE', 'Version is not available');
+      else if (cmd.versionId !== request.versionId && superseded(cmd.versionId)) reject('NOT_AVAILABLE', SUPERSEDED_RECORDING);
       else {
         const partners = validatePartners(state, cmd, cmd.singerId, partnerIds(request));
         if (!partners) { reject('INVALID', 'Choose different singers currently in this show'); break; }
@@ -506,7 +576,10 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         assignPartners(request, partners);
         const nextIds = performerIds(request);
         const membershipChanged = previousIds.length !== nextIds.length || nextIds.some(id => !previousIds.includes(id));
-        if (changingRecording || membershipChanged || previousPrimary !== cmd.singerId) delete request.adjustments;
+        if (changingRecording || membershipChanged || previousPrimary !== cmd.singerId) {
+          delete request.adjustments;
+          delete request.playbackDeferredAt;
+        }
         if (membershipChanged && request.status !== 'pending') {
           const previous = request.status;
           acceptRequest(state, request);
@@ -534,10 +607,30 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else { staged.status = 'accepted'; state.stagedRequestId = null; }
       break;
     }
+    case 'deferPlayback': {
+      const active = cmd.generationId !== undefined;
+      const playback = state.playback;
+      const request = state.requests.find(r => r.id === cmd.requestId && (active
+        ? playback && playback.generationId === cmd.generationId && playback.status === 'playing' && playback.requestId === r.id && r.status === 'playing'
+        : !playback && state.stagedRequestId === r.id && r.status === 'staged'));
+      if (!request || !versionAllowed(request.versionId) || !requestSingersAvailable(state, request, nowMs)) {
+        reject('INVALID_STATE', 'The failed turn is no longer selected for playback');
+      } else {
+        if (active) {
+          state.playback = null;
+          if (request.round === state.currentRound) state.finalTurnBegun = false;
+        } else state.stagedRequestId = null;
+        request.status = 'accepted';
+        request.playbackDeferredAt = state.revision + 1;
+        if (state.promotedRequestId === request.id) state.promotedRequestId = null;
+      }
+      break;
+    }
     case 'start': case 'playNow': {
       let staged = state.requests.find(r => r.id === state.stagedRequestId && r.status === 'staged');
       if (cmd.type === 'playNow') {
         if (!versionAllowed(cmd.versionId)) { reject('NOT_AVAILABLE', 'Version is not available'); break; }
+        if (superseded(cmd.versionId)) { reject('NOT_AVAILABLE', SUPERSEDED_RECORDING); break; }
         if (!nonempty(cmd.requestId) || state.requests.some(request => request.id === cmd.requestId)) {
           reject('INVALID', 'Playback request must be new'); break;
         }
@@ -570,11 +663,12 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         // earlier eligible turns. A singer on an open-ended hold retains their
         // original slot without keeping a round open indefinitely.
         const heldSingers = new Set(state.singers.filter(singer => singer.unavailableUntilMs === SINGER_ON_HOLD).map(singer => singer.id));
-        const waitingForRound = (r: SongRequest) => r.status === 'accepted' &&
+        const waitingForRound = (r: SongRequest) => r.status === 'accepted' && r.playbackDeferredAt === undefined &&
           performerIds(r).every(id => !heldSingers.has(id));
         const earlierWaiting = state.requests.some(r => waitingForRound(r) && r.round !== null &&
           r.round < staged.round! && versionAllowed(r.versionId));
         if (cmd.type === 'start' && staged.round! > state.currentRound && !earlierWaiting) { state.currentRound = staged.round!; state.finalTurnBegun = false; }
+        delete staged.playbackDeferredAt;
         staged.status = 'playing'; state.stagedRequestId = null;
         state.playback = { requestId: staged.id, generationId: cmd.generationId, status: 'playing' };
         state.usedGenerationIds.push(cmd.generationId);
@@ -635,21 +729,25 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     default: reject('INVALID', 'Unknown command');
   }
   if (!error.value) {
-    for (const offer of state.songOffers ?? []) {
-      if (offer.status === 'offered' && state.singers.some(singer => singer.id === offer.targetId && singer.archived)) {
+    for (const offer of allSongOffers(state)) {
+      if (offer.status === 'offered' && state.singers.some(singer =>
+        (singer.id === offer.targetId || 'mode' in offer && singer.id === offer.requesterId) && singer.archived)) {
         offer.status = 'closed';
       }
       if (offer.status !== 'claimed' || !offer.claim) continue;
       const request = state.requests.find(item => item.id === offer.claim?.requestId);
       if (!request || request.singerId !== offer.claim.singerId || request.versionId !== offer.versionId ||
+          'mode' in offer && !invitationMatchesRequest(offer, request) ||
           ['skipped', 'removed', 'rejected', 'withdrawn'].includes(request.status)) offer.status = 'closed';
       else if (cmd.type === 'complete' && request.id === original.playback?.requestId && request.status === 'completed') {
         offer.status = 'fulfilled';
-        fulfilledOffer = offer;
+        if (!('mode' in offer)) fulfilledOffer = offer;
       }
     }
     const options = { pointsEnabled: settings.pointsEnabled !== false, applauseEnabled: settings.applauseEnabled !== false };
-    const relevant = !!audienceQueue || ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'playNow', 'applause', 'photo', 'complete', 'skip', 'stop'].includes(cmd.type);
+    const finishesPerformance = cmd.type === 'complete' || cmd.type === 'skip' || cmd.type === 'stop' ||
+      cmd.type === 'playNow' || cmd.type === 'deferPlayback' && cmd.generationId !== undefined;
+    const relevant = !!audienceQueue || finishesPerformance || ['addSinger', 'request', 'editRequest', 'editVersion', 'start', 'applause', 'photo'].includes(cmd.type);
     if (relevant) {
       try {
         let points = state.points ?? newPointsLedger(state.showId);
@@ -701,7 +799,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           }
         }
         const oldPlayback = original.playback;
-        if (oldPlayback && ['applause', 'complete', 'skip', 'stop', 'playNow'].includes(cmd.type) && !points.performances.some(item => item.generationId === oldPlayback.generationId)) {
+        if (oldPlayback && (finishesPerformance || cmd.type === 'applause') && !points.performances.some(item => item.generationId === oldPlayback.generationId)) {
           const request = original.requests.find(item => item.id === oldPlayback.requestId);
           start(oldPlayback.generationId, request);
         }
@@ -709,7 +807,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           actor: envelope.actor.role === 'singer' ? { role: 'singer', singerId: envelope.actor.id } : { role: 'host' },
           generationId: oldPlayback?.status === 'playing' ? oldPlayback.generationId : null });
         if (cmd.type === 'photo') record({ type: 'photo', eventId: `photo:${envelope.commandId}`, singerId: envelope.actor.id });
-        if (oldPlayback && (cmd.type === 'complete' || cmd.type === 'skip' || cmd.type === 'stop' || cmd.type === 'playNow'))
+        if (oldPlayback && finishesPerformance)
           record({ type: 'finish', eventId: `finish:${oldPlayback.generationId}`, generationId: oldPlayback.generationId, completed: cmd.type === 'complete' });
         if (fulfilledOffer?.claim) record({ type: 'fulfilledSongOffer', eventId: 'song-offer:' + fulfilledOffer.id,
           requesterId: fulfilledOffer.requesterId, singerId: fulfilledOffer.claim.singerId });

@@ -1,5 +1,5 @@
 import { validAdditionalSingers } from '../domain/performers';
-import { MAX_SONG_OFFERS } from '../domain/song-offers';
+import { isSongInvitationMode, MAX_SONG_OFFERS } from '../domain/song-offers';
 import { validTrackDate } from '../domain/latest-tracks';
 import { validStreamingSource } from '../domain/streaming-source';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
@@ -10,7 +10,7 @@ import { link, lstat, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/pro
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { inspectShowSchema } from './schema-migrations';
 
-type Hooks = { beforePublish?: () => void; beforeCleanup?: () => void };
+type Hooks = { beforePublish?: () => void; beforeCleanup?: () => void; omitModeration?: true };
 /** Main-process-only recovery data; publication may already have completed. */
 export class SnapshotCleanupError extends Error {
   constructor(readonly published: boolean, readonly retryCleanup: () => Promise<void>) {
@@ -81,30 +81,39 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
         validAdditionalSingers(request.additionalSingerIds, id) && request.additionalSingerIds.length >= 2 &&
         request.additionalSingerIds.every(singer => singer !== request.singerId && singers.has(singer))) &&
       (request.catalogRequestVideoId === undefined || typeof request.catalogRequestVideoId === 'string' && /^[\w-]{11}$/.test(request.catalogRequestVideoId)) &&
+      (request.playbackDeferredAt === undefined || whole(request.playbackDeferredAt) &&
+        (request.playbackDeferredAt as number) > 0 && (request.playbackDeferredAt as number) <= (value.revision as number)) &&
       ['pending', 'accepted', 'staged', 'playing', 'completed', 'skipped', 'removed', 'rejected', 'withdrawn'].includes(String(request.status)) &&
       (request.round === null || whole(request.round)) && (request.order === null || whole(request.order)))) return false;
   const requests = value.requests as Record<string, unknown>[];
-  if (value.songOffers !== undefined) {
-    if (!Array.isArray(value.songOffers) || value.songOffers.length > MAX_SONG_OFFERS) return false;
+  if (value.songOffers !== undefined || value.songInvitations !== undefined) {
     const ids = new Set<string>(), claims = new Set<string>();
-    for (const offer of value.songOffers) {
-      if (!record(offer) || typeof offer.id !== 'string' || !/^[a-z0-9_-]{8,300}$/i.test(offer.id) || ids.has(offer.id) ||
-          typeof offer.scope !== 'string' || !/^(?:lan|relay-[a-f0-9-]{36})$/i.test(offer.scope) ||
-          !versions.has(offer.versionId) || !singers.has(offer.requesterId) || !singers.has(offer.targetId) || offer.requesterId === offer.targetId ||
-          typeof offer.status !== 'string' || !['offered', 'open', 'claimed', 'fulfilled', 'closed'].includes(offer.status)) return false;
-      ids.add(offer.id);
-      const claim = offer.claim;
-      if (claim === undefined) {
-        if (offer.status === 'claimed' || offer.status === 'fulfilled') return false;
-        continue;
+    for (const [offers, invitations] of [[value.songOffers, false], [value.songInvitations, true]] as const) {
+      if (offers === undefined) continue;
+      if (!Array.isArray(offers) || offers.length > MAX_SONG_OFFERS) return false;
+      for (const offer of offers) {
+        if (!record(offer) || typeof offer.id !== 'string' || !/^[a-z0-9_-]{8,300}$/i.test(offer.id) || ids.has(offer.id) ||
+            typeof offer.scope !== 'string' || !/^(?:lan|relay-[a-f0-9-]{36})$/i.test(offer.scope) ||
+            !versions.has(offer.versionId) || !singers.has(offer.requesterId) || !singers.has(offer.targetId) || offer.requesterId === offer.targetId ||
+            typeof offer.status !== 'string' || !['offered', 'open', 'claimed', 'fulfilled', 'closed'].includes(offer.status) ||
+            (invitations ? !isSongInvitationMode(offer.mode) || offer.status === 'open' : offer.mode !== undefined)) return false;
+        ids.add(offer.id);
+        const claim = offer.claim;
+        if (claim === undefined) {
+          if (offer.status === 'claimed' || offer.status === 'fulfilled') return false;
+          continue;
+        }
+        if (!record(claim) || !singers.has(claim.singerId) || claim.singerId === offer.requesterId ||
+            invitations && claim.singerId !== offer.targetId ||
+            !id(claim.requestId) || claims.has(claim.requestId) || offer.status === 'offered' || offer.status === 'open') return false;
+        const request = requests.find(item => item.id === claim.requestId);
+        if (!request || (offer.status === 'claimed' || offer.status === 'fulfilled') &&
+            (request.versionId !== offer.versionId || request.singerId !== claim.singerId ||
+              invitations && (offer.mode === 'duet' ? request.coSingerId !== offer.requesterId || request.additionalSingerIds !== undefined
+                : request.coSingerId != null || request.additionalSingerIds !== undefined) ||
+              (offer.status === 'fulfilled' ? request.status !== 'completed' : !['pending', 'accepted', 'staged', 'playing'].includes(String(request.status))))) return false;
+        claims.add(claim.requestId);
       }
-      if (!record(claim) || !singers.has(claim.singerId) || claim.singerId === offer.requesterId ||
-          !id(claim.requestId) || claims.has(claim.requestId) || offer.status === 'offered' || offer.status === 'open') return false;
-      const request = requests.find(item => item.id === claim.requestId);
-      if (!request || (offer.status === 'claimed' || offer.status === 'fulfilled') &&
-          (request.versionId !== offer.versionId || request.singerId !== claim.singerId ||
-            (offer.status === 'fulfilled' ? request.status !== 'completed' : !['pending', 'accepted', 'staged', 'playing'].includes(String(request.status))))) return false;
-      claims.add(claim.requestId);
     }
   }
   const archivedSingers = new Set(value.singers.filter(singer => (singer as Record<string, unknown>).archived === true).map(singer => (singer as Record<string, unknown>).id));
@@ -193,6 +202,16 @@ export async function createShowSnapshot(source: DatabaseSync, destination: stri
       // private copy to a standalone file before validation and publication.
       const mode = copy.prepare('PRAGMA journal_mode = DELETE').get();
       if (mode?.journal_mode !== 'delete') throw new Error('Could not make the backup a standalone database.');
+      if (hooks.omitModeration) {
+        // Session files can be shared. Remove moderation and private inbox tables, then compact even if they were already absent to eliminate their old free pages.
+        copy.exec(`DROP TABLE IF EXISTS remote_moderation_blocks;
+          DROP TABLE IF EXISTS remote_moderation_receipts;
+          DROP TABLE IF EXISTS remote_moderation_reports;
+          DROP TABLE IF EXISTS remote_moderation_photos;
+          DROP TABLE IF EXISTS remote_singer_inbox;
+          DROP TABLE IF EXISTS remote_dj_alert_receipts;
+          VACUUM;`);
+      }
       inspectShowSnapshot(copy);
     } finally { copy.close(); }
     const file = await open(temporary, 'r+'); try { await file.sync(); } finally { await file.close(); }

@@ -1,6 +1,6 @@
 /** Exercise actual account UI over a same-origin fixture. No real account or message is created. */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { chromium, devices, webkit } from 'playwright-core';
 
@@ -8,9 +8,9 @@ const origin = 'https://queue.thepropervolume.com';
 const accountPath = '/v1/mobile/account/';
 const root = resolve('dist/mobile');
 const apacheMobileConfig = await readFile('deploy/queue-relay/mobile.conf', 'utf8');
-const mobileFiles = apacheMobileConfig.match(/<FilesMatch "([^"]+)">/)?.[1];
 const mobileCsp = apacheMobileConfig.match(/Header always set Content-Security-Policy "([^"]+)"/)?.[1];
-assert(mobileFiles && new RegExp(mobileFiles).test('account-deletion.html'));
+assert([...apacheMobileConfig.matchAll(/<FilesMatch "([^"]+)">/g)]
+  .some(([, pattern]) => new RegExp(pattern).test('account-deletion.html')));
 assert(mobileCsp);
 const mediaType: Record<string, string> = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
@@ -35,6 +35,7 @@ try {
   const errors: string[] = [];
   const calls: string[] = [];
   let active = existing;
+  const usernames = new Map<string, string>();
   let deletionSupported = false;
   let deletionStatus = 503;
   let profileSaves = 0;
@@ -60,7 +61,8 @@ try {
           assert.deepEqual(input, { email: existing.email, password: incorrectPassword });
           return respond(401, { error: 'INVALID_CREDENTIALS' });
         }
-        assert.deepEqual(input, { email: existing.email, password });
+        assert.ok([existing.email, usernames.get(existing.email)].includes(input.email));
+        assert.equal(input.password, password);
         active = existing;
         return respond(200, { account: active, token: sessionToken });
       }
@@ -76,6 +78,15 @@ try {
         active = existing;
         return respond(200, { account: active, token: sessionToken });
       }
+      if (operation === 'username') {
+        assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
+        if (request.method() === 'POST') {
+          if (input.username === 'taken') return respond(409, { error: 'USERNAME_TAKEN' });
+          if (input.username === active.email) usernames.delete(active.email);
+          else usernames.set(active.email, input.username);
+        }
+        return respond(200, { username: usernames.get(active.email) ?? active.email, custom: usernames.has(active.email) });
+      }
       if (operation === 'profile') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
         if (request.method() === 'POST') {
@@ -87,6 +98,12 @@ try {
           profiles.set(active.email, { ...previous, ...input.changes });
         }
         return respond(200, { profile: profiles.get(active.email) ?? { pronouns: '', bio: '', avatar: null } });
+      }
+      if (operation === 'name') {
+        assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
+        assert.deepEqual(input, { name: 'Updated Singer' });
+        active.name = input.name;
+        return respond(200, { account: active });
       }
       if (operation === 'delete') {
         assert.equal(request.headers().authorization, 'Bearer ' + sessionToken);
@@ -116,18 +133,49 @@ try {
   // WebKit can cancel intercepted GETs when the next fixture transition replaces
   // the document or account. Wait for each sign-in's response bodies to finish.
   const finishAccountReads = async (transition: () => Promise<unknown>) => {
-    const reads = ['profile', 'status'].map(operation => page.waitForEvent('requestfinished', request =>
+    const reads = ['profile', 'status', 'username'].map(operation => page.waitForEvent('requestfinished', request =>
       request.method() === 'GET' && request.url() === origin + accountPath + operation));
     await Promise.all([...reads, transition()]);
   };
   await page.goto(origin + '/app/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const accountTab = () => page.getByRole('navigation', { name: 'Singer workspace' }).getByRole('tab', { name: 'Account', exact: true }).click();
+  const nameRow = page.getByRole('button', { name: /^Singer Name\b/ });
+  await button('Continue as Guest').click();
+  await accountTab();
+  await nameRow.click();
+  const nameEditor = page.getByRole('dialog', { name: 'Singer Name', exact: true });
+  const nameField = nameEditor.getByRole('textbox', { name: 'Singer name', exact: true });
+  const expectSelectedName = async (name: string) => {
+    await nameField.waitFor();
+    assert.equal(await nameField.inputValue(), name);
+    assert.deepEqual(await nameField.evaluate((field: HTMLInputElement) => [
+      document.activeElement === field, field.selectionStart, field.selectionEnd,
+    ]), [true, 0, name.length], 'Opening Singer Name focuses and selects the entire saved name.');
+  };
+  await nameField.fill('Guest Alias');
+  await button('Save').click();
+  await page.getByRole('heading', { name: 'Guest Alias', exact: true }).waitFor();
+  await nameRow.click();
+  await expectSelectedName('Guest Alias');
+  const evidence = resolve('release/mobile-account-browser-' + (useWebKit ? 'webkit' : 'chromium'));
+  await mkdir(evidence, { recursive: true });
+  await page.screenshot({ path: resolve(evidence, 'singer-name-selected.png') });
+  await page.keyboard.press('Escape');
+  await nameEditor.waitFor({ state: 'hidden' });
+  await nameRow.press('Enter');
+  await expectSelectedName('Guest Alias');
+  await page.goBack();
+  await nameEditor.waitFor({ state: 'hidden' });
+  await page.goForward();
+  await expectSelectedName('Guest Alias');
+  await button('Close').click();
+  await nameEditor.waitFor({ state: 'hidden' });
   await button('Sign In / Create Account').click();
-  assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
-  await page.getByLabel('Email address').fill(existing.email);
-  await button('Continue').click();
+  await page.screenshot({ path: resolve(evidence, 'mobile-username-sign-in-390.png') });
+  await page.getByLabel('Username or email address', { exact: true }).fill(existing.email);
   const passwordField = page.getByLabel('Password', { exact: true });
+  await passwordField.waitFor();
   await passwordField.fill(incorrectPassword);
   await button('Show password').click();
   assert.equal(await passwordField.getAttribute('type'), 'text');
@@ -136,7 +184,7 @@ try {
   await signInError.waitFor();
   assert.equal(await passwordField.inputValue(), '', 'A rejected sign-in clears the password.');
   assert.equal(await passwordField.getAttribute('type'), 'password', 'A rejected sign-in restores password masking.');
-  assert.equal(await page.getByLabel('Email address').inputValue(), existing.email);
+  assert.equal(await page.getByLabel('Username or email address', { exact: true }).inputValue(), existing.email);
   await passwordField.and(page.locator(':focus')).waitFor();
   const errorId = await signInError.getAttribute('id');
   assert.ok(errorId);
@@ -160,19 +208,46 @@ try {
   await finishAccountReads(() => button('Sign In').click());
   await accountTab();
   await page.getByText(existing.email, { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Test Member', exact: true }).waitFor();
+  await nameRow.click();
+  await expectSelectedName('Test Member');
+  await page.keyboard.type('Updated Singer');
+  assert.equal(await nameField.inputValue(), 'Updated Singer', 'Typing immediately replaces the selected name.');
+  await button('Save').click();
+  await page.getByRole('heading', { name: 'Updated Singer', exact: true }).waitFor();
 
   // Simulate another browser tab replacing the persistent token before this editor opens.
   await page.evaluate(() => localStorage.setItem('tpv-mobile-account-session', 'b'.repeat(43)));
   const profileToggle = button('Edit Profile');
   const editor = page.getByRole('dialog', { name: 'Edit Singing Profile' });
   const profileForm = page.locator('.singer-profile-editor');
-  const bio = profileForm.getByLabel('Bio', { exact: true });
+  const bio = profileForm.getByLabel('Biography', { exact: true });
   const profileCard = page.locator('.singer-profile-card');
   await profileToggle.click();
   await editor.waitFor();
   assert.equal(await editor.count(), 1);
   assert.equal(await page.getByLabel('Pronouns').count(), 0);
+  const usernameField = profileForm.getByLabel('Username', { exact: true });
+  assert.equal(await usernameField.inputValue(), existing.email);
+  await usernameField.fill('taken');
+  await button('Save Changes').click();
+  await page.getByText('That username is already taken. Choose another.', { exact: true }).waitFor();
+  await usernameField.fill('quiet-singer');
+  await button('Save Changes').click();
+  await page.getByText('Profile saved.', { exact: true }).waitFor();
+  assert.equal(usernames.get(existing.email), 'quiet-singer');
   await bio.fill('I like a duet.');
+  await usernameField.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: resolve(evidence, 'mobile-username-editor-390.png') });
+  if (!useWebKit) {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await bio.scrollIntoViewIfNeeded();
+    assert.ok(await profileForm.evaluate(element => element.scrollWidth <= element.clientWidth));
+    await button('Discard Changes').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: resolve(evidence, 'mobile-username-editor-320.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
   const fileChooser = page.waitForEvent('filechooser');
   await button('Choose Photo').click();
   await (await fileChooser).setFiles({
@@ -201,6 +276,7 @@ try {
   await button('Close').click();
   await editor.waitFor({ state: 'hidden' });
   await profileCard.getByText('I like a duet.', { exact: true }).waitFor();
+  await profileCard.getByText('@quiet-singer', { exact: true }).waitFor();
   assert.equal(await profileCard.locator('img').count(), 1, 'The saved photo replaces the account initials.');
   await profileToggle.click();
   assert.equal(await bio.inputValue(), 'I like a duet.');
@@ -209,8 +285,8 @@ try {
   await page.goBack();
   await editor.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'Account', exact: true }).waitFor();
-  await page.getByRole('tab', { name: 'Search', exact: true }).click();
-  await page.getByRole('heading', { name: 'Search', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Catalog', exact: true }).click();
+  await page.getByRole('heading', { name: 'Catalog', exact: true }).waitFor();
   await accountTab();
   await profileToggle.click();
   assert.equal(await bio.inputValue(), 'Retained across tabs', 'The unsaved editor survives a tab switch.');
@@ -234,8 +310,8 @@ try {
   await editor.waitFor({ state: 'hidden' });
   await button('Sign Out').click();
   await button('Sign In / Create Account').click();
-  await page.getByLabel('Email address').fill(newEmail);
-  await button('Continue').click();
+  await page.getByLabel('Username or email address', { exact: true }).fill(newEmail);
+  await button('Create an Account').click();
   await page.getByLabel('Singer name', { exact: true }).fill('New Singer');
   await page.getByLabel('Create a password').fill(password);
   await finishAccountReads(() => button('Create Account').click());
@@ -253,8 +329,7 @@ try {
   await button('Sign Out').click();
 
   await button('Sign In / Create Account').click();
-  await page.getByLabel('Email address').fill(existing.email);
-  await button('Continue').click();
+  await page.getByLabel('Username or email address', { exact: true }).fill('quiet-singer');
   await page.getByLabel('Password', { exact: true }).fill(password);
   await finishAccountReads(() => button('Sign In').click());
   await page.getByText(existing.email, { exact: true }).waitFor();
@@ -277,13 +352,12 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), sessionToken);
   deletionStatus = 401;
   await button('Permanently Delete').click();
-  await page.getByText('This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.', { exact: true }).waitFor();
+  await page.getByRole('main').getByText('This Booth session is no longer valid. Contact Booth Support to confirm whether your account was deleted.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), null);
   assert.equal(await button('Permanently Delete').count(), 0);
 
   await button('Sign In / Create Account').click();
-  await page.getByLabel('Email address').fill(existing.email);
-  await button('Continue').click();
+  await page.getByLabel('Username or email address', { exact: true }).fill(existing.email);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await finishAccountReads(() => button('Sign In').click());
   await accountTab();
@@ -292,7 +366,7 @@ try {
   await confirmation.fill('DELETE');
   deletionStatus = 200;
   await button('Permanently Delete').click();
-  await page.getByText('Booth account deleted.', { exact: true }).waitFor();
+  await page.getByRole('main').getByText('Booth account deleted.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('tpv-mobile-account-session')), null);
   assert(!profiles.has(existing.email));
   assert.equal(calls.filter(operation => operation === 'delete').length, 3);
@@ -301,7 +375,7 @@ try {
   assert.equal(await page.locator('main').evaluate(main => getComputedStyle(main).maxWidth), '576px',
     'The deletion page stylesheet must load under the production Content Security Policy.');
   await page.getByRole('link', { name: 'Sign in to Karaoke Booth' }).click();
-  await page.getByLabel('Email address').waitFor();
+  await page.getByLabel('Username or email address', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Mobile account smoke passed sign-in and password retry, sign-up, recovery, profiles, and app and web account deletion.');
 } finally { await browser.close(); }

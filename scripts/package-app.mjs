@@ -12,7 +12,7 @@ import { build as bundle } from 'esbuild';
 import electronBuilder from 'electron-builder';
 import configuration from '../electron-builder.config.mjs';
 import { productionDependencyNotices } from './production-notices.mjs';
-import { installerNames } from './release-artifacts.mjs';
+import { installerNames, releaseIdentity } from './release-artifacts.mjs';
 import { controlCliBuildMetadata, controlCliDefines, writeCliCompletions } from './control-cli-build.mjs';
 import { montereyAvailable, montereyElectron, montereyMinimum } from './mac-compatibility.mjs';
 import { boothAppStream, readScreenshotGallery } from './release-screenshots.mjs';
@@ -50,6 +50,7 @@ const stage = await mkdtemp(join(temporaryRoot, 'tpv-package-'));
 // the payload as root, so its files must be accessible to the installed app's user.
 if (platform === 'mac') process.umask(0o022);
 const cliName = 'karabooth-cli';
+const cliManual = join(repo, 'docs', cliName + '.1');
 const oldCliName = 'tpv-karaoke-booth';
 
 function notarizeContainer(file) {
@@ -79,6 +80,9 @@ async function buildMacInstaller(app, architecture, version) {
     await cp(join(stage, 'assets/cli/mac-system-cli'), launcher);
     await chmod(launcher, 0o755);
   }
+  const manualDirectory = join(root, 'usr/local/share/man/man1');
+  await mkdir(manualDirectory, { recursive: true });
+  await cp(cliManual, join(manualDirectory, basename(cliManual)));
   const components = join(stage, `pkg-components-${architecture}.plist`);
   await writeFile(components, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -106,9 +110,9 @@ async function buildMacInstaller(app, architecture, version) {
 
 try {
   const metadata = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8'));
+  const { betaTag } = releaseIdentity(metadata);
   const sourceCommit = git('rev-parse', 'HEAD');
   const sourceStatus = git('status', '--porcelain');
-  if (!/^0\.\d+\.\d+$/.test(metadata.version)) throw new Error('Development packaging expects a 0.x.y version until official release approval.');
   const installedElectron = JSON.parse(await readFile(join(repo, 'node_modules/electron/package.json'), 'utf8')).version;
   const electronVersion = monterey ? montereyElectron : installedElectron;
   const linuxPackageFiles = [];
@@ -116,7 +120,7 @@ try {
     const directory = join(repo, 'docs', 'screenshots');
     const gallery = await readScreenshotGallery(directory, 'booth', metadata.version);
     const metainfo = join(stage, configuration.appId + '.metainfo.xml');
-    await writeFile(metainfo, boothAppStream(gallery, configuration));
+    await writeFile(metainfo, boothAppStream(gallery, configuration, betaTag !== null));
     linuxPackageFiles.push(metainfo + '=/usr/share/metainfo/' + basename(metainfo));
     for (const image of gallery.screenshots.filter(item => item.platform === 'desktop')) {
       linuxPackageFiles.push(join(directory, image.file) + '=/usr/share/' + configuration.executableName + '/screenshots/' + image.file);
@@ -140,7 +144,7 @@ try {
   await viteBuild({ root: repo, build: { outDir: join(stage, 'dist/ui'), emptyOutDir: true } });
   await Promise.all(['main/index', 'preload/index', 'preload/queue-display', 'preload/event-logs'].map(entry => bundle({
     entryPoints: [join(repo, `src/${entry}.ts`)], outfile: join(stage, `dist/${entry}.cjs`),
-    bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'], sourcemap: false,
+    bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron', 'cpu-features', '*.node'], sourcemap: false,
   })));
   const cliBundle = join(stage, 'dist/control/cli.cjs');
   const cliProvenance = controlCliBuildMetadata(repo, sourceCommit);
@@ -184,7 +188,8 @@ try {
       ...(monterey ? { target: ['dmg'], minimumSystemVersion: montereyMinimum } : {}),
     },
     ...(platform === 'linux' ? { deb: { ...configuration.deb, fpm: [
-      ...[cliName, oldCliName].map(name => `${linuxSystemCli}=/usr/bin/${name}`), ...linuxPackageFiles,
+      ...[cliName, oldCliName].map(name => `${linuxSystemCli}=/usr/bin/${name}`),
+      cliManual + '=/usr/share/man/man1/' + basename(cliManual), ...linuxPackageFiles,
     ] } } : {}),
     nsis: { ...configuration.nsis, installerIcon: join(stage, configuration.nsis.installerIcon),
       uninstallerIcon: join(stage, configuration.nsis.uninstallerIcon),
@@ -193,6 +198,7 @@ try {
       uninstallerSidebar: join(stage, configuration.nsis.uninstallerSidebar),
       include: join(stage, configuration.nsis.include) },
     extraResources: [...configuration.extraResources.map(resource => ({ ...resource, from: join(stage, resource.from) })),
+      { from: cliManual, to: 'control/' + basename(cliManual) },
       ...(platform === 'mac' ? ['tpv-karaoke', oldCliName, cliName].map(name => ({ from: unixCli, to: `control/${name}` })) : [])],
     extraFiles: platform === 'mac' ? [] : [...configuration.extraFiles.map(resource => ({ ...resource, from: join(stage, resource.from) })),
       ...[cliName, oldCliName].map(name => platform === 'win' ? { from: winCli, to: name + '.exe' } : { from: unixCli, to: name })],

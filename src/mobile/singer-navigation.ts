@@ -1,10 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export type SingerScreen = 'room' | 'library' | 'queue' | 'playlists' | 'profile' | 'playing' | 'playback';
-export type SingerRoute<Sheet> = { tab: SingerScreen; playlist: string | null; sheet: Sheet | null };
+export type SingerDrawer = 'menu' | 'queue';
+export type SingerRoute<Sheet> = { tab: SingerScreen; playlist: string | null; sheet: Sheet | null; drawer?: SingerDrawer };
 const screens = new Set<SingerScreen>(['room', 'library', 'queue', 'playlists', 'profile', 'playing', 'playback']);
 const locationKey = 'tpvSingerNavigation';
 const maxEntries = 100;
+
+const nativeApp = registerPlugin<{
+  addListener(name: 'backButton', listener: () => void): Promise<PluginListenerHandle>;
+  toggleBackButtonHandler(options: { enabled: boolean }): Promise<void>;
+}>('App');
+let nativeBackTransition = Promise.resolve();
+
+/** Intercept Back only while a singer route can consume it. Ionic dismisses overlays first. */
+export function useAndroidSingerBack(enabled: boolean, onBack: () => void) {
+  const fallback = useRef(onBack);
+  fallback.current = onBack;
+  useEffect(() => {
+    if (!enabled || Capacitor.getPlatform() !== 'android' || !Capacitor.isPluginAvailable('App')) return;
+    let active = true;
+    const onIonicBack = (event: Event) => {
+      (event as CustomEvent<{ register(priority: number, handler: () => void): void }>).detail.register(0, () => {
+        if (active) fallback.current();
+      });
+    };
+    document.addEventListener('ionBackButton', onIonicBack);
+    // Capacitor dispatches the document backbutton event only when App has a listener.
+    // Ionic handles a modal with a higher priority than our route fallback.
+    const listener = nativeApp.addListener('backButton', () => {});
+    nativeBackTransition = nativeBackTransition.then(async () => {
+      await listener;
+      if (active) await nativeApp.toggleBackButtonHandler({ enabled: true });
+    }).catch(() => {});
+    return () => {
+      active = false;
+      document.removeEventListener('ionBackButton', onIonicBack);
+      nativeBackTransition = nativeBackTransition.then(async () => {
+        try { await nativeApp.toggleBackButtonHandler({ enabled: false }); }
+        finally { await (await listener).remove(); }
+      }).catch(() => {});
+    };
+  }, [enabled]);
+}
 
 function currentTab(): SingerScreen {
   const tab = /^#view=([a-z]+)$/.exec(location.hash)?.[1] as SingerScreen | undefined;
@@ -91,5 +130,10 @@ export function useSingerNavigation<Sheet>(initialSheet: () => Sheet | null, kio
     else navigate(fallback, true);
   }, [kiosk, navigate]);
 
-  return { route, navigate, goBack };
+  const state = trail.current;
+  const parent = state.entries.get(state.active)?.parent;
+  const marker = history.state?.[locationKey];
+  const canGoBack = !kiosk && parent != null && state.entries.has(parent) &&
+    marker?.owner === state.owner && marker.id === state.active;
+  return { route, navigate, goBack, canGoBack };
 }

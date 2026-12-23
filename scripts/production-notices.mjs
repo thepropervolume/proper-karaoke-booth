@@ -35,6 +35,13 @@ const fallbacks = new Map([
 ].map(fallback => [`node_modules/${fallback.name}`, fallback]));
 const licenseName = /^(licen[cs]e|copying|copyright)([._-]|$)/i;
 const within = (path, parent) => path.startsWith(parent + sep);
+// The desktop bundle uses SSH2's Node crypto path and packages no native
+// accelerators. These exact optional entries only build or load that addon.
+const unshippedSshAccelerator = new Map([
+  ['node_modules/cpu-features', '0.0.10'],
+  ['node_modules/buildcheck', '0.0.7'],
+  ['node_modules/nan', '2.30.0'],
+]);
 
 function excludesHost(only, host) {
   return Array.isArray(only) && only.length > 0 &&
@@ -79,6 +86,7 @@ export async function productionDependencyNotices(repo, lock) {
     if (dependency.dev) continue;
     if (!directory.startsWith('node_modules/') || /[\\\x00-\x1f\x7f]/.test(directory) || directory.split('/').some(part => !part || part === '.' || part === '..'))
       throw new Error('Unexpected dependency license location.');
+    if (dependency.optional === true && unshippedSshAccelerator.get(directory) === dependency.version) continue;
     const dependencyPath = join(root, directory);
     // npm locks every native variant and installs the ones supported by the build host.
     // An installed dependency still needs a notice regardless of its platform metadata.

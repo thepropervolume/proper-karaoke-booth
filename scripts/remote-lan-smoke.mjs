@@ -2,6 +2,7 @@
 // interface to loopback so it cannot expose a listener to the venue network.
 // Run: node scripts/remote-lan-smoke.mjs <repository> <synthetic-mp4>
 import assert from 'node:assert/strict';
+import { waitForHostWindow } from './wait-for-host-window.mjs';
 import { createRequire } from 'node:module';
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:https';
@@ -9,6 +10,7 @@ import { createServer, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 
 const [repoArg, fixtureArg] = process.argv.slice(2);
 if (!repoArg || !fixtureArg) throw new Error('Usage: node scripts/remote-lan-smoke.mjs <repository> <synthetic-mp4>');
@@ -22,13 +24,16 @@ const { _electron: electron, chromium } = requireFromRepo('playwright-core');
 const executablePath = requireFromRepo('electron');
 const temp = await mkdtemp(join(tmpdir(), 'tpv-remote-qa-'));
 const profile = join(temp, 'profile'); await mkdir(profile);
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ hostHandle: 'lan-qa', desktopUpdateMode: 'off',
+  sharedCatalogEnabled: false, autoStartQueued: false, bumperOnLaunch: false }));
 const canonicalProfile = await realpath(profile);
 const video = join(temp, 'Artist - Sample.mp4'); await copyFile(fixture, video);
 const bootstrap = join(temp, 'bootstrap.cjs');
 // Only this disposable test process is altered. The listener and TLS probe are
 // both redirected to 127.0.0.1; the application still exercises its real IPC,
 // provider, lifecycle, HTTPS server, static assets and SQLite authority.
-await writeFile(bootstrap, `const { app } = require('electron');
+await writeFile(bootstrap, `const { app, dialog } = require('electron');
+dialog.showErrorBox = (title, detail) => { console.error(title, detail); app.exit(2); };
 const fs = require('node:fs');
 const os = require('node:os');
 const dns = require('node:dns/promises');
@@ -51,12 +56,13 @@ await new Promise((yes, no) => { reservation.once('error', no); reservation.list
 const port = reservation.address().port;
 await new Promise((yes, no) => reservation.close(error => error ? no(error) : yes()));
 const origin = `https://localhost:${port}`;
-function api(path, data, session) {
+const { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_VERSION } = await import(pathToFileURL(join(repo, 'src/domain/room-rules.ts')).href);
+function api(path, data, session, headers = {}) {
   const body = JSON.stringify(data);
   return new Promise((yes, no) => {
     const req = request({ hostname: '127.0.0.1', port, servername: 'localhost', ca, method: 'POST', path, agent: false,
       headers: { host: `localhost:${port}`, origin, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
-        ...(session ? { authorization: `Bearer ${session}` } : {}) } }, response => {
+        ...(session ? { authorization: `Bearer ${session}` } : {}), ...headers } }, response => {
       const chunks = []; response.on('data', chunk => chunks.push(chunk));
       response.on('end', () => { try { yes({ status: response.statusCode, body: JSON.parse(Buffer.concat(chunks)) }); } catch (error) { no(error); } });
     });
@@ -77,7 +83,7 @@ try {
   await app.evaluate(({ dialog }, paths) => {
     dialog.showOpenDialog = async (_window, options) => ({ canceled: false, filePaths: [options?.title === 'Choose TLS certificate' ? paths.cert : options?.title === 'Choose TLS private key' ? paths.key : paths.video] });
   }, { cert: certPath, key: keyPath, video });
-  const host = await app.firstWindow(); await host.waitForFunction(() => !!window.tpv?.remote);
+  const host = await waitForHostWindow(app); await host.waitForFunction(() => !!window.tpv?.remote);
   const status = await host.evaluate(() => window.tpv.remote.status());
   assert.equal(status.available, true); assert.equal(status.room, 'closed'); assert.equal(await listening(), false, 'No listener may exist before explicit open.');
   await host.evaluate(() => window.tpv.importFiles('files'));
@@ -96,7 +102,8 @@ try {
   const link = await host.evaluate(() => window.tpv.remote.createInvitation(300));
   const invite = new URLSearchParams(new URL(link).hash.slice(1)).get('invite'); assert.ok(invite);
   const info = await api('/api/v1/admission', { invitation: invite }); assert.equal(info.status, 200);
-  const joined = await api('/api/v1/join', { invitation: invite, joinId: 'qa-join-0001', resumeSecret: randomBytes(32).toString('base64url'), name: 'QA Singer', expectedRevision: info.body.revision });
+  const joined = await api('/api/v1/join', { invitation: invite, joinId: 'qa-join-0001', resumeSecret: randomBytes(32).toString('base64url'), name: 'QA Singer', expectedRevision: info.body.revision },
+    undefined, { [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION });
   assert.equal(joined.status, 200); const session = joined.body.session;
   const snapshot = await api('/api/v1/snapshot', {}, session); assert.equal(snapshot.status, 200);
   const requested = await api('/api/v1/request', { command: { commandId: 'qa-request-0001', showId: snapshot.body.showId, hostEpoch: snapshot.body.hostEpoch, expectedRevision: snapshot.body.revision, versionId: initial.versions[0].id } }, session);
@@ -112,11 +119,13 @@ try {
   const singer = await context.newPage();
   await singer.goto(link, { waitUntil: 'domcontentloaded' });
   await singer.getByLabel('Your name').fill('Browser Singer');
+  await singer.getByRole('checkbox', { name: 'I agree to the Room Rules', exact: true }).check();
   await singer.getByRole('button', { name: 'Join the show' }).click();
   await singer.getByText('Hello, Browser Singer!').waitFor();
   assert.equal(new URL(singer.url()).hash, '', 'The admission fragment must be removed from browser history.');
+  await singer.getByRole('button', { name: 'Browse Host Library', exact: true }).click();
   await singer.getByRole('button', { name: 'Request', exact: true }).click();
-  await singer.getByText('accepted', { exact: true }).waitFor();
+  await singer.getByText('Queued', { exact: true }).waitFor();
   await singer.getByRole('button', { name: 'Withdraw', exact: true }).click();
   await singer.getByText('withdrawn', { exact: true }).waitFor();
   assert.ok((await host.evaluate(() => window.tpv.getState())).requests.some(item => item.status === 'withdrawn'));

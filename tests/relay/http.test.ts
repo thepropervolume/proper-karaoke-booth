@@ -2,14 +2,33 @@ import { strict as assert } from 'node:assert';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
-import { MobileAccounts } from '../../src/relay/mobile-accounts';
+import { MobileAccounts, SITE_ONLY_PASSWORD } from '../../src/relay/mobile-accounts';
+import { COHOST_EMAIL_GRANTS_HEADER, coHostEmailProof } from '../../src/relay/cohost-email-proof';
 import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
+import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../../src/domain/singer-inbox';
+import { ROOM_PROFILE_LINKS_HEADER, ROOM_PROFILE_LINKS_HOST_HEADER } from '../../src/domain/room-profile-links';
+import { parseGuestSnapshot } from '../../src/remote/guest-response';
+import { parseSongOfferBoard } from '../../src/domain/song-offers';
+import { parseRoomModerationReply } from '../../src/domain/room-moderation';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../../src/domain/remote-singer-identity';
+import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
+import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
+import { PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
+import { createInitialState, type ShowState } from '../../src/domain';
+import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, type InternetGuestCall } from '../../src/main/internet-queue-client';
+import { PermanentCoHosts } from '../../src/main/cohost-access';
+import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
+import { Store } from '../../src/main/store';
 
 const origin = 'https://queue.example.test';
 const token = 'a'.repeat(43), second = 'b'.repeat(43);
@@ -21,6 +40,317 @@ test('mobile endpoints remain disabled unless explicitly enabled', async () => f
   assert.equal((await call('/v1/mobile/hosts', {}, { origin })).status, 404);
   assert.equal((await call('/v1/mobile/nearby')).status, 404);
   assert.equal((await call('/')).status, 200);
+  assert.equal((await call('/join/legacy-room')).headers.get('location'), '/legacy-room');
+}));
+
+test('room rules acknowledgements and screening capability are projected only to supported peers', async () => fixture(async call => {
+  const { roomId, generation } = await (await call('/v1/relay/host/open', { slug: 'room-rules', openId: randomUUID() }, { token })).json();
+  const identity = { roomId, generation };
+  const guest = `/v1/relay/rooms/${roomId}/${generation}/guest/snapshot`;
+  const poll = (headers?: Record<string, string>, owner = token) => call('/v1/relay/host/poll', identity, { token: owner, headers });
+  const hostHeaders = { [ROOM_RULES_HOST_HEADER]: '1' };
+  const guestHeaders = { [ROOM_RULES_CLIENT_HEADER]: '1', [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION, 'x-tpv-photo-review': '1' };
+  const receipt = { version: ROOM_RULES_VERSION, acceptedAt: 1234 };
+  const sendSnapshot = async (sent: Record<string, string>, expected: object, advertised?: Record<string, string>) => {
+    const pending = call(guest, {}, { origin, token: second, headers: sent });
+    const { requests } = await (await poll(advertised)).json();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].payload, expected);
+    const body = { showId: 'show-00001', hostEpoch: 'epoch-0001', singerId: 'singer-0001', singerName: 'Guest',
+      revision: 0, catalog: [], catalogNextOffset: null, requests: [], photoEnabled: true,
+      ...(advertised ? { roomRules: receipt, photoReviewRequired: true } : {}) };
+    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [
+      { requestId: requests[0].requestId, status: 200, body },
+    ] }, { token })).status, 200);
+    const response = await pending;
+    assert.equal(response.status, 200);
+    return await response.json();
+  };
+  assert.equal((await poll()).status, 200);
+  assert.equal((await poll({ [ROOM_RULES_HOST_HEADER]: '0' })).status, 400);
+  assert.equal((await poll(hostHeaders, second)).status, 403);
+  assert.equal((await call(guest, { roomRules: true, roomRulesVersion: ROOM_RULES_VERSION }, { origin, token: second })).status, 400);
+  assert.equal((await call(guest, {}, { origin, token: second, headers: { ...guestHeaders, [ROOM_RULES_ACCEPTED_HEADER]: 'invalid' } })).status, 400);
+  assert.equal((await sendSnapshot(guestHeaders, {})).roomRules, undefined);
+  assert.equal((await poll(hostHeaders)).status, 200);
+  const modern = await sendSnapshot(guestHeaders, { roomRules: true, roomRulesVersion: ROOM_RULES_VERSION }, hostHeaders);
+  assert.deepEqual(modern.roomRules, receipt);
+  assert.equal(modern.photoReviewRequired, true);
+  const oldClient = await sendSnapshot({}, {}, hostHeaders);
+  assert.equal(oldClient.roomRules, undefined);
+  assert.equal(oldClient.photoReviewRequired, undefined);
+  assert.equal((await sendSnapshot(guestHeaders, {})).roomRules, undefined);
+}));
+
+test('negotiated real host room profile references follow verified accounts, consent and pair blocks, without breaking old peers', async () => {
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const proof1 = 'm'.repeat(43), proof2 = 'n'.repeat(43), proof3 = 'o'.repeat(43);
+  const sessions = new Map([proof1, proof2, proof3].map((proof, i) => [hash(proof),
+    { id: i + 1, name: 'Fixture ' + (i + 1), email: 'fixture' + i + '@example.test', passwordHash: SITE_ONLY_PASSWORD }]));
+  const slug = 's'.repeat(43), alternate = 't'.repeat(43);
+  let blocked = false;
+  const empty = async () => null, noop = async () => {};
+  const accounts = new MobileAccounts({
+    account: empty, registerPassword: empty, link: empty, redeem: empty, saveName: empty, issueFromSession: empty,
+    session: async digest => sessions.get(digest) ?? null, addSession: async () => false, deleteAccount: async () => false,
+    addLink: noop, removeLink: noop, removeSession: noop, songbookEnabled: true,
+    getSongbook: async () => { throw new Error('Unused'); }, saveSongbook: async () => { throw new Error('Unused'); },
+  }, noop, Date.now, undefined, {
+    reference: async (owner, viewer) => owner === 1 && !(viewer === 2 && blocked) ? slug : owner === 3 ? alternate : undefined,
+    readPublic: empty, status: async () => ({ publication: 'private', consent: false, blocked: [] }),
+    mutate: async () => { blocked = true; return {}; },
+  });
+  await fixture(async call => {
+    const store = new Store<ShowState>(':memory:');
+    try {
+      const initial = createInitialState('show-00001', 'epoch-0001');
+      initial.versions.push({ id: 'version-example', title: 'Example song', artist: 'Example artist', rating: 'clean' });
+      initial.versions.push({ id: 'version-inbox', title: 'Second song', artist: 'Example artist', rating: 'clean' });
+      store.save(initial);
+      const authority = store.openRemoteQueue(() => ({ ...DEFAULT_SETTINGS, boothName: 'Fixture DJ and Karaoke', autoApprove: true }), () => {},
+        undefined, undefined, undefined, undefined, undefined,
+        () => ({ timeline: { generation: null, position: 0, duration: 0, seekable: false, seeking: false }, preparingVersionIds: new Set() }));
+      const identity = await (await call('/v1/relay/host/open', { slug: 'profile-room', openId: randomUUID() }, { token })).json()
+        .then(({ roomId, generation }) => ({ roomId, generation }));
+      const room = new RemoteRelayScope(authority, {}, undefined, () => identity), invitation = room.createInvitation(60_000);
+      const modern = { [ROOM_PROFILE_LINKS_HOST_HEADER]: '1', [SINGER_INBOX_HOST_HEADER]: '1', [ROOM_MODERATION_HOST_HEADER]: '1', [ROOM_RULES_HOST_HEADER]: '1' };
+      const guestModern = { [ROOM_PROFILE_LINKS_HEADER]: '1', [SINGER_INBOX_HEADER]: '1', 'x-tpv-guest-rotation': '1', 'x-tpv-song-offers': '1' };
+      const poll = (hostHeaders: Record<string, string | string[]> = modern, owner = token) =>
+        call('/v1/relay/host/poll', identity, { token: owner, headers: hostHeaders });
+      const endpoint = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
+      const forward = async (op: string, body: unknown, session?: string, guestHeaders: Record<string, string> = guestModern,
+        hostHeaders: Record<string, string> = modern, expectProfiles = false, spoof = false) => {
+        const pending = call(endpoint + op, body, { origin, token: session, headers: guestHeaders });
+        const { requests } = await (await poll(hostHeaders)).json() as { requests: InternetGuestCall[] };
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].operation, op);
+        assert.equal(requests[0].profileLinks, expectProfiles ? true : undefined);
+        const reply = await dispatchInternetGuestCallAsync(room.authority, requests[0], () => invitation);
+        assert.equal(reply.status, 200);
+        if (spoof) {
+          const raw = reply.body as { stage: { queue: { singer: string; profileSlug?: string }[] }; singerProfileSlug?: string; roomBrand?: string };
+          raw.singerProfileSlug = alternate;
+          raw.roomBrand = 'Spoofed brand';
+          raw.stage.queue[0].profileSlug = alternate;
+        }
+        const replyResult = await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token });
+        assert.equal(replyResult.status, 200, 'Relay reply rejected ' + op + ': ' + await replyResult.text() + ' ' + JSON.stringify(reply.body));
+        const response = await pending;
+        assert.equal(response.status, 200);
+        const json = await response.text();
+        assert.doesNotMatch(json, /profileLinks|participant|accountKey|example\.test/);
+        return JSON.parse(json);
+      };
+      assert.equal((await poll()).status, 200);
+      assert.equal((await poll(modern, second)).status, 403);
+      assert.equal((await poll({ [ROOM_PROFILE_LINKS_HOST_HEADER]: ['1','1'] })).status, 400);
+      await forward('admission', {}, undefined, { [REMOTE_SINGER_IDENTITY_HEADER]: '1' });
+      const firstJoin = { joinId: randomUUID(), resumeSecret: hash(randomUUID()).slice(0, 43), name: 'Fixture Artist', expectedRevision: store.load()!.revision };
+      const join = (body: typeof firstJoin, accountProof?: string) => forward('join', body, undefined, {
+        [REMOTE_SINGER_IDENTITY_HEADER]: '1', [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION,
+        ...(accountProof && { 'x-tpv-cohost-account': accountProof }),
+      });
+      const artist = await join(firstJoin, proof1);
+      const viewer = await join({ ...firstJoin, name: 'Fixture Fan', joinId: randomUUID(), resumeSecret: hash(randomUUID()).slice(0,43), expectedRevision: store.load()!.revision }, proof2);
+      // Replaying a prior join with a different valid account cannot associate
+      // that new account with the original performer's public profile.
+      const replay = await join(firstJoin, proof3);
+      assert.equal(replay.singerId, artist.singerId);
+      const snapshot = parseGuestSnapshot(await forward('snapshot', {}, replay.session, guestModern, modern, true));
+      assert.equal(snapshot.singerProfileSlug, slug);
+      assert.equal(snapshot.roomBrand, 'Fixture DJ and Karaoke');
+      assert.ok(Array.isArray(snapshot.singerInbox));
+      const command = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
+        expectedRevision: store.load()!.revision, versionId: 'version-example' };
+      await forward('request', { command }, replay.session);
+      const stage = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true, true));
+      assert.equal(stage.singerProfileSlug, undefined, 'Private viewer has no profile link.');
+      assert.equal(stage.roomBrand, 'Fixture DJ and Karaoke', 'Only exact host setting in private sidecar supplies brand.');
+      assert.deepEqual(stage.stage?.queue[0].performers, [{ name: 'Fixture Artist', profileSlug: slug }]);
+      const roster = parseRoomModerationReply(await forward('moderation', {}, viewer.session, guestModern, modern, true));
+      assert.deepEqual(roster?.view.members, [{ id: artist.singerId, name: 'Fixture Artist', profileSlug: slug }]);
+      const board = parseSongOfferBoard(await forward('song-offers', {}, viewer.session, guestModern, modern, true));
+      assert.deepEqual(board?.singers, [{ id: artist.singerId, name: 'Fixture Artist', profileSlug: slug }]);
+      const offer = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
+        expectedRevision: store.load()!.revision, action: 'offer', targetId: viewer.singerId, versionId: 'version-inbox' };
+      assert.equal((await forward('song-offers', { command: offer }, replay.session, guestModern, modern, true)).ok, true);
+      const linkedNotice = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true)).singerInbox?.[0];
+      assert.equal(linkedNotice?.kind, 'offer-received');
+      assert.deepEqual(linkedNotice?.actor, { name: 'Fixture Artist', message: 'requested Second song for you.', profileSlug: slug });
+      const changeBlock = (action: 'block' | 'unblock') => forward('moderation', { command: {
+        commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch, action, singerId: artist.singerId,
+      } }, viewer.session, guestModern, modern, true);
+      await changeBlock('block');
+      const roomBlocked = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true));
+      assert.equal(roomBlocked.singerInbox?.[0]?.actor, undefined);
+      await changeBlock('unblock');
+      assert.equal(parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true))
+        .singerInbox?.[0]?.actor?.profileSlug, slug);
+      const legacy = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, { 'x-tpv-guest-rotation': '1' }, modern));
+      assert.equal(legacy.stage?.queue[0].performers, undefined);
+      assert.equal(legacy.roomBrand, undefined);
+      assert.equal(legacy.singerInbox, undefined);
+      const oldHost = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, {}));
+      assert.equal(oldHost.roomBrand, undefined);
+      assert.equal(oldHost.singerInbox, undefined);
+      const inboxOnly = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, { [SINGER_INBOX_HOST_HEADER]: '1' }));
+      assert.ok(Array.isArray(inboxOnly.singerInbox));
+      assert.equal(inboxOnly.singerInbox?.[0]?.actor, undefined);
+      assert.equal(inboxOnly.singerInbox?.[0]?.body, linkedNotice?.body);
+      assert.equal(inboxOnly.roomBrand, undefined);
+      const profileOnly = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, { [ROOM_PROFILE_LINKS_HOST_HEADER]: '1' }, true));
+      assert.equal(profileOnly.singerInbox, undefined);
+      assert.equal(profileOnly.roomBrand, 'Fixture DJ and Karaoke');
+      assert.equal(oldHost.stage?.queue[0].performers, undefined);
+      assert.equal((await call(endpoint + 'snapshot', { profileLinks: true }, { origin, token: viewer.session })).status, 400);
+      assert.equal((await poll()).status, 200);
+      assert.equal((await call('/v1/mobile/account/public-safety', { action: 'block', slug }, { origin, token: proof2 })).status, 200);
+      const hidden = parseGuestSnapshot(await forward('snapshot', {}, viewer.session, guestModern, modern, true));
+      assert.equal(hidden.stage?.queue[0].performers, undefined);
+      assert.equal(hidden.singerInbox?.[0]?.id, linkedNotice?.id);
+      assert.equal(hidden.singerInbox?.[0]?.actor, undefined);
+      assert.equal(hidden.roomBrand, 'Fixture DJ and Karaoke');
+    } finally { store.close(); }
+  }, false, true, undefined, accounts);
+});
+
+test('live photos preserve review for older guests and never send a live command to an older host', async () => fixture(async (call, broker) => {
+  const { roomId, generation } = await (await call('/v1/relay/host/open', { slug: 'live-photo-room', openId: randomUUID() }, { token })).json();
+  const identity = { roomId, generation };
+  const guest = `/v1/relay/rooms/${roomId}/${generation}/guest/`;
+  const hostLive = { [PHOTO_LIVE_HOST_HEADER]: '1' };
+  const guestReview = { [PHOTO_REVIEW_HEADER]: '1' };
+  const guestLive = { ...guestReview, [PHOTO_LIVE_HEADER]: '1' };
+  const poll = (headers?: Record<string, string | string[]>, owner = token) =>
+    call('/v1/relay/host/poll', identity, { token: owner, headers });
+  const command = { commandId: randomUUID(), showId: 'show-00001', hostEpoch: 'epoch-0001', expectedRevision: 0,
+    dataUrl: 'data:image/jpeg;base64,QUJD' };
+  const snapshot = { showId: command.showId, hostEpoch: command.hostEpoch, singerId: 'singer-0001', singerName: 'Guest',
+    revision: 0, catalog: [], catalogNextOffset: null, requests: [], photoEnabled: true, photoLive: true };
+  const forward = async (operation: string, payload: object, responseBody: object, headers?: Record<string, string>,
+    hostHeaders?: Record<string, string>) => {
+    const pending = call(guest + operation, payload, { origin, token: second, headers });
+    const { requests } = await (await poll(hostHeaders)).json();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].operation, operation);
+    assert.deepEqual(requests[0].payload, payload);
+    assert.equal((await call('/v1/relay/host/reply', { ...identity,
+      responses: [{ requestId: requests[0].requestId, status: 200, body: responseBody }] }, { token })).status, 200);
+    const response = await pending;
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const consent = { command: { ...command, live: true } };
+  assert.equal((await poll()).status, 200);
+  assert.equal((await poll({ [PHOTO_LIVE_HOST_HEADER]: ['1', '1'] })).status, 400);
+  assert.equal((await poll(hostLive, second)).status, 403);
+  const unsupported = await call(guest + 'photo', consent, { origin, token: second });
+  assert.equal(unsupported.status, 404);
+  assert.deepEqual(await unsupported.json(), { error: 'photo-live-unavailable' });
+  const { photoLive: _photoLive, ...legacySnapshot } = snapshot;
+  assert.deepEqual(await forward('snapshot', {}, snapshot, {}, hostLive), legacySnapshot);
+  assert.deepEqual(await forward('snapshot', {}, snapshot, guestReview, hostLive), { ...legacySnapshot, photoReviewRequired: true });
+  assert.deepEqual(await forward('snapshot', {}, snapshot, guestLive, hostLive), snapshot);
+  assert.equal((await call(guest + 'photo', { command: { ...command, live: false } }, { origin, token: second })).status, 400);
+  const accepted = { ok: true, revision: 1 };
+  assert.deepEqual(await forward('photo', consent, accepted, guestLive, hostLive), accepted);
+  // A queued cast must not leak to a legacy host that replaces a capable poll.
+  const queued = broker.invoke(identity, { operation: 'photo', payload: consent, session: second });
+  const denied = assert.rejects(queued, { status: 404, code: 'photo-live-unavailable' });
+  await setImmediate();
+  assert.deepEqual(await Promise.all([forward('snapshot', {}, legacySnapshot), denied]), [legacySnapshot, undefined]);
+  assert.deepEqual(await forward('photo', { command }, accepted), accepted);
+}));
+
+test('internet rooms deliver singer reports to capable hosts and preserve older host polls', async () => fixture(async (call, broker) => {
+  const store = new Store<ShowState>(':memory:');
+  try {
+    const initial = createInitialState('show-00001', 'epoch-0001');
+    initial.versions.push({ id: 'version-example', title: 'Example song', artist: 'Example artist', rating: 'clean' });
+    store.save(initial);
+    const authority = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {}, undefined, undefined, undefined,
+      async () => ({ ok: true, revision: store.load()!.revision }));
+    const room = new RemoteRelayScope(authority);
+    const invitation = room.createInvitation(60_000);
+    const join = (name: string) => room.authority.join(invitation, randomUUID(),
+      createHash('sha256').update(randomUUID()).digest('base64url'), name, store.load()!.revision, undefined, { roomRulesVersion: ROOM_RULES_VERSION });
+    const sender = join('Example sender'), subject = join('Example partner');
+    const opened = await (await call('/v1/relay/host/open', { slug: 'moderation-room', openId: randomUUID() }, { token })).json();
+    const identity = { roomId: opened.roomId, generation: opened.generation };
+    const poll = (headers?: Record<string, string | string[]>, ownerToken = token) =>
+      call('/v1/relay/host/poll', identity, { token: ownerToken, headers });
+    const capability = { [ROOM_MODERATION_HOST_HEADER]: '1', 'x-tpv-cohost-mode': 'open' };
+    const guest = `/v1/relay/rooms/${identity.roomId}/${identity.generation}/guest/`;
+    const signedIn = { origin, token: sender.session };
+    const command = { commandId: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch,
+      action: 'report', target: { kind: 'singer', id: subject.singerId }, reason: 'harassment' } as const;
+    const forward = async (operation: string, payload: unknown, headers?: Record<string, string>, guestHeaders?: Record<string, string>) => {
+      const pending = call(guest + operation, payload, { ...signedIn, headers: guestHeaders });
+      const delivery = await poll(headers);
+      assert.equal(delivery.status, 200);
+      const batch = await delivery.json() as { roomId: string; generation: string; requests: InternetGuestCall[] };
+      assert.deepEqual({ roomId: batch.roomId, generation: batch.generation }, identity);
+      assert.equal(batch.requests.length, 1);
+      assert.equal(batch.requests[0].operation, operation);
+      const reply = dispatchInternetGuestCall(room.authority, batch.requests[0], () => invitation);
+      assert.equal(reply.status, 200);
+      assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token })).status, 200);
+      return pending;
+    };
+
+    assert.equal((await poll()).status, 200);
+    assert.equal((await poll({ [ROOM_MODERATION_HOST_HEADER]: '0' })).status, 400);
+    assert.equal((await poll({ [ROOM_MODERATION_HOST_HEADER]: ['1', '1'] })).status, 400);
+    assert.equal((await poll(capability, second)).status, 403);
+    const unavailable = await call(guest + 'moderation', { command }, { ...signedIn, headers: capability });
+    assert.equal(unavailable.status, 404);
+    assert.deepEqual(await unavailable.json(), { error: 'moderation-unavailable' });
+    assert.deepEqual(authority.listModerationReports(), []);
+
+    const snapshot = await forward('snapshot', {});
+    assert.equal(snapshot.status, 200);
+    const previous = await snapshot.json();
+    assert.equal(previous.singerId, sender.singerId);
+    assert.equal(previous.photoEnabled, true);
+    assert.equal(previous.photoReviewRequired, undefined);
+    const screened = await forward('snapshot', {}, undefined, { [PHOTO_REVIEW_HEADER]: '1' });
+    assert.equal((await screened.json()).photoReviewRequired, true);
+    const queueCommand = { commandId: randomUUID(), showId: previous.showId, hostEpoch: previous.hostEpoch,
+      expectedRevision: previous.revision, versionId: 'version-example' };
+    assert.equal((await forward('request', { command: queueCommand })).status, 200);
+    assert.equal(store.load()!.requests.length, 1);
+
+    assert.equal((await poll(capability)).status, 200);
+    assert.equal((await call(guest + 'moderation', { command }, { origin })).status, 400);
+    assert.equal((await call(guest + 'moderation', { command: { ...command, reporterName: 'Spoofed name' } }, signedIn)).status, 400);
+    const delivered = await forward('moderation', { command }, capability);
+    assert.equal(delivered.status, 200);
+    const body = await delivered.json();
+    assert.equal(body.receipt.id, authority.listModerationReports()[0].id);
+    assert.deepEqual(Object.keys(body).sort(), ['receipt', 'view']);
+    assert.doesNotMatch(JSON.stringify(body), /Example sender|reporterName|harassment/);
+
+    // Queue a real moderation command after a capable poll ends but before a legacy poll starts.
+    const queued = broker.invoke(identity, { operation: 'moderation', session: sender.session,
+      payload: { command: { ...command, commandId: randomUUID() } } });
+    let settled = false;
+    const markSettled = () => { settled = true; };
+    void queued.then(markSettled, markSettled);
+    await setImmediate();
+    assert.equal(settled, false, 'a capable room accepted the command into its queue');
+    const [legacySnapshot] = await Promise.all([forward('snapshot', {}), assert.rejects(queued, { status: 404, code: 'moderation-unavailable' })]);
+    assert.equal(legacySnapshot.status, 200);
+    assert.equal(authority.listModerationReports().length, 1, 'the legacy poll never received the queued report');
+
+    assert.equal((await poll(capability)).status, 200);
+    const replacement = await (await call('/v1/relay/host/open', { slug: 'moderation-room', openId: randomUUID() }, { token })).json();
+    assert.notEqual(replacement.generation, identity.generation);
+    assert.equal((await poll(capability)).status, 410);
+    const replacementIdentity = { roomId: replacement.roomId, generation: replacement.generation };
+    assert.equal((await call('/v1/relay/host/poll', replacementIdentity, { token })).status, 200);
+    const replacementGuest = `/v1/relay/rooms/${replacement.roomId}/${replacement.generation}/guest/`;
+    assert.equal((await call(replacementGuest + 'moderation', {}, signedIn)).status, 404);
+  } finally { store.close(); }
 }));
 test('co-host routing follows the authenticated desktop room mode and preserves the legacy join page', async () => fixture(async call => {
   const slug = 'cohost-room';
@@ -30,6 +360,11 @@ test('co-host routing follows the authenticated desktop room mode and preserves 
   const guest = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
   await poll();
   assert.equal((await call('/' + slug)).status, 200);
+  const qrLink = await call('/join/' + slug);
+  assert.equal(qrLink.status, 302);
+  assert.equal(qrLink.headers.get('location'), '/app/?room=' + slug);
+  assert.equal((await call('/join/' + slug + '?token=unexpected')).status, 400);
+  assert.equal((await call('/join/admin')).status, 404);
   assert.equal((await call(guest + 'cohost', {}, { token: second, origin })).status, 404);
   assert.equal((await poll('bogus')).status, 400);
   await poll('open');
@@ -57,6 +392,7 @@ test('room contact forwards only the authorized account email and projects a boo
   const empty = async () => null, noop = async () => {};
   const accounts = new MobileAccounts({
     account: empty, registerPassword: empty, link: empty, redeem: empty,
+    saveName: empty, issueFromSession: empty,
     session: async hash => hash === proofHash ? account : null,
     addSession: async () => false, deleteAccount: async () => false,
     addLink: noop, removeLink: noop, removeSession: noop,
@@ -79,6 +415,92 @@ test('room contact forwards only the authorized account email and projects a boo
   }, false, true, undefined, accounts);
 });
 
+test('only a negotiated and verified email can grant co-host controls through the relay', async () => {
+  const websiteEmail = 'website-cohost@example.test', boothEmail = 'booth-cohost@example.test';
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const websiteProof = 'c'.repeat(43), unverifiedProof = 'd'.repeat(43), boothProof = 'e'.repeat(43), otherProof = 'f'.repeat(43);
+  const verifier = 'a'.repeat(32) + ':' + 'b'.repeat(128);
+  const sessions = new Map([
+    [hash(websiteProof), { id: 1, name: 'Website Co-host', email: websiteEmail, passwordHash: SITE_ONLY_PASSWORD }],
+    [hash(unverifiedProof), { id: 2, name: 'Unverified Guest', email: websiteEmail, passwordHash: 'v2:' + verifier }],
+    [hash(boothProof), { id: 3, name: 'Booth Co-host', email: boothEmail, passwordHash: 'v1:' + verifier }],
+    [hash(otherProof), { id: 4, name: 'Other Guest', email: 'other@example.test', passwordHash: SITE_ONLY_PASSWORD }],
+  ]);
+  const empty = async () => null, noop = async () => {};
+  const accounts = new MobileAccounts({
+    account: empty, registerPassword: empty, link: empty, redeem: empty, saveName: empty, issueFromSession: empty,
+    session: async digest => sessions.get(digest) ?? null, addSession: async () => false, deleteAccount: async () => false,
+    addLink: noop, removeLink: noop, removeSession: noop,
+  }, noop);
+  await fixture(async call => {
+    const directory = mkdtempSync(join(tmpdir(), 'cohost-email-relay-'));
+    const file = join(directory, 'cohosts.json'), permanent = new PermanentCoHosts(file), store = new Store<ShowState>(':memory:');
+    try {
+      const initial = createInitialState('show-00001', 'epoch-0001');
+      store.save(initial);
+      permanent.addEmail(websiteEmail); permanent.addEmail(boothEmail);
+      const identity = await (await call('/v1/relay/host/open', { slug: 'email-cohosts', openId: randomUUID() }, { token })).json()
+        .then(({ roomId, generation }) => ({ roomId, generation }));
+      let volume = 0.5, writes = 0;
+      const authority = store.openRemoteQueue(() => DEFAULT_SETTINGS, () => {});
+      const room = new RemoteRelayScope(authority, {}, { permanent, operate: (role, authorized, command) => {
+        if (!authorized()) return { role: 'guest' };
+        if (command?.action === 'volume') { volume = command.volume; writes++; }
+        return { role, show: { showId: initial.showId, hostEpoch: initial.hostEpoch, revision: 0, liveQueue: true,
+          volume, singers: [], upcoming: [], pending: [], playback: null }, ...(command ? { outcome: 'applied' } : {}) };
+      } }, () => identity);
+      const invitation = room.createInvitation(60_000);
+      const admission = (name: string) => room.authority.join(invitation, randomUUID(), hash(randomUUID()).slice(0, 43),
+        name, store.load()!.revision, undefined, { roomRulesVersion: ROOM_RULES_VERSION });
+      const website = admission('Website Singer'), unverified = admission('Unverified Singer');
+      const booth = admission('Booth Singer'), other = admission('Other Singer');
+      const modern = { [COHOST_EMAIL_GRANTS_HEADER]: permanent.emailProofs(identity).join(',') };
+      const legacy = {};
+      const poll = (headers: Record<string, string | string[]> = legacy, owner = token) =>
+        call('/v1/relay/host/poll', identity, { token: owner, headers: { 'x-tpv-cohost-mode': 'open', ...headers } });
+      const path = '/v1/relay/rooms/' + identity.roomId + '/' + identity.generation + '/guest/';
+      const options = (session: string, proof?: string) => ({ origin, token: session, headers: proof ? { 'x-tpv-cohost-account': proof } : undefined });
+      const forward = async (session: string, proof: string | undefined, advertised: boolean, expectedProof?: string, command?: unknown) => {
+        const pending = call(path + 'cohost', command ? { command } : {}, options(session, proof));
+        const { requests } = await (await poll(advertised ? modern : legacy)).json();
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].payload.emailProof, expectedProof);
+        assert.equal(requests[0].payload.email, undefined);
+        const reply = await dispatchInternetGuestCallAsync(room.authority, requests[0], () => invitation);
+        assert.equal(reply.status, 200);
+        assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [reply] }, { token })).status, 200);
+        const response = await pending;
+        assert.equal(response.status, 200);
+        const body = await response.text();
+        assert.doesNotMatch(body, /email|accountKey|Proof|example\.test/);
+        return JSON.parse(body);
+      };
+
+      assert.equal((await poll()).status, 200);
+      assert.equal((await poll(modern, second)).status, 403);
+      assert.equal((await poll({ [COHOST_EMAIL_GRANTS_HEADER]: ['invalid', 'invalid'] })).status, 400);
+      const websiteDigest = coHostEmailProof(identity, websiteEmail), boothDigest = coHostEmailProof(identity, boothEmail);
+      assert.equal((await call(path + 'cohost', { emailProof: websiteDigest }, options(website.session, websiteProof))).status, 400);
+      assert.deepEqual(await forward(website.session, websiteProof, false), { role: 'guest' });
+      assert.deepEqual(await forward(unverified.session, unverifiedProof, true), { role: 'guest' });
+      assert.deepEqual(await forward(other.session, otherProof, true), { role: 'guest' });
+      assert.deepEqual(await forward(website.session, undefined, true), { role: 'guest' });
+      assert.equal((await forward(website.session, websiteProof, true, websiteDigest)).role, 'permanent');
+      assert.equal((await forward(booth.session, boothProof, true, boothDigest)).role, 'permanent');
+      assert.deepEqual(new PermanentCoHosts(file).listEmails(), [{ email: websiteEmail, linked: true }, { email: boothEmail, linked: true }]);
+      const command = { id: randomUUID(), showId: initial.showId, hostEpoch: initial.hostEpoch, revision: 0, action: 'volume', volume: 0.25 };
+      assert.equal((await forward(website.session, websiteProof, true, websiteDigest, command)).outcome, 'applied');
+      assert.equal(writes, 1);
+      assert.deepEqual(await forward(website.session, undefined, true, undefined, { ...command, id: randomUUID() }), { role: 'guest' });
+      permanent.removeEmail(websiteEmail);
+      // Even a relay using the prior poll's advertised set cannot revive the locally revoked grant.
+      assert.deepEqual(await forward(website.session, websiteProof, true, websiteDigest, { ...command, id: randomUUID() }), { role: 'guest' });
+      assert.equal(writes, 1);
+      assert.equal((await forward(booth.session, boothProof, true, boothDigest)).role, 'permanent');
+    } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+  }, false, true, undefined, accounts);
+});
+
 test('singer identity negotiates per room and sends only relay-verified account keys to a capable host', async () => {
   const proof = 'c'.repeat(43), proofHash = createHash('sha256').update(proof).digest('hex');
   const deviceProof = 'd'.repeat(43), email = 'singer@example.test';
@@ -86,6 +508,7 @@ test('singer identity negotiates per room and sends only relay-verified account 
   const empty = async () => null, noop = async () => {};
   const accounts = new MobileAccounts({
     account: empty, registerPassword: empty, link: empty, redeem: empty,
+    saveName: empty, issueFromSession: empty,
     session: async hash => hash === proofHash ? { id: 2, name: 'Singer', passwordHash: 'test', email } : null,
     addSession: async () => false, deleteAccount: async () => false,
     addLink: noop, removeLink: noop, removeSession: noop,
@@ -216,7 +639,7 @@ test('mobile catalog is bounded read-only search and never an arbitrary URL prox
   }
 }, false, true));
 
-async function fixture(run: (call: (path: string, value?: unknown, options?: { token?: string; origin?: string; host?: string; headers?: Record<string,string>; method?: string }) => Promise<Response>) => Promise<void>, trustProxy = false, mobileEnabled = false, screenOrigin?: string, mobileAccounts?: MobileAccounts) {
+async function fixture(run: (call: (path: string, value?: unknown, options?: { token?: string; origin?: string; host?: string; headers?: Record<string, string | string[]>; method?: string }) => Promise<Response>, broker: RelayBroker) => Promise<void>, trustProxy = false, mobileEnabled = false, screenOrigin?: string, mobileAccounts?: MobileAccounts) {
   const db = new DatabaseSync(':memory:');
   const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }), { pollTimeoutMs: 500, rpcTimeoutMs: 1000, offlineAfterMs: 2000 });
   const service = await startQueueRelayService({ publicOrigin: origin, screenOrigin, owners, broker, trustProxy, port: 0, mobileEnabled, mobileAccounts, mobileCatalog: async query => ({ items: [{ id: 'youtube_Video123456', title: query, artist: 'Artist', provider: 'karaokenerds', videoId: 'Video123456' }] }),
@@ -227,7 +650,7 @@ async function fixture(run: (call: (path: string, value?: unknown, options?: { t
     }, closeDependencies: () => db.close() });
   try {
     await run(async (path, value, options = {}) => {
-      const headers: Record<string,string> = { Host: options.host ?? 'queue.example.test', ...(value === undefined ? {} : { 'Content-Type': 'application/json' }),
+      const headers: Record<string, string | string[]> = { Host: options.host ?? 'queue.example.test', ...(value === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...(options.token ? { Authorization: 'Bearer ' + options.token } : {}), ...(options.origin ? { Origin: options.origin } : {}), ...options.headers };
       return new Promise<Response>((resolve, reject) => {
         const request = httpRequest({ hostname: '127.0.0.1', port: service.port, path,
@@ -239,7 +662,7 @@ async function fixture(run: (call: (path: string, value?: unknown, options?: { t
         });
         request.once('error', reject); request.end(value === undefined ? undefined : JSON.stringify(value));
       });
-    });
+    }, broker);
   } finally { await service.stop(); }
 }
 
@@ -271,9 +694,10 @@ test('authenticated host long-poll routes only bounded guest operations and stri
     if (capability !== 'legacy') headers['x-tpv-guest-catalog'] = 'sources';
     if (capability === 'metadata') headers['x-tpv-guest-song-metadata'] = '1';
     const nextPoll = call('/v1/relay/host/poll', identity, { token });
-    const guestCatalog = call(guestPath.replace(/admission$/, 'catalog'), { offset: 0, limit: 50, query: 'Nada Surf' },
+    const guestCatalog = call(guestPath.replace(/admission$/, 'catalog'), { offset: 0, limit: 50, query: '  Nada Surf  ' },
       { origin, token: 's'.repeat(43), headers });
     const catalogBatch = await (await nextPoll).json();
+    assert.deepEqual(catalogBatch.requests[0].payload, { offset: 0, limit: 50, query: 'Nada Surf' });
     const baseSong = { id: 'version-0001', title: 'Popular', artist: 'Nada Surf' };
     const enrichedSong = { ...baseSong, source: 'karaokenerds', recordingId: 'youtube:Video123456' };
     const metadata = { djCode: 'PVOL', bpm: 115 };
@@ -283,6 +707,26 @@ test('authenticated host long-poll routes only bounded guest operations and stri
     const expected = capability === 'metadata' ? { ...enrichedSong, metadata } : capability === 'sources' ? enrichedSong : baseSong;
     assert.deepEqual(await (await guestCatalog).json(), { revision: 1, items: [expected], nextOffset: null });
   }
+  const sourceQuery = { offset: 0, limit: 50, query: 'Nada Surf', source: 'local' };
+  assert.equal((await call(guestPath.replace(/admission$/, 'catalog'), sourceQuery, { origin, token: 's'.repeat(43) })).status, 404);
+  for (const scoped of [false, true]) {
+    const nextPoll = call('/v1/relay/host/poll', identity, { token, headers: { 'x-tpv-guest-catalog-source-filter-host': '1' } });
+    const snapshotRequest = call(guestPath.replace(/admission$/, 'snapshot'), {}, { origin, token: 's'.repeat(43),
+      headers: scoped ? { 'x-tpv-guest-catalog-source-filter': '1' } : {} });
+    const snapshotBatch = await (await nextPoll).json();
+    const snapshotReply = { ...identity, responses: [{ requestId: snapshotBatch.requests[0].requestId, status: 200,
+      body: { showId: randomUUID(), hostEpoch: randomUUID(), revision: 1, singerId: randomUUID(), singerName: 'Singer',
+        catalog: [], catalogNextOffset: null, requests: [], catalogSourceFilter: true } }] };
+    assert.equal((await call('/v1/relay/host/reply', snapshotReply, { token })).status, 200);
+    assert.equal((await (await snapshotRequest).json()).catalogSourceFilter, scoped ? true : undefined);
+  }
+  const scopedPoll = call('/v1/relay/host/poll', identity, { token, headers: { 'x-tpv-guest-catalog-source-filter-host': '1' } });
+  const scopedCatalog = call(guestPath.replace(/admission$/, 'catalog'), sourceQuery, { origin, token: 's'.repeat(43) });
+  const sourceBatch = await (await scopedPoll).json();
+  assert.deepEqual(sourceBatch.requests[0].payload, sourceQuery);
+  assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [{ requestId: sourceBatch.requests[0].requestId,
+    status: 200, body: { revision: 1, items: [], nextOffset: null } }] }, { token })).status, 200);
+  assert.equal((await scopedCatalog).status, 200);
   assert.equal((await call('/v1/relay/host/close', identity, { token })).status, 200);
   assert.equal((await call(guestPath, {}, { origin })).status, 410);
 }));

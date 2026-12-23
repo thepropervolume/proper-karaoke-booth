@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, webcrypto } from 'node:crypto';
 import { request } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -9,8 +9,28 @@ import { MobileAccounts, SITE_ONLY_PASSWORD, type AccountLink, type AccountSessi
 import { createSiteAccountAuthority, type VerifiedSiteAccount } from '../../src/relay/site-account-proof';
 import type { SingerProfileDetails } from '../../src/domain/singer-profile-details';
 import { RelayStore } from '../../src/relay/store';
+import { boothDeviceMessage } from '../../src/domain/booth-device-proof';
+import { EMPTY_SONGBOOK, MAX_SONGBOOK_BODY_BYTES, type SingerSongbook, type SongbookSaveResult } from '../../src/domain/singer-songbook';
+import { advanceSongbook, publicSongbookProfile, readStoredSongbook, songbookReceipt } from '../../src/relay/songbook';
+import { PUBLIC_PROFILE_RULES_VERSION, type PublicProfileSafetyAction } from '../../src/domain/public-profile-safety';
+import { PublicProfileSafetyError, publicProfileDigest, type PublicProfileSafety } from '../../src/relay/public-profile-safety';
 
 class MemoryAccounts implements AccountStore {
+  usernamesEnabled = false;
+  private readonly customUsernames = new Map<number, string>();
+  async accountByUsername(username: string) {
+    return [...this.accounts.values()].find(account => this.customUsernames.get(account.id) === username) ?? null;
+  }
+  async username(accountId: number) { return this.customUsernames.get(accountId) ?? null; }
+  async saveUsername(tokenHash: string, username: string | null, now: () => number): Promise<'saved' | 'taken' | 'unauthorized'> {
+    const account = await this.session(tokenHash, now());
+    if (!account) return 'unauthorized';
+    const other = username && await this.accountByUsername(username);
+    if (other && other.id !== account.id) return 'taken';
+    if (username) this.customUsernames.set(account.id, username);
+    else this.customUsernames.delete(account.id);
+    return 'saved';
+  }
   redeemSite?: AccountStore['redeemSite'];
   profileDetails?: AccountStore['profileDetails'];
   saveProfileDetails?: AccountStore['saveProfileDetails'];
@@ -22,6 +42,21 @@ class MemoryAccounts implements AccountStore {
   async session(tokenHash: string, now: number) {
     const session = this.sessions.get(tokenHash);
     return session && session.expires > now ? this.account(session.email) : null;
+  }
+  async saveName(tokenHash: string, name: string, now: number) {
+    const account = await this.session(tokenHash, now);
+    if (!account) return null;
+    const renamed = { ...account, name };
+    this.accounts.set(account.email, renamed);
+    return renamed;
+  }
+  async issueFromSession(authorizerHash: string, session: AccountSession, now: number) {
+    const account = await this.session(authorizerHash, now);
+    if (!account) return null;
+    const existing = await this.session(session.tokenHash, now);
+    if (existing && existing.id !== account.id) return null;
+    await this.addSession(account, session);
+    return account;
   }
   async addSession(account: BoothAccount, session: AccountSession) {
     this.sessions.set(session.tokenHash, { ...session, email: account.email });
@@ -66,6 +101,102 @@ class MemoryAccounts implements AccountStore {
     return account;
   }
 }
+
+test('custom usernames are private email defaults, uniquely canonical and accepted alongside email on sign-in and recovery', async () => {
+  const store = new MemoryAccounts();
+  const sent: string[] = [];
+  const links: string[] = [];
+  const service = new MobileAccounts(store, async (email, _type, token) => { sent.push(email); links.push(token); });
+  const call = (action: string, body?: unknown, token?: string) =>
+    service.handle(action, body === undefined ? 'GET' : 'POST', body, token, 'loopback', () => true);
+  const password = 'synthetic fixture password';
+  const register = async (email: string) => (await call('password/register', { email, name: 'Test', password })).body as { token: string };
+  assert.equal((await call('register', { email: 'first@example.test', name: 'Test', password })).status, 202);
+  const first = (await call('link/redeem', { token: links.at(-1), password })).body as { token: string };
+  const second = await register('second@example.test');
+  assert.equal((await call('username', undefined, first.token)).status, 503, 'Older schemas retain email login.');
+  assert.equal((await call('password/login', { email: 'first@example.test', password })).status, 200);
+  store.usernamesEnabled = true;
+  assert.equal((await call('username')).status, 401);
+  assert.deepEqual((await call('username', undefined, first.token)).body, { username: 'first@example.test', custom: false });
+  for (const username of ['', 'ab', 'another@example.test', 'abc\n', '-bad', 'ⓐlias', 'a'.repeat(31)]) {
+    assert.equal((await call('username', { username }, first.token)).status, 400);
+  }
+  assert.deepEqual((await call('username', { username: 'Quiet-Singer' }, first.token)).body, { username: 'quiet-singer', custom: true });
+  assert.equal((await call('username', { username: 'QUIET-SINGER' }, second.token)).status, 409);
+  for (const email of ['quiet-singer', 'QUIET-SINGER', 'first@example.test']) {
+    const result = await call('password/login', { email, password });
+    assert.equal(result.status, 200);
+    assert.deepEqual((result.body as { account: unknown }).account, { email: 'first@example.test', name: 'Test' });
+  }
+  assert.equal((await call('password/login', { email: 'not-taken', password })).status, 401);
+  assert.equal((await call('password/login', { email: 'quiet-singer', password: 'wrong' })).status, 401);
+  assert.equal((await call('link', { email: 'QUIET-SINGER', purpose: 'reset' })).status, 202);
+  assert.equal(sent.at(-1), 'first@example.test');
+  assert.deepEqual((await call('username', { username: 'first@example.test' }, first.token)).body, { username: 'first@example.test', custom: false });
+  assert.equal((await call('password/login', { email: 'quiet-singer', password })).status, 401);
+  assert.deepEqual((await call('username', { username: 'Quiet-Singer' }, second.token)).body, { username: 'quiet-singer', custom: true });
+});
+
+test('an authenticated name edit becomes the account name returned on later devices', async () => {
+  const email = 'name@example.test', name = 'Before', password = 'synthetic fixture password';
+  const service = new MobileAccounts(new MemoryAccounts(), async () => {});
+  const call = (action: string, input: unknown, token?: string) =>
+    service.handle(action, input === undefined ? 'GET' : 'POST', input, token, 'loopback', () => true);
+  const signup = (await call('password/register', { email, name, password })).body as { token: string };
+  assert.equal((await call('name', { name: 'Evening Singer' })).status, 401);
+  assert.equal((await call('name', { name: '   ' }, signup.token)).status, 400);
+  assert.deepEqual((await call('name', { name: ' Evening Singer ' }, signup.token)).body,
+    { account: { email, name: 'Evening Singer' } });
+  assert.deepEqual((await call('session', undefined, signup.token)).body, { account: { email, name: 'Evening Singer' } });
+  const next = (await call('password/login', { email, password })).body as { account: unknown };
+  assert.deepEqual(next.account, { email, name: 'Evening Singer' });
+  await call('logout', {}, signup.token);
+  assert.equal((await call('name', { name: 'After Logout' }, signup.token)).status, 401);
+});
+
+test('one device proof restores an expired bearer and forgetting the device revokes restoration', async () => {
+  const email = 'device@example.test', name = 'Festival Singer', password = 'synthetic fixture password';
+  let now = Date.now();
+  const store = new MemoryAccounts();
+  let service = new MobileAccounts(store, async () => {}, () => now);
+  const call = (action: string, input: unknown, token?: string) =>
+    service.handle(action, input === undefined ? 'GET' : 'POST', input, token, 'loopback', () => true);
+  const signup = (await call('password/register', { email, name, password })).body as { token: string };
+  const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const key = Buffer.from(await webcrypto.subtle.exportKey('spki', pair.publicKey)).toString('base64url');
+  const device = { id: randomBytes(32).toString('base64url'), key };
+  const sign = async (challenge: string, purpose: 'restore' | 'forget') => ({ ...device, challenge,
+    signature: Buffer.from(await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey,
+      Buffer.from(boothDeviceMessage(purpose, challenge)))).toString('base64url') });
+  const challenge = async () => ((await call('device/challenge', device)).body as { challenge: string }).challenge;
+  assert.equal((await call('device/remember', device)).status, 401);
+  assert.equal((await call('device/remember', device, signup.token)).status, 200);
+  assert.equal((await call('device/remember', device, signup.token)).status, 200, 'retry preserves the same enrolled key');
+  now += 5 * 365 * 24 * 60 * 60_000;
+  service = new MobileAccounts(store, async () => {}, () => now);
+  assert.equal((await call('session', undefined, signup.token)).status, 401);
+  assert.equal((await call('device/remember', { ...device, id: randomBytes(32).toString('base64url') }, signup.token)).status, 401);
+
+  const expiredProof = await sign(await challenge(), 'restore');
+  now += 3 * 60_000;
+  assert.equal((await call('device/restore', expiredProof)).status, 409);
+  const proof = await sign(await challenge(), 'restore');
+  assert.equal((await call('device/forget', proof)).status, 401, 'a restore proof cannot authorize revocation');
+  const attempts = await Promise.all([call('device/restore', proof), call('device/restore', proof)]);
+  assert.deepEqual(attempts.map(item => item.status).sort(), [200, 409]);
+  const renewed = attempts.find(item => item.status === 200)!.body as { token: string; account: unknown };
+  assert.deepEqual(renewed.account, { name, email });
+  assert.notEqual(renewed.token, signup.token);
+  assert.equal((await call('session', undefined, renewed.token)).status, 200);
+
+  const outstanding = await sign(await challenge(), 'restore');
+  assert.equal((await call('device/forget', await sign(await challenge(), 'forget'))).status, 200);
+  assert.equal((await call('device/restore', outstanding)).status, 401, 'revocation fences outstanding challenges');
+  assert.equal((await call('device/challenge', device)).status, 401);
+  assert.equal((await call('logout', {}, renewed.token)).status, 200);
+  assert.equal((await call('session', undefined, renewed.token)).status, 401);
+});
 
 test('website routing preserves legacy accounts and rejects unknown signups when its lookup is unavailable', async () => {
   const email = 'legacy@example.test', website = 'site@example.test';
@@ -345,6 +476,139 @@ test('account HTTP routes allow exact native origins without widening the room o
     assert.equal(deleted.allow, 'https://localhost');
     assert.deepEqual(JSON.parse(deleted.body), { ok: true });
     assert.equal(await store.account(account.email), null);
+  } finally { await relay.stop(); }
+});
+
+test('account songbook HTTP stays private, negotiates capability, handles a stale revision, and serves only explicit public content', async () => {
+  const origin = 'https://queue.example.test', db = new DatabaseSync(':memory:');
+  const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }));
+  const account = { id: 1, name: 'First Singer', email: 'owner@example.test', passwordHash: SITE_ONLY_PASSWORD };
+  const other = { id: 2, name: 'Second Singer', email: 'other@example.test', passwordHash: SITE_ONLY_PASSWORD };
+  const proof = randomBytes(32).toString('base64url'), second = randomBytes(32).toString('base64url');
+  const memory = new MemoryAccounts(new Map([[account.email, account], [other.email, other]]));
+  for (const [user, token] of [[account, proof], [other, second]] as const)
+    await memory.addSession(user, { tokenHash: createHash('sha256').update(token).digest('hex'), expires: Date.now() + 60_000 });
+  const rows = new Map<number, ReturnType<typeof readStoredSongbook>>();
+  const store = Object.assign(memory, {
+    songbookEnabled: true,
+    async getSongbook(accountId: number) { return songbookReceipt(rows.get(accountId) ?? readStoredSongbook()); },
+    async saveSongbook(tokenHash: string, expectedRevision: number, data: SingerSongbook, operationId: string, now: () => number): Promise<SongbookSaveResult> {
+      assert.deepEqual(data.spotifyArtists, [], 'Legacy clients cannot pass imported provider artists to the account store.');
+      const caller = await memory.session(tokenHash, now());
+      if (!caller) return { kind: 'unauthorized' };
+      const current = rows.get(caller.id) ?? readStoredSongbook();
+      if (current.operations.includes(operationId)) return { kind: 'saved', songbook: songbookReceipt(current) };
+      if (current.revision !== expectedRevision) return { kind: 'conflict', songbook: songbookReceipt(current) };
+      const next = advanceSongbook(current, data, operationId);
+      rows.set(caller.id, next);
+      return { kind: 'saved', songbook: songbookReceipt(next) };
+    },
+    async publicSongbook(slug: string) {
+      for (const [accountId, row] of rows) {
+        const owner = accountId === account.id ? await memory.account(account.email) : await memory.account(other.email);
+        if (owner && row.publicSlug === slug) return publicSongbookProfile(row, owner.name, 'Shared bio');
+      }
+      return null;
+    },
+  });
+  const consent = new Set<number>();
+  let approved = '', captured: { actor: number; input: PublicProfileSafetyAction } | undefined;
+  const safety: PublicProfileSafety = {
+    async readPublic(slug, viewer) {
+      const projected = await store.publicSongbook(slug);
+      if (!projected || !consent.has(account.id) || publicProfileDigest(projected) !== approved) return null;
+      return { profile: projected, contentHash: approved, ...(viewer === account.id && { ownProfile: true as const }) };
+    },
+    async status(ownerId) { return { publication: approved ? 'published' : 'private', consent: consent.has(ownerId), blocked: [] }; },
+    async mutate(actor, _token, input) {
+      captured = { actor, input };
+      if (input.action === 'consent') consent.add(actor);
+      if (input.action === 'report') {
+        if (input.contentHash !== approved) throw new PublicProfileSafetyError(409, 'PROFILE_CHANGED');
+        return { receipt: 'r'.repeat(43) };
+      }
+      return {};
+    },
+  };
+  const relay = await startQueueRelayService({ port: 0, publicOrigin: origin,
+    owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update('owner').digest('hex') }],
+    staticHandler: async () => false, mobileAccounts: new MobileAccounts(store, async () => {}, Date.now, undefined, safety), mobileEnabled: true,
+    broker, closeDependencies: () => db.close() });
+  const base = '/v1/mobile/account/';
+  async function call(path: string, token?: string, payload?: unknown, requestOrigin = 'capacitor://localhost') {
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
+    return new Promise<{ status?: number; body: Record<string, unknown> }>((resolve, reject) => {
+      const message = request({ host: '127.0.0.1', port: relay.port, path: base + path, method: body === undefined ? 'GET' : 'POST',
+        headers: { Host: 'queue.example.test', Origin: requestOrigin, ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...(body !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) } }, response => {
+        let bytes = '';
+        response.setEncoding('utf8').on('data', chunk => { bytes += chunk; }).on('end', () => {
+          resolve({ status: response.statusCode, body: JSON.parse(bytes) });
+        });
+      });
+      message.on('error', reject).end(body);
+    });
+  }
+  try {
+    assert.deepEqual((await call('status')).body, { enabled: true, capabilities: { deleteAccount: true, songbook: true, publicProfiles: true } });
+    const privateOnly = new MobileAccounts(store, async () => {});
+    assert.equal(privateOnly.publicProfilesAvailable, false);
+    assert.equal(privateOnly.songbookAvailable, true);
+    assert.equal((await privateOnly.handle('public/' + 'p'.repeat(43), 'GET', undefined, undefined, 'loopback', () => true)).status, 503);
+    assert.equal((await call('public-safety')).status, 401);
+    assert.equal((await call('public-safety', proof, { action: 'consent', version: 'old' })).status, 400);
+    assert.equal((await call('public-safety', proof, { action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION })).status, 200);
+    assert.deepEqual(captured, { actor: account.id, input: { action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION } });
+    assert.equal((await call('songbook')).status, 401);
+    assert.equal((await call('songbook', proof, undefined, 'https://hostile.test')).status, 403);
+    assert.equal((await call('songbook', proof)).body.revision, 0);
+    assert.equal((await call('songbook', proof, { pad: 'x'.repeat(MAX_SONGBOOK_BODY_BYTES) })).status, 413);
+    const data: SingerSongbook = { ...EMPTY_SONGBOOK, favoriteArtists: ['Manual artist'],
+      spotifyArtists: [{ id: 'ABCDEFGHIJK0123456789L', name: 'Private Spotify name' }],
+      history: [{ key: 'secret-show:secret-request', title: 'Yesterday', artist: 'Example', observedAt: 1234 }],
+      playlists: [{ id: 'private-playlist-id', name: 'Share', recordings: [{ title: 'One song', artist: 'Example',
+        id: 'private-source-id', roomId: 'private-room-id' }] }],
+      visibility: { publicProfile: true, artists: true, history: false, playlists: ['private-playlist-id'] },
+    };
+    const operationId = randomUUID(), firstPayload = { operationId, expectedRevision: 0, data };
+    const saved = await call('songbook', proof, firstPayload);
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.revision, 1);
+    assert.deepEqual((saved.body.data as SingerSongbook).spotifyArtists, []);
+    const slug = saved.body.publicSlug as string;
+    assert.equal((await call('songbook', second)).body.revision, 0);
+    const conflict = await call('songbook', proof, { ...firstPayload, operationId: randomUUID() });
+    assert.equal(conflict.status, 409);
+    assert.deepEqual((conflict.body.songbook as { data: SingerSongbook }).data.spotifyArtists, []);
+    assert.deepEqual((await call('songbook', proof)).body, saved.body);
+    assert.equal((await call('public/' + slug)).status, 404, 'Unreviewed draft is not public.');
+    approved = publicProfileDigest((await store.publicSongbook(slug))!);
+    const publicView = await call('public/' + slug);
+    assert.equal(publicView.status, 200);
+    assert.equal(publicView.body.contentHash, approved);
+    assert.equal(publicView.body.ownProfile, undefined);
+    assert.equal((await call('public/' + slug, proof)).body.ownProfile, true);
+    assert.equal((await call('public/' + slug, 'z'.repeat(43))).status, 401);
+    const report = { action: 'report', slug, contentHash: approved, requestId: randomUUID(), reason: 'spam', details: 'Fictional report' };
+    assert.equal((await call('public-safety', second, { ...report, reporterId: account.id })).status, 400);
+    assert.equal((await call('public-safety', second, { ...report, contentHash: 'f'.repeat(64) })).status, 409);
+    assert.deepEqual((await call('public-safety', second, report)).body, { ok: true, receipt: 'r'.repeat(43) });
+    assert.deepEqual(captured, { actor: other.id, input: report });
+    assert.equal((await call('public-safety', second, { action: 'block', slug })).status, 200);
+    assert.doesNotMatch(JSON.stringify(publicView), /owner@example|secret-|private-|spotify|1234/i);
+    assert.deepEqual((publicView.body.profile as { favoriteArtists: string[] }).favoriteArtists, ['Manual artist']);
+    const revoked = await call('songbook', proof, { expectedRevision: 1, operationId: randomUUID(),
+      data: { ...data, visibility: { ...data.visibility, publicProfile: false } } });
+    assert.equal(revoked.status, 200);
+    assert.equal(revoked.body.publicSlug, null);
+    assert.deepEqual((revoked.body.data as SingerSongbook).spotifyArtists, []);
+    // Replay a lost receipt after another operation. It cannot republish or overwrite that later change.
+    assert.deepEqual(await call('songbook', proof, firstPayload), revoked);
+    assert.equal((await call('public/' + slug)).status, 404);
+    store.songbookEnabled = false;
+    assert.deepEqual((await call('status')).body, { enabled: true, capabilities: { deleteAccount: true } });
+    assert.equal((await call('songbook', proof)).status, 503);
+    assert.equal((await call('session', proof)).status, 200, 'A missing additive schema does not disable account sign-in.');
   } finally { await relay.stop(); }
 });
 

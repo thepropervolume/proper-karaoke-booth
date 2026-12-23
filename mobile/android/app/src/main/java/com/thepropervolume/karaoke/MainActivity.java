@@ -9,6 +9,8 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         registerPlugin(TPVRoomDiscoveryPlugin.class);
         registerPlugin(TPVLiveActivityPlugin.class);
+        registerPlugin(TPVBackgroundPushPlugin.class);
+        registerPlugin(TPVSpotifyArtistsPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

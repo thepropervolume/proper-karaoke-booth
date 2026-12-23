@@ -193,3 +193,19 @@ test('only exact bounded outcomes are accepted and null is reserved for an unava
   const rejected = internetGuestTransport(room(), { fetch: async () => response(failure) });
   assert.deepEqual(await rejected.submit('A'.repeat(43), command), failure);
 });
+
+
+test('relay advertises source-scoped catalog support and trims requests at the transport boundary', async () => {
+  const seen: { payload: unknown; headers: Headers }[] = [];
+  const transport = internetGuestTransport(room(), { fetch: async (input, init) => {
+    seen.push({ payload: JSON.parse(String(init?.body)), headers: new Headers(init?.headers) });
+    if (String(input).endsWith('/snapshot')) return response({ ...snapshot(), catalogSourceFilter: true });
+    return response({ revision: 1, items: [], nextOffset: null });
+  } });
+  assert.equal((await transport.snapshot('A'.repeat(43))).catalogSourceFilter, true);
+  await transport.catalog('A'.repeat(43), 0, 50, '  Popular  ', 'karafun');
+  await transport.catalog('A'.repeat(43), 0, 50, '   ');
+  assert.equal(seen[0].headers.get('x-tpv-guest-catalog-source-filter'), '1');
+  assert.deepEqual(seen[1].payload, { offset: 0, limit: 50, query: 'Popular', source: 'karafun' });
+  assert.deepEqual(seen[2].payload, { offset: 0, limit: 50 });
+});

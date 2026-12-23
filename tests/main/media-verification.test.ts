@@ -81,13 +81,17 @@ test('conditional relink updates only the matched row and preserves fingerprint 
   const store = new Store<{ revision: number }>(':memory:');
   try {
     store.save({ revision: 3 }, [{ id: 'song-1', path: '/old/song.mp4', fingerprint: 'hash1' }]);
+    const filenames = store.mediaFilenames();
+    assert.equal(store.mediaFilenames(), filenames);
     const expected = store.media('song-1')!;
     assert.equal(store.relinkMedia({ ...expected, fingerprint: 'wrong' }, '/wrong/song.mp4'), false);
-    assert.equal(store.relinkMedia(expected, '/new/song.mp4'), true);
-    assert.deepEqual({ ...store.media('song-1') }, { ...expected, path: '/new/song.mp4' });
+    assert.equal(store.mediaFilenames(), filenames);
+    assert.equal(store.relinkMedia(expected, '/new/relinked.mp4'), true);
+    assert.deepEqual(store.mediaFilenames(), { 'song-1': 'relinked.mp4' });
+    assert.deepEqual({ ...store.media('song-1') }, { ...expected, path: '/new/relinked.mp4' });
     assert.equal(store.relinkMedia(expected, '/stale/song.mp4'), false);
     assert.deepEqual(store.load(), { revision: 3 });
-    assert.equal(store.byFingerprint('hash1')?.path, '/new/song.mp4');
+    assert.equal(store.byFingerprint('hash1')?.path, '/new/relinked.mp4');
   } finally { store.close(); }
 });
 
@@ -99,15 +103,18 @@ test('retiring a cache detaches only the expected record and preserves the show 
     const cached = { id: 'remote', path, fingerprint: 'remote-fingerprint' };
     const local = { id: 'import', path: '/managed/7/song.mp4', fingerprint: 'local-fingerprint', sourcePath: alias };
     store.save({ revision: 3 }, [cached, local]);
+    assert.equal(store.mediaFilenames()[cached.id], 'song.mp4');
     assert.deepEqual(store.mediaReferences(path).sort(), ['import', 'remote']);
     assert.equal(store.detachCachedMedia({ ...cached, fingerprint: 'stale' }), false);
     assert.equal(store.detachCachedMedia(local), false);
     assert.equal(store.detachCachedMedia(cached), true);
+    assert.equal(store.mediaFilenames()[cached.id], undefined);
     assert.equal(store.media(cached.id), undefined);
     assert.equal(store.media(local.id)?.path, local.path);
     assert.equal(store.mediaSourcePath(local.id), alias);
     assert.deepEqual(store.load(), { revision: 3 });
     store.save({ revision: 4 }, [cached]);
+    assert.equal(store.mediaFilenames()[cached.id], 'song.mp4');
     assert.deepEqual({ ...store.media(cached.id) }, cached);
   } finally { store.close(); }
 });
@@ -118,8 +125,10 @@ test('a same-path refresh preserves the recording and updates its Dropbox source
     const original = { id: 'one', path: '/imports/song.mp4', fingerprint: 'a'.repeat(64), dropbox: { size: 10, mtimeMs: 20 } };
     const existing = { id: 'two', path: '/imports/other.mp4', fingerprint: 'b'.repeat(64) };
     store.save({ revision: 1 }, [original, existing]);
+    const filenames = store.mediaFilenames();
     const dropbox = { size: 30, mtimeMs: 40 };
     assert.equal(store.refreshSavedMedia({ revision: 2 }, original, existing.fingerprint, dropbox), true);
+    assert.equal(store.mediaFilenames(), filenames);
     assert.deepEqual(store.media(original.id), { ...original, fingerprint: existing.fingerprint, dropbox });
     assert.deepEqual(store.media(existing.id), existing);
     assert.equal(store.refreshSavedMedia({ revision: 3 }, original, original.fingerprint, original.dropbox), false);
@@ -137,16 +146,19 @@ test('confirmed replacement checks duplicate and stale records without changing 
     const replacement = { path: second, fingerprint: (await fingerprintMedia(second)).fingerprint };
     const existing = { id: 'two', path: other, fingerprint: (await fingerprintMedia(other)).fingerprint };
     store.save({ revision: 1 }, [original, existing]);
+    assert.equal(store.mediaFilenames().one, 'original.mp4');
     assert.equal(store.replaceMedia({ revision: 2 }, original, existing), 'duplicate');
     assert.equal(store.replaceMedia({ revision: 2 }, { ...original, path: second }, replacement), 'stale');
     assert.deepEqual(store.load(), { revision: 1 });
     assert.equal(store.replaceMedia({ revision: 2 }, original, replacement), 'updated');
+    assert.equal(store.mediaFilenames().one, 'replacement.mp4');
     assert.deepEqual({ ...store.media('one') }, { id: 'one', ...replacement });
     assert.equal((await fingerprintMedia(first)).fingerprint, original.fingerprint);
     assert.equal((await fingerprintMedia(second)).fingerprint, replacement.fingerprint);
     assert.throws(() => store.removeLocalMedia({ revision: 3 }, [existing, original]), /source location changed/);
     assert.equal(store.media('two')?.path, other, 'The earlier removal rolls back with the stale second row.');
     store.removeLocalMedia({ revision: 3 }, [{ id: 'one', path: second }]);
+    assert.equal(store.mediaFilenames().one, undefined);
     assert.equal(store.media('one'), undefined);
     assert.equal((await fingerprintMedia(second)).fingerprint, replacement.fingerprint, 'Only the index entry is removed.');
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }

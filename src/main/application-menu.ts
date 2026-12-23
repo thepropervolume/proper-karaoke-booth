@@ -24,7 +24,7 @@ const INITIAL_QUEUE_DISPLAY_MENU_CONTEXT: QueueDisplayMenuContext = { visible: f
 
 export const BOOTH_PRODUCT_NAME = 'KaraBooth';
 export const BOOTH_PUBLISHER_NAME = 'The Proper Volume';
-export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
+export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
   'viewEventLogs' | 'toggleEventLogs' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction };
 
 export type WorkspaceMenuContext = {
@@ -166,6 +166,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' },
     { label: "What's New", click: () => dispatch('whatsNew') },
     { label: 'Check for Updates', enabled: !context.modal, click: () => dispatch('checkDesktopUpdate') },
+    { label: 'Get KaraBooth for Mobile…', enabled: !context.modal, click: () => dispatch('getMobileApp') },
     { type: 'separator' },
     about,
     { label: `About ${BOOTH_PUBLISHER_NAME}`, enabled: !context.modal, click: () => dispatch('aboutPublisher') },

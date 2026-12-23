@@ -93,6 +93,11 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
   border-color: var(--danger); background: color-mix(in srgb, var(--panel-raised) 82%, var(--danger));
 }
 .provider-catalog__reconnect { margin-top: 6px; }
+.singa-panel__form { display: grid; gap: .75rem; margin-top: 1.25rem; }
+.singa-panel__form h3 { margin: 0; }
+.singa-panel__form label { display: grid; gap: .35rem; min-width: 0; }
+.singa-panel__form input { min-width: 0; width: 100%; }
+.singa-panel__form > button { justify-self: start; }
 .source-toggles__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .65rem 1rem; }
 .source-toggles__list:has(.dropbox-settings) { align-items: start; }
 .source-toggles__group { min-width: 0; margin: 0; border: 1px solid var(--line); padding: .45rem .65rem; }
@@ -108,6 +113,14 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .dropbox-settings__picker li + li { margin-top: .25rem; }
 .dropbox-settings__picker li button { width: 100%; display: flex; justify-content: space-between; gap: .35rem; text-align: start; overflow-wrap: anywhere; }
 .source-toggles__list label { display: flex; align-items: center; gap: .5rem; }
+.managed-library-settings { display: grid; gap: 1.25rem; }
+.managed-library-source { min-width: 0; display: grid; gap: .75rem; }
+.managed-library-source + .managed-library-source { border-top: 1px solid var(--line); padding-top: 1.25rem; }
+.managed-library-source h4, .managed-library-source p { margin: 0; overflow-wrap: anywhere; }
+.managed-library-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.managed-library-form { display: grid; gap: .75rem; min-width: 0; }
+.managed-library-form label { display: grid; gap: .35rem; min-width: 0; }
+.managed-library-form input, .managed-library-form select { width: 100%; min-width: 0; }
 .source-toggles__list input { width: 1.2rem; height: 1.2rem; flex: none; }
 
 .main-panel, .rotation { padding: 22px 20px; min-width: 0; min-height: 0; overflow: auto; }
@@ -200,6 +213,23 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .transport__volume input { width: 150px; min-height: 26px; padding: 0; }
 .transport__status { grid-area: status; color: var(--muted); font-size: .76rem; line-height: 1.3; }
 .transport .playback-timeline { grid-area: timeline; }
+.singa-turn {
+  display: grid;
+  grid-template-columns: minmax(10rem, .6fr) minmax(0, 1.4fr);
+  gap: 10px 16px;
+  padding: 12px 18px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  align-items: center;
+}
+.singa-turn__track { min-width: 0; display: grid; gap: 3px; }
+.singa-turn__track strong, .singa-turn__track small { overflow-wrap: anywhere; }
+.singa-turn__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; }
+.singa-turn__instructions, .singa-turn__status { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 850px) {
+  .singa-turn { grid-template-columns: minmax(0, 1fr); }
+  .singa-turn__actions { justify-content: start; }
+}
 
 @media (max-width: 1100px) {
   .transport {
@@ -317,6 +347,12 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .singer-roster__account { gap: 4px; }
 .singer-roster__account svg { width: 14px; height: 14px; }
 .settings-dialog.singer-account-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.settings-dialog.singer-delete-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.singer-delete-dialog h2 { overflow-wrap: anywhere; }
+.singer-delete-dialog p + p { margin-top: 12px; }
+.singer-delete-dialog .singer-roster__actions { margin-top: 16px; }
+.singer-delete-dialog [role='alert'], .singer-actions-menu__delete:not(:disabled) { color: var(--danger); }
+.singer-actions-menu__delete:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); }
 .singer-account-dialog dt { color: var(--muted); font-size: .875rem; }
 .singer-account-dialog dd { margin: 2px 0 12px; overflow-wrap: anywhere; }
 .singer-account-dialog button { align-self: flex-end; }

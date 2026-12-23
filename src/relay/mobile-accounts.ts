@@ -1,13 +1,19 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { canonicalAccountEmail as canonicalEmail } from '../domain/account-email';
+import { canonicalAccountUsername } from '../domain/account-username';
 
 import { EMPTY_SINGER_PROFILE, parseSingerProfileDetails, type SingerProfileDetails } from '../domain/singer-profile-details';
 import type { SiteAccountAuthority, VerifiedSiteAccount } from './site-account-proof';
+import { MobileDeviceSessions } from './mobile-device-sessions';
+import { parsePublicProfileSafetyAction } from '../domain/public-profile-safety';
+import { PublicProfileSafetyError, type PublicProfileSafety } from './public-profile-safety';
+import { isSongbookPublicId, parseSongbookMutation, withoutSpotifyArtists, type PublicSingerProfile, type SingerSongbook,
+  type SongbookReceipt, type SongbookSaveResult } from '../domain/singer-songbook';
 
 const MINUTE = 60_000;
 const LINK_LIFETIME = 30 * MINUTE;
 const SESSION_LIFETIME = 30 * 24 * 60 * MINUTE;
 const PROOF = /^[A-Za-z0-9_-]{43}$/;
-const EMAIL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
 
 export type BoothAccount = { id: number; email: string; name: string; passwordHash: string };
 /** A website-created profile has no independent Booth password or recovery flow. */
@@ -23,8 +29,19 @@ export interface AccountStore {
   profileDetails?(accountId: number): Promise<SingerProfileDetails | null>;
   saveProfileDetails?(accountId: number, details: SingerProfileDetails): Promise<void>;
   saveProfileChanges?(accountId: number, changes: SingerProfileChanges): Promise<void>;
+  usernamesEnabled?: boolean;
+  accountByUsername?(username: string): Promise<BoothAccount | null>;
+  username?(accountId: number): Promise<string | null>;
+  saveUsername?(tokenHash: string, username: string | null, now: () => number): Promise<'saved' | 'taken' | 'unauthorized'>;
+  /** Optional until the account database has been upgraded and checked. */
+  songbookEnabled?: boolean;
+  getSongbook?(accountId: number): Promise<SongbookReceipt>;
+  saveSongbook?(tokenHash: string, expectedRevision: number, data: SingerSongbook, operationId: string, now: () => number): Promise<SongbookSaveResult>;
+  publicSongbook?(slug: string): Promise<PublicSingerProfile | null>;
   account(email: string): Promise<BoothAccount | null>;
   session(tokenHash: string, now: number): Promise<BoothAccount | null>;
+  saveName(tokenHash: string, name: string, now: number): Promise<BoothAccount | null>;
+  issueFromSession(authorizerHash: string, session: AccountSession, now: number): Promise<BoothAccount | null>;
   addSession(account: BoothAccount, session: AccountSession, now: number): Promise<boolean>;
   registerPassword(profile: Omit<BoothAccount, 'id'>, session: AccountSession): Promise<BoothAccount | null>;
   removeSession(tokenHash: string): Promise<void>;
@@ -56,15 +73,13 @@ function parseProfileChanges(value: unknown): SingerProfileChanges | null {
     ...(Object.hasOwn(input, 'avatar') ? { avatar: details.avatar } : {}),
   };
 }
-const canonicalEmail = (input: unknown) => {
-  if (typeof input !== 'string') return null;
-  const email = input.trim().toLowerCase();
-  const at = email.indexOf('@');
-  return email.length <= 254 && at > 0 && at <= 64 && EMAIL.test(email) ? email : null;
-};
 const passwordUsable = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && [...value].length <= 128;
 const passwordValid = (value: unknown): value is string => passwordUsable(value) && [...value].length >= 12;
+function singerName(value: unknown): string | null {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name && [...name].length <= 60 && !/[\x00-\x1f\x7f]/.test(name) ? name : null;
+}
 const DUMMY = 'v1:' + randomBytes(16).toString('hex') + ':' + randomBytes(64).toString('hex');
 
 // Keep concurrent memory-hard operations within the relay's systemd memory budget.
@@ -97,20 +112,127 @@ function issueSession(now: number) {
 }
 
 export class MobileAccounts {
+  private readonly devices: MobileDeviceSessions;
+
   constructor(private readonly store: AccountStore, private readonly mail: AccountMailer, private readonly now = Date.now,
-    private readonly site?: SiteAccountAuthority) {}
+    private readonly site?: SiteAccountAuthority, private readonly publicProfiles?: PublicProfileSafety) { this.devices = new MobileDeviceSessions(store); }
+
+  get songbookAvailable(): boolean {
+    return this.store.songbookEnabled === true && !!this.store.getSongbook && !!this.store.saveSongbook;
+  }
+
+  get publicProfilesAvailable(): boolean { return this.songbookAvailable && !!this.publicProfiles; }
+
+  get usernamesAvailable(): boolean {
+    return this.store.usernamesEnabled === true && !!this.store.accountByUsername && !!this.store.username && !!this.store.saveUsername;
+  }
+
+  /** A signed-in singer's current approved public reference, never their email. */
+  async publicAccountProfile(token: string): Promise<string | undefined> {
+    if (!PROOF.test(token) || !this.publicProfilesAvailable || !this.publicProfiles?.reference) return undefined;
+    const account = await this.store.session(hash(token), this.now());
+    return account ? await this.publicProfiles.reference(account.id) : undefined;
+  }
+
+  async publicProfileReference(ownerId: number, viewerId?: number): Promise<string | undefined> {
+    if (!this.publicProfilesAvailable || !this.publicProfiles?.reference) return undefined;
+    return this.publicProfiles.reference(ownerId, viewerId);
+  }
 
   async coHostAccountKey(token: string): Promise<string | undefined> {
     return (await this.roomAccount(token))?.accountKey;
   }
 
-  async roomAccount(token: string): Promise<{ accountKey: string; email?: string } | undefined> {
+  async roomAccount(token: string): Promise<{ accountId: number; accountKey: string; email?: string; verifiedEmail?: string } | undefined> {
     if (!PROOF.test(token)) return undefined;
     const account = await this.store.session(hash(token), this.now());
-    return account ? { accountKey: hash('tpv-cohost-account-v1:' + account.id), email: canonicalEmail(account.email) ?? undefined } : undefined;
+    if (!account) return undefined;
+    const email = canonicalEmail(account.email) ?? undefined;
+    // Site-only accounts originate in the trusted website's verified member gateway.
+    // Booth v1 verifiers come from email-link redemption; v2 signups are self-declared.
+    const verified = account.passwordHash === SITE_ONLY_PASSWORD || /^v1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(account.passwordHash);
+    return { accountId: account.id, accountKey: hash('tpv-cohost-account-v1:' + account.id), email, ...(verified && email ? { verifiedEmail: email } : {}) };
   }
 
   async handle(action: string, method: string, body: unknown, bearer: string | undefined, ip: string, take: Take): Promise<Reply> {
+    if (action.startsWith('public/') || action.startsWith('public-name/')) {
+      const byUsername = action.startsWith('public-name/');
+      const key = action.slice(byUsername ? 'public-name/'.length : 'public/'.length);
+      if (method !== 'GET') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (byUsername ? canonicalAccountUsername(key) !== key : !isSongbookPublicId(key)) return fault(404, 'PROFILE_NOT_FOUND');
+      if (!take('booth-public-profile:' + ip, 120) || !take('booth-public-profile-global', 1200)) return fault(429, 'RATE_LIMITED');
+      if (!this.publicProfilesAvailable || !this.publicProfiles) return fault(503, 'PUBLIC_PROFILES_UNAVAILABLE');
+      if (byUsername && (!this.usernamesAvailable || !this.publicProfiles.readPublicByUsername)) return fault(503, 'USERNAME_UNAVAILABLE');
+      const viewer = bearer ? PROOF.test(bearer) && await this.store.session(hash(bearer), this.now()) : undefined;
+      if (bearer && !viewer) return fault(401, 'UNAUTHORIZED');
+      const found = byUsername ? await this.publicProfiles.readPublicByUsername!(key, viewer ? viewer.id : undefined) :
+        await this.publicProfiles.readPublic(key, viewer ? viewer.id : undefined);
+      return found ? reply(200, found) : fault(404, 'PROFILE_NOT_FOUND');
+    }
+    if (action === 'username') {
+      if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (!this.usernamesAvailable || !this.store.username || !this.store.saveUsername) return fault(503, 'USERNAME_UNAVAILABLE');
+      if (!take('booth-username-ip:' + ip, method === 'POST' ? 20 : 120)) return fault(429, 'RATE_LIMITED');
+      const tokenHash = bearer && PROOF.test(bearer) ? hash(bearer) : null;
+      const owner = tokenHash && await this.store.session(tokenHash, this.now());
+      if (!owner || !tokenHash) return fault(401, 'UNAUTHORIZED');
+      if (method === 'GET') {
+        const custom = await this.store.username(owner.id);
+        return reply(200, { username: custom ?? owner.email, custom: !!custom });
+      }
+      if (!take('booth-username-owner:' + owner.id, 12, 60 * MINUTE)) return fault(429, 'RATE_LIMITED');
+      const input = body as Record<string, unknown> | null;
+      if (!input || typeof input !== 'object' || Array.isArray(input) || !sameKeys(input, 'username')) return fault(400, 'INVALID_USERNAME');
+      const defaultEmail = canonicalEmail(input.username) === owner.email;
+      const custom = defaultEmail ? null : canonicalAccountUsername(input.username);
+      if (!defaultEmail && !custom) return fault(400, 'INVALID_USERNAME');
+      const result = await this.store.saveUsername(tokenHash, custom, this.now);
+      if (result === 'unauthorized') return fault(401, 'UNAUTHORIZED');
+      if (result === 'taken') return fault(409, 'USERNAME_TAKEN');
+      return reply(200, { username: custom ?? owner.email, custom: !!custom });
+    }
+    if (action === 'public-safety') {
+      if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (!this.publicProfilesAvailable || !this.publicProfiles) return fault(503, 'PUBLIC_PROFILES_UNAVAILABLE');
+      if (!take('booth-public-safety-ip:' + ip, 120)) return fault(429, 'RATE_LIMITED');
+      const tokenHash = bearer && PROOF.test(bearer) ? hash(bearer) : null;
+      const owner = tokenHash && await this.store.session(tokenHash, this.now());
+      if (!owner || !tokenHash) return fault(401, 'UNAUTHORIZED');
+      if (!take('booth-public-safety-owner:' + method + ':' + owner.id, 120)) return fault(429, 'RATE_LIMITED');
+      try {
+        if (method === 'GET') return reply(200, await this.publicProfiles.status(owner.id));
+        const input = parsePublicProfileSafetyAction(body);
+        if (!input) return fault(400, 'INVALID_PUBLIC_SAFETY_ACTION');
+        if (input.action === 'report' && (!take('booth-public-report-owner:' + owner.id, 5, 60 * MINUTE) ||
+            !take('booth-public-report-global', 80, 60 * MINUTE))) return fault(429, 'RATE_LIMITED');
+        const result = await this.publicProfiles.mutate(owner.id, tokenHash, input, this.now);
+        return reply(200, { ok: true, ...result });
+      } catch (error) {
+        if (error instanceof PublicProfileSafetyError) return fault(error.status, error.code);
+        throw error;
+      }
+    }
+    if (action === 'songbook') {
+      if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
+      if (!take('booth-songbook:' + method + ':' + ip, method === 'POST' ? 60 : 120)) return fault(429, 'RATE_LIMITED');
+      const tokenHash = bearer && PROOF.test(bearer) ? hash(bearer) : null;
+      const owner = tokenHash && await this.store.session(tokenHash, this.now());
+      if (!owner || !tokenHash) return fault(401, 'UNAUTHORIZED');
+      if (!this.songbookAvailable || !this.store.getSongbook || !this.store.saveSongbook) return fault(503, 'SONGBOOK_UNAVAILABLE');
+      if (!take('booth-songbook-owner:' + method + ':' + owner.id, 120)) return fault(429, 'RATE_LIMITED');
+      const ownerKey = hash('tpv-private-songbook-owner-v1:' + owner.id);
+      if (method === 'GET') {
+        const receipt = await this.store.getSongbook(owner.id);
+        return reply(200, { ...receipt, data: withoutSpotifyArtists(receipt.data), ownerKey });
+      }
+      const mutation = parseSongbookMutation(body);
+      if (!mutation) return fault(400, 'INVALID_SONGBOOK');
+      const result = await this.store.saveSongbook(tokenHash, mutation.expectedRevision, mutation.data, mutation.operationId, this.now);
+      if (result.kind === 'unauthorized') return fault(401, 'UNAUTHORIZED');
+      const songbook = { ...result.songbook, data: withoutSpotifyArtists(result.songbook.data), ownerKey };
+      return result.kind === 'saved' ? reply(200, songbook) :
+        reply(409, { error: 'SONGBOOK_CONFLICT', songbook });
+    }
     if (action === 'profile') {
       if (method !== 'GET' && method !== 'POST') return fault(405, 'METHOD_NOT_ALLOWED');
       if (!take('booth-profile:' + method + ':' + ip, method === 'POST' ? 12 : 80)) return fault(429, 'RATE_LIMITED');
@@ -142,6 +264,10 @@ export class MobileAccounts {
     const input = body as Record<string, unknown>;
     const now = this.now();
     if (!take('booth-account-ip:' + ip, 36) || !take('booth-account-global', 360)) return fault(429, 'RATE_LIMITED');
+    if (action.startsWith('device/')) {
+      const parent = bearer && PROOF.test(bearer) ? hash(bearer) : undefined;
+      return this.devices.handle(action, input, parent, () => issueSession(now), now);
+    }
     if (action === 'logout') {
       if (!bearer || !sameKeys(input, '')) return fault(401, 'UNAUTHORIZED');
       await this.store.removeSession(hash(bearer));
@@ -152,6 +278,13 @@ export class MobileAccounts {
       if (!sameKeys(input, 'confirmation') || input.confirmation !== 'DELETE') return fault(400, 'INVALID_CONFIRMATION');
       return await this.store.deleteAccount(hash(bearer), () => this.now())
         ? reply(200, { ok: true }) : fault(401, 'UNAUTHORIZED');
+    }
+    if (action === 'name') {
+      if (!bearer || !PROOF.test(bearer)) return fault(401, 'UNAUTHORIZED');
+      const name = sameKeys(input, 'name') && singerName(input.name);
+      if (!name) return fault(400, 'INVALID_NAME');
+      const account = await this.store.saveName(hash(bearer), name, now);
+      return account ? reply(200, { account: profile(account) }) : fault(401, 'UNAUTHORIZED');
     }
     if (action === 'site/redeem') {
       if (!this.site || !this.store.redeemSite) return fault(503, 'ACCOUNT_UNAVAILABLE');
@@ -184,7 +317,23 @@ export class MobileAccounts {
       const account = await this.store.redeem(digest, link, passwordHash, session.record, this.now());
       return account ? reply(200, { token: session.token, account: profile(account) }) : fault(400, 'INVALID_LINK');
     }
-    const email = canonicalEmail(input.email);
+    let email = canonicalEmail(input.email);
+    // Keep registration and site lookups email-only. Sign-ins and existing
+    // recovery requests can resolve a custom handle within the account store.
+    if (!email && ((action === 'login' || action === 'password/login') && sameKeys(input, 'email,password') && passwordUsable(input.password) ||
+        action === 'link' && sameKeys(input, 'email,purpose') && (input.purpose === 'signin' || input.purpose === 'reset'))) {
+      const username = canonicalAccountUsername(input.email);
+      if (!username) return action === 'link' ? fault(400, 'INVALID_EMAIL') : fault(401, 'INVALID_CREDENTIALS');
+      if (!take('booth-username-lookup-ip:' + ip, 30)) return fault(429, 'RATE_LIMITED');
+      const account = this.usernamesAvailable ? await this.store.accountByUsername?.(username) : null;
+      if (!account) {
+        if (action === 'link') return this.canSend(ip, hash(username), take) ? reply(202, { ok: true }) : fault(429, 'RATE_LIMITED');
+        if (!take('booth-login-ip:' + ip, 12) || !take('booth-login-email:' + hash(username), 10, 15 * MINUTE)) return fault(429, 'RATE_LIMITED');
+        const verified = await prove(() => matchesPassword(input.password as string, DUMMY));
+        return verified === null ? fault(429, 'RATE_LIMITED') : fault(401, 'INVALID_CREDENTIALS');
+      }
+      email = canonicalEmail(account.email);
+    }
     if (!email) return fault(400, 'INVALID_EMAIL');
     const identity = hash(email);
     if (action === 'site/lookup' && sameKeys(input, 'email')) {
@@ -247,8 +396,8 @@ export class MobileAccounts {
       return reply(200, { token: session.token, account: profile(account) });
     }
     if (action === 'register' && sameKeys(input, 'email,name,password')) {
-      const name = typeof input.name === 'string' ? input.name.trim() : '';
-      if (!name || [...name].length > 60 || /[\x00-\x1f\x7f]/.test(name)) return fault(400, 'INVALID_NAME');
+      const name = singerName(input.name);
+      if (!name) return fault(400, 'INVALID_NAME');
       if (!passwordValid(input.password)) return fault(400, 'INVALID_PASSWORD');
       if (!this.canSend(ip, identity, take)) return fault(429, 'RATE_LIMITED');
       if (await this.store.account(email)) return fault(409, 'EMAIL_REGISTERED');
@@ -268,8 +417,8 @@ export class MobileAccounts {
   }
 
   private async registerPassword(input: Record<string, unknown>, email: string, identity: string, ip: string, take: Take) {
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    if (!name || [...name].length > 60 || /[\x00-\x1f\x7f]/.test(name)) return fault(400, 'INVALID_NAME');
+    const name = singerName(input.name);
+    if (!name) return fault(400, 'INVALID_NAME');
     const password = input.password;
     if (!passwordValid(password)) return fault(400, 'INVALID_PASSWORD');
     if (!take('booth-register-ip:' + ip, 8, 60 * MINUTE) ||

@@ -1,3 +1,4 @@
+import { parseProfilePerformers, type ProfilePerformer } from './room-profile-links';
 import type { SourceId } from './settings';
 import type { RecordingKey } from './song-rating';
 import { isGuestRecordingId, isGuestSource } from './guest-sources';
@@ -5,20 +6,24 @@ import { isGuestRecordingId, isGuestSource } from './guest-sources';
 const MAX_GUEST_SINGER_LABEL = 203;
 export const MAX_GUEST_ROTATION = 30;
 export const MAX_GUEST_FULFILLMENTS = 20;
+export const MAX_GUEST_PLAYBACK_DEFERRALS = 20;
 
 export type GuestRotationEntry = {
   title: string;
   artist: string;
   singer: string;
+  performers?: ProfilePerformer[];
   position: number;
   status: 'queued' | 'preparing';
   ownRequestId?: string;
+  durationSeconds?: number;
   participating?: true;
 };
 export type GuestNowPlaying = {
   title: string;
   artist: string;
   singer: string;
+  performers?: ProfilePerformer[];
   versionId: string;
   status: 'playing' | 'paused';
   source?: SourceId;
@@ -26,10 +31,11 @@ export type GuestNowPlaying = {
   timing?: { position: number; duration: number };
 };
 export type GuestSongFulfillment = { id: string; title: string };
+export type GuestPlaybackDeferral = { requestId: string; revision: number };
 export type GuestApplause = { id: string; atMs: number };
 export const GUEST_APPLAUSE_WINDOW_MS = 6500;
 export type GuestStage = { applause?: GuestApplause; nowPlaying: GuestNowPlaying | null; queue: GuestRotationEntry[]; queueTruncated: boolean;
-  fulfilledSuggestions?: GuestSongFulfillment[] };
+  fulfilledSuggestions?: GuestSongFulfillment[]; playbackDeferrals?: GuestPlaybackDeferral[] };
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export const guestStageText = (value: unknown, max: number, empty = false): value is string =>
@@ -52,7 +58,7 @@ const timing = (value: unknown): value is NonNullable<GuestNowPlaying['timing']>
   typeof value.position === 'number' && Number.isFinite(value.position) && value.position >= 0 && value.position <= value.duration;
 
 /** Project only the bounded song, display-name and timing fields allowed in a joined room. */
-export function projectGuestStage(value: unknown): GuestStage | null {
+export function projectGuestStage(value: unknown, includeProfileLinks = true): GuestStage | null {
   if (!object(value) || !Array.isArray(value.queue) || value.queue.length > MAX_GUEST_ROTATION || typeof value.queueTruncated !== 'boolean') return null;
   let nowPlaying: GuestNowPlaying | null = null;
   if (value.nowPlaying !== null) {
@@ -64,7 +70,9 @@ export function projectGuestStage(value: unknown): GuestStage | null {
         (current.source !== undefined && !isGuestSource(current.source)) ||
         (current.recordingId !== undefined && !isGuestRecordingId(current.recordingId, current.source)) ||
         (current.timing !== undefined && !timing(current.timing))) return null;
-    nowPlaying = { ...details, versionId: current.versionId, status: current.status,
+    const performers = includeProfileLinks && current.performers !== undefined ? parseProfilePerformers(current.performers) : undefined;
+    if (performers === null || performers && guestPerformerLabel(performers.map(row => row.name)) !== details.singer) return null;
+    nowPlaying = { ...details, ...(performers && { performers }), versionId: current.versionId, status: current.status,
       ...(current.source === undefined ? {} : { source: current.source }),
       ...(current.recordingId === undefined ? {} : { recordingId: current.recordingId }),
       ...(current.timing === undefined ? {} : { timing: { position: current.timing.position, duration: current.timing.duration } }) };
@@ -76,7 +84,11 @@ export function projectGuestStage(value: unknown): GuestStage | null {
     if (!details || row.position !== queue.length + 1 || (row.status !== 'queued' && row.status !== 'preparing') ||
         (row.ownRequestId !== undefined && !guestStageText(row.ownRequestId, 500)) ||
         (row.participating !== undefined && row.participating !== true)) return null;
-    queue.push({ ...details, position: row.position, status: row.status,
+    const performers = includeProfileLinks && row.performers !== undefined ? parseProfilePerformers(row.performers) : undefined;
+    if (performers === null || performers && guestPerformerLabel(performers.map(item => item.name)) !== details.singer) return null;
+    queue.push({ ...details, ...(performers && { performers }), position: row.position, status: row.status,
+      ...(typeof row.durationSeconds === 'number' && Number.isFinite(row.durationSeconds) && row.durationSeconds > 0 && row.durationSeconds <= 86400
+        ? { durationSeconds: row.durationSeconds } : {}),
       ...(row.ownRequestId === undefined ? {} : { ownRequestId: row.ownRequestId }),
       ...(row.participating === true ? { participating: true } : {}) });
   }
@@ -96,5 +108,18 @@ export function projectGuestStage(value: unknown): GuestStage | null {
   const applause = object(pulse) && typeof pulse.id === 'string' && /^[a-f0-9-]{36}$/.test(pulse.id) &&
     typeof pulse.atMs === 'number' && Number.isSafeInteger(pulse.atMs) && pulse.atMs > 0
     ? { id: pulse.id, atMs: pulse.atMs } : undefined;
-  return { nowPlaying, queue, queueTruncated: value.queueTruncated, ...(applause ? { applause } : {}), ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}) };
+  let playbackDeferrals: GuestPlaybackDeferral[] | undefined;
+  if (value.playbackDeferrals !== undefined) {
+    if (!Array.isArray(value.playbackDeferrals) || value.playbackDeferrals.length > MAX_GUEST_PLAYBACK_DEFERRALS) return null;
+    const seen = new Set<string>();
+    playbackDeferrals = [];
+    for (const deferral of value.playbackDeferrals) {
+      if (!object(deferral) || !guestStageText(deferral.requestId, 500) || seen.has(deferral.requestId) ||
+          typeof deferral.revision !== 'number' || !Number.isSafeInteger(deferral.revision) || deferral.revision < 1) return null;
+      seen.add(deferral.requestId);
+      playbackDeferrals.push({ requestId: deferral.requestId, revision: deferral.revision });
+    }
+  }
+  return { nowPlaying, queue, queueTruncated: value.queueTruncated, ...(applause ? { applause } : {}),
+    ...(fulfilledSuggestions ? { fulfilledSuggestions } : {}), ...(playbackDeferrals?.length ? { playbackDeferrals } : {}) };
 }

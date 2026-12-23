@@ -1,5 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ManagedLibraryBridge, ManagedLibraryProvider } from '../domain/managed-library';
 import type { ImportSelection } from '../domain/import-job';
+import type { RoomModerationReport } from '../domain/room-moderation';
+import type { HostPhotoReviewState } from '../domain/photo';
 import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { HomeAssistantMqttSettingsInput, HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/track-adjustments';
@@ -20,6 +23,19 @@ contextBridge.exposeInMainWorld('tpv', {
     retry: (id: string) => ipcRenderer.invoke('host:partytyme-retry', id),
     subscribe: (callback: (value: unknown) => void) => { const listener=(_event:unknown,value:unknown)=>callback(value);ipcRenderer.on('host:partytyme-account',listener);return()=>ipcRenderer.removeListener('host:partytyme-account',listener); },
   },
+  managedLibrary: {
+    status: () => ipcRenderer.invoke('host:managed-library-status'),
+    chooseDriveFolder: () => ipcRenderer.invoke('host:managed-library-drive'),
+    connectTransfer: input => ipcRenderer.invoke('host:managed-library-connect', input),
+    refresh: (provider: ManagedLibraryProvider) => ipcRenderer.invoke('host:managed-library-refresh', provider),
+    disconnect: (provider: ManagedLibraryProvider) => ipcRenderer.invoke('host:managed-library-disconnect', provider),
+    clearTransferCache: () => ipcRenderer.invoke('host:managed-library-clear-cache'),
+    subscribe: callback => {
+      const listener: Parameters<typeof ipcRenderer.on>[1] = (_event, status) => callback(status);
+      ipcRenderer.on('host:managed-library-status', listener);
+      return () => ipcRenderer.removeListener('host:managed-library-status', listener);
+    },
+  } satisfies ManagedLibraryBridge,
   dropboxCloud: {
     status: () => ipcRenderer.invoke('host:dropbox-status'),
     connect: () => ipcRenderer.invoke('host:dropbox-connect'),
@@ -109,6 +125,29 @@ contextBridge.exposeInMainWorld('tpv', {
   },
   getState: () => ipcRenderer.invoke('host:get-state'),
   getConnectedSingers: () => ipcRenderer.invoke('host:connected-singers'),
+  djDirectAlerts: {
+    recipients: () => ipcRenderer.invoke('host:dj-alert-recipients'),
+    send: (input: unknown) => ipcRenderer.invoke('host:send-dj-alert', input),
+  },
+  // The singer display shares this preload. Only the host workspace can review reports and photos.
+  ...(process.isMainFrame && process.argv.includes('--tpv-host-workspace') ? {
+    roomReports: {
+      list: (showId: string): Promise<RoomModerationReport[]> => ipcRenderer.invoke('host:room-reports-list', showId),
+      resolve: (showId: string, reportId: string): Promise<RoomModerationReport[]> => ipcRenderer.invoke('host:room-report-resolve', showId, reportId),
+    },
+    photoReview: {
+      list: (showId: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-list', showId),
+      setRequired: (showId: string, required: boolean): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-set-required', showId, required),
+      show: (showId: string, id: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-show', showId, id),
+      discard: (showId: string, id: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-discard', showId, id),
+      clear: (showId: string): Promise<HostPhotoReviewState> => ipcRenderer.invoke('host:photo-review-clear', showId),
+      subscribe: (callback: () => void) => {
+        const listener = () => callback();
+        ipcRenderer.on('host:photo-review-changed', listener);
+        return () => ipcRenderer.removeListener('host:photo-review-changed', listener);
+      },
+    },
+  } : {}),
   showReports: {
     page: (period: unknown, page: number) => ipcRenderer.invoke('host:show-report-page', period, page),
     tracks: (id: string, page: number) => ipcRenderer.invoke('host:show-report-tracks', id, page),
@@ -174,6 +213,13 @@ contextBridge.exposeInMainWorld('tpv', {
   chooseProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-choose-profile', provider),
   clearProviderCatalogProfile: (provider: string) => ipcRenderer.invoke('host:provider-catalog-clear-profile', provider),
   openProviderCatalogSong: (input: unknown) => ipcRenderer.invoke('host:provider-catalog-open', input),
+  singa: {
+    openCatalog: () => ipcRenderer.invoke('host:singa-open-catalog'),
+    addSong: (input: import('../domain/singa-browser').SingaSongInput) => ipcRenderer.invoke('host:singa-add-song', input),
+    start: (requestId: string) => ipcRenderer.invoke('host:singa-start', requestId),
+    openActive: (generationId: string) => ipcRenderer.invoke('host:singa-open-active', generationId),
+    finish: (input: { generationId: string; outcome: import('../domain/singa-browser').SingaTurnOutcome }) => ipcRenderer.invoke('host:singa-finish', input),
+  } satisfies import('../domain/singa-browser').SingaBridge,
   openKaraokeOnDemandCatalog: () => ipcRenderer.invoke('host:open-karaoke-on-demand-catalog'),
   ratingKeys: (versionIds: string[]) => ipcRenderer.invoke('host:rating-keys', versionIds),
   lookupSongRatings: (keys: string[]) => ipcRenderer.invoke('host:rating-lookup', keys),
@@ -361,6 +407,12 @@ contextBridge.exposeInMainWorld('tpvDisplay', {
   bumperEvent: (value: unknown) => ipcRenderer.send('display:bumper-event', value),
   applauseResult: (value: unknown) => ipcRenderer.send('display:applause-result', value),
   photoResult: (value: unknown) => ipcRenderer.send('display:photo-result', value),
+  photoCleared: (id: string) => ipcRenderer.send('display:photo-cleared', id),
+  onPhotoClear: (callback: (id: string) => void) => {
+    const listener = (_event: unknown, id: string) => callback(id);
+    ipcRenderer.on('display:photo-clear', listener);
+    return () => ipcRenderer.removeListener('display:photo-clear', listener);
+  },
   onPhoto: (callback: (request: unknown) => void) => {
     const listener = (_event: unknown, request: unknown) => callback(request);
     ipcRenderer.on('display:photo', listener);

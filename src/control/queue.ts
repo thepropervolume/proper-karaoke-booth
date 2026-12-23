@@ -9,7 +9,9 @@ export type ControlQueueCommand = Extract<Command, { type: QueueCommandType }>;
 export type ControlQueueEnvelope = Omit<Envelope, 'actor' | 'command'> & { command: ControlQueueCommand };
 export type ControlQueueView = Pick<Envelope, 'showId' | 'hostEpoch'> & {
   revision: number;
-  requests: Array<Pick<SongRequest, 'id' | 'singerId' | 'versionId'> & { status: 'pending' | 'queued'; title: string; artist: string; singer: string; singerIds?: string[] }>;
+  requests: Array<Pick<SongRequest, 'id' | 'singerId' | 'versionId'> & {
+    status: 'pending' | 'queued'; title: string; artist: string; singer: string; singerIds?: string[]; playbackDeferred?: true;
+  }>;
   truncated: boolean;
 };
 
@@ -67,6 +69,7 @@ export function projectControlQueue(state: ShowState, rotation: Settings['rotati
       const singerIds = performerIds(request);
       const singer = singerIds.map(id => singers.get(id)).filter(Boolean).join(' & ');
       return { id: request.id, versionId: request.versionId, singerId: request.singerId, ...(singerIds.length > 1 ? { singerIds } : {}),
-        status: request.status === 'pending' ? 'pending' : 'queued', title: version?.title ?? 'Unknown song', artist: version?.artist ?? '', singer };
+        status: request.status === 'pending' ? 'pending' : 'queued', title: version?.title ?? 'Unknown song', artist: version?.artist ?? '', singer,
+        ...(request.playbackDeferredAt === undefined ? {} : { playbackDeferred: true }) };
     }) };
 }

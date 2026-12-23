@@ -1,0 +1,49 @@
+.live-queue-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-end: 16px;
+}
+
+.live-queue-views button[aria-pressed='true'] {
+  background: var(--panel-selected);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.room-reports__header,
+.room-report,
+.room-report__actions {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.room-reports__header {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.room-reports__header h2,
+.room-report h3 {
+  margin: 0;
+}
+
+.room-reports [role='alert'] { color: var(--danger); }
+.room-reports__list { list-style: none; margin: 12px 0 0; padding: 0; }
+
+.room-report {
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border-block-start: 1px solid var(--line);
+  background: var(--panel-soft);
+  overflow-wrap: anywhere;
+}
+
+.room-report > div:first-child { flex: 1 1 220px; min-inline-size: 0; }
+.room-report p { margin: 4px 0 0; }
+.room-report__actions { align-items: center; }
+.room-report__status { color: var(--muted); font-size: .88rem; font-weight: 700; }
+.room-report__status[data-status='open'] { color: var(--accent); }

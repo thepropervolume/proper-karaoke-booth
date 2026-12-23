@@ -2,18 +2,25 @@
 
 KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotation, accept requests and play karaoke on a separate singer display.
 
+## Downloads
+
+- [KaraBooth Desktop for Windows, Linux and macOS](https://release.thepropervolume.com/booth/)
+- [KaraBooth 1.1.0 release notes and packages](https://release.thepropervolume.com/booth/v1.1.0/)
+- [KaraBooth Mobile Karaoke for iPhone and iPad](https://apps.apple.com/app/id6838505810)
+- [KaraBooth Mobile Karaoke for Android](https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke)
+
+## Hosting features
+
 - Search local files, Karaoke Nerds, YouTube and service catalogs from one library.
 - Manage singer rotation and optional singer assignments, save playlists, and star host picks.
 - A host preview, customizable singer screen and bumper music between songs.
 - Phone requests through remote sessions and optional local-network singer screens.
 
-Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. A configured Dropbox connection can index an account’s cloud folder and play its MP4s on demand. See the [source status](docs/source-status.md) for availability and limitations.
+Desktop playback with a connected KaraFun or Party Tyme consumer Premium account is experimental. Singa browser-assisted turns use the host’s own Singa account and shared song-page links. Dropbox, Google Drive and FTP/SFTP libraries prepare upcoming queued MP4s in the background. See the [source status](docs/source-status.md) for availability and limitations.
 
-## Install or Run
+## Run from source
 
-Download the available Windows, Linux and macOS packages from the [KaraBooth downloads page](https://release.thepropervolume.com/booth/). See the [installation guide](docs/installation.md) for prerequisites.
-
-To run from source, use the Node.js version pinned in the [build workflow](.github/workflows/release-build.yml).
+See the [installation guide](docs/installation.md) for prerequisites. Use the Node.js version pinned in the [build workflow](.github/workflows/release-build.yml).
 
 ```sh
 npm ci
@@ -25,25 +32,41 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 0.10.45 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 1.1.0 on Windows and mobile web uses sample data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace · dark mode
 
-![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-6c6baa28b2ae.png)
+![KaraBooth host workspace with a sample song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-58d1d54ef891.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-0e63507abeea.png)
+![KaraBooth Singer Display with sample lyrics, the current singer and the upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-aa26472f1e0d.png)
 
 ### Live Queue preferences · light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-5ca2300495ff.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings.](docs/screenshots/screenshot-booth-desktop-preferences-76ccca70ab1a.png)
+
+### Singa browser-assisted turns
+
+![KaraBooth Sources with the Singa browser-assisted form filled with fictional song details.](docs/screenshots/screenshot-booth-desktop-singa-source-df5603df71ee.png)
+
+![KaraBooth host workspace showing a staged fictional Singa song ready for a manual browser-assisted start.](docs/screenshots/screenshot-booth-desktop-singa-staged-faa70326cb8a.png)
+
+![KaraBooth host workspace with a fictional active Singa turn and explicit completion, skip and return controls.](docs/screenshots/screenshot-booth-desktop-singa-active-aa893e1736f0.png)
 
 ### Singer companion on mobile web
 
-| Search | Host Library | Song details |
-| --- | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-search-770c66d64df7.png" width="240" alt="KaraBooth mobile Search in a sample room with Host Library and Karaoke Nerds browse options before any results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-library-f632b818ef4f.png" width="240" alt="KaraBooth mobile Search showing a sample room’s library after choosing to browse."> | <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-6c697d896816.png" width="240" alt="KaraBooth mobile song details with key and speed controls and queue and playlist actions."> |
+| KaraFun Search | Host Library |
+| --- | --- |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-search-a9ff7d937e08.png" width="240" alt="KaraBooth mobile Search with the enabled KaraFun source selected and fictional results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-host-library-3fdc7f24a642.png" width="240" alt="KaraBooth mobile Search with the host library selected and fictional song results."> |
+
+| Song details | Live Queue |
+| --- | --- |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-4d50e07ddb7f.png" width="240" alt="KaraBooth mobile song details showing a fictional KaraFun recording with its metadata and request controls."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-cb89490598f7.png" width="240" alt="KaraBooth mobile Live Queue showing a fictional performance, upcoming singers and the guest’s own turn."> |
+
+| Songs for You and Year in Review | Reviewed public profile (sample account) |
+| --- | --- |
+| <img src="docs/qa/screenshots/mobile-year-in-review-390.png" width="240" alt="KaraBooth mobile Songbook recommendations and annual performance summary with sample data."> | <img src="docs/screenshots/screenshot-booth-mobile-web-public-profile-4d5e3abfe759.png" width="240" alt="KaraBooth mobile public profile approved in an isolated review fixture, with sample favorites, playlist and performance history."> |
 
 ### Mobile companion on Android
 

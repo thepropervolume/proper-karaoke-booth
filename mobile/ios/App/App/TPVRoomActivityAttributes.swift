@@ -9,6 +9,11 @@ struct TPVRoomActivityAttributes: ActivityAttributes {
         let singer: String
         let paused: Bool
         let progress: Int?
+        let hasPlaying: Bool?
+        let nextTitle: String?
+        let nextPosition: Int?
+        let nextWaitMinutes: Int?
+        let nextPreparing: Bool?
     }
 
     let room: String

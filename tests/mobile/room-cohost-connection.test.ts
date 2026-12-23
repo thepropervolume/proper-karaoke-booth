@@ -103,6 +103,7 @@ test('co-host replacement search rejects legacy hosts and requires the current s
     async coHost(_account, command) {
       if (!command) return { role: 'session', show: snapshot };
       assert.equal(command.action, 'search');
+      assert.equal(command.action === 'search' && command.query, 'track');
       searches++;
       return { role: 'session', show: snapshot, outcome: 'applied', songs: [
         { id: 'local-test', title: 'Local track', artist: 'Example', source: 'local' },
@@ -113,7 +114,7 @@ test('co-host replacement search rejects legacy hosts and requires the current s
     },
   });
   const stop = connection.subscribe(() => {});
-  const search = async () => (await connection.searchSongs('track', new AbortController().signal)).map(song => song.id);
+  const search = async () => (await connection.searchSongs(' '.repeat(250) + 'track...  ', new AbortController().signal)).map(song => song.id);
   try {
     await nextTurn();
     await assert.rejects(search, /Update the desktop host/);
@@ -122,9 +123,117 @@ test('co-host replacement search rejects legacy hosts and requires the current s
     page.dispatchEvent(new Event('visibilitychange'));
     await nextTurn();
     assert.deepEqual(await search(), ['local-test', 'karafun-test']);
+    assert.deepEqual(await connection.searchSongs(' \n... ', new AbortController().signal), []);
+    assert.equal(searches, 1);
     // A command reply can announce revocation before the next regular poll.
     snapshot = { ...show, subscribedSources: ['partytyme'] };
     assert.deepEqual(await search(), ['local-test', 'partytyme-test']);
+  } finally {
+    stop();
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+
+test('native background fences an old co-host read and foreground verifies the role while Live Queue is disabled', async () => {
+  const page = roomDocument();
+  let stateChange!: (active: boolean) => void;
+  let reads = 0, writes = 0, oldReply!: (reply: CoHostReply) => void;
+  let unsubscribed = false;
+  const closedQueue = { ...show, liveQueue: false };
+  const connection = createRoomCohostConnection({
+    async coHost(_account, command) {
+      if (command) { writes++; return { role: 'session', show: closedQueue, outcome: 'applied' }; }
+      reads++;
+      if (reads === 2) return new Promise(resolve => { oldReply = resolve; });
+      return { role: 'session', show: { ...closedQueue, revision: reads === 1 ? 22 : 23 } };
+    },
+  }, undefined, onChange => { stateChange = onChange; return () => { unsubscribed = true; }; });
+  const stop = connection.subscribe(() => {});
+  try {
+    await nextTurn();
+    assert.equal(connection.getState().kind, 'ready');
+    page.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(reads, 2);
+    stateChange(false);
+    assert.equal(connection.getState().kind, 'stale');
+    await assert.rejects(connection.command({ type: 'volume', volume: 0 }, 22), /Reconnect/);
+    stateChange(true);
+    await nextTurn();
+    const resumed = connection.getState();
+    assert.equal(resumed.kind, 'ready');
+    assert.ok('snapshot' in resumed && resumed.snapshot.revision === 23 && !resumed.snapshot.liveQueueEnabled);
+    oldReply({ role: 'guest' });
+    await nextTurn();
+    assert.equal(connection.getState().kind, 'ready');
+    await connection.command({ type: 'volume', volume: 0 }, 23);
+    assert.equal(writes, 1);
+  } finally {
+    stop();
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+  assert.equal(unsubscribed, true);
+});
+
+test('co-host write buffered across native foreground requires a fresh read, without repeating the command', async () => {
+  roomDocument();
+  let stateChange!: (active: boolean) => void;
+  let commands = 0, reads = 0, finishWrite!: (reply: CoHostReply) => void, freshReply!: (reply: CoHostReply) => void;
+  const connection = createRoomCohostConnection({
+    async coHost(_account, command) {
+      if (command) { commands++; return new Promise(resolve => { finishWrite = resolve; }); }
+      reads++;
+      if (reads === 1) return { role: 'session', show };
+      return new Promise(resolve => { freshReply = resolve; });
+    },
+  }, undefined, onChange => { stateChange = onChange; return () => {}; });
+  const stop = connection.subscribe(() => {});
+  try {
+    await nextTurn();
+    const pending = connection.command({ type: 'volume', volume: 0 }, 22);
+    stateChange(false);
+    stateChange(true);
+    assert.equal(connection.getState().kind, 'stale');
+    finishWrite({ role: 'session', show: { ...show, revision: 23, volume: 0 }, outcome: 'applied' });
+    await pending;
+    assert.equal(connection.getState().kind, 'stale', 'A buffered pre-background write result cannot make controls live.');
+    assert.equal(commands, 1);
+    freshReply({ role: 'session', show: { ...show, revision: 23, volume: 0 } });
+    await nextTurn();
+    assert.equal(connection.getState().kind, 'ready');
+  } finally {
+    stop();
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+
+test('native foreground recovers an overdue co-host poll even without an inactive event', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000 });
+  const page = roomDocument();
+  let stateChange!: (active: boolean) => void, reads = 0, oldReply!: (reply: CoHostReply) => void;
+  const connection = createRoomCohostConnection({
+    async coHost() {
+      reads++;
+      if (reads === 2) return new Promise(resolve => { oldReply = resolve; });
+      return { role: 'session', show: { ...show, revision: reads === 1 ? 22 : 23 } };
+    },
+  }, undefined, onChange => { stateChange = onChange; return () => {}; });
+  const stop = connection.subscribe(() => {});
+  try {
+    await nextTurn();
+    page.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(reads, 2);
+    t.mock.timers.tick(60_000);
+    stateChange(true);
+    assert.equal(connection.getState().kind, 'stale');
+    await nextTurn();
+    const fresh = connection.getState();
+    assert.equal(fresh.kind, 'ready');
+    assert.ok('snapshot' in fresh && fresh.snapshot.revision === 23);
+    oldReply({ role: 'guest' });
+    await nextTurn();
+    assert.equal(connection.getState().kind, 'ready');
   } finally {
     stop();
     Reflect.deleteProperty(globalThis, 'document');

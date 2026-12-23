@@ -26,15 +26,33 @@ export class LocalShowPresenceConsent {
   }
 
   get(): boolean {
+    return this.readChoice() === true;
+  }
+
+  /** Setup must not replace a preference changed since its page was shown. */
+  applySetupChoice(previous: boolean, enabled: boolean): void {
+    const current = this.readChoice();
+    if (current === null) {
+      // Missing is the only unknown state in which setup may create a choice.
+      try { lstatSync(this.path); throw new Error('Existing consent is unavailable.'); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    if ((current ?? false) !== previous) throw new Error('Local show reporting consent has changed.');
+    if (previous !== enabled) this.set(enabled);
+  }
+
+  private readChoice(): boolean | null {
     try {
-      if (!privateDirectory(dirname(this.path))) return false;
+      if (!privateDirectory(dirname(this.path))) return null;
       const named = lstatSync(this.path);
-      if (!named.isFile() || !ownerRestricted(named, 0o077) || named.size < 1 || named.size > MAX_BYTES) return false;
+      if (!named.isFile() || !ownerRestricted(named, 0o077) || named.size < 1 || named.size > MAX_BYTES) return null;
       const flags = process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
       const handle = openSync(this.path, flags);
       try {
         const opened = fstatSync(handle);
-        if (!samePrivateFile(named, opened)) return false;
+        if (!samePrivateFile(named, opened)) return null;
 
         const bytes = Buffer.alloc(opened.size + 1);
         let count = 0;
@@ -43,12 +61,12 @@ export class LocalShowPresenceConsent {
           if (!read) break;
           count += read;
         }
-        if (count !== opened.size || !samePrivateFile(opened, lstatSync(this.path))) return false;
+        if (count !== opened.size || !samePrivateFile(opened, lstatSync(this.path))) return null;
         const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, count)));
         return !!value && typeof value === 'object' && Object.keys(value).length === 2 &&
-          'version' in value && value.version === 1 && 'enabled' in value && value.enabled === true;
+          'version' in value && value.version === 1 && 'enabled' in value && typeof value.enabled === 'boolean' ? value.enabled : null;
       } finally { closeSync(handle); }
-    } catch { return false; }
+    } catch { return null; }
   }
 
   set(enabled: boolean): boolean {

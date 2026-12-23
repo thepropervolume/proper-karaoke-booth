@@ -3,8 +3,25 @@ import { test } from 'node:test';
 import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collectRelease, fileRecord, installerNames, mobileInstallerNames, MOBILE_PLATFORMS, PLANNING_NAMES, PLATFORMS, releaseAssetNames, releaseVersion, sha256, versionChanged } from '../../scripts/release-artifacts.mjs';
+import { collectRelease, fileRecord, installerNames, mobileInstallerNames, MOBILE_PLATFORMS, PLANNING_NAMES, PLATFORMS, releaseAssetNames, releaseIdentity, releaseVersion, sha256, versionChanged } from '../../scripts/release-artifacts.mjs';
 import { GitHubReleaseApi, publishRelease, releasePlan } from '../../scripts/github-release.mjs';
+import desktopConfig from '../../electron-builder.config.mjs';
+
+test('Windows Start menu uses the KaraBooth brand and retains the installed application identity', () => {
+  assert.equal(desktopConfig.nsis.shortcutName, 'KaraBooth');
+  assert.equal(desktopConfig.nsis.createStartMenuShortcut, true);
+  assert.equal(desktopConfig.appId, 'com.thepropervolume.karaokebooth');
+  assert.equal(desktopConfig.productName, 'The Proper Volume Karaoke Booth');
+  assert.equal(desktopConfig.nsis.uninstallDisplayName, desktopConfig.productName);
+  assert.equal(desktopConfig.executableName, 'proper-karaoke-booth');
+});
+
+test('macOS bundle display name uses the KaraBooth brand and preserves the installed application identity', () => {
+  assert.equal(desktopConfig.mac.extendInfo.CFBundleDisplayName, 'KaraBooth');
+  assert.equal(desktopConfig.appId, 'com.thepropervolume.karaokebooth');
+  assert.equal(desktopConfig.productName, 'The Proper Volume Karaoke Booth');
+  assert.equal(desktopConfig.executableName, 'proper-karaoke-booth');
+});
 
 const version = '0.8.0', commit = 'a'.repeat(40), otherCommit = 'b'.repeat(40), sourceSha256 = 'c'.repeat(64);
 const save = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value) + '\n');
@@ -36,9 +53,22 @@ const withFixture = async run => { const dir = await fixture(); try { await run(
 
 test('versions increase numerically, unchanged versions skip, and malformed or downgraded versions fail', () => {
   assert.equal(versionChanged('0.8.0', '0.9.0'), true); assert.equal(versionChanged('0.9.9', '0.10.0'), true);
+  assert.equal(versionChanged('0.10.50', '1.0.0'), true); assert.equal(versionChanged('1.0.0', '1.1.0'), true);
   assert.equal(versionChanged('0.8.0', version), false); assert.equal(versionChanged(null, version), true);
   for (const value of ['v0.8.0', '0.08.0', '0.8', '0.8.0\ninjected=true', '../0.8.0', '0.8.0-beta', null]) assert.throws(() => releaseVersion(value));
   assert.throws(() => versionChanged('0.9.0', version), /increase/);
+});
+test('explicit beta identity keeps the numeric package version and rejects stale or malformed markers', () => {
+  const tag = 'v1.0.0-beta.1';
+  assert.deepEqual(releaseIdentity({ version }), { version, betaTag: null, betaAssets: null });
+  assert.deepEqual(releaseIdentity({ version: '1.0.0' }), { version: '1.0.0', betaTag: null, betaAssets: null });
+  assert.deepEqual(releaseIdentity({ version, releaseBeta: { version, tag } }), { version, betaTag: tag, betaAssets: 'origin' });
+  assert.deepEqual(releaseIdentity({ version, releaseBeta: { version, tag, hosting: 'github' } }), { version, betaTag: tag, betaAssets: 'github' });
+  for (const marker of [null, {}, { version: '0.8.1', tag }, { version, tag: 'v1.0.0' }, { version, tag: '../beta' },
+    { version, tag: 'v1.0.0-beta.0' }, { version, tag: 'v1.0.0-beta.1\n' }, { version, tag, hosting: 'unknown' },
+    { version, tag, prerelease: false }]) {
+    assert.throws(() => releaseIdentity({ version, releaseBeta: marker }));
+  }
 });
 test('the package contract includes every current installer architecture and sidecar', () => {
   assert.deepEqual(installerNames(version, 'win'), ['Proper-Karaoke-Booth-0.8.0-win-x64.zip', 'Proper-Karaoke-Booth-0.8.0-windows-x64-setup.exe', 'Proper-Karaoke-Booth-0.8.0-windows-x64-setup.exe.blockmap']);
@@ -61,6 +91,17 @@ test('a complete same-commit release produces an allowlisted manifest and checks
   assert.equal(manifest.sourceCommit, commit); assert.equal(manifest.artifacts.length, 32);
   const sums = await readFile(join(dir, 'SHA256SUMS.txt'), 'utf8');
   assert.ok(sums.includes(`${await sha256(join(dir, 'release-manifest.json'))}  release-manifest.json`));
+}));
+test('a GitHub-hosted beta preserves artifact filenames and records its distinct channel and tag before hashing', () => withFixture(async dir => {
+  const files = await collectRelease(dir, version, commit, sourceSha256, 'v1.0.0-beta.1', 'github');
+  const manifest = JSON.parse(await readFile(join(dir, 'release-manifest.json'), 'utf8'));
+  assert.equal(manifest.version, version);
+  assert.equal(manifest.sourceCommit, commit);
+  assert.equal(manifest.tag, 'v1.0.0-beta.1');
+  assert.equal(manifest.channel, 'beta');
+  assert.equal(manifest.hosting, 'github');
+  assert.deepEqual(files.map(item => item.file).sort(), releaseAssetNames(version).sort());
+  assert.ok((await readFile(join(dir, 'SHA256SUMS.txt'), 'utf8')).includes(`${await sha256(join(dir, 'release-manifest.json'))}  release-manifest.json`));
 }));
 for (const mutation of ['missing-linux', 'missing-mobile', 'missing-notes', 'tampered-notes', 'tampered-mobile', 'mobile-other-commit', 'extra-private-file', 'tampered-installer', 'different-version', 'different-commit', 'dirty-source', 'incomplete-architecture', 'bad-mac-rehearsal', 'changed-planning']) {
   test(`publication rejects ${mutation}`, () => withFixture(async dir => {
@@ -122,6 +163,22 @@ test('publication stages every file before publishing an immutable development p
   assert.deepEqual(api.patches, [{ draft: false, prerelease: true, make_latest: 'false' }]);
   const count = api.requests.length;
   assert.equal((await publish(api)).alreadyPublished, true); assert.equal(api.requests.length, count + 1); assert.equal(api.deleted.length, 0);
+});
+test('a beta tag publishes the numeric build only as a prerelease and protects published bytes on retry', async () => {
+  const api = new FakeGitHub(), betaTag = 'v1.0.0-beta.1';
+  const args = { directory: '/synthetic', version, commit, records: records(), betaTag, notes: 'Committed beta notes.' };
+  await publishRelease(args, api, async () => {});
+  const creation = api.requests.find(item => item.method === 'POST').value;
+  assert.equal(creation.tag_name, betaTag);
+  assert.equal(creation.generate_release_notes, false);
+  assert.match(creation.body, /Committed beta notes/);
+  assert.match(creation.body, /build number: 0\.8\.0/);
+  assert.match(creation.body, /\/booth\/beta\/v0\.8\.0\//);
+  assert.deepEqual(api.patches, [{ draft: false, prerelease: true, make_latest: 'false' }]);
+  assert.equal((await publishRelease(args, api, async () => {})).alreadyPublished, true);
+  api.uploaded[0].digest = 'sha256:' + '0'.repeat(64);
+  await assert.rejects(publishRelease(args, api, async () => {}), /Published beta assets differ/);
+  assert.equal(api.deleted.length, 0);
 });
 test('partial uploads remain a draft and a retry retains correct assets', async () => {
   const api = new FakeGitHub(); api.failAt = 2;

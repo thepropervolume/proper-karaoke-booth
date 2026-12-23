@@ -16,6 +16,8 @@ test('a synthetic upload key signs every bundle payload and tampering or the wro
     await mkdir(join(payload,'base','manifest'),{recursive:true});
     await writeFile(join(payload,'BundleConfig.pb'),'synthetic bundle config');
     await writeFile(join(payload,'base','manifest','AndroidManifest.xml'),'synthetic manifest');
+    const projectNumber='100000000001', googleAppId='1:'+projectNumber+':android:0123456789abcdef';
+    await writeFile(join(payload,'base','resources.pb'),'google_app_id '+googleAppId+' gcm_defaultSenderId '+projectNumber);
     const env={...process.env,TPV_PLAY_KEYSTORE:keystore,TPV_PLAY_KEY_ALIAS:'upload',TPV_PLAY_STORE_PASSWORD:'synthetic-password',TPV_PLAY_KEY_PASSWORD:'synthetic-password'};
     const call=(name,args,opts={})=>run(exe(name),args,{env,...opts});
     for(const alias of ['upload','different']) {
@@ -28,6 +30,8 @@ test('a synthetic upload key signs every bundle payload and tampering or the wro
     assert.notEqual(verify(unsigned),0,'Unsigned bundle must fail');
     assert.equal(call('jarsigner',['-keystore',keystore,'-storepass:env','TPV_PLAY_STORE_PASSWORD','-keypass:env','TPV_PLAY_KEY_PASSWORD','-signedjar',signed,unsigned,'upload']).status,0);
     assert.equal(verify(signed),0,'Valid synthetic signature must pass');
+    assert.equal(verify(signed,{TPV_PLAY_EXPECTED_GOOGLE_APP_ID:googleAppId,TPV_PLAY_EXPECTED_FCM_SENDER_ID:projectNumber}),0);
+    assert.notEqual(verify(signed,{TPV_PLAY_EXPECTED_GOOGLE_APP_ID:googleAppId,TPV_PLAY_EXPECTED_FCM_SENDER_ID:'999999999999'}),0);
     assert.notEqual(verify(signed,{TPV_PLAY_KEY_ALIAS:'different'}),0,'Wrong upload certificate must fail');
     const changed=join(dir,'changed.aab'); await copyFile(signed,changed);
     await writeFile(join(payload,'BundleConfig.pb'),'tampered');
@@ -49,6 +53,7 @@ test('a synthetic upload key signs every bundle payload and tampering or the wro
     await mkdir(join(checkout,'mobile','android','app'),{recursive:true});
     await mkdir(join(checkout,'mobile','node_modules','@capacitor','cli','bin'),{recursive:true});
     await copyFile(resolve('scripts/build-play-aab.mjs'),join(checkout,'scripts','build-play-aab.mjs'));
+    await copyFile(resolve('scripts/android-push-client.mjs'),join(checkout,'scripts','android-push-client.mjs'));
     await copyFile(resolve('scripts/VerifyPlayAab.java'),join(checkout,'scripts','VerifyPlayAab.java'));
     const buildStub="for (const k of ['TPV_PLAY_KEYSTORE','TPV_PLAY_KEY_ALIAS','TPV_PLAY_STORE_PASSWORD','TPV_PLAY_KEY_PASSWORD']) if (process.env[k]) process.exit(19);\n";
     await writeFile(join(checkout,'scripts','build-mobile.mjs'),buildStub);
@@ -62,9 +67,11 @@ test('a synthetic upload key signs every bundle payload and tampering or the wro
     await writeFile(join(checkout,'mobile','package.json'),JSON.stringify(pkg)); await writeFile(join(checkout,'mobile','package-lock.json'),JSON.stringify(lock));
     await writeFile(join(checkout,'mobile','android','app','build.gradle'),`versionCode ${versionCode}\nversionName \"${version}\"\n`);
     await writeFile(join(checkout,'mobile','android','variables.gradle'),'targetSdkVersion = 36\n');
-    await writeFile(join(checkout,'.gitignore'),'release/\nmobile/node_modules/\nmobile/android/app/build/\n');
-    await writeFile(join(checkout,'mobile','android','gradlew.bat'),'@echo off\r\nif defined TPV_PLAY_STORE_PASSWORD exit /b 19\r\nif not exist app\\build\\outputs\\bundle\\release mkdir app\\build\\outputs\\bundle\\release\r\ncopy /y \"%TPV_TEST_INPUT%\" app\\build\\outputs\\bundle\\release\\app-release.aab >nul\r\n');
-    await writeFile(join(checkout,'mobile','android','gradlew'),'#!/bin/bash\ntest -z \"${TPV_PLAY_STORE_PASSWORD+x}\" || exit 19\nmkdir -p app/build/outputs/bundle/release\ncp \"$TPV_TEST_INPUT\" app/build/outputs/bundle/release/app-release.aab\n');
+    await writeFile(join(checkout,'.gitignore'),'release/\nmobile/node_modules/\nmobile/android/app/build/\nmobile/android/app/google-services.json\n');
+    const resourceStub = "const fs=require('node:fs'); if(fs.existsSync('app/google-services.json')) { const c=JSON.parse(fs.readFileSync('app/google-services.json','utf8')); const p='app/build/generated/res/google-services/release/values';fs.mkdirSync(p,{recursive:true});fs.writeFileSync(p+'/values.xml','<resources><string name=\\\"google_app_id\\\">'+c.client[0].client_info.mobilesdk_app_id+'</string><string name=\\\"gcm_defaultSenderId\\\">'+c.project_info.project_number+'</string></resources>'); }";
+    await writeFile(join(checkout,'mobile','android','mock-gradle.cjs'),resourceStub);
+    await writeFile(join(checkout,'mobile','android','gradlew.bat'),'@echo off\r\nif defined TPV_PLAY_STORE_PASSWORD exit /b 19\r\nif defined TPV_PLAY_GOOGLE_SERVICES_JSON exit /b 20\r\nif not exist app\\build\\outputs\\bundle\\release mkdir app\\build\\outputs\\bundle\\release\r\ncopy /y \"%TPV_TEST_INPUT%\" app\\build\\outputs\\bundle\\release\\app-release.aab >nul\r\nnode mock-gradle.cjs\r\n');
+    await writeFile(join(checkout,'mobile','android','gradlew'),'#!/bin/bash\ntest -z \"${TPV_PLAY_STORE_PASSWORD+x}\" || exit 19\ntest -z \"${TPV_PLAY_GOOGLE_SERVICES_JSON+x}\" || exit 20\nmkdir -p app/build/outputs/bundle/release\ncp \"$TPV_TEST_INPUT\" app/build/outputs/bundle/release/app-release.aab\nnode mock-gradle.cjs\n');
     const git=(args)=>run('git',args,{cwd:checkout});
     assert.equal(git(['init','--quiet']).status,0);
     assert.equal(git(['add','.']).status,0);
@@ -72,7 +79,7 @@ test('a synthetic upload key signs every bundle payload and tampering or the wro
     // Always exercise forward-slash input: cmd.exe's copy builtin rejects it even when quoted.
     const forwardInput=(process.env.TPV_PLAY_TEST_AAB || unsigned).replaceAll('\\','/');
     const childEnv={...env,TPV_TEST_INPUT:resolve(forwardInput)};
-    const execute=()=>spawnSync(process.execPath,[join(checkout,'scripts','build-play-aab.mjs'),'--execute'],{cwd:checkout,env:childEnv,windowsHide:true,shell:false,encoding:'utf8'});
+    const execute=(extra={})=>spawnSync(process.execPath,[join(checkout,'scripts','build-play-aab.mjs'),'--execute'],{cwd:checkout,env:{...childEnv,...extra},windowsHide:true,shell:false,encoding:'utf8'});
     const initial=execute();
     const safeError=String(initial.stderr ?? '').replaceAll(env.TPV_PLAY_STORE_PASSWORD,'[redacted]').replaceAll(env.TPV_PLAY_KEY_PASSWORD,'[redacted]').replaceAll(keystore,'[test-keystore]');
     assert.equal(initial.status,0,`Full signing orchestration should succeed: ${safeError}`);
@@ -80,6 +87,17 @@ test('a synthetic upload key signs every bundle payload and tampering or the wro
     assert.equal(verify(output),0,'Output bundle must verify against the synthetic key');
     const first=await readFile(output); assert.notEqual(execute().status,0,'Existing output must not be overwritten');
     assert.deepEqual(await readFile(output),first);
+    if (!process.env.TPV_PLAY_TEST_AAB) {
+      const firebase=join(dir,'synthetic-google-services.json');
+      await writeFile(firebase,JSON.stringify({ project_info:{ project_id:'karabooth-mobile-karaoke',project_number:projectNumber },
+        client:[{client_info:{mobilesdk_app_id:googleAppId,android_client_info:{package_name:'com.thepropervolume.karaoke'}},
+          api_key:[{current_key:'SyntheticClientKeyOnly00000001'}]}] }));
+      await rm(output);
+      const configured=execute({TPV_PLAY_GOOGLE_SERVICES_JSON:firebase});
+      assert.equal(configured.status,0,'Configured signing should verify the generated and packaged resources.');
+      assert.equal(verify(output,{TPV_PLAY_EXPECTED_GOOGLE_APP_ID:googleAppId,TPV_PLAY_EXPECTED_FCM_SENDER_ID:projectNumber}),0);
+      await assert.rejects(readFile(join(checkout,'mobile','android','app','google-services.json')),{code:'ENOENT'});
+    }
     await writeFile(join(checkout,'mobile','android','variables.gradle'),'targetSdkVersion = 35\n');
     assert.notEqual(execute().status,0,'Dirty source must fail before the build');
   } finally {

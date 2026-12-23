@@ -11,6 +11,7 @@ import { RemoteQueue, type RemoteApplause, type RemotePhoto, type RemoteQueueLoc
 import type { RemoteCatalog } from './remote-catalog';
 import { migrateShowSchema } from './schema-migrations';
 import { openHostShowDatabase } from './show-upgrade';
+import { deleteStoredSingerInbox, pruneStoredSingerInbox } from './remote-singer-inbox';
 import { createShowSnapshot } from './show-snapshots';
 import { recordQueuedSongs, songSeenBefore } from './song-history';
 import { isLocalRecordingKey, validHeartVote, parseRecordingKeys, type LocalRecordingKey, type SongRating } from '../domain/song-rating';
@@ -36,6 +37,7 @@ export class Store<T> {
   private restoreFrozen = false;
   private remoteQueueOpened = false;
   private remoteQueueDisabled = false;
+  private filenames: Readonly<Record<string, string>> | undefined;
   readonly collections: Collections;
 
   static async openForHost(filename: string): Promise<Store<ShowState>> {
@@ -50,6 +52,7 @@ export class Store<T> {
       // WAL keeps reads responsive; FULL asks SQLite to durably commit before
       // we acknowledge a show edit. Media bytes remain separate from this DB.
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+      pruneStoredSingerInbox(this.db);
       this.collections = new Collections(this.db, () => this.assertAuthority());
     } catch (error) { this.db.close(); throw error; }
   }
@@ -62,7 +65,7 @@ export class Store<T> {
   /** Caller must keep this Store open until the returned promise settles. */
   backup(destination: string): Promise<void> {
     this.assertAuthority();
-    return createShowSnapshot(this.db, destination);
+    return createShowSnapshot(this.db, destination, { omitModeration: true });
   }
 
   /** Freeze this retiring Store before taking the rollback snapshot. */
@@ -78,6 +81,21 @@ export class Store<T> {
     this.writeTransaction(() => this.writeState(state, media, history));
   }
 
+  /** Commit roster, history and guest-access changes together. */
+  deleteSinger(this: Store<ShowState>, state: ShowState, singerId: string): void {
+    this.writeTransaction(() => {
+      this.collections.deleteSinger(singerId, state.singers);
+      // Keep admission receipts fenced: replaying an old join must not create a guest.
+      this.db.prepare('UPDATE remote_guests SET revoked = 1 WHERE singer_id = ?').run(singerId);
+      this.db.prepare('UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE singer_id = ?)').run(singerId);
+      this.db.prepare('DELETE FROM remote_missing_song_owners WHERE singer_id = ?').run(singerId);
+      deleteStoredSingerInbox(this.db, singerId);
+      if (this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'remote_singer_identities' AND type = 'table'").get())
+        this.db.prepare('DELETE FROM remote_singer_identities WHERE singer_id = ?').run(singerId);
+      this.writeState(state);
+    });
+  }
+
   saveImportedMedia(state: T, media: StoredMedia[], directory?: string): void {
     this.writeTransaction(() => {
       this.writeState(state, media);
@@ -87,6 +105,7 @@ export class Store<T> {
 
   /** Keep historical version IDs while withdrawing their paths from the active library. */
   removeLocalMedia(state: T, selected: readonly { id: string; path: string | undefined }[]): void {
+    this.filenames = undefined;
     this.writeTransaction(() => {
       const remove = this.db.prepare('DELETE FROM media WHERE id = ?');
       const removeOrigin = this.db.prepare('DELETE FROM library_media_origins WHERE version_id = ?');
@@ -113,6 +132,7 @@ export class Store<T> {
 
   private writeState(state: T, media: StoredMedia[] = [], history?: HistoryEntry): void {
     const before = this.load();
+    if (media.length) this.filenames = undefined;
     const putMedia = this.db.prepare('INSERT OR REPLACE INTO media (id, path, fingerprint) VALUES (?, ?, ?)');
     for (const item of media) {
       putMedia.run(item.id, item.path, item.fingerprint);
@@ -207,8 +227,9 @@ export class Store<T> {
   }
 
   /** Host library search receives filenames only, never private directories. */
-  mediaFilenames(): Record<string, string> {
-    return Object.fromEntries(this.libraryMediaLocations().map(row => [row.id, (row.sourcePath ?? row.path).split(/[\\/]/).pop() ?? '']));
+  mediaFilenames(): Readonly<Record<string, string>> {
+    return this.filenames ??= Object.freeze(Object.fromEntries(
+      this.libraryMediaLocations().map(row => [row.id, (row.sourcePath ?? row.path).split(/[\\/]/).pop() ?? ''])));
   }
 
   /** Saved locations for main-process storage checks. */
@@ -262,15 +283,6 @@ export class Store<T> {
     return result.changes === 1;
   }
 
-  /** Re-indexing an already imported Dropbox path keeps its proven hash and saved recording ID. */
-  markDropboxMedia(expected: StoredMedia, dropbox: DropboxSnapshot): void {
-    this.assertAuthority();
-    if (expected.dropbox || !/^[a-f0-9]{64}$/.test(expected.fingerprint)) return;
-    this.db.prepare(`INSERT OR IGNORE INTO dropbox_media (version_id, size, mtime_ms)
-      SELECT id, ?, ? FROM media WHERE id=? AND path=? AND fingerprint=?`)
-      .run(dropbox.size, dropbox.mtimeMs, expected.id, expected.path, expected.fingerprint);
-  }
-
   /** Content-identical local files share one host-only vote, independent of filenames or metadata. */
   localSongRatings(keys: LocalRecordingKey[]): SongRating[] {
     parseRecordingKeys(keys);
@@ -302,6 +314,7 @@ export class Store<T> {
     this.assertAuthority();
     const result = this.db.prepare('UPDATE media SET path = ? WHERE id = ? AND path = ? AND fingerprint = ?')
       .run(replacementPath, expected.id, expected.path, expected.fingerprint);
+    if (result.changes) this.filenames = undefined;
     return result.changes === 1;
   }
 
@@ -327,6 +340,7 @@ export class Store<T> {
       AND NOT EXISTS (SELECT 1 FROM library_media_origins WHERE version_id = media.id)
       AND NOT EXISTS (SELECT 1 FROM dropbox_media WHERE version_id = media.id)`)
       .run(expected.id, expected.path, expected.fingerprint);
+    if (result.changes) this.filenames = undefined;
     return result.changes === 1;
   }
 
@@ -337,6 +351,7 @@ export class Store<T> {
       const result = this.db.prepare('UPDATE media SET path = ?, fingerprint = ? WHERE id = ? AND path = ? AND fingerprint = ?')
         .run(replacement.path, replacement.fingerprint, expected.id, expected.path, expected.fingerprint);
       if (result.changes !== 1) return 'stale';
+      this.filenames = undefined;
       this.db.prepare('DELETE FROM library_media_origins WHERE version_id = ?').run(expected.id);
       this.writeState(state);
       return 'updated';

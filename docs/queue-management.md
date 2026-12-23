@@ -1,10 +1,12 @@
 # Queue Management
 
-Version 0.7.1 allows the host to queue a song with no singer. The request stores `singerId: null`, the host queue labels it **Unassigned**, and playback does not require a placeholder singer. Host/staff request commands may use null; only the host may later assign or clear an eligible request. Remote singer commands remain bound to their own singer identity.
+A host can queue a song without assigning a singer. The queue labels it **Unassigned**. Use **Edit Queued Request** to assign, replace or clear a singer before playback. Remote singers make requests under their own identity.
 
 The application automatically stages the next eligible approved request. Auto-approval is enabled by default; with manual moderation, pending requests wait for Accept. Staging prepares the selected turn without starting audio. The host presses **Play/Pause** to start or resume; there is no routine Stage Next step.
 
-A fresh approval can start the idle queue when **Automatically play queued requests** is on. With automatic advancement enabled, natural completion or confirmed Skip starts the next eligible performance after the configured gap and media preparation. Stop, Pause, errors and device/display-loss recovery cancel delayed starts. Launch/restart never starts karaoke, even when requests are queued or downloads finish. A failed download or missing source retains the staged turn for Retry/Relink. See [playback controls](playback-controls.md).
+A fresh approval can start the idle queue when **Automatically play queued requests** is on. With automatic advance enabled, natural completion or confirmed Skip starts the next eligible performance after the configured gap and media preparation. Stop, Pause and an output or display failure can cancel the delayed start. Existing karaoke stays stopped or paused after relaunch, even when requests are queued or downloads finish.
+
+If an approved recording cannot start, KaraBooth keeps its approval and singer assignment, moves it to the back and tries the next eligible song. A queued recording still preparing can yield to one that is ready. Check the notice or **Help → View Logs** for the source and reason. Repair or replace the recording, then promote it or press **Play** to retry a sole failed request. The affected singer can receive a private prompt to choose another song. See [Playback Controls](playback-controls.md).
 
 The host may reorder queued requests, promote a waiting singer or restore automatic FIFO/fair order. Preparation does not lock a queued song: the host can change its place, edit its track or singer, or remove it before playback. Edits retain the request ID, and changing the next song does not start it. Changes during background Start checks cancel an obsolete start; review the queue and press Play again. Active performances cannot be edited.
 

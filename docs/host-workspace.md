@@ -46,7 +46,7 @@ Branded Karaoke Nerds videos are stored under `karaokenerds/Brands/<brand-slug>/
 
 ## Choose Search Sources
 
-Open **Sources → Show in Search** to toggle Filesystem, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Sunfly or Stingray individually. The same switches appear under Local, Community, Commercial and Unmanaged in Preferences. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
+Open **Sources → Show in Search** to toggle Filesystem, Karaoke Nerds, YouTube, KaraFun, Party Tyme, Singa, Sunfly or Stingray individually. The same switches appear under Local, Community, Commercial and Unmanaged in Preferences. All are enabled by default; existing account and catalog settings still apply. Disabling a source hides it from host and singer browsing and blocks new singer requests for that source, but leaves queued or playing songs, saved files and connected accounts in place. Singer pages refresh every 15 seconds and may briefly show an old row; a new request for a disabled source is rejected immediately. Turning off YouTube discovery does not stop Karaoke Nerds video downloads.
 
 New unbranded Karaoke Nerds entries retain their catalog origin. Older saved YouTube recordings without a brand or stored origin cannot be reliably distinguished from Karaoke Nerds recordings and may be classified as YouTube; an existing YouTube identity is not silently reclassified if reused.
 
@@ -126,7 +126,7 @@ With **All Songs** selected, type at least two characters in global search to in
 
 Connected catalogs search as you type. The indicator in Song Library stays visible while results are pending, and you can select any results already shown. KaraFun results, including previously saved recordings, are hidden until Sources reports a connected account. Signing out hides pending search replies immediately. Other libraries stay available. Generic YouTube results, including cached recordings, are the last fallback even when sorting: they are hidden when another visible source has the same artist and title. Fresh YouTube discoveries also defer to an existing saved YouTube recording. Missing artists and different live/remix titles stay distinct. This changes discovery visibility, not your saved recordings, metadata, ratings or queue.
 
-When Booth has verified that one recording replaces another from the same brand, search shows the newest available revision. For example, **Conceited** by Lola Young shows **PVOL-0303** from The Proper Volume when that video and **PVOL-0086** are both available. Karaoke Nerds results qualify when the catalog supplies a verified full producer number. Alternate keys, backing-vocal mixes, instrumentals, and unverified versions remain separate. An older revision can still appear when its replacement is missing or filtered out. Existing playlists and requests keep their exact recordings.
+For library recordings with the same artist, title and DJ code, search and new requests use the highest track number. For example, **PVOL-275** replaces **PVOL-127** for **Pink Pony Club** by Chappell Roan. The rule applies across folders and connected library sources. A temporarily unavailable replacement stays preferred. Existing requests keep their exact recordings, and older playlist entries remain visible with a “Newer recording available in the library” status. Recordings from other DJ codes stay available. External provider discovery keeps its own recording identities.
 
 Open **Preferences → Library & Sources → YouTube Search** and choose **Trusted channels only** for stricter curation. Add channel IDs or handles under **Trusted YouTube channels**, or import a Google Takeout subscriptions CSV or JSON file. The app does not sign into the private subscriptions feed or extract browser cookies. **Block Channel** on a candidate persists a channel rule; blocked IDs/handles override approvals. A subscribed channel still needs a karaoke-indicated candidate.
 
@@ -138,7 +138,7 @@ For the mobile app, **Preferences → Queue & Rooms → Live Queue → Suggest m
 
 Open **Live Queue → LAN Singer Screens** and select **Start Singer-Screen Sharing**. On Windows, start sharing again after each launch. **Preferences → Displays → Singer Display** retains your preference and port, which defaults to 4051. Copy the local computer link to each venue browser. If the name is unavailable or fails to open, expand **View All URLs** and copy a private address. This is a silent visual mirror, separate from singer requests. Windows verifies each adapter's Private classification before opening its address, and rechecks trust every 30 seconds. See [LAN setup and limits](singer-screen-sharing.md).
 
-## Native KaraFun in 0.7.0
+## KaraFun playback
 
 Open **Sources → KaraFun → Sign In to KaraFun** and complete the official sign-in window. Search the unified library, choose a connected KaraFun recording and leave the singer empty or choose a singer. Accepted requests prepare and stage automatically. Pending moderation waits. Check **Song Preparation** in Sources and retry failures there. By default, approved requests can start idle playback. Press Play to start manually when queued-request autoplay is off. Booth restores a valid sign-in from operating-system protected storage. If KaraFun confirms expiration, select **Re-authenticate** in the red **Source sign-in required** notice above playback or **Sign In to KaraFun** in Sources. The official window can submit securely saved credentials once and remains visible for any remaining steps.
 
@@ -154,7 +154,7 @@ Changes apply immediately without restarting the track, including with the singe
 
 ## Navigation and Menus
 
-The larger sidebar links put **Library**, **Collections** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
+The larger sidebar links put **Library**, **Collections** and **Sources** first. **Requests**, **Singers** and **Live Queue** form the Host Workspace group at the bottom. Sources contains KaraFun and Party Tyme consumer account setup and preparation, Singa browser-assisted turns, Karaoke Nerds discovery, the Custom YouTube Video Importer and Third-Party Services catalog search and configuration.
 
 Choose **Import Songs** in the Song Library toolbar, then choose files or a folder. Booth detects MP4 videos, CD+G and LRC pairs, and ZIPs containing one MP3/CDG pair. Folder imports scan subfolders. An explicitly selected audio file needs matching lyrics. CD+G and LRC conversion requires FFmpeg, and LRC also uses FFprobe. The **File** menu and keyboard shortcuts still offer direct entry points. **File → Save Session As…** saves the show database. Back up song media and preferences separately.
 
@@ -184,7 +184,7 @@ When bumper music keeps playing after a track ends, it continues through the ava
 
 Choose **Preferences → Appearance → Font** to change the typeface used in the host workspace, singer-screen overlays, and native KaraFun lyrics. Options include Booth Default, System Sans, Serif, and Monospace. The singer preview and shared screens mirror the singer display. Imported videos and converted CD+G or LRC lyrics retain their rendered style.
 
-Preferences is wider, with larger collapsible section headings. The default shortcuts are:
+Use [Preferences Reference](preferences-reference.md) to find settings. The default shortcuts include:
 
 | Action | Default bindings |
 | --- | --- |
@@ -203,7 +203,7 @@ Preferences sends only changed fields to the serialized settings authority. A vo
 
 ## Play and Previous
 
-Approved eligible requests stage automatically. With **Automatically play queued requests** on, a fresh approval starts the idle queue when ready. Use **Play/Pause** to start manually or resume a paused turn. The singer window reveals on its saved connected monitor, then the nearest non-host monitor, then the current screen. Automatic advancement defaults on: completion/confirmed Skip waits for the 0–300-second gap and ready media, then starts the next turn. Zero gap avoids filler flash. Stop/Pause, output/display loss and errors cancel delayed starts; Stop also stops interlude music. Failed preparation retains its request for Retry/Relink. Launch/restart never resumes karaoke; bumper launch music is a separate preference.
+Approved eligible requests stage automatically. With **Automatically play queued requests** on, a fresh approval starts the idle queue when ready. Use **Play/Pause** to start manually or resume a paused turn. The singer window opens on its saved connected monitor, then the nearest non-host monitor, then the current screen. With automatic advance enabled, completion or confirmed Skip waits for the 0–300-second gap and ready media. A queued song that fails to start moves to the back so a healthy recording can play. Stop cancels delayed starts and stops interlude music. Launch and restart leave karaoke stopped or paused. Startup bumper music has its own preference. [Playback controls](playback-controls.md)
 
 **Previous — Restart Current Song** seeks the same performance to the beginning and resumes it if paused. It does not choose a previous queue item, consume a turn, or change singers. The normal timeline also supports scrubbing and ten-second seek actions.
 
@@ -213,21 +213,27 @@ Use **Relink File** when the song moved or disappeared. If you select a differen
 
 Library results mark a confirmed missing local file as **File missing** and disable queueing. Use **Relink File** from the row’s context menu to locate the original. If a cloud-synced file is still downloading or temporarily unreadable, let it finish syncing and press **Play** to retry.
 
+### Google Drive folders
+
+Open **Sources → Manage My Sources** and choose **Choose Google Drive Folder…**. On Windows and macOS, pick a folder from Google Drive for desktop with **Stream files** selected in Drive preferences. For a folder shared with you, add its Google Drive shortcut to My Drive before choosing a folder. KaraBooth follows nested Google-managed shortcuts on the same Drive mount. It skips unavailable targets and reports their count. Use **Refresh Google Drive** after files or sharing access change.
+
+KaraBooth indexes MP4 names without opening video contents. It asks Google Drive to download and verify upcoming videos once their requests enter the queue. Google Drive manages the local copies.
+
+### FTP, FTPS and SFTP folders
+
+Open **Sources → Manage My Sources → Connect Server…**. Enter the hostname, optional port, username and password, and an absolute remote folder such as `/karaoke`. For SFTP, enter the `SHA256:` host key fingerprint from your server administrator. FTPS uses explicit TLS and requires a trusted server certificate. FTP sends the password and media unencrypted. KaraBooth uses the system credential store for saved connections.
+
+The initial scan indexes MP4 files recursively. **Refresh Server Folder** updates the catalog. Upcoming requests download and verify their videos in a local cache. KaraBooth reuses the saved copy until the indexed file changes. The cache holds up to 24 GiB and videos can be up to 8 GiB each. **Clear Server Video Cache** removes cached copies, leaving server files, library entries and playlists in place.
+
 ### Dropbox cloud folders
 
-Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
+Open **Preferences → Library & Sources → Search Sources → My Sources** or **Sources → My Sources**. Choose **Connect Dropbox**, approve read access in your browser, then choose a cloud folder and use **Use This Folder**. This works with your Dropbox account directly. To select an existing shared folder, it must already appear in your Dropbox account. KaraBooth indexes MP4 filenames in that folder and its subfolders. Videos up to 1 GiB are supported. Results use the **Dropbox** source.
 
-One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth downloads a temporary copy when a recording starts and clears it after playback. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
+One cloud folder can be selected at a time. **Refresh Folder** picks up additions and removals while preserving existing track IDs and host edits. The folder picker and refresh only read metadata. KaraBooth prepares temporary copies for the next few requests, starting with the staged song and approved requests. Copies are removed after playback or when the song falls outside that lookahead. An internet connection is required. For offline shows, use an imported file under Filesystem instead.
 
-Development builds enable the Dropbox controls when a Dropbox App key is supplied through `KARABOOTH_DROPBOX_APP_KEY` or one line in `dropbox-app-key.txt` beside the profile’s `settings.json`. Configure a scoped app with `files.metadata.read` and `files.content.read` and register `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. Select **Full Dropbox** access during app registration to browse existing shared folders. KaraBooth uses Dropbox’s browser sign-in with PKCE and system credential storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://www.dropbox.com/developers/reference/oauth-guide)
+KaraBooth includes the public Dropbox App key that opens the browser sign-in. For development, set `KARABOOTH_DROPBOX_APP_KEY` or put one line in `dropbox-app-key.txt` beside the profile’s `settings.json` to use your own public App key. Custom apps need `files.metadata.read` and `files.content.read` and both redirect URIs, `http://localhost:48272/dropbox/callback` and `http://localhost:24872/dropbox/callback`. KaraBooth tries the second address if the first port is busy. **Full Dropbox** access lets the app browse existing shared folders. KaraBooth uses PKCE and stores the connection in system-encrypted storage. The App secret stays in the Dropbox console. [Dropbox authorization guide](https://docs.dropboxapi.com/dropbox-api/docs/oauth)
 
-### Dropbox desktop folders
-
-Sign in to the Dropbox desktop app and make the shared folder visible in File Explorer or Finder. In KaraBooth, open **Manage Library Files and Folders → Add Dropbox Desktop Folder…** and select it. KaraBooth reads the folder through the local filesystem using the Dropbox desktop app. It indexes the MP4 filenames and filesystem metadata. Each recording appears under **Filesystem** and goes through the normal queue.
-
-Dropbox fetches an online-only video when Booth opens it to prepare playback. Allow time for Dropbox to download and verify that file. Dropbox controls how long the downloaded copy takes up disk space. Use its online-only command to reclaim the space after a show. Folders excluded from the desktop sync cannot be indexed. For a show with limited connectivity, use Dropbox to make the songs available offline in advance.
-
-Choose the same folder again to add new files. Previously linked paths keep their recording IDs. To remove entries, use the library manager. The media in Dropbox belongs to you and stays in place. Other hosts can choose the same shared folder from their own signed-in Dropbox desktop app.
+Songs added earlier from a Dropbox-synced folder stay in **Filesystem** with their saved paths, recording IDs, playlists and history. They play when the saved files are available. The cloud connection creates its own Dropbox library entries when you select a cloud folder.
 
 ## Catalog and KJ Picks
 
@@ -239,7 +245,7 @@ Choose **Filter → Duets** to show recordings marked with a **Duet** badge. Kar
 
 The unified result list uses the same provider color for the Source label and the 3px left border. Filesystem is purple `#601CE9`, Karaoke Nerds blue `#007bff`, YouTube deep red `#30070d`, and KaraFun pink `#d5167a`. YouTube searches show only songs with an identifiable artist. Right-click any result for the common menu. KaraFun and Party Tyme results appear when you have an eligible account connection.
 
-In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem and the configured Dropbox cloud connection. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
+In **Preferences → Library & Sources → Search Sources**, choose which sources appear in song search. **My Sources** includes Filesystem, Dropbox, Google Drive and FTP / SFTP. The **Sources** switches edit the same search preferences. KaraFun and Party Tyme results use a connected account with playback access. Strict show age restrictions or a version allowlist can limit provider results. See [source status](source-status.md).
 
 Fresh installs can search the shared Karaoke Nerds catalog without a reader configuration file or a bundled secret. Optional private catalog profiles remain supported; an invalid selected private file is reported rather than bypassed. The shared service schedules upstream refreshes centrally. The catalog status reports the latest successful refresh when known. Saved searches can be reused offline. See [shared catalog help](shared-catalog.md).
 
@@ -267,7 +273,7 @@ karabooth-cli open keybindings
 
 These commands return JSON and documented exit codes. For a custom running profile, add `--profile-dir` before the command. The launcher flags `--settings` and `--keybindings` open the desktop directly.
 
-**Allow Local API to change the queue** also lets local scripts add, modify and moderate requests. Use the host interface to control playback. Quitting or disabling the Local API closes the connection. Keep the private connection file on this computer. See [API and CLI details](local-control-api.md).
+**Allow Local API to change the queue** lets authorized local scripts add, modify and moderate requests. **Allow Local API to control playback** enables supported playback and bumper commands. Quitting or disabling the Local API closes the connection. Keep the private connection file on this computer. See [API and CLI details](local-control-api.md).
 
 ## Party Tyme Consumer Premium
 
@@ -276,11 +282,24 @@ Open **Sources → Party Tyme → Sign In to Party Tyme…** and select a privat
 Search and right-click Party Tyme results to add them to the ordinary queue with an optional singer. For a successful empty multiword search, the app retries one word and checks all words against artist and title; a true empty result is shown as no matches, not an error. Preparation starts in the background; its progress and retry are in Sources. Play/Pause, seek, Previous, volume and the singer display use the normal transport. Each start/resume requires a fresh account and recording check, even with cached media. Sign-out stops playback. This consumer path has no separate vocal stems or verified commercial-hosting rights; see [setup and verification](partytyme-consumer-integration.md).
 
 
+## Singa browser turns
+
+1. Open **Sources → Singa → Open Singa in Browser**. Sign in with the Singa account you want to use. Check **Account → Subscription** in Singa if your paid access is missing.
+2. Find the song in Singa. Copy its share link or the song page's address. Paste the final HTTPS Singa song-page URL (for example, `https://singa.com/artists/…/…/…/`) into **Song share link**, and enter the title and artist. Select **Save & Choose Singer** and add the request to the rotation. Saved entries can be found again in the host's Song Library and filtered by Singa.
+3. When the turn is staged, select **Start Singa Turn**. This stops Booth bumper audio, opens the stored song page in the default browser and reserves the singer's turn. In Singa choose the recording version and select **Sing**; use its pop-out presentation window on the singer's screen. Use the provider's own playback, pitch, volume and display controls.
+4. Stop or pause the song in Singa and ensure its player is silent. Back in KaraBooth, choose **Complete Turn**, **Skip Turn** or **Return to Queue** and confirm. Completion records the performance; return preserves the turn. KaraBooth then resumes its ordinary queue handling.
+
+The browser manages authentication and playback. KaraBooth stores the canonical song-page link and manually entered song details, with no credentials, streaming URLs, protected media or lyrics. Use an appropriate Singa account and license for your event. Singa Premium is for private use; see [Singa's browser guide](https://help.singa.com/en/articles/9388797-how-does-the-singa-browser-app-work), [presentation window guide](https://help.singa.com/en/articles/5169076-how-do-i-connect-to-external-display-and-use-the-pop-up-player) and [usage terms](https://singa.com/en/terms/).
+
+No direct provider-catalog search, automated browser transport, automatic Singa starts, live duration, or guest/co-host requests for Singa songs are offered. When a browser song cannot start, return the turn or skip it. If KaraBooth restarts in a Singa turn, check the browser's playback state and finish or return the turn deliberately.
+
 ### Singers and playlists
 
 In **Singers**, right-click a singer or choose their actions button for **Rename Singer**, availability and **Remove from show**. Rename updates the display name on their existing singer record. Queued songs, playlists and points stay assigned to that record, and past performances retain the names recorded at the time. Removal requires confirmation and is blocked until their pending, waiting, staged or playing songs, including duets, are removed or reassigned. It archives their show identity: existing history, playlist ownership and points remain, but the singer no longer appears in new song selections and their remote session and resume access end. A returning person can join again as a new singer.
 
 **Active Singers** lists people who have recently refreshed an open Live Queue page or completed a performance in the last three hours, including duet partners. The most recent check-in or performance appears first. An idle or disconnected phone drops off after about 45 seconds unless the singer has performed recently. Hold and return times continue to control where a singer can enter the rotation. Expand **Inactive Singers** to see older or archived show records.
+
+To permanently remove a singer record from this KaraBooth, open their actions menu and choose **Delete Singer…**. This deletes their personal playlists, points and individual performance history, removes their name from shared performances, and ends access from the current room session. Other performers keep their shared turns. Reassign or remove any pending, queued or staged requests and finish any playing turn before deleting their record. Manage the singer’s KaraBooth account and any permanent co-host access separately.
 
 For duplicate names in a saved show, the earliest singer record keeps its name. Later records receive a numeric suffix, such as **Big Daddy #2**. Each singer keeps their own playlists, queue entries, points, and history.
 
@@ -313,9 +332,17 @@ A report starts when karaoke playback actually advances. Its duration runs from 
 
 Reports are stored on this computer in `show-reports.sqlite` in the app data folder. They persist across app updates and session loads. To back them up, close KaraBooth and copy that file separately from a show snapshot. Earlier playback history has no show-by-show metrics.
 
+## Photo approval
+
+Open **Live Queue → Photos** to manage casts. **Review before display** is the default on launch and for each new show. Choose **Allow live photos** for the current show to let compatible guests send a photo straight to the open Singer Display. Guests see the live-display option before they send. Enabled singer-screen mirrors can also show the photo.
+
+Photos already waiting for approval stay in the review queue. Choose **Review before display** to return to approval and clear a live photo. **Clear Display** removes the current photo at any time. Room Safety reports and blocking remain available.
+
 ## Remote Host Controller
 
 Open **Preferences → Queue & Rooms → Remote Host Controller**. Start Live Queue, then copy the room link and open it on the phone you want to use. Join as a singer. On the desktop, choose **Singers → Grant Co-Host** beside their name. You can grant access for this room or grant permanent access if they joined while signed in to their KaraBooth account. The phone's **Playback** tab appears when the grant is active. The room link only lets someone join as a singer.
+
+To grant access in advance, open **Permanent co-hosts** under **Remote Host Controller**, enter the verified account email, and choose **Grant Permanent Access**. You can add your own verified TPV account for the phone you use to host. Anyone on the list must still sign in and join the room. The grant is saved immediately for this desktop profile and can be revoked in the same panel. The updated relay is required for grants by email.
 
 For the private-network browser controller, open **Advanced private-network controller** in the same Preferences section. Save a separate username and a password of at least 12 characters. Choose the desktop’s private IPv4 address, the HTTPS hostname that resolves to it, a port, and matching TLS certificate and key files. KaraBooth and the controller browser must trust the certificate. **Start Controller** shows the URL. Open it from a phone or other device on that private network and sign in.
 
@@ -323,7 +350,7 @@ The page shows the current song, upcoming rotation, and pending requests. It can
 
 ## Event Logs and cache details
 
-Open **Help → View Logs** or **Window → Show Event Logs** to see recent queue, playback, download, room and application events. Filter by severity or search for a singer, title or event. Live Queue requests are labeled by how they arrived. Recent entries stay in the local profile and can include singer names and song details.
+Open **Help → View Logs** or **Window → Show Event Logs** to see recent queue, playback, download, room and application events. Filter by severity or search for a singer, title, source or event. Playback failures report what happened and use the **Source** column when the recording is known. Live Queue requests are labeled by how they arrived. Recent entries stay in the local profile and can include singer names and song details.
 
 Use **View In Settings** or **Show Files** when a Karaoke Nerds batch ends. **View Details** filters the Event Logs to that batch when it reports unmatched selections or other exceptions.
 

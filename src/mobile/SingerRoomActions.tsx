@@ -2,30 +2,49 @@ import React, { useState } from 'react';
 import { IonButton, IonIcon, IonItem, IonLabel, IonList, IonNote } from '@ionic/react';
 import { chevronForwardOutline, imagesOutline, musicalNotesOutline, pulseOutline, starOutline, timeOutline } from 'ionicons/icons';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
-import type { GuestView, SingerClient, Song } from '../remote/client';
-import { prepareGuestPhoto } from '../remote/photo';
+import { canSubmitGuestPhoto, type GuestView, type SingerClient, type Song } from '../remote/client';
+import { guestPhotoInstruction, prepareGuestPhoto } from '../remote/photo';
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 
 type Props = { client: SingerClient; view: GuestView; listen: (view: GuestView) => void };
+export type SingerSongReference = Pick<Song, 'title' | 'artist' | 'source' | 'recordingId'> & { id?: string; roomId?: string };
+export type OpenSingerSong = (reference: SingerSongReference, opener: HTMLButtonElement) => void;
 
-export function SingerRequests({ client, view, listen, names }: Props & { names: ReadonlyMap<string, Song> }) {
+export function SingerRequests({ client, view, listen, names, onOpenSong }: Props & {
+  names: ReadonlyMap<string, Song>;
+  onOpenSong?: OpenSingerSong;
+}) {
   const locked = view.busy || view.uncertain || view.connection !== 'live';
   const requests = view.snapshot?.requests ?? [];
   return <section className="singer-catalog-group">
     <h2>My Requests</h2>
     {view.uncertain && <div className="singer-inline-actions">
-      <button type="button" className="singer-secondary-action" disabled={view.busy} onClick={() => void client.checkOutcome(listen)}>Check Request Outcome</button>
+      <button type="button" className="singer-secondary-action" disabled={view.busy || view.connection !== 'live'} onClick={() => void client.checkOutcome(listen)}>Check Request Outcome</button>
       {view.retryAvailable && <button type="button" className="singer-secondary-action"
-        disabled={view.busy} onClick={() => void client.retryPending(listen)}>Retry Original Request</button>}
+        disabled={view.busy || view.connection !== 'live'} onClick={() => void client.retryPending(listen)}>Retry Original Request</button>}
     </div>}
     {requests.length > 0 ? <ul className="mobile-songs">
       {requests.map(request => {
         const song = names.get(request.versionId);
-        const status = request.status === 'accepted' || request.status === 'staged' ? 'Queued' : request.status;
+        const title = request.title ?? song?.title ?? 'Song Request';
+        const artist = request.artist || song?.artist || '';
+        const status = ({ pending: 'Awaiting approval', accepted: 'Queued', staged: 'Ready for stage', playing: 'On stage',
+          completed: 'Completed', skipped: 'Skipped', removed: 'Removed by host', rejected: 'Declined by host', withdrawn: 'Withdrawn' })[request.status];
+        const description = <>
+          <strong>{title}</strong>
+          {artist && <span>{artist}</span>}
+          <span className="singer-request-status" data-status={request.status}>{status}{view.connection !== 'live' && ' · Last seen'}</span>
+        </>;
         return <li key={request.id} className="mobile-song">
-          <div><strong>{request.title ?? song?.title ?? 'Song Request'}</strong>
-            {(request.artist || song?.artist) && <span>{request.artist || song?.artist}</span>}
-            <span className="singer-request-status">{status}</span></div>
+          <div>
+            {onOpenSong ? <button type="button" className="singer-song-link singer-request-song"
+              aria-label={'Song details for ' + title + (artist ? ' by ' + artist : '') + ' · ' + status}
+              onClick={event => onOpenSong({ id: request.versionId, title, artist, source: song?.source,
+                recordingId: song?.recordingId }, event.currentTarget)}>
+              <span className="singer-request-song-copy">{description}</span>
+              <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
+            </button> : description}
+          </div>
           {['pending', 'accepted', 'staged'].includes(request.status) &&
             <button type="button" className="singer-destructive-action" disabled={locked} onClick={() => void client.withdraw(request.id, listen)}>Withdraw</button>}
         </li>;
@@ -74,8 +93,8 @@ export function SingerRoomActions({ client, view, listen, openPhoto }: Props & {
         <button type="submit" className="singer-primary-action" disabled={locked}>Send Suggestion</button>
       </form>
     </SingerSettingsDisclosure>
-    {snapshot.photoEnabled && <IonItem className="singer-settings-row" button lines="none" detail detailIcon={chevronForwardOutline}
-      aria-haspopup="dialog" disabled={locked} onClick={openPhoto}>
+    {canSubmitGuestPhoto(snapshot) && <IonItem className="singer-settings-row" button lines="none" detail detailIcon={chevronForwardOutline}
+      aria-haspopup="dialog" disabled={locked || snapshot.roomRules?.acceptedAt === null} onClick={openPhoto}>
       <IonIcon icon={imagesOutline} slot="start" aria-hidden="true" /><IonLabel>Cast Photo</IonLabel>
     </IonItem>}
   </IonList>;
@@ -85,20 +104,31 @@ export function SingerPhotoSubmission({ client, view, listen, standalone = false
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
-  if (!view.snapshot?.photoEnabled) return null;
-  const locked = view.busy || view.uncertain || view.connection !== 'live';
+  if (!canSubmitGuestPhoto(view.snapshot)) return null;
+  const photoLive = view.snapshot?.photoLive === true;
+  const locked = view.busy || view.uncertain || view.connection !== 'live' || view.snapshot?.roomRules?.acceptedAt === null;
+  const sendPhoto = (live: boolean) => {
+    if (!photo || photoBusy || locked) return;
+    setPhotoError('');
+    setPhotoBusy(true);
+    void prepareGuestPhoto(photo).then(data => client.sendPhoto(data, listen, live))
+      .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
+      .finally(() => setPhotoBusy(false));
+  };
   const form = <form onSubmit={event => {
         event.preventDefault();
-        if (!photo || photoBusy) return;
-        setPhotoError('');
-        setPhotoBusy(true);
-        void prepareGuestPhoto(photo).then(data => client.sendPhoto(data, listen))
-          .catch(error => setPhotoError(error instanceof Error ? error.message : 'Could not prepare the photo.'))
-          .finally(() => setPhotoBusy(false));
+        sendPhoto(false);
       }}>
-        <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" onChange={event => setPhoto(event.currentTarget.files?.[0] ?? null)} /></label>
-        <IonButton type="submit" className="singer-ion-action" expand={standalone ? 'block' : undefined} shape="round"
-          disabled={locked || photoBusy || !photo}>{photoBusy ? 'Preparing…' : 'Send Photo'}</IonButton>
+        <p>{guestPhotoInstruction(photoLive)}</p>
+        <label>JPEG or PNG<input type="file" accept="image/jpeg,image/png" disabled={locked || photoBusy}
+          onChange={event => setPhoto(event.currentTarget.files?.[0] ?? null)} /></label>
+        <div className="singer-photo-actions">
+          {photoLive && <IonButton type="button" className="singer-ion-action" expand="block" shape="round"
+            disabled={locked || photoBusy || !photo} onClick={() => sendPhoto(true)}>Show on Screen</IonButton>}
+          <IonButton type="submit" className="singer-ion-action" expand="block" shape="round"
+            fill={photoLive ? 'outline' : undefined} disabled={locked || photoBusy || !photo}>Send for Review</IonButton>
+        </div>
+        {photoBusy && <p role="status">Preparing and sending photo…</p>}
         {photoError && <p role="alert">{photoError}</p>}
       </form>;
   return standalone ? form : <details><summary>Send a Photo to the Screen</summary>{form}</details>;

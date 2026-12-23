@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { visibleVersions, type BlacklistSettings, type ShowState, type Version } from '../domain';
 import type { SourceId } from '../domain/settings';
+import { isGuestSource } from '../domain/guest-sources';
 import { recordingKeyFor, type RecordingKey } from '../domain/song-rating';
 import { compileSongBlacklist } from '../domain/song-blacklist';
-import { sourceForVersion } from '../domain/source-visibility';
+import { guestSourceForVersion, sourceForVersion } from '../domain/source-visibility';
 import type { Song } from '../remote/client';
 import { karaFunCatalogNumber } from '../domain/karafun';
 import { karaokeBrand, karaokeTrackCode } from '../domain/karaoke-brand';
 import { libraryDate, libraryDuration, type LibraryResultMetadata } from '../domain/library-result-fields';
 import { capturedMetadataValue } from '../domain/metadata';
-import { projectSongMetadata, PROVIDER_RECORDING_METADATA, type GuestSongMetadata } from '../domain/guest-song-metadata';
+import { karaokeNerdsSongMetadata, projectSongMetadata, PROVIDER_RECORDING_METADATA, type GuestSongMetadata } from '../domain/guest-song-metadata';
+import type { LocalCatalogResult } from './karaokenerds-local-browser';
 
 export type RemoteCatalogSource = 'karaokenerds' | 'youtube' | 'karafun' | 'partytyme';
 export type RemoteCatalogTrack = Pick<Version, 'artist' | 'title' | 'rating' | 'discoveryOrigin'> & {
@@ -25,6 +27,22 @@ export type RemoteCatalogProviders = {
   localMetadata?(id: string): LibraryResultMetadata | undefined;
   localAddedDates?(): { revision: number; get(id: string): string | undefined };
 };
+
+export function guestKaraokeNerdsPage(result: LocalCatalogResult, cursor: string | null): { tracks: RemoteCatalogTrack[]; nextCursor: string | null } {
+  // A fresh search can skip an absent local catalog. Losing a catalog while
+  // paging must still fail so callers cannot append to an invalid result set.
+  if (cursor === null && (result.status === 'missing' || result.status === 'uninitialized')) {
+    return { tracks: [], nextCursor: null };
+  }
+  if (result.status !== 'ready') throw new Error('Karaoke Nerds search is unavailable.');
+  const tracks: RemoteCatalogTrack[] = result.tracks.flatMap(track => track.youtubeId
+    ? [{ title: track.title, artist: track.artist, rating: 'unrated', discoveryOrigin: 'karaokenerds',
+      metadata: karaokeNerdsSongMetadata(track),
+      source: { provider: 'youtube', videoId: track.youtubeId,
+        ...(track.brandSlug && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(track.brandSlug) ? { brandSlug: track.brandSlug } : {}) } }]
+    : []);
+  return { tracks, nextCursor: result.nextCursor ?? null };
+}
 
 const SEARCH_SOURCES: RemoteCatalogSource[] = ['karaokenerds', 'karafun', 'partytyme', 'youtube'];
 const SEARCH_DEADLINE_MS = 5_000;
@@ -44,8 +62,20 @@ export function guestCatalogDateAdded(version: Version, local?: LibraryResultMet
     libraryDate(capturedMetadataValue(version.metadataFields, 'date added'));
 }
 
+/** Imported metadata predates the guest wire limits. Keep the saved identity
+ * and project only bounded display text so one malformed filename cannot
+ * make every guest snapshot or catalog page invalid. */
+export function guestCatalogText(value: string, limit: number, fallback = ''): string {
+  if (safeText(value) && value.length <= limit && (!fallback || value.trim())) return value;
+  return value.replace(/[\x00-\x1f\x7f\ufffd]/gu, ' ').trim().slice(0, limit) || fallback;
+}
+
+export function guestCatalogIdentity(version: Pick<Version, 'id' | 'title' | 'artist'>): Pick<Song, 'id' | 'title' | 'artist'> {
+  return { id: version.id, title: guestCatalogText(version.title, 500, 'Unknown song'), artist: guestCatalogText(version.artist, 500) };
+}
+
 export function guestCatalogSong(version: Version, local?: LibraryResultMetadata): Song {
-  const { source, id, title, artist, rating } = version;
+  const { source, rating } = version;
   const recordingId = recordingKeyFor(source);
   const capture = (name: string) => capturedMetadataValue(version.metadataFields, name);
   const branded = source?.provider === 'karafun' || source?.provider === 'partytyme' ? PROVIDER_RECORDING_METADATA[source.provider] : undefined;
@@ -69,7 +99,7 @@ export function guestCatalogSong(version: Version, local?: LibraryResultMetadata
     releaseYear: Number(capture('release year')), isDuet: version.isDuet,
     explicit: rating === 'explicit' ? true : rating === 'clean' ? false : undefined,
   });
-  return { id, title, artist, source: sourceForVersion(version), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
+  return { ...guestCatalogIdentity(version), ...(source?.provider !== 'singa' ? { source: guestSourceForVersion(version) } : {}), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
 }
 
 const safeText = (value: string) => typeof value === 'string' && value.length <= 500 && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
@@ -92,7 +122,7 @@ export class RemoteCatalog {
 
   constructor(private readonly providers: RemoteCatalogProviders, private readonly now: () => number) {}
 
-  sources(): SourceId[] { return this.providers.sources(); }
+  sources(): SourceId[] { return this.providers.sources().filter(isGuestSource); }
 
   savedSong(version: Version): Song {
     return guestCatalogSong(version, !version.source ? this.providers.localMetadata?.(version.id) : undefined);
@@ -108,9 +138,9 @@ export class RemoteCatalog {
       .map(source => [source, this.providers.generation(source)])]);
   }
 
-  pagesKaraokeNerds(state: ShowState): boolean {
+  pagesKaraokeNerds(state: ShowState, source?: SourceId): boolean {
     return !!this.providers.pageKaraokeNerds && this.sources().includes('karaokenerds') &&
-      state.policy.includeVersionIds === null && !state.policy.ageRestricted;
+      (source === undefined || source === 'karaokenerds') && state.policy.includeVersionIds === null && !state.policy.ageRestricted;
   }
 
   private candidates(tracks: RemoteCatalogTrack[], source: RemoteCatalogSource, generation: string): Candidate[] {
@@ -140,12 +170,13 @@ export class RemoteCatalog {
     return beforeAbort(pending, signal);
   }
 
-  async search(query: string, state: ShowState): Promise<Candidate[]> {
+  async search(query: string, state: ShowState, sourceFilter?: SourceId): Promise<Candidate[]> {
     if (query.trim().length < 2 || state.policy.includeVersionIds !== null) return [];
     const available = new Set(this.sources());
-    const sources = SEARCH_SOURCES.filter(source => available.has(source) && (source !== 'karaokenerds' || !this.providers.pageKaraokeNerds) &&
+    const sources = SEARCH_SOURCES.filter(source => (sourceFilter === undefined || source === sourceFilter) &&
+      available.has(source) && (source !== 'karaokenerds' || !this.providers.pageKaraokeNerds) &&
       (!state.policy.ageRestricted || source === 'karafun')).map(source => ({ source, generation: this.providers.generation(source) }));
-    const key = JSON.stringify([query.trim(), sources, state.policy.ageRestricted]);
+    const key = JSON.stringify([query.trim(), sourceFilter, sources, state.policy.ageRestricted]);
     const cached = this.cache.get(key);
     if (cached && cached.expiry > this.now()) return cached.candidates;
     const pending = this.pending.get(key);
@@ -164,7 +195,7 @@ export class RemoteCatalog {
       deadline = setTimeout(() => { abort.abort(); resolve(collect()); }, SEARCH_DEADLINE_MS);
     });
     const operation = Promise.race([work, timeout]).then(candidates => {
-      if (candidates.length) {
+      if (candidates.length && completed.size === sources.length) {
         this.cache.delete(key);
         this.cache.set(key, { candidates, expiry: this.now() + SEARCH_CACHE_MS });
         while (this.cache.size > MAX_SEARCH_CACHE) this.cache.delete(this.cache.keys().next().value!);
@@ -191,7 +222,7 @@ export class RemoteCatalog {
       const key = recordingKeyFor(track.source)!;
       const existing = exact.get(key);
       if (existing === undefined) return state.policy.includeVersionIds === null;
-      return !!existing && sourceForVersion(existing) === source && visible.has(existing.id);
+      return !!existing && /^[A-Za-z0-9_-]{8,128}$/.test(existing.id) && guestSourceForVersion(existing) === source && visible.has(existing.id);
     });
   }
 

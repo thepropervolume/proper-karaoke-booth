@@ -1,10 +1,16 @@
 import type { GuestSnapshot } from '../remote/client';
+import { playbackDeferralMessage } from '../remote/playback-deferral';
 import type { GuestRotationEntry } from '../domain/guest-stage';
 import type { DiscoveredRoom } from './discovery';
+import type { SingerInboxKind } from '../domain/singer-inbox';
 
-export type SingerNoticePreferences = { enabled: boolean; turn: 0 | 1 | 2 | 3; nearby: boolean; ready: boolean };
-export const DEFAULT_SINGER_NOTICE_PREFERENCES: SingerNoticePreferences = { enabled: false, turn: 2, nearby: false, ready: true };
+export type SingerNoticePreferences = { enabled: boolean; turn: 0 | 1 | 2 | 3; nearby: boolean; ready: boolean; favoriteRooms?: boolean };
+export const DEFAULT_SINGER_NOTICE_PREFERENCES: SingerNoticePreferences = { enabled: false, turn: 2, nearby: false, ready: true, favoriteRooms: false };
 export type SingerNotice = { title: string; body: string };
+export type SingerNoticeDetail = SingerNotice & {
+  kind: SingerInboxKind; key: string; requestId?: string; position?: number; roomInstance?: string;
+};
+const plainNotice = ({ title, body }: SingerNoticeDetail): SingerNotice => ({ title, body });
 export type SingerNoticeInvitation = 'waiting' | 'pending' | 'offered' | 'seen' | 'dismissed';
 type Sample = {
   snapshot?: GuestSnapshot | null;
@@ -31,7 +37,7 @@ export function parseSingerNoticePreferences(value: string | null): SingerNotice
     const data: unknown = value ? JSON.parse(value) : null;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { ...DEFAULT_SINGER_NOTICE_PREFERENCES };
     const prefs = data as Record<string, unknown>;
-    return { enabled: prefs.enabled === true, nearby: prefs.nearby === true, ready: prefs.ready !== false,
+    return { enabled: prefs.enabled === true, nearby: prefs.nearby === true, ready: prefs.ready !== false, favoriteRooms: prefs.favoriteRooms === true,
       turn: prefs.turn === 0 || prefs.turn === 1 || prefs.turn === 2 || prefs.turn === 3 ? prefs.turn : DEFAULT_SINGER_NOTICE_PREFERENCES.turn };
   } catch { return { ...DEFAULT_SINGER_NOTICE_PREFERENCES }; }
 }
@@ -61,8 +67,13 @@ export class SingerNoticeTracker {
   private readonly reminded = new Set<string>();
   private readonly preparedSeen = new Set<string>();
   private readonly knownFulfillments = new Set<string>();
+  private readonly knownPlaybackDeferrals = new Set<string>();
 
   observe(sample: Sample, prefs: SingerNoticePreferences): SingerNotice[] {
+    return this.observeDetailed(sample, prefs).map(plainNotice);
+  }
+
+  observeDetailed(sample: Sample, prefs: SingerNoticePreferences): SingerNoticeDetail[] {
     if (!sample.joined) this.clearShow();
     if (!sample.active) {
       // A resumed app establishes a new discovery baseline. No Wi-Fi alert is
@@ -82,9 +93,10 @@ export class SingerNoticeTracker {
     this.reminded.clear();
     this.preparedSeen.clear();
     this.knownFulfillments.clear();
+    this.knownPlaybackDeferrals.clear();
   }
 
-  private nearbyNotices(rooms: readonly DiscoveredRoom[], prefs: SingerNoticePreferences): SingerNotice[] {
+  private nearbyNotices(rooms: readonly DiscoveredRoom[], prefs: SingerNoticePreferences): SingerNoticeDetail[] {
     const fresh: DiscoveredRoom[] = [];
     for (const room of rooms) {
       if (room.method !== 'bonjour' || this.nearbySeen.has(room.instance)) continue;
@@ -93,10 +105,11 @@ export class SingerNoticeTracker {
     }
     this.sampledNearby = true;
     if (!prefs.enabled || !prefs.nearby || !fresh.length) return [];
-    return [{ title: 'Karaoke Room Nearby', body: fresh.length === 1 ? displayLabel(fresh[0].name) + ' is open.' : fresh.length + ' karaoke rooms are open nearby.' }];
+    return [{ kind: 'nearby-room', key: JSON.stringify(fresh.map(room => room.instance).sort()), title: 'Karaoke Room Nearby',
+      body: fresh.length === 1 ? displayLabel(fresh[0].name) + ' is open.' : fresh.length + ' karaoke rooms are open nearby.' }];
   }
 
-  private roomNotices(snapshot: GuestSnapshot, prefs: SingerNoticePreferences): SingerNotice[] {
+  private roomNotices(snapshot: GuestSnapshot, prefs: SingerNoticePreferences): SingerNoticeDetail[] {
     const stage = snapshot.stage;
     if (!stage) return [];
     const show = JSON.stringify([snapshot.showId, snapshot.hostEpoch, snapshot.singerId]);
@@ -110,7 +123,15 @@ export class SingerNoticeTracker {
     this.revision = snapshot.revision;
     this.serverTime = snapshot.serverNowMs ?? -1;
     const rows = stage.queue.filter((row): row is OwnRow => typeof row.ownRequestId === 'string');
-    const available: string[] = [];
+    const available: string[] = [], availableIds: string[] = [], deferrals: string[] = [];
+    let deferred = 0;
+    for (const request of stage.playbackDeferrals ?? []) {
+      const key = JSON.stringify([request.requestId, request.revision]);
+      if (request.revision > snapshot.revision || this.knownPlaybackDeferrals.has(key)) continue;
+      recordBounded(this.knownPlaybackDeferrals, key);
+      deferred++;
+      deferrals.push(key);
+    }
     const prepared: OwnRow[] = [];
     for (const row of rows) {
       if (row.status === 'queued' && this.previous.get(row.ownRequestId)?.status === 'preparing' && !this.preparedSeen.has(row.ownRequestId)) {
@@ -121,25 +142,58 @@ export class SingerNoticeTracker {
     for (const request of stage.fulfilledSuggestions ?? []) {
       if (this.knownFulfillments.has(request.id)) continue;
       recordBounded(this.knownFulfillments, request.id);
-      if (!baseline) available.push(request.title);
+      if (!baseline) { available.push(request.title); availableIds.push(request.id); }
     }
     const next = rows.find(row => row.status === 'queued');
     const prior = next && this.previous.get(next.ownRequestId);
     this.previous = new Map(rows.map(row => [row.ownRequestId, row]));
     if (baseline || !prefs.enabled) return [];
-    const notices: SingerNotice[] = [];
+    const notices: SingerNoticeDetail[] = [];
+    if (deferred) notices.push({ kind: 'playback-deferral', key: JSON.stringify(deferrals.sort()), title: 'Song Moved Later', body: playbackDeferralMessage(deferred) });
     const approaching = next && prefs.turn > 0 && next.position <= prefs.turn && !this.reminded.has(next.ownRequestId) &&
       (!prior || prior.position > prefs.turn || prior.status === 'preparing');
     if (approaching && next) {
       recordBounded(this.reminded, next.ownRequestId);
-      notices.push({ title: next.position === 1 ? 'You’re Up Next' : 'Your Turn is Coming Up', body:
+      notices.push({ kind: 'my-turn', key: next.ownRequestId, requestId: next.ownRequestId, position: next.position,
+        title: next.position === 1 ? 'You’re Up Next' : 'Your Turn is Coming Up', body:
         next.position === 1 ? displayLabel(next.title) + ' is next in the queue.' :
           displayLabel(next.title) + ' is #' + next.position + ' in the upcoming queue.' });
     }
     if (prefs.ready) {
-      available.push(...prepared.filter(row => !approaching || row.ownRequestId !== next?.ownRequestId).map(row => row.title));
-      if (available.length) notices.push({ title: 'Song Request Available', body: nameReady(available) });
+      for (const row of prepared) if (!approaching || row.ownRequestId !== next?.ownRequestId) {
+        available.push(row.title);
+        availableIds.push(row.ownRequestId);
+      }
+      if (available.length) notices.push({ kind: 'request-ready', key: JSON.stringify(availableIds.sort()),
+        title: 'Song Request Available', body: nameReady(available) });
     }
     return notices;
+  }
+}
+
+export type FavoriteRoom = { slug: string; name: string };
+export type FavoriteRoomObservation = FavoriteRoom & { instance: string | null };
+
+/** Only authoritative open/closed observations are passed here. A network
+ * error is not a closure. Baseline after visibility or favorites changes. */
+export class FavoriteRoomNoticeTracker {
+  private readonly previous = new Map<string, string | null>();
+
+  reset() { this.previous.clear(); }
+
+  observe(observation: FavoriteRoomObservation): SingerNotice | undefined {
+    const notice = this.observeDetailed(observation);
+    return notice && plainNotice(notice);
+  }
+
+  observeDetailed(observation: FavoriteRoomObservation): SingerNoticeDetail | undefined {
+    const { slug, name, instance } = observation;
+    const known = this.previous.has(slug);
+    const old = this.previous.get(slug);
+    this.previous.set(slug, instance);
+    if (known && instance && old !== instance) {
+      return { kind: 'favorite-room', key: instance, roomInstance: instance,
+        title: 'Favorite Karaoke Room Open', body: displayLabel(name) + ' is open.' };
+    }
   }
 }

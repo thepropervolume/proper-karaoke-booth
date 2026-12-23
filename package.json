@@ -1,6 +1,6 @@
 {
   "name": "proper-karaoke-booth",
-  "version": "0.10.45",
+  "version": "1.1.0",
   "private": true,
   "description": "Local-first karaoke host and singer display",
   "main": "dist/main/index.cjs",
@@ -25,7 +25,8 @@
     "@ionic/react": "9.0.13",
     "@peculiar/asn1-schema": "3.0.0",
     "@peculiar/x509": "3.1.0",
-    "@thepropervolume/karaoke-core": "file:vendor/thepropervolume-karaoke-core-0.1.3.tgz",
+    "@thepropervolume/karaoke-core": "file:vendor/thepropervolume-karaoke-core-0.1.4.tgz",
+    "basic-ftp": "6.2.6",
     "ionicons": "8.1.1",
     "mqtt": "5.17.0",
     "multicast-dns": "7.2.5",
@@ -36,6 +37,7 @@
     "react-dom": "^19.3.1",
     "reflect-metadata": "0.2.2",
     "saxes": "6.0.0",
+    "ssh2": "1.17.0",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {
@@ -44,8 +46,9 @@
     "@types/qrcode": "1.5.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/ssh2": "1.15.6",
     "@types/yauzl": "^3.4.0",
-    "electron": "^45.2.3",
+    "electron": "^45.8.1",
     "electron-builder": "26.18.0",
     "esbuild": "^0.28.2",
     "marked": "18.2.1",
@@ -53,7 +56,7 @@
     "sass": "^1.108.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "vite": "^8.3.6"
+    "vite": "^8.3.7"
   },
   "author": {
     "name": "The Proper Volume"

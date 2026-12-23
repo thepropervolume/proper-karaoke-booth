@@ -2,6 +2,16 @@
 export const MAX_PHOTO_BYTES = 256 * 1024;
 export const MAX_PHOTO_DATA_URL = 4 * Math.ceil(MAX_PHOTO_BYTES / 3) + 'data:image/jpeg;base64,'.length;
 export const MAX_PHOTO_BODY_BYTES = MAX_PHOTO_DATA_URL + 2048;
+export const PHOTO_REVIEW_HEADER = 'x-tpv-photo-review';
+export const PHOTO_LIVE_HEADER = 'x-tpv-photo-live';
+export const PHOTO_LIVE_HOST_HEADER = 'x-tpv-photo-live-host';
+
+export type HostPhotoReviewState = {
+  reviewRequired: boolean;
+  pending: { id: string; singer: string; dataUrl: string; expiresAt: number }[];
+  showing: boolean;
+  presenting: boolean;
+};
 
 /** The guest client converts JPEG and PNG files to JPEG before sending. */
 export function validPhotoDataUrl(value: unknown): value is string {

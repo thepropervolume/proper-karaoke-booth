@@ -42,6 +42,29 @@ export class Collections {
     }
   }
 
+  /** Remove only this owner and performer; keep other singers' shared turns. */
+  deleteSinger(singerId: string, singers: readonly { id: string; name: string }[]): void {
+    this.assertWritable();
+    this.db.prepare('DELETE FROM playlist_items WHERE playlist_id IN (SELECT id FROM playlists WHERE singer_id = ?)').run(singerId);
+    this.db.prepare('DELETE FROM playlists WHERE singer_id = ?').run(singerId);
+    const turns = this.db.prepare(`SELECT generation_id AS generation, singer_id AS primarySinger FROM performance_history
+      WHERE singer_id = ? OR generation_id IN (SELECT generation_id FROM performance_singers WHERE singer_id = ?)`)
+      .all(singerId, singerId) as { generation: string; primarySinger: string | null }[];
+    this.db.prepare('DELETE FROM performance_singers WHERE singer_id = ?').run(singerId);
+    const partners = this.db.prepare('SELECT singer_id AS id FROM performance_singers WHERE generation_id = ? ORDER BY rowid');
+    const remove = this.db.prepare('DELETE FROM performance_history WHERE generation_id = ?');
+    const removePartner = this.db.prepare('DELETE FROM performance_singers WHERE generation_id = ? AND singer_id = ?');
+    const update = this.db.prepare('UPDATE performance_history SET singer_id = ?, singer = ? WHERE generation_id = ?');
+    const names = new Map(singers.map(singer => [singer.id, singer.name]));
+    for (const { generation, primarySinger } of turns) {
+      const remaining = (partners.all(generation) as { id: string }[]).map(({ id }) => id);
+      if (primarySinger && primarySinger !== singerId) remaining.unshift(primarySinger);
+      if (!remaining.length) { remove.run(generation); continue; }
+      removePartner.run(generation, remaining[0]);
+      update.run(remaining[0], remaining.map(id => names.get(id) ?? 'Singer').join(' & '), generation);
+    }
+  }
+
   snapshot(): CollectionsSnapshot {
     const playlists = this.db.prepare('SELECT id, name, singer_id AS singerId FROM playlists ORDER BY rowid').all() as unknown as Playlist[];
     const items = this.db.prepare('SELECT playlist_id AS playlistId, version_id AS versionId FROM playlist_items ORDER BY rowid').all() as unknown as PlaylistItem[];

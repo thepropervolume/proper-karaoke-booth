@@ -37,7 +37,10 @@ try{
  await host.getByRole('button',{name:'Copy Link',exact:true}).click();assert.equal(await app.evaluate(()=>globalThis.qaCopiedSingerLink),link);
  browser=await chromium.launch({executablePath:chrome,headless:true});const context=await browser.newContext();
  const singer=await context.newPage();await singer.goto(link,{waitUntil:'domcontentloaded',timeout:30000});
- await singer.getByLabel('Your name').fill('Internet QA Singer');await singer.getByRole('button',{name:'Join the show',exact:true}).click();
+ await singer.getByLabel('Your name').fill('Internet QA Singer');
+ const rules=singer.getByRole('checkbox',{name:'I agree to the Room Rules',exact:true});
+ if(await rules.isVisible())await rules.check();
+ await singer.getByRole('button',{name:'Join the show',exact:true}).click();
  await singer.getByText('Hello, Internet QA Singer!',{exact:true}).waitFor({timeout:30000});
  let loseReply=true;
  await context.route('**/guest/request',async route=>{if(loseReply){loseReply=false;const received=await route.fetch({maxRedirects:0});assert.equal(received.status(),200);await route.abort('failed');}else await route.continue();});

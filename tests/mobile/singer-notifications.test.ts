@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GuestRotationEntry, GuestSongFulfillment } from '../../src/domain/guest-stage';
 import type { DiscoveredRoom } from '../../src/mobile/discovery';
-import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker,
+import { advanceSingerNoticeInvitation, parseSingerNoticePreferences, SingerNoticeTracker, FavoriteRoomNoticeTracker,
   type SingerNoticePreferences } from '../../src/mobile/singer-notifications';
 import type { GuestSnapshot } from '../../src/remote/client';
 
@@ -43,6 +43,24 @@ test('room notices ignore stale snapshots, prior fulfillments, and repeated prep
   assert.deepEqual(observe(nextRoom), []);
 });
 
+test('private playback deferral alerts are fresh, once per deferral, and opt in', () => {
+  const tracker = new SingerNoticeTracker();
+  const observe = (revision: number, deferredAt: number, enabled = true) => {
+    const current = snapshot(revision);
+    current.stage!.playbackDeferrals = [{ requestId: 'my-request', revision: deferredAt }];
+    return tracker.observe({ snapshot: current, joined: true, nearby: [], active: true }, { ...preferences, enabled });
+  };
+  const notice = { title: 'Song Moved Later', body: 'Your song couldn’t play and was moved later in the rotation. You can choose another song.' };
+  assert.deepEqual(observe(5, 4), []);
+  assert.deepEqual(observe(6, 6), [notice]);
+  assert.deepEqual(observe(7, 6), []);
+  assert.deepEqual(observe(5, 5), []);
+  assert.deepEqual(observe(8, 100), []);
+  assert.deepEqual(observe(9, 9, false), []);
+  assert.deepEqual(observe(10, 9), []);
+  assert.deepEqual(observe(11, 11), [notice]);
+});
+
 test('nearby alerts require fresh visible Bonjour results, permission opt-in, and a new room instance', () => {
   const tracker = new SingerNoticeTracker();
   const room = (instance: string, method: DiscoveredRoom['method'] = 'bonjour'): DiscoveredRoom =>
@@ -63,9 +81,9 @@ test('nearby alerts require fresh visible Bonjour results, permission opt-in, an
 test('invalid notification preferences cannot enable device alerts', () => {
   assert.equal(parseSingerNoticePreferences('{broken').enabled, false);
   assert.deepEqual(parseSingerNoticePreferences('{"enabled":"yes","turn":9,"nearby":true,"ready":false}'),
-    { enabled: false, turn: 2, nearby: true, ready: false });
+    { enabled: false, turn: 2, nearby: true, ready: false, favoriteRooms: false });
   assert.deepEqual(parseSingerNoticePreferences('{"enabled":true,"turn":0,"nearby":true,"ready":false}'),
-    { enabled: true, turn: 0, nearby: true, ready: false });
+    { enabled: true, turn: 0, nearby: true, ready: false, favoriteRooms: false });
 });
 
 test('the native invitation waits for the first valid nearby room or live singer join', () => {
@@ -91,4 +109,17 @@ test('the invitation defers unseen offers and never reopens after it was seen or
   assert.equal(advanceSingerNoticeInvitation('seen', joined, true), 'seen');
   assert.equal(advanceSingerNoticeInvitation('seen', joined, false), 'dismissed');
   assert.equal(advanceSingerNoticeInvitation('dismissed', joined, true), 'dismissed');
+});
+
+test('favorite room transitions alert only on a verified new opening', () => {
+  const tracker = new FavoriteRoomNoticeTracker();
+  const room = { slug: 'favorite-room', name: 'Favorite Room' };
+  assert.equal(tracker.observe({ ...room, instance: 'one' }), undefined);
+  assert.equal(tracker.observe({ ...room, instance: 'one' }), undefined);
+  assert.equal(tracker.observe({ ...room, instance: null }), undefined);
+  assert.deepEqual(tracker.observe({ ...room, instance: 'two' }),
+    { title: 'Favorite Karaoke Room Open', body: 'Favorite Room is open.' });
+  assert.equal(tracker.observe({ ...room, instance: 'two' }), undefined);
+  tracker.reset();
+  assert.equal(tracker.observe({ ...room, instance: 'three' }), undefined);
 });

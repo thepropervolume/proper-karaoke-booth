@@ -19,6 +19,7 @@ Copy the two publisher scripts and the page generator with their required layout
 /opt/tpv-booth-releases/
   release-command.py
   publish-release.mjs
+  beta-web.mjs
   scripts/
     release-artifacts.mjs
     render-downloads.mjs
@@ -43,6 +44,25 @@ A failed upload leaves no completed batch for that platform. Attempts expire aft
 The private publisher umask also applies to newly created archive directories. The publish step explicitly sets the public archive root and validated version directories to mode `0755`. During a release check, verify anonymous GET for an older archive and confirm that its retired installer returns HTTP 404.
 
 On Linux, run `python3 deploy/booth-downloads/test-release-command.py -v` with Node on `PATH` to exercise a complete scratch publication. The tests also cover mixed attempts, conflicting commits and rejected commands and archive paths.
+
+## Beta previews
+
+Preview packages retain a unique numeric installer build version. A beta tag such as `v1.0.0-beta.1` is recorded in the release manifest with `channel: "beta"`. The dedicated public path is `/booth/beta/vVERSION/`, with a landing page at `/booth/beta/`. The regular landing page links to this preview channel when it exists. Regular latest aliases, updater feeds, retention and archived releases continue to use the existing numeric version root.
+
+Provision `/srv/tpv-booth-releases/beta-incoming` and `/srv/tpv-booth-releases/beta-gallery-incoming` for the existing release publisher account, both mode `0700`. Use the existing restricted SSH key and lock. An installer build version cannot be published in both channels.
+
+For a preview whose packages are hosted on GitHub, the manifest also records `hosting: "github"`. CI verifies and publishes a public GitHub pre-release against the exact source commit before using:
+
+```text
+beta-web-upload VERSION SOURCE_COMMIT RUN_ID ATTEMPT TAG
+beta-web-publish VERSION SOURCE_COMMIT RUN_ID ATTEMPT TAG
+```
+
+The upload contains only the verified `release-manifest.json`, `SHA256SUMS.txt` and `RELEASE_NOTES.md` in a flat USTAR archive. The publish command checks all local metadata and the unauthenticated GitHub API for the exact release tag, source commit, prerelease status and the expected asset names, SHA-256 digests and byte counts. It publishes the small metadata files and pages while the installer links use the verified GitHub release. Failed validation leaves the current download pages and artifacts intact. Run `node --test tests/releasing/beta-origin.test.mjs` for verifier and renderer regression coverage.
+
+For a preview whose full package set is hosted on the release server, use `beta-upload VERSION SOURCE_COMMIT RUN_ID ATTEMPT SCOPE TAG` and `beta-publish VERSION SOURCE_COMMIT RUN_ID ATTEMPT SOURCE_SHA256 TAG`. The release verifier and disk reserve are shared with regular packages, and beta packages have private staging and a separate public root.
+
+Preview screenshot uploads use `beta-gallery-upload VERSION SOURCE_COMMIT RUN_ID ATTEMPT TAG` and `beta-gallery-publish VERSION SOURCE_COMMIT RUN_ID ATTEMPT TAG` and publish under `/booth/beta/screenshots/VERSION/`. The gallery must match the published beta tag, version and source commit. Only the beta version and applicable beta landing page are refreshed.
 
 ## Release-page presentation
 

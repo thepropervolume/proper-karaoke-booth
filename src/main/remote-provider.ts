@@ -141,24 +141,52 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
         const requireActive = () => { if (!active || failure) throw new Error('Remote room is closed.'); };
         const guarded: LanTransportOptions['authority'] = {
           admissionInfo: invitation => { requireActive(); return queue!.admissionInfo(invitation); },
-          join: (invitation, joinId, resumeSecret, name, revision) => { requireActive(); const result = queue!.join(invitation, joinId, resumeSecret, name, revision); safeNotify(input.onGuestsChanged); return result; },
-          resume: secret => { requireActive(); return queue!.resume(secret); },
-          snapshot: token => { requireActive(); return queue!.snapshot(token); },
-          songOffers: token => { requireActive(); return queue!.songOffers(token); },
-          changeSongOffer: (token, command) => { requireActive(); return queue!.changeSongOffer(token, command); },
-          catalog: (token, offset, limit, query) => { requireActive(); return queue!.catalog(token, offset, limit, query); },
-          searchCatalog: async (token, offset, limit, query) => {
+          join: (invitation, joinId, resumeSecret, name, revision, _scope, identity) => {
             requireActive();
-            const result = await queue!.searchCatalog(token, offset, limit, query);
+            const result = queue!.join(invitation, joinId, resumeSecret, name, revision, undefined, identity);
+            safeNotify(input.onGuestsChanged);
+            return result;
+          },
+          resume: secret => { requireActive(); return queue!.resume(secret); },
+          guestRoomRules: (token, _scope, acceptedVersion) => {
+            requireActive();
+            return queue!.guestRoomRules(token, undefined, acceptedVersion);
+          },
+          snapshot: token => { requireActive(); return queue!.snapshot(token); },
+          notifications: token => { requireActive(); return queue!.notifications(token); },
+          songOffers: token => { requireActive(); return queue!.songOffers(token); },
+          changeSongOffer: (token, command) => {
+            requireActive();
+            return queue!.requireRoomRules(token) ?? queue!.changeSongOffer(token, command);
+          },
+          songInvitations: token => { requireActive(); return queue!.songInvitations(token); },
+          changeSongInvitation: (token, command) => {
+            requireActive();
+            return queue!.requireRoomRules(token) ?? queue!.changeSongInvitation(token, command);
+          },
+          roomModeration: (token, command) => { requireActive(); return queue!.roomModeration(token, command); },
+          catalog: (token, offset, limit, query, _scope, source) => { requireActive(); return queue!.catalog(token, offset, limit, query, undefined, source); },
+          searchCatalog: async (token, offset, limit, query, _scope, source) => {
+            requireActive();
+            const result = await queue!.searchCatalog(token, offset, limit, query, undefined, source);
             requireActive();
             return result;
           },
           outcome: (token, id) => { requireActive(); return queue!.outcome(token, id); },
-          submit: (token, command) => { requireActive(); return queue!.submit(token, command); },
+          submit: (token, command) => { requireActive(); return queue!.requireRoomRules(token) ?? queue!.submit(token, command); },
           setAvailability: (token, command) => { requireActive(); return queue!.setAvailability(token, command); },
           applaud: (token, command) => { requireActive(); return queue!.applaud(token, command); },
+          submitPhoto: async (token, command) => {
+            requireActive();
+            return queue!.requireRoomRules(token) ?? queue!.submitPhoto(token, command);
+          },
           withdraw: (token, command) => { requireActive(); return queue!.withdraw(token, command); },
-          submitMissing: (token, command) => { requireActive(); const outcome = queue!.submitMissing(token, command); if (outcome.ok) safeNotify(input.onMissingRequest); return outcome; },
+          submitMissing: (token, command) => {
+            requireActive();
+            const outcome = queue!.requireRoomRules(token) ?? queue!.submitMissing(token, command);
+            if (outcome.ok) safeNotify(input.onMissingRequest);
+            return outcome;
+          },
         };
         transport = await (options.startTransport ?? startLanTransport)({ address: item.address, hostname: input.hostname, port: input.port,
           cert: certificate, key, authority: guarded, staticHandler: options.staticHandler, onError: fail });
@@ -179,6 +207,7 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
           createInvitation: ttl => { requireActive(); return queue!.createInvitation(ttl); },
           revokeInvitations: () => { requireActive(); queue!.revokeInvitations(); },
           revokeGuest: id => { requireActive(); queue!.revokeGuest(id); safeNotify(input.onGuestsChanged); },
+          sendDjAlert: input => { requireActive(); return queue!.sendDjAlert(input); },
           revokeAll: revoke, stop,
         };
         return room;

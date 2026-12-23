@@ -7,9 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { RemoteQueue } from '../../src/main/remote-queue';
 import { Store } from '../../src/main/store';
+import { generationParticipant, sha256 } from '../../src/relay/push-identifiers';
 
 const secret = () => randomBytes(32).toString('base64url');
 function fixture() {
@@ -21,6 +23,47 @@ function fixture() {
   return { store, queue, state: () => state };
 }
 
+test('a verified late account can bind even when co-host controls are unavailable, and revoked room membership is removed', async () => {
+  const f = fixture(), scope = new RemoteRelayScope(f.queue);
+  try {
+    const invite = scope.createInvitation(60_000), generation = 'fixture-generation', accountKey = 'a'.repeat(64);
+    const guest = scope.authority.join(invite, 'late-bind-0001', secret(), 'Late Singer', f.state().revision);
+    assert.deepEqual(scope.backgroundInboxParticipants(generation), []);
+    scope.sendDjAlert({ commandId: 'before-binding', body: 'Room-only notice', target: guest.singerId });
+    assert.equal(scope.authority.notifications(guest.session).length, 1);
+    await assert.rejects(scope.authority.coHost(secret(), { accountKey }));
+    assert.deepEqual(await scope.authority.coHost(guest.session, { accountKey }), { role: 'guest' });
+    assert.deepEqual(scope.backgroundInboxParticipants(generation), [generationParticipant(sha256('remote-singer-account:' + accountKey), generation)]);
+    assert.deepEqual(scope.backgroundInbox(generation), []);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    scope.sendDjAlert({ commandId: 'after-binding', body: 'New message', target: guest.singerId });
+    assert.equal(scope.backgroundInbox(generation).length, 1);
+    await assert.rejects(scope.authority.coHost(guest.session, { accountKey: 'b'.repeat(64) }));
+    scope.revokeGuest(guest.singerId);
+    assert.deepEqual(scope.backgroundInboxParticipants(generation), []);
+    await assert.rejects(scope.authority.coHost(guest.session, { accountKey }));
+  } finally { scope.close(); f.store.close(); }
+});
+
+test('same-device authenticated rejoin keeps the singer while excluding pre-bind anonymous alerts from account pushes', async () => {
+  const f = fixture(), scope = new RemoteRelayScope(f.queue);
+  try {
+    const invite = scope.createInvitation(60_000), generation = 'same-room-generation';
+    const deviceProof = secret(), accountKey = 'a'.repeat(64);
+    const guest = scope.authority.join(invite, 'guest-first-join', secret(), 'Returning Singer', f.state().revision, undefined, { deviceProof });
+    scope.sendDjAlert({ commandId: 'before-rejoin', body: 'Anonymous room notice', target: guest.singerId });
+    const linked = scope.authority.join(invite, 'guest-account-join', secret(), 'Returning Singer', f.state().revision,
+      undefined, { deviceProof, accountKey });
+    assert.equal(linked.singerId, guest.singerId);
+    assert.deepEqual(scope.backgroundInboxParticipants(generation), [generationParticipant(sha256('remote-singer-account:' + accountKey), generation)]);
+    assert.equal(scope.authority.notifications(linked.session).length, 1);
+    assert.deepEqual(scope.backgroundInbox(generation), []);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    scope.sendDjAlert({ commandId: 'after-rejoin', body: 'Signed-in room notice', target: linked.singerId });
+    assert.equal(scope.backgroundInbox(generation).length, 1);
+  } finally { scope.close(); f.store.close(); }
+});
+
 test('relay and LAN credentials are isolated while sharing one show authority', () => {
   const f = fixture();
   try {
@@ -29,7 +72,8 @@ test('relay and LAN credentials are isolated while sharing one show authority', 
     const relay = new RemoteRelayScope(f.queue), invite = relay.createInvitation(60000), relayResume = secret();
     assert.throws(() => relay.authority.admissionInfo(lanInvite));
     assert.throws(() => f.queue.admissionInfo(invite));
-    const guest = relay.authority.join(invite, 'relay-join-0001', relayResume, 'Relay Singer', f.state().revision);
+    const guest = relay.authority.join(invite, 'relay-join-0001', relayResume, 'Relay Singer', f.state().revision,
+      undefined, { roomRulesVersion: ROOM_RULES_VERSION });
     assert.throws(() => f.queue.snapshot(guest.session));
     assert.throws(() => relay.authority.snapshot(lan.session));
     assert.throws(() => f.queue.resume(relayResume));

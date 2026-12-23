@@ -34,7 +34,7 @@ export default {
     allowElevation: true,
     allowToChangeInstallationDirectory: true,
     runAfterFinish: true,
-    shortcutName: 'The Proper Volume Karaoke Booth',
+    shortcutName: 'KaraBooth',
     uninstallDisplayName: 'The Proper Volume Karaoke Booth',
     createDesktopShortcut: false,
     createStartMenuShortcut: true,
@@ -58,6 +58,7 @@ export default {
   mac: { target: ['dmg', 'zip'], icon: 'assets/branding/app.icns', category: 'public.app-category.music',
     minimumSystemVersion: '13.0.0', hardenedRuntime: true, identity: '-', notarize: false,
     extendInfo: {
+      CFBundleDisplayName: 'KaraBooth',
       MDItemKeywords: 'KaraBooth, TPV, Proper, Proper Volume, The Proper Volume, Karaoke, Karaoke App, Host, Booth, Karaoke Booth, Karaoke Host, Karaoke Player, CDG, LRC, Karaoke Nerds, YouTube',
     } },
 };

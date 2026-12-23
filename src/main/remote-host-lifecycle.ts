@@ -8,6 +8,7 @@ export type RemoteRoom = {
   createInvitation(ttlMs: number): string;
   revokeInvitations(): void;
   revokeGuest(singerId: string): void;
+  sendDjAlert?(input: unknown): number;
   /** Reject further requests and invalidate all guest and invite credentials. */
   revokeAll(): Promise<void>;
   /** Stop accepting and drain or terminate existing connections. */
@@ -112,6 +113,11 @@ export class HostRemoteLifecycle {
   revokeGuest(singerId: unknown): void {
     if (typeof singerId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(singerId)) throw new Error('Invalid singer.');
     this.requireRoom().revokeGuest(singerId); this.changed();
+  }
+  sendDjAlert(input: unknown): number {
+    const room = this.requireRoom();
+    if (!room.sendDjAlert) throw new Error('DJ alerts are unavailable in this room.');
+    return room.sendDjAlert(input);
   }
   async close(): Promise<void> {
     this.requireProvider();

@@ -1,4 +1,7 @@
 import { MOBILE_ORIGIN, MobileHttpError, mobileJson } from './api';
+import { accountDevice, enrollAccountDevice, forgetDeviceSession, proveAccountDevice } from './account-device';
+
+export { forgetDeviceSession } from './account-device';
 
 export type MobileAccount = { email: string; name: string };
 export type SignedInAccount = { token: string; account: MobileAccount };
@@ -47,12 +50,6 @@ export function accountLinkToken(value: string): string | null {
   } catch { return null; }
 }
 
-export async function lookupAccount(email: string): Promise<boolean> {
-  const answer = await mobileJson(passwordRoot + 'lookup', { email }) as { registered?: unknown } | null;
-  if (typeof answer?.registered !== 'boolean') throw new Error('Invalid account lookup response.');
-  return answer.registered;
-}
-
 export async function signIn(email: string, password: string): Promise<SignedInAccount> {
   return parseSession(await mobileJson(passwordRoot + 'login', { email, password }));
 }
@@ -66,8 +63,51 @@ export async function readAccount(token: string, signal: AbortSignal): Promise<M
   return parseAccount(session?.account);
 }
 
+let enrollingToken: string | null = null;
+
+export async function rememberAccountDevice(session: SignedInAccount): Promise<void> {
+  const { token, account } = session;
+  if (enrollingToken === token) return;
+  enrollingToken = token;
+  try { await enrollAccountDevice(account.email, token, () => knownSessionToken() === token); }
+  catch { /* The ordinary signed-in session still works when device storage or enrollment is unavailable. */ }
+  finally { if (enrollingToken === token) enrollingToken = null; }
+}
+
+export async function restoreAccountSession(token: string | null, signal: AbortSignal): Promise<SignedInAccount | null> {
+  if (!token) return null;
+  try {
+    const session = { token, account: await readAccount(token, signal) };
+    if (!signal.aborted) void rememberAccountDevice(session);
+    return session;
+  } catch (error) {
+    if (!(error instanceof MobileHttpError) || error.status !== 401) throw error;
+  }
+  const device = await accountDevice();
+  if (!device) return null;
+  try {
+    const restored = parseSession(await proveAccountDevice(device, 'restore', signal));
+    if (restored.account.email !== device.account) throw new Error('Device account does not match.');
+    return restored;
+  } catch (error) {
+    if (!(error instanceof MobileHttpError) || (error.status !== 401 && error.status !== 404)) throw error;
+    return null;
+  }
+}
+
+export async function saveAccountName(token: string, name: string): Promise<MobileAccount> {
+  const response = await mobileJson(root + 'name', { name }, { token }) as { account?: unknown } | null;
+  return parseAccount(response?.account);
+}
+
 export async function signOut(token: string): Promise<void> {
-  await mobileJson(root + 'logout', {}, { token });
+  const device = await accountDevice();
+  const current = () => knownSessionToken() === null;
+  await forgetDeviceSession(current);
+  await Promise.all([
+    mobileJson(root + 'logout', {}, { token }),
+    current() && device && proveAccountDevice(device, 'forget'),
+  ]);
 }
 
 export async function supportsBoothAccountDeletion(signal: AbortSignal): Promise<boolean> {

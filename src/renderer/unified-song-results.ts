@@ -19,18 +19,19 @@ export type SongResult = LibrarySearchVersion & LibraryResultMetadata & {
   youtubeSearchReceipt?: { searchId: string; videoId: string };
 };
 export const RESULT_PROVIDER_LABELS: Record<SongResultProvider, string> = {
-  local: 'Filesystem', dropbox: 'Dropbox', youtube: 'YouTube', karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme', sunfly: 'Sunfly', stingray: 'Stingray',
+  local: 'Filesystem', dropbox: 'Dropbox', 'google-drive': 'Google Drive', ftp: 'FTP / SFTP', youtube: 'YouTube', karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme', singa: 'Singa', sunfly: 'Sunfly', stingray: 'Stingray',
 };
 export const RESULT_PROVIDER_COLORS: Record<SongResultProvider, string> = {
-  local: '#601CE9', dropbox: '#1765cc', youtube: '#30070d', karaokenerds: '#007bff', karafun: '#d5167a', partytyme: '#FACC15', sunfly: '#d18300', stingray: '#278b91',
+  local: '#601CE9', dropbox: '#1765cc', 'google-drive': '#167049', ftp: '#634b95', youtube: '#30070d', karaokenerds: '#007bff', karafun: '#d5167a', partytyme: '#FACC15', singa: '#59bf84', sunfly: '#d18300', stingray: '#278b91',
 };
 export const RESULT_PROVIDER_INK: Record<SongResultProvider, string> = {
-  local: '#fff', dropbox: '#fff', youtube: '#fff', karaokenerds: '#060d15', karafun: '#fff',
-  partytyme: '#201700', sunfly: '#140d02', stingray: '#050e0e',
+  local: '#fff', dropbox: '#fff', 'google-drive': '#fff', ftp: '#fff', youtube: '#fff', karaokenerds: '#060d15', karafun: '#fff',
+  partytyme: '#201700', singa: '#062318', sunfly: '#140d02', stingray: '#050e0e',
 };
 // Artist/title are editable and different recordings can share them. Deduplicate
 // only exact provider identities so a host edit wins without merging versions.
 function identity(row: LibrarySearchVersion): string {
+  if (row.source?.provider === 'singa') return `singa:${row.source.songUrl}`;
   return row.source?.provider === 'karafun' ? `karafun:${row.source.catalog}:${row.source.songId}` : row.source?.provider === 'partytyme' ? `partytyme:consumer:${row.source.videoId}` : row.source?.provider === 'youtube' ? `youtube:${row.source.videoId}` : `local:${row.id}`;
 }
 /** One exact-recording list; stored host metadata wins, and provider IDs never cross namespaces. */
@@ -91,7 +92,7 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
     youtubeSearchReceipt: { searchId: input.youtube.searchId, videoId: song.videoId },
   });
   const discovery = (row: SongResult) => !!row.youtubeSearchReceipt;
-  const availableSongs = new Set(rows.filter(row => row.resultProvider !== 'youtube').map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
+  const availableSongs = new Set(rows.filter(row => row.resultProvider !== 'youtube' && row.resultProvider !== 'singa').map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
   const savedYouTubeSongs = new Set(rows.filter(row => row.resultProvider === 'youtube' && !discovery(row)).map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
   const visible = rows.filter(row => {
     if (row.resultProvider !== 'youtube') return true;

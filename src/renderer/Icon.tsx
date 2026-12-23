@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type IconName = 'search' | 'display' | 'singer-display' | 'queue-display' | 'satellite' | 'bumper' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume';
+export type IconName = 'search' | 'display' | 'singer-display' | 'queue-display' | 'satellite' | 'bumper' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume' | 'megaphone';
 
 /** Decorative icons: the containing control supplies an accessible name. */
 export function Icon({ name }: { name: IconName }) {
@@ -28,6 +28,7 @@ export function Icon({ name }: { name: IconName }) {
     playlist: <><path d="M4 6h12M4 12h12M4 18h8" /><path d="M17.5 14v6l5-3z" /></>,
     globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" /></>,
     inbox: <><path d="M4 4h16v12H4zM4 12h5l2 3h2l2-3h5" /><path d="M12 16v5M8 19l4 2 4-2" /></>,
+    megaphone: <><path d="M3 10h5l12-5v14l-12-5H3zM8 14l2 5H7l-3-5M8 10v4M22 9v6" /></>,
     singers: <><rect x="9" y="2.5" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" /></>,
     'vocal-mix': <><path d="M5 3v4m0 4v10m7-18v10m0 4v4m7-18v5m0 4v9" /><path d="M2.5 9h5m2 6h5m2-5h5" /></>,
     'key-tempo': <g strokeWidth="1.65"><path d="M10 4h4l3.6 16H6.4zM8 16h8m-4 0 4-9" /><path d="m1 12 1-2.5 1.4 5 1.4-3.5m14.8.5 1 2.5 1.3-5 1.1 2.5" /></g>,

@@ -8,7 +8,7 @@ import { closedDesktopUpdate } from './closed-desktop-update';
 import { defaultControlProfile, loadCliConfig } from './cli-config';
 import { grammar, helpFor, parseCli, type CliFormat } from './cli-grammar';
 import { formatControlCompletions, renderControlCompletion } from './cli-completion';
-import { installControlCompletion, resolveCompletionShell } from './cli-completion-install';
+import { controlCompletionUpdateHint, installControlCompletion, resolveCompletionShell } from './cli-completion-install';
 import { formatCliOutput } from './cli-output';
 import type { DiscoveryAccess } from './discovery';
 import { CONTROL_QUIT_OPERATION } from './operations';
@@ -212,7 +212,14 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
     const parsed = parseCli(args);
     const { values, node, path, operands } = parsed;
     if (values['-F']) format = values['-F'] as CliFormat;
-    if (values['-h']) { out(helpFor(path, node)); return 0; }
+    if (values['-h']) {
+      out(helpFor(path, node));
+      if (!values['-q']) {
+        const hint = await controlCompletionUpdateHint({ env, platform: io.platform ?? process.platform, home: io.home ?? homedir() });
+        if (hint) err('\nKaraBooth shell completion is out of date. ' + hint + '\n');
+      }
+      return 0;
+    }
     if (values['-v']) {
       out(format === 'json' ? formatCliOutput(build, format, false) : `karabooth-cli ${build.version}\nCommit: ${build.commit}\nBuild date: ${build.buildDate}\n`);
       return 0;

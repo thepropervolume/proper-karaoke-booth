@@ -31,6 +31,7 @@ const playlistTrackStatus: Record<Exclude<PlaylistTrack['status'], 'available'>,
   'missing-file': 'Source file missing',
   'missing-recording': 'Recording no longer in the library',
   'source-unavailable': 'Source unavailable',
+  superseded: 'Newer recording available in the library',
   hidden: 'Hidden by library or show settings',
 };
 

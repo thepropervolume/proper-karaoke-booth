@@ -7,12 +7,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { startQuickTunnelLoopback } from '../../src/main/quick-tunnel-loopback';
 import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { createRelayGuestHandler } from '../../src/main/remote-relay-http';
 import { createSingerStaticHandler } from '../../src/main/remote-static';
 import { Store } from '../../src/main/store';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../../src/shared/track-adjustments';
+import { ROOM_PROFILE_LINKS_HEADER } from '../../src/domain/room-profile-links';
 
 const cert = readFileSync('tests/fixtures/tls/test-only.crt'), key = readFileSync('tests/fixtures/tls/test-only.key');
 const origin = 'https://test-room.trycloudflare.com', host = new URL(origin).host;
@@ -27,7 +29,7 @@ test('real relay guest router enforces scope, origin, authorization and durable 
   const store = new Store<ShowState>(':memory:');
   let state = createInitialState('show-00001', 'epoch-0001');
   state.versions.push({ id: 'version-clean', title: 'Song', artist: 'Artist', rating: 'clean' }); store.save(state);
-  const queue = store.openRemoteQueue(() => DEFAULT_SETTINGS, value => { state = value; });
+  const queue = store.openRemoteQueue(() => ({ ...DEFAULT_SETTINGS, boothName: '  Example DJ  ' }), value => { state = value; });
   const lanInvite = queue.createInvitation(60000), lan = queue.join(lanInvite, 'lan-join-0001', secret(), 'Lan Singer', 0);
   let guestUpdates = 0, missingUpdates = 0;
   const relay = new RemoteRelayScope(queue, { guests: () => { guestUpdates++; }, missing: () => { missingUpdates++; } });
@@ -70,10 +72,21 @@ test('real relay guest router enforces scope, origin, authorization and durable 
     assert.throws(() => queue.snapshot(session));
     const legacy = JSON.parse((await call('/api/v1/snapshot', {}, auth)).text);
     assert.equal(legacy.requestAdjustments, undefined);
+    assert.equal(legacy.roomBrand, undefined);
+    const branded = JSON.parse((await call('/api/v1/snapshot', {}, { ...auth, [ROOM_PROFILE_LINKS_HEADER]: '1' })).text);
+    assert.equal(branded.roomBrand, 'Example DJ');
+    assert.equal(branded.profileLinks, undefined);
     const snap = JSON.parse((await call('/api/v1/snapshot', {}, { ...auth, [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1' })).text);
     assert.equal(snap.requestAdjustments, true);
     const song = { commandId: 'relay-command-1', showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision,
       versionId: 'version-clean', adjustments: { key: 2, tempo: 95 } };
+    assert.equal(JSON.parse((await call('/api/v1/request', { command: song }, auth)).text).code, 'ROOM_RULES_REQUIRED');
+    const rulesHeaders = { ...auth, [ROOM_RULES_CLIENT_HEADER]: '1' };
+    assert.deepEqual(JSON.parse((await call('/api/v1/snapshot', {}, rulesHeaders)).text).roomRules,
+      { version: ROOM_RULES_VERSION, acceptedAt: null });
+    const accepted = await call('/api/v1/snapshot', {}, { ...rulesHeaders, [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION });
+    assert.equal(JSON.parse(accepted.text).roomRules.version, ROOM_RULES_VERSION);
+    assert.equal(typeof JSON.parse(accepted.text).roomRules.acceptedAt, 'number');
     assert.equal((await call('/api/v1/request', { command: song }, auth)).status, 200);
     assert.equal(state.requests.length, 1);
     assert.deepEqual(state.requests[0].adjustments, { key: 2, tempo: 95 });
@@ -82,6 +95,16 @@ test('real relay guest router enforces scope, origin, authorization and durable 
     assert.equal((await call('/api/v1/missing-request', { command: missing }, auth)).status, 200);
     assert.equal(store.missingSongRequests().length, 1); assert.equal(missingUpdates, 2);
     assert.equal((await call('/api/v1/missing-request', { command: { ...missing, singer: 'Lan Singer' } }, auth)).status, 400);
+    const joinedPartner = await call('/api/v1/join', { invitation: invite, joinId: 'relay-join-0002', resumeSecret: secret(),
+      name: 'Example partner', expectedRevision: state.revision });
+    assert.equal(joinedPartner.status, 200);
+    const { singerId } = JSON.parse(joinedPartner.text) as { singerId: string };
+    const block = { commandId: 'relay-block-0001', showId: snap.showId, hostEpoch: snap.hostEpoch, action: 'block', singerId };
+    assert.equal((await call('/api/v1/moderation', { command: block })).status, 400);
+    assert.equal((await call('/api/v1/moderation', { command: block }, { authorization: `Bearer ${lan.session}` })).status, 400);
+    const blocked = await call('/api/v1/moderation', { command: block }, auth);
+    assert.equal(blocked.status, 200);
+    assert.deepEqual(JSON.parse(blocked.text).view.blocked, [{ id: singerId, name: 'Example partner' }]);
     relay.close();
     assert.equal((await call('/api/v1/snapshot', {}, auth)).status, 400);
     assert.equal(queue.snapshot(lan.session).singerName, 'Lan Singer');

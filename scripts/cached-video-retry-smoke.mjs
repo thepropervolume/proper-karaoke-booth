@@ -11,6 +11,7 @@ import { Store } from '../src/main/store.ts';
 import { createInitialState } from '../src/domain/index.ts';
 import { DEFAULT_SETTINGS } from '../src/domain/settings.ts';
 import { waitForHostCondition } from './wait-for-host-condition.mjs';
+import { waitForHostWindow } from './wait-for-host-window.mjs';
 
 const repo = await realpath(resolve(process.argv[2] ?? '.')), parent = await realpath(tmpdir());
 const require = createRequire(join(repo, 'package.json')), { _electron: electron } = require('playwright-core');
@@ -48,9 +49,12 @@ fs.writeFileSync(process.env.TPV_QA_COUNTER,String(count));fs.writeFileSync(proc
 console.log('TPV_ID:'+new URL(process.argv.at(-1)).searchParams.get('v'));
 while(!fs.existsSync(process.env.TPV_QA_RELEASE))await wait(20);
 fs.copyFileSync(process.env.TPV_QA_PAYLOAD,path.join(process.cwd(),'video.mp4'));console.log('TPV_PROGRESS: 100.0%');`);
-  await writeFile(join(profile, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, sharedCatalogEnabled: false, ytDlpExecutable: fakeExecutable, karaokeNerdsCacheDirectory: cache }));
+  await writeFile(join(profile, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, hostHandle: 'cache-qa',
+    desktopUpdateMode: 'off', sharedCatalogEnabled: false, autoStartQueued: false, bumperOnLaunch: false,
+    ytDlpExecutable: fakeExecutable, karaokeNerdsCacheDirectory: cache }));
   const bootstrap = join(root, 'bootstrap.cjs');
   await writeFile(bootstrap, `const{app,dialog,session}=require('electron');const fs=require('node:fs'),cp=require('node:child_process');
+dialog.showErrorBox = (title, detail) => { console.error(title, detail); app.exit(2); };
 app.setPath('userData',process.env.TPV_QA_PROFILE);app.setAppPath(process.env.TPV_QA_REPO);
 if(fs.realpathSync(app.getPath('userData'))!==fs.realpathSync(process.env.TPV_QA_PROFILE))throw Error('Unsafe profile');
 const spawn=cp.spawn;cp.spawn=(file,args,options)=>fs.realpathSync(file)===fs.realpathSync(process.env.TPV_QA_FAKE)?spawn(process.env.TPV_QA_NODE,[process.env.TPV_QA_PROGRAM,...args],options):spawn(file,args,options);
@@ -65,7 +69,7 @@ require(process.env.TPV_QA_ENTRY);`);
   delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ executablePath: require('electron'), args: [bootstrap, `--user-data-dir=${profile}`, '--mute-audio'], cwd: repo, env });
   assert.equal(await realpath(await app.evaluate(({ app }) => app.getPath('userData'))), await realpath(profile));
-  const host = await app.firstWindow(); await host.waitForFunction(() => !!window.tpv?.youtubeDownloads);
+  const host = await waitForHostWindow(app); await host.waitForFunction(() => !!window.tpv?.youtubeDownloads);
   assert.equal(await host.evaluate(() => window.tpv.youtubeDownloads.start('cache-healthy')), null);
   assert.equal(await readFile(counter, 'utf8').catch(() => '0'), '0', 'Healthy bytes remain a no-op.');
 
@@ -79,7 +83,7 @@ require(process.env.TPV_QA_ENTRY);`);
     const result = await window.tpv.playPause(); if (!result.ok) throw Error(result.error);
   });
   const activeGeneration = (await host.evaluate(() => window.tpv.getState())).playback.generationId;
-  const display = app.windows().find(page => page !== host); assert.ok(display);
+  const display = app.windows().find(page => /\/display\/index\.html(?:[?#]|$)/.test(page.url())); assert.ok(display);
   await waitForHostCondition(display, () => { const player = document.querySelector('video');
     return !!player && Number.isFinite(player.duration) && player.buffered.length > 0 && player.buffered.end(player.buffered.length - 1) >= player.duration - 0.1;
   });
@@ -96,7 +100,9 @@ require(process.env.TPV_QA_ENTRY);`);
   assert.deepEqual((await host.evaluate(() => window.tpv.youtubeDownloads.status())).queue.pendingVersionIds, []);
   assert.equal((await host.evaluate(() => window.tpv.command({ type: 'stop' }))).ok, true);
   active = await host.evaluate(() => window.tpv.getState());
-  assert.equal(active.playback, null); assert.equal(active.requests.find(request => request.id === 'active-cache-request').status, 'accepted');
+  assert.equal(active.playback, null);
+  assert.ok(['accepted', 'staged'].includes(active.requests.find(request => request.id === 'active-cache-request')?.status),
+    'Stopping returns the same approved request to the rotation.');
   await writeFile(examples[0].path, expectedBytes);
 
   await host.evaluate(() => window.tpv.youtubeDownloads.start('cache-corrupt'));
@@ -111,17 +117,23 @@ require(process.env.TPV_QA_ENTRY);`);
   assert.equal(await host.evaluate(() => window.tpv.youtubeDownloads.start('cache-corrupt')), null);
   assert.equal(await readFile(counter, 'utf8'), '1', 'A repaired cached video does not redownload again.');
 
-  // A host relink during a retry must win over the eventual new download.
+  // Managed recordings require verified provider recovery even if the host
+  // attempts to point the queued download at a local file during a retry.
   await unlink(release);
   await host.evaluate(() => window.tpv.youtubeDownloads.start('cache-relink'));
   const deadline = performance.now() + 5000;
   while (await readFile(signal, 'utf8').catch(() => '') !== '2') { assert.ok(performance.now() < deadline, 'Fake retry did not start.'); await new Promise(resolve => setTimeout(resolve, 20)); }
-  assert.equal((await host.evaluate(() => window.tpv.relinkMedia('cache-relink'))).ok, true);
+  const invalidRelink = await host.evaluate(() => window.tpv.relinkMedia('cache-relink'));
+  assert.equal(invalidRelink.ok, false);
+  assert.match(invalidRelink.error, /saved local song/);
   await writeFile(release, 'go');
   await waitForHostCondition(host, async () => { const state = await window.tpv.youtubeDownloads.status();
-    return state.job?.versionId === 'cache-relink' && state.job.phase === 'failed' && state.queue.activeVersionId === null;
+    if (state.job?.versionId === 'cache-relink' && state.job.phase === 'failed') throw Error(state.job.message);
+    return state.job?.versionId === 'cache-relink' && state.job.phase === 'completed' && state.queue.activeVersionId === null;
   });
-  assert.equal((await host.evaluate(() => window.tpv.getLibraryFilenames()))['cache-relink'], basename(blue));
+  const recoveredPath = examples[2].path.slice(0, -4) + ` [${examples[2].videoId}].mp4`;
+  assert.equal((await host.evaluate(() => window.tpv.getLibraryFilenames()))['cache-relink'], basename(recoveredPath));
+  assert.deepEqual(await readFile(recoveredPath), expectedBytes);
   assert.deepEqual(await readFile(examples[2].path), badBytes);
   assert.equal(await readFile(counter, 'utf8'), '2');
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Acquisition never starts playback.');
@@ -155,11 +167,11 @@ require(process.env.TPV_QA_ENTRY);`);
   try {
     assert.equal(verifiedStore.media('cache-corrupt').path, repairedPath);
     assert.equal(verifiedStore.media('cache-corrupt').fingerprint, fingerprint);
-    assert.equal(verifiedStore.media('cache-relink').path, blue);
+    assert.equal(verifiedStore.media('cache-relink').path, recoveredPath);
     assert.equal(verifiedStore.media('cache-late-active').path, examples[3].path);
     assert.deepEqual(verifiedStore.load().versions.map(version => version.id), examples.map(item => item.id));
   } finally { verifiedStore.close(); }
-  console.log('Offline cache retry: healthy no-op, active playing/paused repair rejection, explicit Stop preserves the request, safe collision repair without overwrite/autoplay, concurrent relink and late-active attachment fences passed.');
+  console.log('Offline cache retry: healthy no-op, active repair rejection, Stop preserves the request, collision repair without overwrite/autoplay, managed relink rejection and late-active attachment fences passed.');
 } finally {
   if (app) await app.close().catch(() => {});
   const actual = await realpath(root);
