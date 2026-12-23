@@ -62,6 +62,7 @@ type Props = { token: string; ownerKey?: string };
 export function SpotifyArtistsControl({ token, ownerKey }: Props) {
   const [availability, setAvailability] = useState<'checking' | 'available' | 'disabled' | 'offline'>('checking');
   const [saved, setSaved] = useState<SpotifySavedList | null>(null);
+  const [removalExpiresAt, setRemovalExpiresAt] = useState<number | null>(null);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [busy, setBusy] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -127,12 +128,17 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       setNativeAllowed(status.enabled && status.nativeAuth === true);
       const list = parseSpotifySavedList(status.saved);
       if (pendingIntent(keyRef.current)) { void disconnect(); return; }
-      if (list && list.expiresAt > Date.now()) setDisconnectConfirmed(false);
-      setSaved(keyRef.current && list && list.expiresAt > Date.now() ? list : null);
+      const unexpired = list && list.expiresAt > Date.now() ? list : null;
+      if (unexpired) setDisconnectConfirmed(false);
+      setRemovalExpiresAt(unexpired?.expiresAt ?? null);
+      setSaved(status.enabled && keyRef.current ? unexpired : null);
+      if (!status.enabled && (current.current || busyRef.current)) cancel();
     } catch (error) {
       if (!request.signal.aborted && generation.current === epoch && tokenRef.current === token && foreground.current) {
         setSaved(null);
         setImportEpoch(null);
+        setNativeAllowed(false);
+        if (current.current || busyRef.current) cancel();
         setAvailability(error instanceof MobileHttpError && [404, 501].includes(error.status) ? 'disabled' : 'offline');
       }
     } finally { if (statusRequest.current === request) statusRequest.current = null; }
@@ -150,6 +156,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     saving.current = false;
     setActionBusy(false);
     setSaved(null);
+    setRemovalExpiresAt(null);
     setImportEpoch(null);
     pending.current = true;
     rememberIntent(keyRef.current, true);
@@ -181,6 +188,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
     setRenderOwner(token);
     updateFlow(null);
     setSaved(null);
+    setRemovalExpiresAt(null);
     setAvailability('checking');
     setNativeAllowed(false);
     setImportEpoch(null);
@@ -244,10 +252,10 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
   }, [intentKey]);
 
   useEffect(() => {
-    if (!saved) return;
-    const timer = window.setTimeout(() => { setSaved(null); void refresh(); }, Math.max(0, saved.expiresAt - Date.now()));
+    if (!removalExpiresAt) return;
+    const timer = window.setTimeout(() => { setSaved(null); setRemovalExpiresAt(null); void refresh(); }, Math.max(0, removalExpiresAt - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [saved, token]);
+  }, [removalExpiresAt, token]);
 
   useEffect(() => {
     if (!flow) return;
@@ -350,7 +358,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
 
   async function saveImport() {
     const active = current.current;
-    if (!active?.artists || busyRef.current || pending.current) return;
+    if (availability !== 'available' || !active?.artists || busyRef.current || pending.current) return;
     const controller = new AbortController();
     action.current = controller;
     saving.current = true;
@@ -363,6 +371,7 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       statusRequest.current?.abort();
       statusRequest.current = null;
       updateFlow(null);
+      setRemovalExpiresAt(list.expiresAt);
       setSaved(foreground.current ? list : null);
       message('Your private Spotify list is saved temporarily to your account.');
     } catch {
@@ -384,21 +393,41 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
 
   // React effects may run after paint. A changed session must never display the
   // previous account's transient list while its own status request is pending.
-  if (renderOwner !== token) return <p role="status" className="mobile-quiet">Checking Spotify availability…</p>;
+  if (renderOwner !== token) return null;
+
+  const removal = <>
+    <div className="spotify-removal" role="group" aria-label="Spotify data removal">
+      {disconnectPending && <p role={disconnecting ? 'status' : 'alert'}>Spotify data is hidden on this device. {disconnecting
+        ? 'Waiting for account removal confirmation.'
+        : 'Account removal is awaiting confirmation. Reconnect to retry.'}</p>}
+      {disconnectConfirmed && <p role="status">Spotify data removed from your KaraBooth account.</p>}
+      <button type="button" className={disconnectConfirmed ? 'singer-text-action' : 'singer-destructive-action'} disabled={disconnecting} onClick={() => void disconnect()}>
+        {disconnectPending ? 'Retry Spotify Data Removal' : disconnectConfirmed ? 'Repeat Data Removal' : 'Disconnect Spotify and Remove Data'}</button>
+    </div>
+    <p className="mobile-quiet">To revoke permission at Spotify, open Manage Spotify App Access and remove KaraBooth there.</p>
+    <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">Manage Spotify App Access</a>
+  </>;
+
+  // Only advertise the integration after an affirmative, valid capability
+  // response. Retain account-scoped data removal for existing or uncertain
+  // imports even when authorization is no longer available.
+  if (availability !== 'available') {
+    if (!disconnectPending && !disconnectConfirmed && !(removalExpiresAt && removalExpiresAt > Date.now())) return null;
+    return <section className="spotify-artists-card" aria-labelledby="spotify-artists-heading">
+      <h3 id="spotify-artists-heading">Spotify data removal</h3>
+      {removal}
+    </section>;
+  }
 
   return <section className="spotify-artists-card" aria-labelledby="spotify-artists-heading">
     <div className="spotify-attribution"><img src={spotifyMark} alt="Spotify" /></div>
     <h3 id="spotify-artists-heading">Spotify top artists</h3>
     <p className="mobile-quiet">Authorize Spotify to import your top artists from the last six months. Your private list expires within four days or when our service restarts. Authorize again to refresh it.</p>
     {!flow && !disconnectPending && saved && <>{list(saved.artists)}<p className="mobile-quiet">Expires by {new Date(saved.expiresAt).toLocaleString()}.</p></>}
-    {availability === 'checking' && !disconnectPending && <p role="status" className="mobile-quiet">Checking Spotify availability…</p>}
-    {availability === 'disabled' && !disconnectPending && <p role="status" className="mobile-quiet">Spotify connection is currently unavailable. When access is enabled, you can authorize directly with your existing Spotify account.</p>}
-    {availability === 'offline' && !disconnectPending && <><p role="status" className="mobile-quiet">Couldn’t check the Spotify connection.</p>
-      <button type="button" className="singer-secondary-action" onClick={() => void refresh()}>Retry Connection</button></>}
-    {availability === 'available' && !intentKey && !disconnectPending && <p role="status" className="mobile-quiet">Verifying your account before opening Spotify imports.</p>}
-    {availability === 'available' && !!intentKey && !disconnectPending && !flow && <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void begin()}>
+    {!intentKey && !disconnectPending && <p role="status" className="mobile-quiet">Verifying your account before opening Spotify imports.</p>}
+    {!!intentKey && !disconnectPending && !flow && <button type="button" className="singer-primary-action" disabled={busy} onClick={() => void begin()}>
       {saved ? 'Refresh from Spotify' : 'Import from Spotify'}</button>}
-    {availability === 'available' && !!intentKey && !disconnectPending && !flow && browserAlternative &&
+    {!!intentKey && !disconnectPending && !flow && browserAlternative &&
       <button type="button" className="singer-secondary-action" disabled={busy} onClick={() => void begin(true)}>Use Browser Instead</button>}
     {!!flow && flow.artists === undefined && <>
       <p role="status">Authorize on Spotify, then return to KaraBooth to finish.</p>
@@ -418,15 +447,6 @@ export function SpotifyArtistsControl({ token, ownerKey }: Props) {
       <button type="button" className="singer-text-action" disabled={busy} onClick={cancel}>Cancel import</button>
     </>}
     {note && <p role={error ? 'alert' : 'status'}>{note}</p>}
-    <div className="spotify-removal" role="group" aria-label="Spotify data removal">
-      {disconnectPending && <p role={disconnecting ? 'status' : 'alert'}>Spotify data is hidden on this device. {disconnecting
-        ? 'Waiting for account removal confirmation.'
-        : 'Account removal is awaiting confirmation. Reconnect to retry.'}</p>}
-      {disconnectConfirmed && <p role="status">Spotify data removed from your KaraBooth account.</p>}
-      <button type="button" className={disconnectConfirmed ? 'singer-text-action' : 'singer-destructive-action'} disabled={disconnecting} onClick={() => void disconnect()}>
-        {disconnectPending ? 'Retry Spotify Data Removal' : disconnectConfirmed ? 'Repeat Data Removal' : 'Disconnect Spotify and Remove Data'}</button>
-    </div>
-    <p className="mobile-quiet">To revoke permission at Spotify, open Manage Spotify App Access and remove KaraBooth there.</p>
-    <a href="https://www.spotify.com/account/apps/" target="_blank" rel="noopener noreferrer">Manage Spotify App Access</a>
+    {removal}
   </section>;
 }

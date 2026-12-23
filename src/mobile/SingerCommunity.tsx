@@ -153,7 +153,7 @@ export function PublicProfileSettings({ book, safety, openProfile }: { book: Acc
   }
   return <section className="singer-community-panel" aria-label="Public profile sharing">
     <h2 className="singer-subheading">Public Profile</h2>
-    <p className="mobile-quiet">Choose what others can see using your public link or custom username. Your email, private songbook and Spotify listening data are never included.</p>
+    <p className="mobile-quiet">Choose what others can see using your public link or custom username. Your email, private Songbook and private listening data are never included.</p>
     {safety.unavailable && <p role="status">Public profile sharing is currently unavailable. Your private Songbook is still available.</p>}
     {!state && !safety.unavailable && <p role="status">Checking public profile availability…</p>}
     {state && !state.consent && state.publication !== 'suspended' && <div className="singer-community-panel">
