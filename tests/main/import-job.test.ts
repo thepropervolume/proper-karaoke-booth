@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { closeSync, ftruncateSync, mkdtempSync, mkdirSync, openSync, rmSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, ftruncateSync, mkdtempSync, mkdirSync, openSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
@@ -44,7 +44,7 @@ test('TPV Kits are directly fingerprinted in mixed selections and recursive fold
     const job = new ImportJob(async (file, fingerprint, directory, _signal, identity) => {
       assert.equal(file, path); assert.ok(identity); assert.ok(await mediaIdentityMatches(file, identity));
       assert.equal(fingerprint, createHash('sha256').update('synthetic portable kit').digest('hex'));
-      if (++commits === 2) assert.equal(directory, dir);
+      if (++commits === 2) assert.equal(directory, realpathSync(dir));
       return { outcome: 'imported' };
     }, undefined, undefined, { selectedExtensions: ['zip', 'lrc'], async convert() { assert.fail('A kit must not be treated as a lyric pair.'); } });
     job.start('files', [path]); assert.equal((await job.wait())?.imported, 1);
