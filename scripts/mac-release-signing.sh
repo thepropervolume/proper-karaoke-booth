@@ -39,6 +39,7 @@ fi
 
 previous_keychains=()
 changed_list=false
+relock=false
 work=
 lock=
 cleanup() {
@@ -46,6 +47,9 @@ cleanup() {
   trap - EXIT
   if "$changed_list"; then
     /usr/bin/security list-keychains -d user -s "${previous_keychains[@]}" || { echo 'Could not restore the Mac keychain search list.' >&2; result=1; }
+  fi
+  if "$relock"; then
+    /usr/bin/security lock-keychain "$keychain" || { echo 'Could not restore the dedicated keychain lock.' >&2; result=1; }
   fi
   if [[ -n "$work" ]]; then
     /usr/bin/security delete-keychain "$keychain" 2>/dev/null || true
@@ -77,6 +81,8 @@ done < <(/usr/bin/security list-keychains -d user)
 [[ "${#previous_keychains[@]}" -gt 0 ]] || exit 1
 
 if "$dedicated"; then
+  # Preserve an unlocked keychain, and re-lock one which was locked on entry.
+  if ! /usr/bin/security show-keychain-info "$keychain" >/dev/null 2>&1; then relock=true; fi
   /usr/bin/security unlock-keychain -p "$(<"$password_file")" "$keychain"
   export APPLE_KEYCHAIN="$keychain" APPLE_KEYCHAIN_PROFILE=KaraBooth-Notary
   unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
