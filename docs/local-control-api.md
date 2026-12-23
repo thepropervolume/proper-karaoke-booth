@@ -71,6 +71,7 @@ karabooth-cli settings get hostZoom
 karabooth-cli settings explain sourceVisibility.karaokenerds
 karabooth-cli settings toggle sourceVisibility.karaokenerds
 karabooth-cli settings set hostZoom 120
+karabooth-cli settings explain photoReviewRequired
 karabooth-cli settings set librarySourceFilters '["local","karaokenerds"]'
 karabooth-cli providers status --json
 karabooth-cli room start my-room
@@ -79,6 +80,8 @@ karabooth-cli tempo status
 karabooth-cli tempo set 95 --generation GENERATION_ID
 karabooth-cli reports list --period 30 --page 0 --json
 ```
+
+Set `photoReviewRequired` to `true` to require review (default), or `false` to allow compatible guests to choose live photo display. The setting persists across shows and restarts.
 
 Use IDs from `library search`, `singers list`, `queue list`, and `reports list` for the corresponding commands. An explicit room code must be 3–48 lowercase letters, digits, or internal hyphens. Reserved codes are rejected. Live Queue returns its public singer URL, which can differ from the desktop’s custom QR destination.
 

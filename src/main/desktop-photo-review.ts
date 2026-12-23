@@ -17,7 +17,7 @@ type Submission = {
 type Pending = Submission & { id: string; expiresAt: number };
 type Active = { authorized: () => boolean; live: boolean; expiresAt?: number };
 
-/** Host-only previews and one active venue photo. Every show starts with review. */
+/** Host-only previews and one active venue photo. The host preference survives show resets. */
 export class DesktopPhotoReview {
   private readonly pending = new Map<string, Pending>();
   private reviewRequired = true;
@@ -107,10 +107,10 @@ export class DesktopPhotoReview {
     this.publish();
   }
 
-  reset(): void {
+  reset(required = this.reviewRequired): void {
     const hadPending = this.pending.size > 0;
-    const modeChanged = !this.reviewRequired;
-    this.reviewRequired = true;
+    const modeChanged = this.reviewRequired !== required;
+    this.reviewRequired = required;
     this.pending.clear();
     if (this.active) this.clearDisplay();
     else if (hadPending || modeChanged) this.publish();

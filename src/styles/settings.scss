@@ -48,7 +48,7 @@
   .settings-search .search-field { flex: 1 1 16rem; }
   .settings-search button { white-space: nowrap; }
   .settings-search input { width: 100%; }
-  .settings-groups { display: grid; flex: 1 1 auto; align-content: start; gap: .85rem; min-height: 0; padding: 1rem 1.4rem; overflow: auto; }
+  .settings-groups { display: grid; flex: 1 1 auto; align-content: start; gap: .85rem; min-height: 0; margin-block: 10px; padding: 6px 1.4rem; overflow: auto; }
   .settings-group { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-soft); }
   .settings-groups[data-expanded='true'] .settings-group:not([open]) { color: var(--muted); }
   .settings-group[open] { margin-block: .35rem; border: 2px solid var(--accent); background: var(--panel); }

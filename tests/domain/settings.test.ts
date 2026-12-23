@@ -59,6 +59,9 @@ test('settings have validated defaults and reject malformed or misspelled values
   assert.equal(parseSettings({}).includeBuiltInBumpers, true);
   assert.equal(parseSettings({ includeBuiltInBumpers: false }).includeBuiltInBumpers, false);
   assert.throws(() => parseSettings({ includeBuiltInBumpers: 'false' }));
+  assert.equal(parseSettings({}).photoReviewRequired, true);
+  assert.equal(parseSettings({ settingsVersion: 4, photoReviewRequired: false }).photoReviewRequired, false);
+  for (const photoReviewRequired of ['false', 0, null]) assert.throws(() => parseSettings({ photoReviewRequired }), /photo review setting/);
   assert.equal(parseSettings({}).applauseEnabled, true);
   assert.equal(parseSettings({ settingsVersion: 4, applauseEnabled: false }).applauseVolume, 0.75);
   for (const applauseVolume of [0, 0.65, 1]) assert.equal(parseSettings({ applauseVolume }).applauseVolume, applauseVolume);

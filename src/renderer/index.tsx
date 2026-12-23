@@ -69,7 +69,8 @@ import { DisplayToolbar } from './DisplayToolbar';
 import type { QueueDisplayBridge } from '../shared/singer-queue-display';
 import type { HostRemoteBridge } from '../remote/host-control';
 import { InternetSessionPanel } from '../remote/InternetSessionPanel';
-import { RoomReportsInbox, type RoomReportsBridge } from './RoomReportsInbox';
+import { RoomReportsInbox, useHostRoomReports, type RoomReportsBridge } from './RoomReportsInbox';
+import { PhotoReviewNotices } from './PhotoReviewNotices';
 import { RoomPhotoReviewPanel, useHostPhotoReview, type HostPhotoReviewBridge } from './RoomPhotoReviewPanel';
 import type { InternetSessionBridge, InternetSessionStatus } from '../remote/internet-session-control';
 import type { CoHostChange } from '../domain/cohost';
@@ -317,6 +318,12 @@ function App() {
   const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports' | 'photos'>('room');
   const showId = state?.showId;
   const photoReview = useHostPhotoReview(showId, window.tpv.photoReview);
+  const roomReports = useHostRoomReports(showId, window.tpv.roomReports, screen === 'remote');
+  const hasRoomReports = !!roomReports.state?.reports?.length;
+  useEffect(() => {
+    if (liveQueueView === 'reports' && !hasRoomReports) setLiveQueueView('room');
+  }, [liveQueueView, hasRoomReports]);
+  const actualLiveQueueView = liveQueueView === 'reports' && !hasRoomReports ? 'room' : liveQueueView;
   const waitingPhotos = photoReview.review?.photos?.pending.length ?? 0;
   const photoReviewMessage = waitingPhotos > 0
     ? `${waitingPhotos} ${waitingPhotos === 1 ? 'photo is' : 'photos are'} waiting for review in Live Queue.`
@@ -1367,7 +1374,7 @@ function App() {
           </button>)}
       </div>
     </nav>}
-    <span id="photo-review-announcement" className="room-photo-review__announcement" aria-live="polite" aria-atomic="true">{photoReviewMessage}</span>
+    <span id="photo-review-announcement" className="room-photo-review__announcement">{photoReviewMessage}</span>
     {hostVisiblePanels.navigation && (hostVisiblePanels.library || hasRightPanels) && <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />}
     <main ref={mainWorkspace} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
       onScroll={event => {
@@ -1376,20 +1383,20 @@ function App() {
       }}>
       {screen === 'remote' && <>
         <div className="live-queue-views" role="group" aria-label="Live Queue views">
-          <button type="button" aria-pressed={liveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
-          <button type="button" aria-pressed={liveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>
-          {window.tpv.photoReview && <button type="button" aria-pressed={liveQueueView === 'photos'}
+          <button type="button" aria-pressed={actualLiveQueueView === 'room'} onClick={() => setLiveQueueView('room')}>Room</button>
+          {hasRoomReports && <button type="button" aria-pressed={actualLiveQueueView === 'reports'} onClick={() => setLiveQueueView('reports')}>Reports</button>}
+          {window.tpv.photoReview && <button type="button" aria-pressed={actualLiveQueueView === 'photos'}
             aria-describedby={waitingPhotos ? 'photo-review-announcement' : undefined} onClick={() => setLiveQueueView('photos')}>
             Photos{waitingPhotos > 0 && <span className="room-photo-review__count" aria-hidden="true">{waitingPhotos}</span>}
           </button>}
         </div>
-        <div hidden={liveQueueView !== 'room'}>
+        <div hidden={actualLiveQueueView !== 'room'}>
           <InternetSessionPanel bridge={window.tpv.internetSessions} />
           <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
             onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
         </div>
-        {liveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} showId={state.showId} bridge={window.tpv.roomReports} />}
-        {liveQueueView === 'photos' && state && window.tpv.photoReview && <RoomPhotoReviewPanel key={state.showId} controller={photoReview} />}
+        {actualLiveQueueView === 'reports' && state && <RoomReportsInbox key={state.showId} controller={roomReports} />}
+        {actualLiveQueueView === 'photos' && state && window.tpv.photoReview && <RoomPhotoReviewPanel key={state.showId} controller={photoReview} />}
       </>}
       <ImportPanel bridge={window.tpv.imports} onActiveChange={setImportActive} />
       <CdgImportPanel bridge={window.tpv.cdg} showStart={false} />
@@ -1553,6 +1560,8 @@ function App() {
             recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
+    {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
+      onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}
     {hasRightPanels && <aside className="host-queue-panel" aria-label={hostVisiblePanels.queue ? "Singer rotation" : "Singer preview"} data-preview-position={settings.hostPreviewPosition}>
       {settings.hostPreviewPosition === 'above' && <>{preview}{previewSeparator}</>}

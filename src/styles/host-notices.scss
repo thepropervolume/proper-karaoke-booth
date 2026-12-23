@@ -1,3 +1,54 @@
+// The photo stack occupies the main workspace grid cell, independent of its
+// contents and scroll position. Existing general-purpose alerts retain their position.
+.photo-review-notices {
+  grid-column: 3;
+  grid-row: 2;
+  align-self: end;
+  justify-self: start;
+  z-index: 3;
+  width: min(24rem, calc(100% - 24px));
+  min-height: 0;
+  max-height: calc(100% - 24px);
+  margin: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.photo-review-notices > .host-notice { flex: none; }
+.photo-review-notices .host-notice__primary {
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  justify-items: start;
+}
+.app[data-library-hidden] > .photo-review-notices { grid-column: 3 / -1; }
+@media (max-width: 850px) {
+  // Reserve a dedicated compact row beneath the main panel. This prevents
+  // persistent notices from hiding the heading, filters or any transport control.
+  .app:has(> .photo-review-notices) {
+    grid-template-rows: max-content var(--stacked-sidebar-row) var(--stacked-library-row) max-content var(--stacked-right-row) max-content;
+  }
+  .app:has(> .photo-review-notices) > .host-queue-panel,
+  .app[data-library-hidden]:has(> .photo-review-notices) > .host-queue-panel { grid-row: 5; }
+  .app:has(> .photo-review-notices) > .host-playback-rail { grid-row: 6; }
+  .app > .photo-review-notices,
+  .app[data-library-hidden] > .photo-review-notices {
+    grid-column: 1;
+    grid-row: 4;
+    align-self: start;
+    justify-self: stretch;
+    width: auto;
+    max-height: none;
+  }
+  .photo-review-notices .host-notice__primary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px 12px;
+  }
+}
 .host-notices {
   position: fixed;
   bottom: 12px;

@@ -19,7 +19,7 @@ const actionErrors: Record<Action['type'], string> = {
   show: 'Could not show this photo. It may have expired or the singer display may be unavailable.',
   discard: 'Could not discard this photo. It may have expired.',
   clear: 'Could not clear the singer display. Refresh and try again.',
-  'set-required': 'Could not change photo approval for this show. Refresh and try again.',
+  'set-required': 'Could not save the photo display preference. Refresh and try again.',
 };
 
 export function useHostPhotoReview(showId: string | undefined, bridge: HostPhotoReviewBridge | undefined) {
@@ -97,7 +97,7 @@ export function RoomPhotoReviewPanel({ controller }: { controller: ReturnType<ty
     <fieldset className="room-photo-review__mode" disabled={!photos || !!working && working !== 'set-required'}
       aria-busy={working === 'set-required'}
       aria-describedby="room-photo-review-mode-description">
-      <legend>Photo approval for this show</legend>
+      <legend>Guest photo approval</legend>
       <div className="room-photo-review__options">
         <label><input type="radio" name="photo-review-mode" checked={reviewRequired}
           onChange={() => act({ type: 'set-required', required: true })} /> Review before display</label>
@@ -107,6 +107,7 @@ export function RoomPhotoReviewPanel({ controller }: { controller: ReturnType<ty
       <p id="room-photo-review-mode-description" className="muted">
         {reviewRequired ? 'Guest photos wait here until you choose Show. Pending photos expire automatically.'
           : 'Guests can choose to show new photos directly on the singer display. Photos already waiting still need review.'}
+        {' '}This setting is saved for future shows.
       </p>
     </fieldset>
     {error && <p role="alert">{error}</p>}

@@ -113,6 +113,11 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
   useEffect(() => { baseline.current!.appearance = value.appearance; setDraft(current => ({ ...current, appearance: value.appearance })); }, [value.appearance]);
   useEffect(() => { baseline.current!.hostZoom = value.hostZoom; setDraft(current => ({ ...current, hostZoom: value.hostZoom })); }, [value.hostZoom]);
   useEffect(() => { baseline.current!.accentColor = value.accentColor; setDraft(current => ({ ...current, accentColor: value.accentColor })); }, [value.accentColor]);
+  useEffect(() => {
+    const previous = baseline.current!.photoReviewRequired;
+    baseline.current!.photoReviewRequired = value.photoReviewRequired;
+    setDraft(current => current.photoReviewRequired === previous ? { ...current, photoReviewRequired: value.photoReviewRequired } : current);
+  }, [value.photoReviewRequired]);
   useEffect(() => { baseline.current!.fontFamily = value.fontFamily; setDraft(current => ({ ...current, fontFamily: value.fontFamily })); }, [value.fontFamily]);
   useEffect(() => {
     const layout = { layout: value.layout, hostWorkspaceViewName: value.hostWorkspaceViewName, hostPreviewPosition: value.hostPreviewPosition,
@@ -341,6 +346,16 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <label className="settings-check"><input type="checkbox" checked={draft.mobileRoomDiscovery} onChange={event => setDraft({ ...draft, mobileRoomDiscovery: event.target.checked })} /> Suggest my active internet room to nearby mobile singers</label>
             <SettingsHelp label="Nearby room discovery help" text="Lets singers on the same internet connection discover the active room. Use the Live Queue button in the toolbar to start or stop accepting requests." />
           </div>
+          </> },
+        { title: 'Photo Display', keywords: 'live photos photo review approval cast singer screen', controls: <>
+          <fieldset className="settings-field" aria-describedby="photo-display-preference-help">
+            <legend>Guest photo approval</legend>
+            <label className="settings-check"><input type="radio" name="photo-display-preference" checked={draft.photoReviewRequired}
+              onChange={() => setDraft({ ...draft, photoReviewRequired: true })} /> Review before display</label>
+            <label className="settings-check"><input type="radio" name="photo-display-preference" checked={!draft.photoReviewRequired}
+              onChange={() => setDraft({ ...draft, photoReviewRequired: false })} /> Allow live photos</label>
+            <p id="photo-display-preference-help" className="muted">Applies to this and future shows. Compatible guests can choose live display when allowed. Photos already waiting still require review.</p>
+          </fieldset>
           </> },
         { id: 'remote-host', title: 'Remote Host Controller', keywords: 'remote browser playback mobile phone co-host link KJ username password private network TLS approve queue permanent co-host account email grant revoke',
           controls: <RemoteHostSettings bridge={window.tpv.remoteHostController} room={window.tpv.internetSessions}

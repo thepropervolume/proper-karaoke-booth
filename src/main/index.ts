@@ -401,7 +401,7 @@ let queueDisplayResetKey = 0;
 function installShowState(next: ShowState, origin: 'desktop' | 'live-queue' = 'desktop'): void {
   const previous = state;
   const sameShow = previous?.showId === next.showId && previous?.hostEpoch === next.hostEpoch;
-  if (!sameShow) { queueDisplayResetKey++; photoReview.reset(); }
+  if (!sameShow) { queueDisplayResetKey++; photoReview.reset(settings?.photoReviewRequired ?? true); }
   state = next;
   if (settings) startIntentFence.observe(state, settings, Date.now());
   if (!sameShow || previous === next) return;
@@ -1910,6 +1910,7 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
     const singerScreenEnabledChanged = settings.singerScreenEnabled !== proposed.singerScreenEnabled;
     const singerScreenPortChanged = settings.singerScreenPort !== proposed.singerScreenPort;
     persistSearchSettings(proposed);
+    photoReview.setRequired(settings.photoReviewRequired);
     if (autoApproveChanged) eventLog?.record('info', 'Queue', settings.autoApprove ? 'Automatic request approval enabled.' : 'Requests now require host approval.');
     else eventLog?.record('debug', 'Preferences', 'Preferences updated.');
     if (desktopUpdateModeChanged) {
@@ -3589,6 +3590,7 @@ else {
     desktopUpdates?.setMode(settings.desktopUpdateMode);
     await unlink(configurationFile);
   }
+  photoReview.setRequired(settings.photoReviewRequired);
   // A restarted host is a new authority; an interrupted performance is never resumed automatically.
   state.hostEpoch = randomUUID();
   disambiguateSingerNames(state);
@@ -4111,9 +4113,14 @@ else {
   });
   ipcMain.handle('host:photo-review-set-required', (event, showId: unknown, required: unknown) => {
     guardPhotoReview(event, showId);
-    if (restorePending || restoreRequest || typeof required !== 'boolean') throw new Error('The photo display setting is unavailable.');
-    photoReview.setRequired(required);
-    return photoReview.snapshot();
+    if (typeof required !== 'boolean') throw new Error('The photo display setting is unavailable.');
+    return settingsUpdates.run(async () => {
+      guardPhotoReview(event, showId);
+      if (restorePending || restoreRequest) throw new Error('The photo display setting is unavailable.');
+      if (settings.photoReviewRequired !== required)
+        await applyDesktopPreferences(applySettingsPatch(settings, { photoReviewRequired: required }));
+      return photoReview.snapshot();
+    });
   });
   ipcMain.handle('host:photo-review-show', async (event, showId: unknown, id: unknown) => {
     guardPhotoReview(event, showId);
