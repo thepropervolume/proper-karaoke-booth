@@ -478,6 +478,54 @@ checksums, receipts and private file names with the actual operator results.
   information, including the opted-in avatar if present. Protect it as
   private safety data. Backup expiry remains a separate retention process.
 
+### Structured private reviewer subprocess
+
+For a separately authenticated moderator gateway, build only the reviewed
+`scripts/public-profile-review-json.ts` entrypoint using the same standalone
+Node 24 CommonJS/esbuild approach and fixed private reviewer credentials.
+The gateway must authorize the designated human staff identity on each request,
+serialize reviewer execution, and enforce its own bounded process deadline.
+Only the restricted local wrapper may invoke the subprocess. The process has
+no HTTP listener and accepts no command-line arguments or destination paths.
+It requires the verified username schema to keep the reviewed digest aligned
+with the current public projection.
+
+The subprocess reads one UTF-8 JSON object to EOF within five seconds (maximum
+4,096 bytes), rejecting duplicate, missing or additional fields. Its inner
+request has exactly `version: 1`, `operation` and `params`. For example:
+
+```json
+{"version":1,"operation":"queue","params":{}}
+```
+
+The allowed operations are `queue` (optional numeric `afterAccountId`), `show`,
+`suspend` and `resume` (numeric `accountId`), `approve` (numeric `accountId` and
+exact lowercase SHA-256 `digest`), `reports` (optional `afterReceipt`), and
+`report` and `resolve` (an exact 43-character base64url `receipt`). Account IDs
+are positive uint32s. `queue` returns a `next` scan cursor even when the
+filtered candidates array is empty. Reports are limited to 50 per page, with
+the last receipt as `next` for a full page. Candidate and report details contain
+only the verified selected projection, consent/review metadata or the
+historical report subject, reason, details and resolution time. Never log or
+cache the JSON content, render profile text as HTML, serve the credential file,
+or expose the subprocess directly to a browser. The gateway must supply the
+external correlation ID, actor authorization, time, no-store response and
+transport failure classification. No report author or private Songbook fields
+are returned. The offline CLI remains available for local private review and
+retention.
+
+A handled response is one bounded JSON line of at most 4 MiB. Success is
+`{ "ok": true, "result": ... }`. Failure is `{ "ok": false, "error": {
+"code": "...", "outcome": "NOT_APPLIED" | "UNCONFIRMED" } }`. Invalid input,
+missing evidence and exact-content conflicts are definite failures. A generic
+read failure is unavailable. After a mutation is dispatched, an uncertain
+commit or unconfirmed resolution is returned as `UNCONFIRMED`. A decision
+acknowledges application of that exact action, and a resolution acknowledges
+its persisted first timestamp. Reconcile with an independent read after an
+uncertain outcome. Never automatically repeat a mutation or assume approval
+still applies to content that has changed. A crashed or timed-out subprocess
+is an unavailable or uncertain transport result for the gateway to classify.
+
 Before enabling the feature, verify the assigned reviewers and response
 workflow, published Public Profile Rules and app privacy disclosure, current
 private backup coverage/restore including new tables and deletion retention,

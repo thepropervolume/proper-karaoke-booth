@@ -1,19 +1,10 @@
 /** Private operator process. Never register an HTTP route or serve these files. */
-import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { createPool } from 'mysql2/promise';
 import { isSongbookPublicId, type PublicSingerProfile } from '../src/domain/singer-songbook';
 import { MySqlPublicProfileSafety } from '../src/relay/public-profile-safety';
+import { openReviewerPool } from '../src/relay/public-profile-reviewer-config';
 
-function privatePassword(path: string | undefined): string {
-  if (!path || !isAbsolute(path)) throw new Error('Invalid reviewer password file.');
-  const info = lstatSync(path);
-  if (!info.isFile() || info.isSymbolicLink() || info.size < 1 || info.size > 1024 || (info.mode & 0o077) !== 0)
-    throw new Error('Reviewer password file must be private.');
-  const password = readFileSync(path, 'utf8').replace(/\r?\n$/, '');
-  if (!password) throw new Error('Reviewer password file is empty.');
-  return password;
-}
 function accountId(value: string | undefined): number {
   if (!value || !/^[1-9]\d{0,9}$/.test(value) || Number(value) > 0xffffffff) throw new Error('Invalid reviewer account reference.');
   return Number(value);
@@ -39,10 +30,7 @@ function reviewHtml(path: string | undefined, profile: PublicSingerProfile, head
 async function run(): Promise<void> {
   const [command, first, second, ...extra] = process.argv.slice(2);
   if (extra.length || !command) throw new Error('Usage: queue [after-account], show ACCOUNT ABSOLUTE_HTML, approve ACCOUNT CHECKSUM, suspend ACCOUNT, resume ACCOUNT, reports [after-receipt], report RECEIPT ABSOLUTE_HTML, resolve RECEIPT, prune-resolved');
-  const socketPath = process.env.TPV_MYSQL_SOCKET;
-  if (!socketPath || !isAbsolute(socketPath)) throw new Error('Set TPV_MYSQL_SOCKET to the private MySQL socket.');
-  const pool = createPool({ socketPath, database: 'tpv_booth_accounts', user: 'tpv_public_profile_reviewer',
-    password: privatePassword(process.env.TPV_PUBLIC_PROFILE_REVIEW_PASSWORD_FILE), charset: 'utf8mb4', multipleStatements: false, connectionLimit: 1, connectTimeout: 5000 });
+  const pool = openReviewerPool();
   try {
     const safety = new MySqlPublicProfileSafety(pool);
     if (!await safety.check()) throw new Error('Public profile safety schema is unavailable.');

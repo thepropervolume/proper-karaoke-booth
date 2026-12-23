@@ -7,7 +7,7 @@ import { createPool, type Pool } from 'mysql2/promise';
 import { EMPTY_SONGBOOK, type SingerSongbook } from '../../src/domain/singer-songbook';
 import { PUBLIC_PROFILE_RULES_VERSION, parsePublicProfileSafetyAction } from '../../src/domain/public-profile-safety';
 import { MySqlMobileAccountStore } from '../../src/relay/mysql-mobile-accounts';
-import { MySqlPublicProfileSafety } from '../../src/relay/public-profile-safety';
+import { MySqlPublicProfileSafety, publicProfileDigest } from '../../src/relay/public-profile-safety';
 
 const connectionFile = process.env.TPV_PUBLIC_SAFETY_MYSQL_TEST_CONNECTION;
 const enabled = !!connectionFile && isAbsolute(connectionFile);
@@ -72,6 +72,43 @@ test('public safety DTO forbids impersonation and pins report evidence to the vi
   assert.equal(parsePublicProfileSafetyAction({ ...report, contentHash: '' }), null);
   assert.equal(parsePublicProfileSafetyAction({ ...report, details: 'bad\ntext' }), null);
   assert.equal(parsePublicProfileSafetyAction({ action: 'consent', version: 'old' }), null);
+});
+
+test('operator candidate and historical evidence expose only selected content, consent and resolution metadata', async () => {
+  const slug = 's'.repeat(43), receipt = 'r'.repeat(43);
+  const profile = { slug, name: 'Fixture Singer', bio: 'Selected bio', favoriteArtists: [], playlists: [], history: [] };
+  const digest = publicProfileDigest(profile);
+  const data: SingerSongbook = { ...EMPTY_SONGBOOK, favoriteArtists: ['Private artist'], favoriteRooms: [{ slug: 'private-room', name: 'Private room' }],
+    visibility: { ...EMPTY_SONGBOOK.visibility, publicProfile: true } };
+  const candidate = { accountId: 17, name: profile.name, bio: profile.bio, avatar: null, revision: 1, dataJson: JSON.stringify(data),
+    publicSlug: slug, operationsJson: JSON.stringify([randomUUID()]), consentVersion: null as string | null,
+    approvedHash: null as string | null, suspended: 0, email: 'private@example.test' };
+  const evidence = { accountId: 17, contentHash: digest, reason: 'spam', details: 'Historical fixture', snapshot: JSON.stringify(profile),
+    createdAt: 1000, resolvedAt: null as number | null, reporterId: 42, reporterEmail: 'reporter@example.test' };
+  const pool = { execute: async (statement: string, params: unknown[]) => {
+    if (statement.includes('WHERE a.id=?')) {
+      assert.deepEqual(params, [17]);
+      assert.doesNotMatch(statement, /\bemail\b|password_hash|booth_account_sessions/i);
+      return [[candidate]];
+    }
+    assert.match(statement, /resolved_at AS resolvedAt/);
+    assert.doesNotMatch(statement, /\breporter_id\b|\bemail\b|request_id|data_json/i);
+    assert.deepEqual(params, [receipt]);
+    return [[evidence]];
+  } } as unknown as Pool;
+  const reviewer = new MySqlPublicProfileSafety(pool);
+  assert.deepEqual(await reviewer.reviewCandidate(17), { accountId: 17, state: 'needs-consent', consent: false, suspended: false, digest, profile });
+  candidate.consentVersion = PUBLIC_PROFILE_RULES_VERSION;
+  assert.deepEqual(await reviewer.reviewCandidate(17), { accountId: 17, state: 'pending', consent: true, suspended: false, digest, profile });
+  candidate.suspended = 1;
+  assert.deepEqual(await reviewer.reviewCandidate(17), { accountId: 17, state: 'suspended', consent: true, suspended: true, digest, profile });
+  const expected = { receipt, accountId: 17, contentHash: digest, reason: evidence.reason, details: evidence.details, createdAt: 1000, resolvedAt: null, profile };
+  assert.deepEqual(await reviewer.reportEvidence(receipt), expected);
+  evidence.resolvedAt = 2000;
+  candidate.bio = 'New current bio';
+  assert.deepEqual(await reviewer.reportEvidence(receipt), { ...expected, resolvedAt: 2000 });
+  evidence.snapshot = JSON.stringify({ ...profile, bio: 'Tampered snapshot' });
+  await assert.rejects(reviewer.reportEvidence(receipt), /Stored report evidence is invalid/);
 });
 
 test('isolated MySQL reviews exact content, retains report evidence and blocks canonical accounts across republishing', { skip: !enabled, timeout: 30_000 }, async () => {
@@ -160,11 +197,13 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     assert.ok(firstSlug);
     assert.equal((await safety.status(owner)).publication, 'needs-consent');
     assert.equal(await safety.readPublic(firstSlug), null);
+    assert.equal((await reviewer.reviewCandidate(owner))?.consent, false);
     await authorMutate({ action: 'consent', version: PUBLIC_PROFILE_RULES_VERSION });
     assert.equal((await safety.status(owner)).publication, 'pending');
     const approve = async () => {
       const draft = await reviewer.reviewCandidate(owner);
       assert.ok(draft?.digest);
+      assert.equal(draft.consent, true);
       await reviewer.reviewDecision(owner, 'approve', draft.digest);
       return draft.digest;
     }
@@ -182,6 +221,7 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     assert.ok(accepted.receipt);
     assert.deepEqual(await visitorMutate(report), accepted);
     assert.equal((await reviewer.reportEvidence(accepted.receipt))?.profile.name, 'author');
+    assert.equal((await reviewer.reportEvidence(accepted.receipt))?.resolvedAt, null);
     assert.deepEqual((await reviewer.reports('')).map(row => row.receipt), [accepted.receipt]);
     await accounts.saveProfileDetails(owner, { bio: 'New draft', pronouns: '', avatar: 'data:image/jpeg;base64,/9j/2Q==' });
     assert.equal(await safety.readPublic(firstSlug), null, 'A public photo or bio change immediately hides unreviewed content.');
@@ -223,6 +263,8 @@ test('isolated MySQL reviews exact content, retains report evidence and blocks c
     await approve();
     await visitorMutate({ action: 'block', slug: secondSlug });
     await reviewer.resolveReport(accepted.receipt, now);
+    await reviewer.resolveReport(accepted.receipt, now + 1);
+    assert.equal((await reviewer.reportEvidence(accepted.receipt))?.resolvedAt, now);
     assert.equal((await reviewer.reports('')).length, 0);
     assert.equal(await reviewer.pruneResolvedReports(now + 89 * 24 * 60 * 60_000), 0);
     assert.ok(await reviewer.reportEvidence(accepted.receipt));
