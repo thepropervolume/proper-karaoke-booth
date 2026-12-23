@@ -535,12 +535,13 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
     staticHandler: async () => false, mobileAccounts: new MobileAccounts(store, async () => {}, Date.now, undefined, safety), mobileEnabled: true,
     broker, closeDependencies: () => db.close() });
   const base = '/v1/mobile/account/';
-  async function call(path: string, token?: string, payload?: unknown, requestOrigin = 'capacitor://localhost') {
+  async function call(path: string, token?: string, payload?: unknown, requestOrigin = 'capacitor://localhost', declaredLength?: number) {
     const body = payload === undefined ? undefined : JSON.stringify(payload);
+    const length = declaredLength ?? (body === undefined ? undefined : Buffer.byteLength(body));
     return new Promise<{ status?: number; body: Record<string, unknown> }>((resolve, reject) => {
-      const message = request({ host: '127.0.0.1', port: relay.port, path: base + path, method: body === undefined ? 'GET' : 'POST',
+      const message = request({ host: '127.0.0.1', port: relay.port, path: base + path, method: length === undefined ? 'GET' : 'POST',
         headers: { Host: 'queue.example.test', Origin: requestOrigin, ...(token ? { Authorization: 'Bearer ' + token } : {}),
-          ...(body !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}) } }, response => {
+          ...(length !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': length } : {}) } }, response => {
         let bytes = '';
         response.setEncoding('utf8').on('data', chunk => { bytes += chunk; }).on('end', () => {
           resolve({ status: response.statusCode, body: JSON.parse(bytes) });
@@ -562,7 +563,11 @@ test('account songbook HTTP stays private, negotiates capability, handles a stal
     assert.equal((await call('songbook')).status, 401);
     assert.equal((await call('songbook', proof, undefined, 'https://hostile.test')).status, 403);
     assert.equal((await call('songbook', proof)).body.revision, 0);
-    assert.equal((await call('songbook', proof, { pad: 'x'.repeat(MAX_SONGBOOK_BODY_BYTES) })).status, 413);
+    // The server rejects an oversized declared length before reading the body.
+    // Send only its headers to avoid racing the server's intentional socket close.
+    const tooLarge = await call('songbook', proof, undefined, 'capacitor://localhost', MAX_SONGBOOK_BODY_BYTES + 1);
+    assert.equal(tooLarge.status, 413);
+    assert.deepEqual(tooLarge.body, { error: 'BODY_TOO_LARGE' });
     const data: SingerSongbook = { ...EMPTY_SONGBOOK, favoriteArtists: ['Manual artist'],
       spotifyArtists: [{ id: 'ABCDEFGHIJK0123456789L', name: 'Private Spotify name' }],
       history: [{ key: 'secret-show:secret-request', title: 'Yesterday', artist: 'Example', observedAt: 1234 }],
