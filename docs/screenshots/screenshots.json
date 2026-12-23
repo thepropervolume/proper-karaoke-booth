@@ -2,49 +2,49 @@
   "schemaVersion": 1,
   "product": "booth",
   "version": "1.2.0",
-  "sourceCommit": "6a9950711f028259557533d1f51147176ef5f080",
+  "sourceCommit": "48f849ea516d5e0793b17b28840f8932fe21f034",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-715cafbad1dd.png",
+      "file": "screenshot-booth-desktop-host-fe724c322f11.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 195110,
-      "sha256": "715cafbad1dd05fa7e013a30cc9f9f1ea5710f9ed33e887c34887371ef53a1ce",
+      "bytes": 194997,
+      "sha256": "fe724c322f116315f5a2cf9e4a3a80ff9b57c2a147569e4e8fade6cfdc628959",
       "alt": "KaraBooth 1.2.0 host workspace with a fictional song library, singer preview and rotation.",
       "caption": "Search the library while running a show."
     },
     {
-      "file": "screenshot-booth-desktop-singer-b304c459c5e8.png",
+      "file": "screenshot-booth-desktop-singer-bd69787b9880.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145307,
-      "sha256": "b304c459c5e809bab0023d86317cd36f9d3e9395d07f77a53913d55b29995f90",
+      "bytes": 145258,
+      "sha256": "bd69787b98807bf5b273d7937e323d268c307acd7d30ab7d34473ddf7d07a5f9",
       "alt": "KaraBooth Singer Display with authored demo lyrics, current singer and upcoming rotation.",
       "caption": "Display lyrics and upcoming singers on a separate screen."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-166876f010f7.png",
+      "file": "screenshot-booth-desktop-preferences-0766ef06c80b.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 115793,
-      "sha256": "166876f010f766d14d11ed4e08b79b4354449eacc6fa56acb385738ae88507c4",
+      "bytes": 115822,
+      "sha256": "0766ef06c80b4369efd3b292be3aa8bbd0c4f095c6252f825092383beb9c4f2a",
       "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings for a fictional host.",
       "caption": "Set up room access and the singer QR destination."
     },
     {
-      "file": "screenshot-booth-desktop-tpvkit-mixer-009af74c4da7.png",
+      "file": "screenshot-booth-desktop-tpvkit-mixer-12d28bac5e79.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1424,
       "height": 815,
-      "bytes": 142254,
-      "sha256": "009af74c4da72e729b90e3324080485a81b2ce292b8da7705d809b7afcf47880",
+      "bytes": 142257,
+      "sha256": "12d28bac5e7991d986b79094cfda65f66a9415e07674af41352573dc96d56c40",
       "alt": "KaraBooth playing a synthetic TPV Kit with five individually adjustable audio stems.",
       "caption": "Mix individual KaraStudio kit audio stems during a performance."
     },
@@ -60,13 +60,13 @@
       "caption": "Follow synchronized lyrics and authored singer colors in TPV Kits."
     },
     {
-      "file": "screenshot-booth-desktop-photo-preferences-667424ed1cf8.png",
+      "file": "screenshot-booth-desktop-photo-preferences-66b644ea03a4.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1424,
       "height": 815,
-      "bytes": 112606,
-      "sha256": "667424ed1cf839fe3a83e9f7ee8217e698d491825be1cbef629a62c21324e919",
+      "bytes": 112885,
+      "sha256": "66b644ea03a470ad58248b627eeb99b150d311928a1caed8a57883b72b8c8937",
       "alt": "KaraBooth Photo Display preferences offering Review before display and Allow live photos.",
       "caption": "Save your preferred guest photo approval mode for future shows."
     },
@@ -82,46 +82,46 @@
       "caption": "Review pending guest photos from host notifications."
     },
     {
-      "file": "screenshot-booth-mobile-web-karafun-search-3d4d2797129c.png",
+      "file": "screenshot-booth-mobile-web-karafun-search-8ab75b5cf081.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 63160,
-      "sha256": "3d4d2797129ca18267c6480ceb397e548e84a5e05a0d2886e1488c9f297bf772",
+      "bytes": 63169,
+      "sha256": "8ab75b5cf08140b398965f5d71c086f63d0fdb639ac10694334b05a187388540",
       "alt": "KaraBooth mobile web Catalog with enabled KaraFun access and fictional Karaoke Nerds and KaraFun results.",
       "caption": "Browse enabled catalog sources through the host's room."
     },
     {
-      "file": "screenshot-booth-mobile-web-host-library-9f1784f9d5c1.png",
+      "file": "screenshot-booth-mobile-web-host-library-3e126ba545b1.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 320,
       "height": 640,
-      "bytes": 64408,
-      "sha256": "9f1784f9d5c15ec4fd22644efd8566eeb25702fd66a8b6f0744cc3fd527c83e3",
+      "bytes": 64425,
+      "sha256": "3e126ba545b1983c95716425c1c2728e846345497247912cf47af4ee7aa4e5bd",
       "alt": "KaraBooth mobile web Host Library browse with fictional search results on a compact phone.",
       "caption": "Browse the host's song library from a phone."
     },
     {
-      "file": "screenshot-booth-mobile-web-song-details-6ecf37df52db.png",
+      "file": "screenshot-booth-mobile-web-song-details-65430f9bc7bf.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 59328,
-      "sha256": "6ecf37df52db459bac62e2f8797f2d339ef0433f66f5daef47fcafc87d1e9e81",
+      "bytes": 59243,
+      "sha256": "65430f9bc7bfea222a8ec348a7dce668d0d21d173ad8189a767367ab46e1c945",
       "alt": "KaraBooth mobile web song details with sample catalog metadata, key and tempo controls, queue and playlist actions.",
       "caption": "Request a song, adjust key and tempo, or save it to a playlist."
     },
     {
-      "file": "screenshot-booth-mobile-web-queue-362864b83e00.png",
+      "file": "screenshot-booth-mobile-web-queue-c9a89e3c4d02.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 70647,
-      "sha256": "362864b83e0029d30731f756e935961dd60c4c60e1827c6c85eb23e8fd6e8ba5",
+      "bytes": 70635,
+      "sha256": "c9a89e3c4d024130bc795e83372e6509eff9bcc0d65644666a3f9d8448f76147",
       "alt": "KaraBooth mobile web Live Queue showing a fictional request up next with an estimated wait and notification.",
       "caption": "See your turn, estimated wait and current request."
     },
@@ -137,16 +137,16 @@
       "caption": "Review recorded performance history and find songs by favorite artists."
     },
     {
-      "file": "screenshot-booth-mobile-web-notifications-9ebf229cebb6.png",
+      "file": "screenshot-booth-mobile-web-notifications-72ce0526ed1a.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 27897,
-      "sha256": "9ebf229cebb6acda13517396257efdc6a4cbb99e5d0e2625f8462df7eb8bea27",
+      "bytes": 30660,
+      "sha256": "72ce0526ed1a790ba8cf8c83eb0695f0bef31ee26ef6a4388dfcffd1f96f7012",
       "alt": "KaraBooth mobile web notification center with a fictional received song request.",
       "caption": "Review requests and room notifications in your inbox."
     }
   ],
-  "captureTree": "460a38807cc179b504e4bbe014451e93403cea26ccb75b52b8d24f611de811a9"
+  "captureTree": "269797be24b2539f3b849d5d593772d345f8fb2c868eb479ec87c7094738c5dd"
 }

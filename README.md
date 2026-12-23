@@ -36,19 +36,19 @@ KaraBooth 1.2.0 on Windows and mobile web uses fictional demo data. Native mobil
 
 ### Host workspace · Dark mode
 
-![KaraBooth 1.2.0 host workspace with a fictional song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-715cafbad1dd.png)
+![KaraBooth 1.2.0 host workspace with a fictional song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-fe724c322f11.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with authored demo lyrics, current singer and upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-b304c459c5e8.png)
+![KaraBooth Singer Display with authored demo lyrics, current singer and upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-bd69787b9880.png)
 
 ### Live Queue preferences · Light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings for a fictional host.](docs/screenshots/screenshot-booth-desktop-preferences-166876f010f7.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings for a fictional host.](docs/screenshots/screenshot-booth-desktop-preferences-0766ef06c80b.png)
 
 ### Native KaraStudio kit playback and Vocal Mix
 
-![KaraBooth playing a synthetic TPV Kit with five individually adjustable audio stems.](docs/screenshots/screenshot-booth-desktop-tpvkit-mixer-009af74c4da7.png)
+![KaraBooth playing a synthetic TPV Kit with five individually adjustable audio stems.](docs/screenshots/screenshot-booth-desktop-tpvkit-mixer-12d28bac5e79.png)
 
 ### Native timed lyrics
 
@@ -56,7 +56,7 @@ KaraBooth 1.2.0 on Windows and mobile web uses fictional demo data. Native mobil
 
 ### Photo approval preferences
 
-![KaraBooth Photo Display preferences offering Review before display and Allow live photos.](docs/screenshots/screenshot-booth-desktop-photo-preferences-667424ed1cf8.png)
+![KaraBooth Photo Display preferences offering Review before display and Allow live photos.](docs/screenshots/screenshot-booth-desktop-photo-preferences-66b644ea03a4.png)
 
 ### Guest photo review alerts
 
@@ -66,15 +66,15 @@ KaraBooth 1.2.0 on Windows and mobile web uses fictional demo data. Native mobil
 
 | Room catalog | Host Library |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-search-3d4d2797129c.png" width="240" alt="KaraBooth mobile web Catalog with enabled KaraFun access and fictional Karaoke Nerds and KaraFun results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-host-library-9f1784f9d5c1.png" width="240" alt="KaraBooth mobile web Host Library browse with fictional search results on a compact phone."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-search-8ab75b5cf081.png" width="240" alt="KaraBooth mobile web Catalog with enabled KaraFun access and fictional Karaoke Nerds and KaraFun results."> | <img src="docs/screenshots/screenshot-booth-mobile-web-host-library-3e126ba545b1.png" width="240" alt="KaraBooth mobile web Host Library browse with fictional search results on a compact phone."> |
 
 | Song details | Live Queue |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-6ecf37df52db.png" width="240" alt="KaraBooth mobile web song details with sample catalog metadata, key and tempo controls, queue and playlist actions."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-362864b83e00.png" width="240" alt="KaraBooth mobile web Live Queue showing a fictional request up next with an estimated wait and notification."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-song-details-65430f9bc7bf.png" width="240" alt="KaraBooth mobile web song details with sample catalog metadata, key and tempo controls, queue and playlist actions."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-c9a89e3c4d02.png" width="240" alt="KaraBooth mobile web Live Queue showing a fictional request up next with an estimated wait and notification."> |
 
 | Songs for You and Year in Review | Notifications |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-year-in-review-a2802f061e5f.png" width="240" alt="KaraBooth mobile web Songbook recommendations and annual performance summary with sample history."> | <img src="docs/screenshots/screenshot-booth-mobile-web-notifications-9ebf229cebb6.png" width="240" alt="KaraBooth mobile web notification center with a fictional received song request."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-year-in-review-a2802f061e5f.png" width="240" alt="KaraBooth mobile web Songbook recommendations and annual performance summary with sample history."> | <img src="docs/screenshots/screenshot-booth-mobile-web-notifications-72ce0526ed1a.png" width="240" alt="KaraBooth mobile web notification center with a fictional received song request."> |
 
 ### Mobile companion on Android
 
