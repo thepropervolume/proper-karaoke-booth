@@ -18,3 +18,9 @@ export type DesktopUpdateStatus = {
   message?: string;
   installable?: boolean;
 };
+
+export const MONTEREY_MANUAL_UPDATE_MESSAGE = 'The Monterey edition uses manual downloads from KaraBooth’s GitHub Releases.';
+
+export function isMontereyEdition(platform: NodeJS.Platform, electron?: string): boolean {
+  return platform === 'darwin' && electron?.split('.')[0] === '43';
+}
