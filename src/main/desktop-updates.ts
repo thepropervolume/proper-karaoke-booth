@@ -1,7 +1,7 @@
 import { createDesktopUpdater } from '@thepropervolume/karaoke-core/desktop-updates';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DesktopUpdateMode, DesktopUpdateStatus } from '../domain/desktop-update-preference';
+import { isMontereyEdition, MONTEREY_MANUAL_UPDATE_MESSAGE, type DesktopUpdateMode, type DesktopUpdateStatus } from '../domain/desktop-update-preference';
 
 type Updater = ReturnType<typeof createDesktopUpdater>;
 type Update = Parameters<Updater['prepareInstall']>[0];
@@ -37,9 +37,8 @@ export class BoothDesktopUpdates {
     this.mode = mode;
     this.appImage = process.platform === 'linux' ? process.env.APPIMAGE : undefined;
     const preferredKind = boothUpdateKind(process.platform, this.appImage, process.platform === 'win32' && installedWindows(resources));
-    const montereyEdition = process.platform === 'darwin' && process.versions.electron?.split('.')[0] === '43';
-    if (packaged && montereyEdition) {
-      this.snapshot = { phase: 'unavailable', message: 'The Monterey edition uses manual downloads from KaraBooth’s GitHub Releases.' };
+    if (packaged && isMontereyEdition(process.platform, process.versions.electron)) {
+      this.snapshot = { phase: 'unavailable', message: MONTEREY_MANUAL_UPDATE_MESSAGE };
     } else if (packaged && preferredKind) {
       this.updater = createDesktopUpdater({ product: 'booth', runningVersion: version, cacheDirectory, mode, preferredKind });
       this.snapshot = { phase: 'idle' };

@@ -5,11 +5,12 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { createDesktopUpdater, runDesktopUpgrade, type PreparedUpdate } from '@thepropervolume/karaoke-core/desktop-updates';
 import { ControlError } from './protocol';
+import { isMontereyEdition, MONTEREY_MANUAL_UPDATE_MESSAGE } from '../domain/desktop-update-preference';
 
 type Action = 'status' | 'check' | 'download' | 'install';
 type Kind = NonNullable<Parameters<typeof createDesktopUpdater>[0]['preferredKind']>;
 type Runtime = { platform: NodeJS.Platform; executable: string; resources?: string; entry?: string; electron?: string; appImage?: string };
-export type BundledDesktop = { kind: Kind; installable: boolean; appImage?: string };
+export type BundledDesktop = { kind: Kind; installable: boolean; appImage?: string } | { manualUpdates: true };
 const exec = promisify(execFile);
 const application = 'proper-karaoke-booth';
 
@@ -24,7 +25,10 @@ export async function bundledDesktop({ platform, executable, resources, entry, e
       return marker?.isFile() && marker.size === 0 ? { kind: 'nsis', installable: true } : { kind: 'zip', installable: false };
     }
     const actual = await realpath(executable);
-    if (platform === 'darwin') return { kind: 'pkg', installable: actual === '/Applications/proper-karaoke-booth.app/Contents/MacOS/proper-karaoke-booth' };
+    if (platform === 'darwin') {
+      if (isMontereyEdition(platform, electron)) return { manualUpdates: true };
+      return { kind: 'pkg', installable: actual === '/Applications/proper-karaoke-booth.app/Contents/MacOS/proper-karaoke-booth' };
+    }
     if (platform === 'linux') {
       if (appImage && isAbsolute(appImage) && /\.appimage$/i.test(appImage) && /\/\.mount_[^/]+\//.test(actual))
         return { kind: 'appimage', installable: true, appImage };
@@ -131,11 +135,13 @@ async function launchInstaller({ path, update: { artifact } }: PreparedUpdate): 
   }
 }
 
-export async function closedDesktopUpdate(action: Action, version: string, progress?: (message: string) => void) {
-  const desktop = await bundledDesktop({ platform: process.platform, executable: process.execPath, resources: process.resourcesPath,
-    entry: process.argv[1], electron: process.versions.electron, appImage: process.env.APPIMAGE });
+export async function closedDesktopUpdate(action: Action, version: string, progress?: (message: string) => void,
+  runtime: Runtime = { platform: process.platform, executable: process.execPath, resources: process.resourcesPath,
+    entry: process.argv[1], electron: process.versions.electron, appImage: process.env.APPIMAGE }) {
+  const desktop = await bundledDesktop(runtime);
   if (!desktop) throw new ControlError('unsupported',
     'Use the CLI bundled with your KaraBooth installation to update it while closed. Update standalone CLI packages through their package manager.');
+  if ('manualUpdates' in desktop) return { phase: 'unavailable', version, installable: false, message: MONTEREY_MANUAL_UPDATE_MESSAGE };
   if (action === 'status') return { phase: 'idle', version, message: 'Run karabooth-cli update check for the latest signed release.' };
   if (action === 'install' && !desktop.installable) throw new ControlError('unsupported',
     'Run karabooth-cli update download and use the verified package to update this copy manually.');

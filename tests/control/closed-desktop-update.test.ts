@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bundledDesktop, desktopProcessIds, windowsUpgradeCommand } from '../../src/control/closed-desktop-update';
+import { bundledDesktop, closedDesktopUpdate, desktopProcessIds, windowsUpgradeCommand } from '../../src/control/closed-desktop-update';
 import { runControlCli } from '../../src/control/cli';
 import { CONTROL_DISCOVERY_NAME } from '../../src/control/protocol';
 import { fixtureAccess, privateFixture, serverFixture } from './fixtures';
@@ -21,6 +21,26 @@ test('only a bundled Electron CLI can target the matching desktop installation',
     assert.deepEqual(await bundledDesktop(runtime), { kind: 'zip', installable: false });
     await writeFile(join(resources, 'tpv-booth-installed'), '');
     assert.deepEqual(await bundledDesktop(runtime), { kind: 'nsis', installable: true });
+  }));
+
+test('Monterey bundled CLI keeps every closed-host update action manual', t =>
+  privateFixture(async root => {
+    t.mock.method(globalThis, 'fetch', () => assert.fail('a Monterey update must never contact the regular release feed'));
+    const resources = join(root, 'Resources'), entry = join(resources, 'control', 'cli.cjs');
+    const executable = join(root, 'proper-karaoke-booth');
+    await mkdir(join(resources, 'control'), { recursive: true });
+    await writeFile(entry, '');
+    await writeFile(executable, '');
+    const runtime = { platform: 'darwin' as const, executable, resources, entry, electron: '43.9.2' };
+    assert.deepEqual(await bundledDesktop(runtime), { manualUpdates: true });
+    for (const action of ['status', 'check', 'download', 'install'] as const) {
+      const status = await closedDesktopUpdate(action, '1.2.0', undefined, runtime);
+      assert.deepEqual(status, { phase: 'unavailable', version: '1.2.0', installable: false,
+        message: 'The Monterey edition uses manual downloads from KaraBooth’s GitHub Releases.' });
+    }
+    const modern = { ...runtime, electron: '45.2.3' };
+    assert.deepEqual(await bundledDesktop(modern), { kind: 'pkg', installable: false });
+    assert.equal((await closedDesktopUpdate('status', '1.2.0', undefined, modern)).phase, 'idle');
   }));
 
 test('the Windows handoff waits for the wrappers, checks active hosts and verifies the exact installer again', () => {
