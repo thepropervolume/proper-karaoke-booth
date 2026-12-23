@@ -5,7 +5,7 @@ import { lstat, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PLANNING_NAMES, releaseAssetNames, releaseBetaTag, releaseVersion } from './release-artifacts.mjs';
-import { readScreenshotGallery, renderScreenshotGallery } from './release-screenshots.mjs';
+import { isDisplayedScreenshot, readScreenshotGallery, renderScreenshotGallery } from './release-screenshots.mjs';
 
 const repository = 'https://github.com/thepropervolume/proper-karaoke-booth';
 // Reviewed highlights for releases whose published notes predate this renderer.
@@ -94,7 +94,6 @@ function releaseHistory(earlierVersions, currentVersion) {
 }
 
 const NOTES_NAME = 'RELEASE_NOTES.md';
-const legacyAnnualSummaryScreenshot = 'screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png';
 const MAX_NOTES_BYTES = 64 * 1024;
 const MAX_RELEASE_MANIFEST_BYTES = 256 * 1024;
 const escapeHtml = text => text.replace(/[&<>"']/g, token => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[token]);
@@ -191,8 +190,8 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
   const assets = manifestRecords(manifest, version);
   const beta = manifest.channel === 'beta';
   // Keep the published capture set intact; this correction affects display only.
-  const displayedGallery = !beta && version === '1.1.0' && gallery?.product === 'booth' && gallery.version === version
-    ? { ...gallery, screenshots: gallery.screenshots.filter(image => image.file !== legacyAnnualSummaryScreenshot) }
+  const displayedGallery = gallery?.version === version
+    ? { ...gallery, screenshots: gallery.screenshots.filter(image => isDisplayedScreenshot(gallery, image.file, beta)) }
     : gallery;
   const githubAssets = manifest.hosting === 'github';
   assert.ok(beta || manifest.hosting === undefined, 'GitHub-hosted preview assets require a beta release.');

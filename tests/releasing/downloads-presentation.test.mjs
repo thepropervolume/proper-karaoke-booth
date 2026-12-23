@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderDownloads } from '../../scripts/render-downloads.mjs';
+import { assertDownloadPageScreenshots } from '../../scripts/upload-booth-release.mjs';
 
 const manifest = {version:'0.10.21', tag:'v0.10.21', sourceCommit:'a'.repeat(40), artifacts:[]};
 const booth = 'https://github.com/thepropervolume/proper-karaoke-booth';
@@ -139,6 +140,11 @@ test('1.1.0 display correction preserves original notes, gallery and release ide
     assert.doesNotMatch(html, /Karaoke Wrapped/);
     assert.ok(!html.includes(annualSummaryImage));
     assert.equal((html.match(/<figure>/g) ?? []).length, 11);
+    assert.doesNotThrow(() => assertDownloadPageScreenshots(html, gallery));
+    const visibleImage = gallery.screenshots.find(image => image.file !== annualSummaryImage);
+    const visibleUrl = '/booth/screenshots/1.1.0/' + visibleImage.file;
+    assert.throws(() => assertDownloadPageScreenshots(html.replaceAll(visibleUrl, ''), gallery), /missing a published screenshot/);
+    assert.throws(() => assertDownloadPageScreenshots(html + '/booth/screenshots/1.1.0/' + annualSummaryImage, gallery), /includes a retired screenshot/);
     for (const image of gallery.screenshots.filter(image => image.file !== annualSummaryImage)) {
       assert.ok(html.includes('/booth/screenshots/1.1.0/' + image.file), image.file);
     }
@@ -160,6 +166,9 @@ test('the annual-summary display correction leaves other releases and beta uncha
       assert.doesNotMatch(html, /Year in Review/);
       assert.ok(html.includes(annualSummaryImage));
       assert.equal((html.match(/<figure>/g) ?? []).length, 12);
+      assert.doesNotThrow(() => assertDownloadPageScreenshots(html, gallery, beta));
+      const annualUrl = `/booth${beta ? '/beta' : ''}/screenshots/${version}/${annualSummaryImage}`;
+      assert.throws(() => assertDownloadPageScreenshots(html.replaceAll(annualUrl, ''), gallery, beta), /missing a published screenshot/);
     }
   }
 });
