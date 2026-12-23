@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderDownloads } from '../../scripts/render-downloads.mjs';
+import { assertDownloadPageScreenshots } from '../../scripts/upload-booth-release.mjs';
 
 const manifest = {version:'0.10.21', tag:'v0.10.21', sourceCommit:'a'.repeat(40), artifacts:[]};
 const booth = 'https://github.com/thepropervolume/proper-karaoke-booth';
@@ -110,4 +111,109 @@ test('the page CLI uses verified current and retained notes, escapes raw HTML, a
   const versionHtml = await readFile(output, 'utf8');
   assert.match(versionHtml, /class="card version-changelog"/);
   assert.match(versionHtml, /href="\.\/RELEASE_NOTES\.md">Read the full release notes/);
+});
+
+const annualSummaryImage = 'screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png';
+const annualSummaryNotes = '## Singer companion\n- Karaoke Wrapped summarizes recorded performance history by year.';
+const galleryFile = new URL('../fixtures/release-gallery-1.1.0/screenshots.json', import.meta.url);
+const annualSourceCommit = '80683f3f457b30a0787781a46ac6a48a68fd3e22';
+const annualManifest = sourceCommit => ({
+  version: '1.1.0', tag: 'v1.1.0', sourceCommit,
+  artifacts: [{ file: 'RELEASE_NOTES.md', bytes: Buffer.byteLength(annualSummaryNotes),
+    sha256: createHash('sha256').update(annualSummaryNotes).digest('hex') }],
+});
+
+test('1.1.0 display correction preserves original notes, gallery and release identity', async () => {
+  const gallery = JSON.parse(await readFile(galleryFile, 'utf8'));
+  assert.equal(gallery.version, '1.1.0');
+  assert.equal(gallery.sourceCommit, annualSourceCommit);
+  assert.equal(gallery.screenshots.length, 12);
+  assert.equal(gallery.screenshots.filter(image => image.file === annualSummaryImage).length, 1);
+  const released = annualManifest(gallery.sourceCommit);
+  const notes = new Map([['1.1.0', annualSummaryNotes]]);
+  const original = JSON.stringify({ released, gallery, notes: [...notes] });
+  for (const image of gallery.screenshots) Object.freeze(image);
+  Object.freeze(gallery.screenshots); Object.freeze(gallery);
+  for (const versionPage of [false, true]) {
+    const html = await renderDownloads(released, { versionPage, notes, gallery });
+    assert.match(html, /Year in Review summarizes recorded performance history by year\./);
+    assert.doesNotMatch(html, /Karaoke Wrapped/);
+    assert.ok(!html.includes(annualSummaryImage));
+    assert.equal((html.match(/<figure>/g) ?? []).length, 11);
+    assert.doesNotThrow(() => assertDownloadPageScreenshots(html, gallery));
+    const visibleImage = gallery.screenshots.find(image => image.file !== annualSummaryImage);
+    const visibleUrl = '/booth/screenshots/1.1.0/' + visibleImage.file;
+    assert.throws(() => assertDownloadPageScreenshots(html.replaceAll(visibleUrl, ''), gallery), /missing a published screenshot/);
+    assert.throws(() => assertDownloadPageScreenshots(html + '/booth/screenshots/1.1.0/' + annualSummaryImage, gallery), /includes a retired screenshot/);
+    for (const image of gallery.screenshots.filter(image => image.file !== annualSummaryImage)) {
+      assert.ok(html.includes('/booth/screenshots/1.1.0/' + image.file), image.file);
+    }
+    assert.ok(html.includes(booth + '/commit/' + gallery.sourceCommit));
+    assert.ok(html.includes(`href="${versionPage ? './' : './latest/'}RELEASE_NOTES.md" download`));
+  }
+  assert.equal(JSON.stringify({ released, gallery, notes: [...notes] }), original);
+});
+
+test('the annual-summary display correction leaves other releases and beta unchanged', async () => {
+  const originalGallery = JSON.parse(await readFile(galleryFile, 'utf8'));
+  for (const [version, beta] of [['1.0.0', false], ['1.1.1', false], ['1.1.0', true]]) {
+    const gallery = { ...originalGallery, version };
+    const released = { ...annualManifest(gallery.sourceCommit), version,
+      tag: beta ? 'v1.0.0-beta.2' : 'v' + version, ...(beta && { channel: 'beta' }) };
+    for (const versionPage of [false, true]) {
+      const html = await renderDownloads(released, { versionPage, gallery, notes: new Map([[version, annualSummaryNotes]]) });
+      assert.match(html, /Karaoke Wrapped summarizes recorded performance history by year\./);
+      assert.doesNotMatch(html, /Year in Review/);
+      assert.ok(html.includes(annualSummaryImage));
+      assert.equal((html.match(/<figure>/g) ?? []).length, 12);
+      assert.doesNotThrow(() => assertDownloadPageScreenshots(html, gallery, beta));
+      const annualUrl = `/booth${beta ? '/beta' : ''}/screenshots/${version}/${annualSummaryImage}`;
+      assert.throws(() => assertDownloadPageScreenshots(html.replaceAll(annualUrl, ''), gallery, beta), /missing a published screenshot/);
+    }
+  }
+});
+
+test('only the 1.1.0 history article receives the display label correction', async () => {
+  const released = { ...annualManifest('a'.repeat(40)), version: '1.1.1', tag: 'v1.1.1' };
+  const html = await renderDownloads(released, { earlierVersions: ['1.1.0'], notes: new Map([
+    ['1.1.1', annualSummaryNotes], ['1.1.0', annualSummaryNotes],
+  ]) });
+  const articles = [...html.matchAll(/<article><h3>Version ([\d.]+)<\/h3>([\s\S]*?)<\/article>/g)];
+  assert.match(articles.find(item => item[1] === '1.1.0')[2], /Year in Review/);
+  assert.match(articles.find(item => item[1] === '1.1.1')[2], /Karaoke Wrapped/);
+});
+
+test('the CLI validates all 12 originals before omitting the old annual-summary display image', async t => {
+  const parent = await realpath(tmpdir());
+  const directory = await mkdtemp(join(parent, 'tpv-release-display-policy-'));
+  t.after(async () => {
+    const checked = await realpath(directory);
+    assert.equal(dirname(checked), parent);
+    await rm(checked, { recursive: true, force: true });
+  });
+  const galleryBytes = await readFile(galleryFile);
+  const gallery = JSON.parse(galleryBytes);
+  const galleryRoot = join(directory, 'screenshots'), galleryDirectory = join(galleryRoot, '1.1.0');
+  await mkdir(galleryDirectory, { recursive: true });
+  await writeFile(join(galleryDirectory, 'screenshots.json'), galleryBytes);
+  for (const image of gallery.screenshots) {
+    await copyFile(new URL(image.file, galleryFile), join(galleryDirectory, image.file));
+  }
+  const input = join(directory, 'release-manifest.json'), notesFile = join(directory, 'RELEASE_NOTES.md');
+  await writeFile(input, JSON.stringify(annualManifest(gallery.sourceCommit)));
+  await writeFile(notesFile, annualSummaryNotes);
+  const output = join(directory, 'index.html'), script = fileURLToPath(new URL('../../scripts/render-downloads.mjs', import.meta.url));
+  execFileSync(process.execPath, [script, input, output, '--screenshots-root', galleryRoot]);
+  const html = await readFile(output, 'utf8');
+  assert.match(html, /Year in Review/);
+  assert.ok(!html.includes(annualSummaryImage));
+  assert.equal((html.match(/<figure>/g) ?? []).length, 11);
+  assert.deepEqual(await readFile(join(galleryDirectory, 'screenshots.json')), galleryBytes);
+  assert.equal(await readFile(notesFile, 'utf8'), annualSummaryNotes);
+  const hiddenPath = join(galleryDirectory, annualSummaryImage), original = await readFile(hiddenPath);
+  const tampered = Buffer.from(original); tampered[0] ^= 1;
+  await writeFile(hiddenPath, tampered);
+  const invalid = spawnSync(process.execPath, [script, input, output, '--screenshots-root', galleryRoot], { encoding: 'utf8' });
+  assert.notEqual(invalid.status, 0, 'An omitted image must still pass original checksum validation');
+  assert.match(invalid.stderr, /Screenshot checksum differs/);
 });

@@ -1,5 +1,6 @@
 import importlib.util
 import contextlib
+import copy
 import hashlib
 import io
 import json
@@ -248,6 +249,208 @@ class ReleaseIndexTest(unittest.TestCase):
             files[root + name] = (b"replacement bytes", {"Content-Type": "image/png"})
             with self.assertRaisesRegex(ValueError, "checksum"):
                 mirror.load_gallery(product, version, COMMIT)
+
+
+class ReleaseDisplayPolicyTest(unittest.TestCase):
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "release-gallery-1.1.0"
+    original_commit = "80683f3f457b30a0787781a46ac6a48a68fd3e22"
+    original_manifest_hash = "53bbbefe7a77c5d6f96eefd6bdc7f92008c664a858f37f6e4cb9a546d5e0642d"
+    hidden_image = "screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png"
+    notes = "## Singer companion\n- Karaoke Wrapped summarizes recorded performance history by year."
+
+    def setUp(self):
+        self.raw_manifest = (self.fixture / "screenshots.json").read_bytes()
+        self.assertEqual(hashlib.sha256(self.raw_manifest).hexdigest(), self.original_manifest_hash)
+        self.gallery = json.loads(self.raw_manifest)
+        self.assertEqual(self.gallery["sourceCommit"], self.original_commit)
+        self.assertEqual(len(self.gallery["screenshots"]), 12)
+        self.assertEqual(sum(row["file"] == self.hidden_image for row in self.gallery["screenshots"]), 1)
+        self.images = {row["file"]: (self.fixture / row["file"]).read_bytes() for row in self.gallery["screenshots"]}
+        self.requested = []
+
+    def gallery_request(self, url, *, bad_hash=False, bad_mime=False, **options):
+        self.requested.append(url)
+        name = url.rsplit("/", 1)[-1]
+        if name == "screenshots.json":
+            version = url.rsplit("/", 2)[-2]
+            return json.dumps({**self.gallery, "version": version}).encode(), {}
+        image = self.images[name]
+        if bad_hash and name == self.hidden_image:
+            image = bytes([image[0] ^ 1]) + image[1:]
+        mime = "text/plain" if bad_mime and name == self.hidden_image else "image/png"
+        return image, {"Content-Type": mime}
+
+    def existing_body(self):
+        return ("Karaoke Wrapped intro from the original release.\n\n"
+                f"{mirror.START}\nOriginal download links\n{mirror.END}\n\n"
+                f"{mirror.GALLERY_START}\n<img src=\"{self.hidden_image}\">\n{mirror.GALLERY_END}\n\n"
+                "Keep this editor note and the original source link.")
+
+    def assert_corrected(self, body):
+        self.assertIn("Year in Review", body)
+        self.assertNotIn("Karaoke Wrapped", body)
+        self.assertNotIn(self.hidden_image, body)
+        self.assertEqual(body.count("<img "), 11)
+        for name in self.images:
+            if name != self.hidden_image:
+                self.assertIn(name, body)
+
+    def test_gallery_validates_all_originals_before_display_filtering(self):
+        before = copy.deepcopy(self.gallery)
+        with patch.object(mirror, "request", side_effect=self.gallery_request):
+            block = mirror.load_gallery("booth", "1.1.0", self.original_commit)
+        self.assertEqual(block.count("<img "), 11)
+        self.assertNotIn(self.hidden_image, block)
+        self.assertEqual({url.rsplit("/", 1)[-1] for url in self.requested}, {"screenshots.json", *self.images})
+        self.assertEqual(self.gallery, before)
+        self.assertEqual((self.fixture / "screenshots.json").read_bytes(), self.raw_manifest)
+
+    def test_omitted_original_still_requires_checksum_and_mime(self):
+        for kind, expected in [("bad_hash", "checksum"), ("bad_mime", "content type")]:
+            with self.subTest(kind=kind), patch.object(mirror, "request", side_effect=lambda url, **options:
+                    self.gallery_request(url, **options, **{kind: True})):
+                with self.assertRaisesRegex(ValueError, expected):
+                    mirror.load_gallery("booth", "1.1.0", self.original_commit)
+
+    def test_other_versions_products_and_beta_preserve_original_display(self):
+        for version, beta in [("1.0.0", False), ("1.1.1", False), ("1.1.0", True)]:
+            with self.subTest(version=version, beta=beta), patch.object(mirror, "request", side_effect=self.gallery_request):
+                block = mirror.load_gallery("booth", version, self.original_commit, beta)
+                self.assertIn(self.hidden_image, block)
+                self.assertEqual(block.count("<img "), 12)
+                self.assertEqual(mirror.display_release_body("booth", version, self.notes, beta), self.notes)
+        self.assertEqual(mirror.display_release_body("studio", "1.1.0", self.notes), self.notes)
+
+    def test_screenshots_only_repairs_existing_intro_without_release_identity_changes(self):
+        manifest = {"version": "1.1.0", "sourceCommit": self.original_commit}
+        original = copy.deepcopy(manifest)
+        existing = {"id": 23, "body": self.existing_body(), "draft": False, "immutable": False}
+        with (patch.object(mirror, "json_request", return_value=manifest),
+              patch.object(mirror, "request", side_effect=self.gallery_request),
+              patch.object(mirror, "GitHub") as github,
+              contextlib.redirect_stdout(io.StringIO())):
+            api = github.return_value
+            api.get.return_value = existing
+            api.tag_commit.return_value = self.original_commit
+            mirror.sync_gallery("booth", True, "1.1.0", self.original_commit, "fixture-token")
+            api.write.assert_called_once()
+            method, path, payload = api.write.call_args.args
+            self.assertEqual((method, path, set(payload)), ("PATCH", "releases/23", {"body"}))
+            self.assert_corrected(payload["body"])
+            self.assertIn("Original download links", payload["body"])
+            self.assertIn("Keep this editor note and the original source link.", payload["body"])
+        self.assertEqual(manifest, original)
+        self.assertIn("Karaoke Wrapped", existing["body"])
+
+    def run_normal_sync(self, existing, *, retired=(), bad_hash=False, expected_version=None):
+        versions = sorted({"1.1.1", *retired}, key=mirror.numeric, reverse=True) if retired else ["1.1.0"]
+        releases = {f"v{version}": {"id": 23 + index, "body": self.existing_body(), "draft": False, "immutable": False}
+                    for index, version in enumerate(versions)} if existing else {}
+        original_releases = copy.deepcopy(releases)
+        index = "".join(f'<a href="v{version}/">Version {version}</a>' for version in versions).encode()
+        published = copy.deepcopy(releases)
+
+        def hosted(url, **options):
+            if url == SITE + "/booth/":
+                return index, {}
+            return self.gallery_request(url, **options, bad_hash=bad_hash)
+
+        def loaded(product, version, page, fallback):
+            return self.original_commit, version in retired, self.notes, [
+                ("Files", "Release notes", page + "RELEASE_NOTES.md", len(self.notes.encode()))]
+
+        def write(method, path, payload):
+            if method == "PATCH":
+                tag = next(key for key, row in published.items() if path == f"releases/{row['id']}")
+                published[tag].update(payload)
+            else:
+                self.assertEqual((method, path), ("POST", "releases"))
+                tag = payload["tag_name"]
+                published[tag] = {"id": 99, **payload}
+
+        with (patch.object(mirror, "request", side_effect=hosted),
+              patch.object(mirror, "archived_versions", return_value=set(retired)),
+              patch.object(mirror, "load_release", side_effect=loaded),
+              patch.object(mirror, "GitHub") as github,
+              patch.object(mirror, "verify_link"),
+              contextlib.redirect_stdout(io.StringIO())):
+            api = github.return_value
+            api.releases.return_value = releases
+            api.tag_commit.return_value = self.original_commit
+            api.write.side_effect = write
+            api.get.side_effect = lambda path, **_: published[path.rsplit("/", 1)[-1]]
+            if bad_hash:
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    mirror.sync("booth", True, expected_version, self.original_commit if expected_version else None, "fixture-token")
+                api.write.assert_not_called()
+            else:
+                mirror.sync("booth", True, expected_version, self.original_commit if expected_version else None, "fixture-token")
+            writes = [call.args for call in api.write.call_args_list]
+        self.assertEqual(releases, original_releases)
+        return published, writes
+
+    def test_normal_stable_sync_repairs_existing_prose_and_recreates_from_raw_notes(self):
+        for existing in (True, False):
+            with self.subTest(existing=existing):
+                published, writes = self.run_normal_sync(existing)
+                self.assertEqual(len(writes), 1)
+                self.assert_corrected(published["v1.1.0"]["body"])
+                if existing:
+                    self.assertEqual(set(writes[0][2]), {"body"})
+                    self.assertIn("Keep this editor note and the original source link.", published["v1.1.0"]["body"])
+                else:
+                    self.assertEqual(writes[0][2]["tag_name"], "v1.1.0")
+                    self.assertEqual(writes[0][2]["target_commitish"], self.original_commit)
+                    self.assertFalse(writes[0][2]["prerelease"])
+        self.assertIn("Karaoke Wrapped", self.notes)
+        self.assertNotIn("Year in Review", self.notes)
+
+    def test_normal_sync_rejects_hidden_asset_tamper_before_any_write(self):
+        self.run_normal_sync(True, bad_hash=True)
+
+    def test_normal_sync_corrects_archived_1_1_0_wording_without_loading_its_gallery(self):
+        published, writes = self.run_normal_sync(True, retired={"1.1.0"})
+        self.assertNotIn("Karaoke Wrapped", published["v1.1.0"]["body"])
+        self.assertIn("Year in Review", published["v1.1.0"]["body"])
+        self.assertIn(mirror.ARCHIVED, published["v1.1.0"]["body"])
+        self.assertEqual(published["v1.1.0"]["body"].count("<img "), 1, "Existing archive gallery stays untouched")
+        self.assertFalse(any("/screenshots/1.1.0/" in url for url in self.requested))
+        self.assertIn("Karaoke Wrapped", published["v1.1.1"]["body"])
+        self.assertEqual(published["v1.1.1"]["body"].count("<img "), 12)
+
+    def test_recreated_archive_corrects_only_1_1_0_wording_and_preserves_release_identity(self):
+        for version in ("1.1.0", "1.0.0"):
+            with self.subTest(version=version):
+                self.requested.clear()
+                published, writes = self.run_normal_sync(False, retired={version}, expected_version=version)
+                body = published[f"v{version}"]["body"]
+                self.assertIn(mirror.ARCHIVED, body)
+                self.assertNotIn(mirror.GALLERY_START, body)
+                self.assertNotIn("<img ", body)
+                self.assertFalse(any(f"/screenshots/{version}/" in url for url in self.requested))
+                self.assertIn("Year in Review" if version == "1.1.0" else "Karaoke Wrapped", body)
+                self.assertNotIn("Karaoke Wrapped" if version == "1.1.0" else "Year in Review", body)
+                payload = next(payload for method, path, payload in writes if payload.get("tag_name") == f"v{version}")
+                self.assertEqual(set(payload), {"tag_name", "target_commitish", "name", "body", "draft", "prerelease", "make_latest"})
+                self.assertEqual(payload["target_commitish"], self.original_commit)
+                self.assertFalse(payload["draft"])
+                self.assertNotIn("assets", payload)
+
+    def test_load_release_preserves_raw_notes_and_manifest_identity(self):
+        page = SITE + "/booth/v1.1.0/"
+        raw_notes = self.notes.encode()
+        manifest = {"tag": "v1.1.0", "version": "1.1.0", "sourceCommit": self.original_commit,
+                    "artifacts": [{"file": "RELEASE_NOTES.md", "bytes": len(raw_notes),
+                                   "sha256": hashlib.sha256(raw_notes).hexdigest()}]}
+        raw_manifest = json.dumps(manifest).encode()
+        files = {page: b'<a href="release-manifest.json">Manifest</a><a href="SHA256SUMS.txt">Checksums</a><a href="RELEASE_NOTES.md">Notes</a>',
+                 page + "release-manifest.json": raw_manifest, page + "RELEASE_NOTES.md": raw_notes}
+        with patch.object(mirror, "request", side_effect=lambda url, **_: (files[url], {})):
+            commit, archived, notes, links = mirror.load_release("booth", "1.1.0", page, [])
+        self.assertEqual((commit, archived, notes), (self.original_commit, False, self.notes))
+        self.assertEqual(files[page + "release-manifest.json"], raw_manifest)
+        self.assertEqual(files[page + "RELEASE_NOTES.md"], raw_notes)
+        self.assertEqual(next(link[3] for link in links if link[2].endswith("RELEASE_NOTES.md")), len(raw_notes))
 
 
 if __name__ == "__main__":

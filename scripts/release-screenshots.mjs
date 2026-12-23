@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { releaseVersion, sha256 } from './release-artifacts.mjs';
 
 export const screenshotManifest = 'screenshots.json';
+const legacyAnnualSummaryScreenshot = 'screenshot-booth-mobile-web-karaoke-wrapped-f76a93b416b4.png';
 const applicationInputs = ['src', 'assets', 'mobile', 'vendor', 'package.json', 'package-lock.json', 'index.html',
   'vite.config.mts', 'vite.mobile.config.mts', 'electron-builder.config.mjs', 'scripts/build-electron.mjs', 'scripts/build-mobile.mjs'];
 const platformNames = { desktop: 'Desktop', android: 'Android', ios: 'iOS', 'mobile-web': 'Mobile web' };
@@ -17,6 +18,11 @@ export function screenshotPath(product, version, beta = false) {
   assert.ok(['booth', 'studio'].includes(product));
   assert.ok(typeof beta === 'boolean' && (!beta || product === 'booth'), 'Unknown screenshot release channel.');
   return '/' + product + (beta ? '/beta' : '') + '/screenshots/' + releaseVersion(version) + '/';
+}
+
+// The original 1.1.0 image remains in the verified gallery and stored assets.
+export function isDisplayedScreenshot(gallery, file, beta = false) {
+  return !(gallery.product === 'booth' && gallery.version === '1.1.0' && !beta && file === legacyAnnualSummaryScreenshot);
 }
 
 export function screenshotSourceTree(repo, revision = 'HEAD') {
