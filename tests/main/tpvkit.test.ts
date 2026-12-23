@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -37,8 +37,9 @@ test('inspects and extracts a portable Studio v1 kit without modifying its sourc
     assert.equal(inspected.hasCdg, true); assert.equal(inspected.hasBackground, true); assert.equal(inspected.backgroundLoop, false);
     assert.deepEqual(await readdir(output), []);
     const result = await extractTpvKit(source, output);
-    assert.equal(result.stems[0].path, join(output, 'stem-1.wav'));
-    assert.equal(result.stems[1].path, join(output, 'stem-2.ogg'));
+    const canonicalOutput = await realpath(output);
+    assert.equal(result.stems[0].path, join(canonicalOutput, 'stem-1.wav'));
+    assert.equal(result.stems[1].path, join(canonicalOutput, 'stem-2.ogg'));
     assert.equal((await readFile(result.stems[1].path)).toString(), 'stems/02-vocal.ogg');
     assert.equal(basename(result.cdgPath!), 'source.cdg'); assert.equal(basename(result.backgroundPath!), 'background.mp4');
     assert.equal(basename(result.fontPath!), 'lyric-font.ttf');
@@ -47,7 +48,7 @@ test('inspects and extracts a portable Studio v1 kit without modifying its sourc
     assert.equal(basename(result.presentationPaths.titleBackground!), 'title-background.png');
     assert.equal(basename(result.presentationPaths.titleFooterFont!), 'title-footer-font.otf');
     assert.ok([...result.stems.map(stem => stem.path), result.cdgPath!, result.backgroundPath!, result.fontPath!, ...Object.values(result.presentationPaths)]
-      .every(path => dirname(path) === output));
+      .every(path => dirname(path) === canonicalOutput));
     assert.equal((await readdir(output)).length, 9); // Convenience lyrics are not extracted.
     assert.deepEqual(await readFile(source), bytes);
   } finally { await rm(dir, { recursive: true, force: true }); }
