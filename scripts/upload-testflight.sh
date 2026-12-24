@@ -88,6 +88,17 @@ DIAGNOSTICS
   fi
 }
 
+verify_iphoneos_executable() {
+  local executable="$1" product="$2" build_log="$3"
+  xcrun lipo -verify_arch arm64 "$executable" >"$build_log.lipo" 2>&1 ||
+    fail "Could not verify the signed $product executable's arm64 architecture."
+  xcrun vtool -arch arm64 -show-build "$executable" >"$build_log" 2>"$build_log.err" ||
+    fail "Could not read build metadata from the signed $product arm64 executable."
+  LC_ALL=C grep -Eiq '^[[:space:]]*platform[[:space:]]+(iOS|2)[[:space:]]*$' "$build_log" ||
+    fail "The signed $product arm64 executable does not declare iPhoneOS."
+  printf 'Verified signed %s executable for arm64 iPhoneOS.\n' "$product"
+}
+
 verify_archive() {
   local app_bundle="$1/Products/Applications/App.app"
   local plist="$app_bundle/Info.plist"
@@ -103,10 +114,7 @@ verify_archive() {
      "$(plutil -extract CFBundleSupportedPlatforms.0 raw -o - "$plist")" == iPhoneOS ]] ||
     fail 'The signed archive has unexpected bundle metadata.'
 
-  xcrun lipo -verify_arch arm64 "$app_bundle/App" >"$scratch/architecture.log" 2>&1 &&
-    xcrun vtool -show-build "$app_bundle/App" >>"$scratch/architecture.log" 2>&1 &&
-    grep -Eq '^[[:space:]]*platform[[:space:]]+(IOS|2)[[:space:]]*$' "$scratch/architecture.log" ||
-    fail 'The archive must contain an arm64 iPhoneOS executable.'
+  verify_iphoneos_executable "$app_bundle/App" App "$scratch/app-platform.log"
 
   codesign --verify --deep --strict "$app_bundle" >"$scratch/signature.log" 2>&1 &&
     codesign --display --verbose=4 "$app_bundle" >>"$scratch/signature.log" 2>&1 &&
@@ -130,12 +138,10 @@ verify_archive() {
        "$(plutil -extract CFBundleVersion raw -o - "$widget_plist")" == "$TPV_TESTFLIGHT_BUILD_NUMBER" &&
        "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$widget_plist")" == com.apple.widgetkit-extension ]] ||
       fail 'The signed archive is missing the expected WidgetKit extension or its matching version.'
-    xcrun lipo -verify_arch arm64 "$widget/RoomLiveActivity" >"$scratch/widget-architecture.log" 2>&1 &&
-      xcrun vtool -show-build "$widget/RoomLiveActivity" >>"$scratch/widget-architecture.log" 2>&1 &&
-      grep -Eq '^[[:space:]]*platform[[:space:]]+(IOS|2)[[:space:]]*$' "$scratch/widget-architecture.log" &&
-      codesign --display --verbose=4 "$widget" >"$scratch/widget-signature.log" 2>&1 &&
+    verify_iphoneos_executable "$widget/RoomLiveActivity" 'WidgetKit extension' "$scratch/widget-platform.log"
+    codesign --display --verbose=4 "$widget" >"$scratch/widget-signature.log" 2>&1 &&
       grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" "$scratch/widget-signature.log" ||
-      fail 'The WidgetKit extension must be an arm64 iPhoneOS product signed by the configured Apple team.'
+      fail 'The WidgetKit extension is not signed by the configured Apple team.'
     codesign --display --entitlements :- "$widget" >"$scratch/archive-widget-entitlements.plist" 2>"$scratch/widget-push-signing.log" &&
       plutil -convert json -o "$scratch/archive-widget-entitlements.json" "$scratch/archive-widget-entitlements.plist" >>"$scratch/widget-push-signing.log" 2>&1 &&
       node scripts/ios-push-entitlements.mjs widget "$APPLE_TEAM_ID" "$scratch/archive-widget-entitlements.json" ||
