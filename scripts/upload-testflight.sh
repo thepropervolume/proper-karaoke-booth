@@ -90,7 +90,7 @@ DIAGNOSTICS
 
 verify_iphoneos_executable() {
   local executable="$1" product="$2" build_log="$3"
-  xcrun lipo -verify_arch arm64 "$executable" >"$build_log.lipo" 2>&1 ||
+  xcrun lipo "$executable" -verify_arch arm64 >"$build_log.lipo" 2>&1 ||
     fail "Could not verify the signed $product executable's arm64 architecture."
   xcrun vtool -arch arm64 -show-build "$executable" >"$build_log" 2>"$build_log.err" ||
     fail "Could not read build metadata from the signed $product arm64 executable."
