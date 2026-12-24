@@ -1,11 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { closeSync, ftruncateSync, mkdtempSync, mkdirSync, openSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, ftruncateSync, mkdtempSync, mkdirSync, openSync, rmSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { hashImportFile, ImportFileError } from '../../src/main/import-hash';
-import { ImportJob } from '../../src/main/import-job';
+import { ImportJob, type ImportCommit } from '../../src/main/import-job';
 import { mediaIdentityMatches } from '../../src/main/media-verification';
 
 function fixture() { return mkdtempSync(join(tmpdir(), 'tpv-import-test-')); }
@@ -40,16 +41,29 @@ test('TPV Kits are directly fingerprinted in mixed selections and recursive fold
   try {
     const nested = join(dir, 'nested'); mkdirSync(nested);
     const path = join(nested, 'Fixture.TPVKIT'); writeFileSync(path, 'synthetic portable kit');
-    let commits = 0;
-    const job = new ImportJob(async (file, fingerprint, directory, _signal, identity) => {
-      assert.equal(file, path); assert.ok(identity); assert.ok(await mediaIdentityMatches(file, identity));
-      assert.equal(fingerprint, createHash('sha256').update('synthetic portable kit').digest('hex'));
-      if (++commits === 2) assert.equal(directory, realpathSync(dir));
+    const commits: Parameters<ImportCommit>[] = [];
+    const conversions: string[] = [];
+    const job = new ImportJob((...args) => {
+      commits.push(args);
       return { outcome: 'imported' };
-    }, undefined, undefined, { selectedExtensions: ['zip', 'lrc'], async convert() { assert.fail('A kit must not be treated as a lyric pair.'); } });
+    }, undefined, undefined, {
+      selectedExtensions: ['zip', 'lrc'],
+      async convert(file) { conversions.push(file); return { outcome: 'imported' }; },
+    });
     job.start('files', [path]); assert.equal((await job.wait())?.imported, 1);
     job.start('folder', [dir]); assert.equal((await job.wait())?.imported, 1);
-    assert.equal(commits, 2);
+    assert.deepEqual(conversions, []);
+    assert.equal(commits.length, 2);
+    const canonicalFile = await realpath(path);
+    const canonicalDirectory = await realpath(dir);
+    const expectedFingerprint = createHash('sha256').update('synthetic portable kit').digest('hex');
+    for (const [index, [file, fingerprint, directory, , identity]] of commits.entries()) {
+      assert.equal(await realpath(file), canonicalFile);
+      assert.equal(directory, index === 0 ? undefined : canonicalDirectory);
+      assert.equal(fingerprint, expectedFingerprint);
+      assert.ok(identity);
+      assert.ok(await mediaIdentityMatches(file, identity));
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
