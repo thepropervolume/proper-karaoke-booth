@@ -1720,7 +1720,13 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-artwork-full > img { min-block-size: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
 .singer-artwork-full > p { margin: 0 0 var(--ion-safe-area-bottom,0px); text-align: center; }
 
+.singer-workspace[data-drawer-swipes='true'],
+.singer-workspace[data-drawer-swipes='true'] :is(.singer-workspace-main, .singer-side-drawer-body) {
+  touch-action: pan-y pinch-zoom;
+}
+
 .singer-side-drawer {
+  --singer-drawer-offset: 100%;
   position: fixed;
   inset: var(--drawer-top, 0px) 0 auto auto;
   margin: 0;
@@ -1736,11 +1742,29 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
   background: var(--bg);
   color: var(--text);
   box-shadow: var(--shadow);
+  transform: translateX(calc((1 - var(--singer-drawer-progress, 1)) * var(--singer-drawer-offset)));
+  transition: transform 180ms cubic-bezier(.2, .8, .2, 1);
 }
-.singer-side-drawer[data-side='queue'] { inset-inline: 0 auto; border-inline-start: 0; border-inline-end: 1px solid var(--line); }
+.singer-side-drawer[data-side='queue'] {
+  --singer-drawer-offset: -100%;
+  inset-inline: 0 auto;
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--line);
+}
 .singer-side-drawer[open] { display: flex; flex-direction: column; }
 .singer-side-drawer-body { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding-block-end: .5rem; }
-.singer-side-drawer::backdrop { background: rgba(0, 0, 0, .56); }
+.singer-side-drawer[data-preview] { z-index: 1001; pointer-events: none; }
+.singer-drawer-preview-backdrop { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
+.singer-side-drawer::backdrop,
+.singer-drawer-preview-backdrop {
+  background-color: rgba(0, 0, 0, calc(.56 * var(--singer-drawer-progress, 1)));
+  transition: background-color 180ms cubic-bezier(.2, .8, .2, 1);
+}
+[data-drawer-dragging] :is(.singer-side-drawer, .singer-drawer-preview-backdrop),
+[data-drawer-dragging] .singer-side-drawer::backdrop { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .singer-side-drawer, .singer-side-drawer::backdrop, .singer-drawer-preview-backdrop { transition: none; }
+}
 .singer-side-drawer-heading { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-block-end: 1rem; }
 .singer-side-drawer-heading h2 { margin: 0; font-size: 1.45rem; overflow-wrap: anywhere; }
 .singer-drawer-section { margin-block-end: 1.25rem; }

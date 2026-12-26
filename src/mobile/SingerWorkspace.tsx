@@ -1145,7 +1145,10 @@ export function SingerWorkspace({
     };
   }, []);
   const showTabs = !kiosk;
-  useSingerDrawerSwipe(workspace, !!kiosk || !!drawer || connecting || saving || !!sheet && sheet.kind !== 'song', openDrawer);
+  const drawerHost = useRef<HTMLDivElement>(null);
+  const drawerSwipeBlocked = Boolean(kiosk || connecting || saving || softKeyboard || sheet && sheet.kind !== 'song');
+  const drawerPreview = useSingerDrawerSwipe(drawerHost, drawer, drawerSwipeBlocked, tab !== 'queue' || !!sheet, openDrawer, closeDrawer);
+  const visibleDrawer = drawer ?? drawerPreview;
   const selectedTab = tab === 'room' || tab === 'queue' || tab === 'playing' ? joined ? 'queue' : 'room' : tab;
   const currentTabId = showTabs ? 'singer-tab-' + selectedTab : undefined;
   useEffect(() => {
@@ -1237,7 +1240,8 @@ export function SingerWorkspace({
     </>;
   }
 
-  return <div className={'mobile-app singer-workspace'  + (tab === 'playing' ? ' singer-player-open' : '')} data-mode="singer" data-dock={showTabs} data-keyboard={softKeyboard}>
+  return <div ref={drawerHost} className={'mobile-app singer-workspace' + (tab === 'playing' ? ' singer-player-open' : '')}
+    data-mode="singer" data-dock={showTabs} data-keyboard={softKeyboard} data-drawer-swipes={!drawerSwipeBlocked}>
     <main className={'singer-workspace-main' + (tab === 'profile' ? ' singer-account-main' : '') +
       (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
       onScroll={event => { if (scrollKey) scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop); }}>
@@ -1702,8 +1706,9 @@ export function SingerWorkspace({
         changeTab(next, next === 'library' && (tab === 'library' || !scrollOffsets.current.get('library')))} />
     </footer>}
 
-    {drawer && <SingerSideDrawer side={drawer} title={drawer === 'menu' ? 'Room & Account' : 'Queue'} dismiss={closeDrawer}>
-      {drawer === 'queue' ? renderQueue(true) : <>
+    {visibleDrawer && <SingerSideDrawer side={visibleDrawer} title={visibleDrawer === 'menu' ? 'Room & Account' : 'Queue'}
+      active={!!drawer} dismiss={closeDrawer}>
+      {visibleDrawer === 'queue' ? renderQueue(true) : <>
         <section className="singer-drawer-section" aria-label="Room">
           <h3>{joined ? label : 'Rooms'}</h3>
           <IonList className="singer-settings-list">
@@ -1758,7 +1763,7 @@ export function SingerWorkspace({
           }}><IonIcon icon={logOutOutline} slot="start" aria-hidden="true" /><IonLabel>Leave Room</IonLabel></IonItem>
         </IonList>}
       </>}
-      <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} onOpenProfile={openRoomProfile} />
+      {drawer && <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} onOpenProfile={openRoomProfile} />}
     </SingerSideDrawer>}
 
     {!drawer && !kiosk && (!sheet || sheet.kind === 'song') && <SingerNotificationToast controller={inbox} onOpenNotifications={openNotifications} onOpenProfile={openRoomProfile} />}

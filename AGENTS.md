@@ -32,6 +32,7 @@ This guide applies across the repository. Read [CONTRIBUTING.md](CONTRIBUTING.md
 - **Media ownership and access.** Keep relink verification, playback authorization and cache ownership checks intact. Cache cleanup must be scoped to Booth-owned files and respect user consent. Preserve imported recordings and third-party accounts. Document provider restrictions and keep commercial integration tests synthetic unless a maintainer explicitly authorizes a live verification. [Sources](docs/source-status.md) · [Downloads and cache](docs/youtube-downloads.md)
 - **Compatibility.** Preserve supported saved shows and existing remote and CLI clients. Coordinate schema/protocol changes across desktop, relay and mobile callers. Keep provider IDs stable independently of display metadata, and cover retry, expired authorization and old-client behavior when the change affects them.
 - **Usable UI.** Follow existing theme tokens and interaction patterns. Check day/night themes, keyboard and focus behavior, and a narrow viewport or enlarged UI when applicable. Use original Booth assets and screenshots with fictional data and public URLs.
+- **Ionic first for mobile.** Check Ionic's components and utilities for the installed version before implementing a new mobile control or gesture. Reuse the appropriate Ionic API where it fits the existing app.
 
 ## Verification
 
