@@ -736,22 +736,61 @@ try {
   assert.equal(await singer.getByRole('searchbox').inputValue(), '');
   await refreshSearchRoom();
   await idleRoomSearch();
-  const drawerMenu = singer.locator('.singer-side-drawer[data-side="menu"]');
-  const drawerQueue = singer.locator('.singer-side-drawer[data-side="queue"]');
+  const drawerMenu = singer.locator('.singer-side-drawer[data-side="menu"]:modal');
+  const drawerQueue = singer.locator('.singer-side-drawer[data-side="queue"]:modal');
+  const drawerPreview = singer.locator('.singer-side-drawer[data-preview]');
   const gestureDevice = await context.newCDPSession(singer);
   await gestureDevice.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-  async function swipeDrawer(side: 'menu' | 'queue') {
+  const y = 340;
+  const touchStart = (x: number) => gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  const touchMove = (x: number, nextY = y) => gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: nextY }] });
+  const touchFinish = (type: 'touchEnd' | 'touchCancel' = 'touchEnd') =>
+    gestureDevice.send('Input.dispatchTouchEvent', { type, touchPoints: [] });
+  async function dragDrawer(side: 'menu' | 'queue') {
     await singer.getByRole('heading', { name: 'Catalog', exact: true }).click();
     const width = singer.viewportSize()!.width;
     const start = side === 'menu' ? width - 8 : 8, direction = side === 'menu' ? -1 : 1;
-    const y = 340;
-    await gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: start, y }] });
-    for (const offset of [24, 52, 88, 118]) {
-      await gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start + direction * offset, y }] });
+    const routeBeforeDrag = await singer.evaluate(() => history.state);
+    await touchStart(start);
+    await touchMove(start + direction * 24);
+    for (const distance of [76, 210]) {
+      await touchMove(start + direction * distance);
+      await singer.waitForFunction(({ side, width, distance }) => {
+        const preview = document.querySelector<HTMLDialogElement>('dialog[data-preview]');
+        const rect = preview?.getBoundingClientRect();
+        if (!rect || !preview?.inert || preview.matches(':modal')) return false;
+        const visible = side === 'menu' ? width - rect.left : rect.right;
+        return Math.abs(visible - distance) <= 2;
+      }, { side, width, distance });
     }
-    await gestureDevice.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.deepEqual(await singer.evaluate(() => history.state), routeBeforeDrag,
+      'The drawer follows the touch before committing navigation.');
+    await singer.screenshot({ path: resolve(evidence, `global-${side}-dragging-390.png`) });
+    await touchFinish();
   }
-  await swipeDrawer('menu');
+  const width = singer.viewportSize()!.width;
+  const routeBeforeCancel = await singer.evaluate(() => history.state);
+  await touchStart(width - 8);
+  await touchMove(width - 32);
+  await touchMove(width - 46);
+  await drawerPreview.waitFor();
+  await touchFinish();
+  await drawerPreview.waitFor({ state: 'hidden' });
+  assert.deepEqual(await singer.evaluate(() => history.state), routeBeforeCancel,
+    'A short release leaves the underlying route untouched.');
+  await touchStart(8);
+  await touchMove(32);
+  await touchMove(168);
+  await drawerPreview.waitFor();
+  await touchFinish('touchCancel');
+  await drawerPreview.waitFor({ state: 'hidden' });
+  assert.deepEqual(await singer.evaluate(() => history.state), routeBeforeCancel,
+    'An interrupted drag never opens the drawer.');
+  await touchStart(width - 8);
+  await touchMove(width - 12, y - 80);
+  await touchFinish();
+  assert.equal(await drawerPreview.count(), 0, 'Scrolling near the edge does not reveal a drawer.');
+  await dragDrawer('menu');
   await drawerMenu.waitFor();
   await drawerMenu.getByRole('button', { name: 'Close', exact: true }).and(singer.locator(':focus')).waitFor();
   await drawerMenu.getByRole('button', { name: 'Room Details', exact: true }).waitFor();
@@ -764,14 +803,25 @@ try {
   await singer.screenshot({ path: resolve(evidence, 'global-right-menu-390.png') });
   await singer.keyboard.press('Escape');
   await drawerMenu.waitFor({ state: 'hidden' });
-  await swipeDrawer('queue');
+  await dragDrawer('queue');
   await drawerQueue.waitFor();
   await drawerQueue.getByRole('heading', { name: 'Coming Up', exact: true }).waitFor();
   await drawerQueue.getByRole('button', { name: 'Song details for Rehearsal Song', exact: true }).waitFor();
   const queueDrawerRect = await drawerQueue.boundingBox();
-  assert.ok(queueDrawerRect && queueDrawerRect.x === 0 && queueDrawerRect.width < 390, 'Global queue anchors to the left side.');
+  assert.ok(queueDrawerRect && Math.abs(queueDrawerRect.x) < 1 && queueDrawerRect.width < 390, 'Global queue anchors to the left side.');
   await singer.screenshot({ path: resolve(evidence, 'global-left-queue-390.png') });
-  await drawerQueue.getByRole('button', { name: 'Close', exact: true }).click();
+  await touchStart(280);
+  await touchMove(256);
+  await touchMove(190);
+  await singer.waitForFunction(() => {
+    const panel = document.querySelector('dialog[data-side="queue"]:modal');
+    if (!panel) return false;
+    const alpha = getComputedStyle(panel, '::backdrop').backgroundColor;
+    return Math.abs(panel.getBoundingClientRect().left + 90) <= 2 &&
+      alpha !== 'rgba(0, 0, 0, 0.56)' && alpha !== 'rgba(0, 0, 0, 0)';
+  });
+  await touchMove(100);
+  await touchFinish();
   await drawerQueue.waitFor({ state: 'hidden' });
   await singer.setViewportSize({ width: 320, height: 700 });
   await exactButton('Room and account actions').click();
@@ -787,7 +837,7 @@ try {
   await singer.setViewportSize({ width: 390, height: 844 });
   await gestureDevice.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await gestureDevice.detach();
-  checks.push('Horizontal edge gestures open the right global menu and left live Queue, with compact menu scrolling, Escape dismissal and explicit close.');
+  checks.push('The right menu and left Queue track touch before release, cancel short/interrupted swipes, leave vertical scroll alone, and close by outward swipe, Escape or button.');
   console.log('QA checkpoint: actual left and right touch gestures with sticky drawer header');
   await singer.getByRole('button', { name: /Now Playing:? Rehearsal Song/ }).first().click();
   // Use a synthetic image fixture for the canonical artwork URL; never contact a real provider.
