@@ -382,7 +382,7 @@ test('explicit internet session dispatches guests through one show authority and
     const queue = f.coordinator.getAuthority(), lan = queue.join(queue.createInvitation(60000), randomUUID(), token(), 'LAN', 0);
     assert.equal(f.relay.opens.length, 0);
     await f.client.start({ slug: 'proper-volume' });
-    assert.equal(f.client.status().state, 'online'); f.client.copyLink(); assert.equal(f.copied(), `${INTERNET_QUEUE_ORIGIN}/proper-volume`);
+    assert.equal(f.client.status().state, 'online'); f.client.copyLink(); assert.equal(f.copied(), `${INTERNET_QUEUE_ORIGIN}/join/proper-volume`);
     assert.doesNotMatch(JSON.stringify(f.client.status()), new RegExp(f.owner));
     const [joined] = await f.relay.deliver([{ requestId: randomUUID(), operation: 'join', payload: { joinId: randomUUID(), resumeSecret: token(), name: 'Internet', expectedRevision: f.state().revision, roomRulesVersion: ROOM_RULES_VERSION } }]);
     const guest = joined.body as { session: string; singerId: string };

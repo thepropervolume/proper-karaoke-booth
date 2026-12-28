@@ -385,6 +385,27 @@ test('co-host routing follows the authenticated desktop room mode and preserves 
   await poll('open');
   assert.equal((await call('/v1/relay/lookup/' + slug)).status, 200);
 }, false, true));
+test('queue management capability reaches only a desktop poll that negotiated support', async () => fixture(async call => {
+  const open = await call('/v1/relay/host/open', { slug: 'queue-management', openId: randomUUID() }, { token });
+  const { roomId, generation } = await open.json();
+  const identity = { roomId, generation };
+  const path = `/v1/relay/rooms/${roomId}/${generation}/guest/cohost`;
+  const poll = (supported: boolean) => call('/v1/relay/host/poll', identity, { token, headers: {
+    'x-tpv-cohost-mode': 'open', ...(supported && { 'x-tpv-guest-queue-management-host': '1' }),
+  } });
+  await poll(false);
+  const headers = { 'x-tpv-guest-queue-management': '1' };
+  assert.equal((await call(path, { guestQueueManagement: true }, { token: second, origin, headers })).status, 400);
+  for (const supports of [false, true, false]) {
+    const reply = call(path, {}, { token: second, origin, headers });
+    const { requests: [request] } = await (await poll(supports)).json();
+    assert.deepEqual(request.payload, supports ? { guestQueueManagement: true } : {});
+    const body = supports ? { role: 'queue', show: { showId: 'show-fixture', hostEpoch: 'host-fixture', revision: 0,
+      liveQueue: true, volume: 0, playback: null, singers: [], upcoming: [], pending: [] } } : { role: 'guest' };
+    await call('/v1/relay/host/reply', { ...identity, responses: [{ requestId: request.requestId, status: 200, body }] }, { token });
+    assert.deepEqual(await (await reply).json(), body);
+  }
+}, false, true));
 test('room contact forwards only the authorized account email and projects a boolean receipt', async () => {
   const email = 'singer@example.test';
   const proof = 'c'.repeat(43), proofHash = createHash('sha256').update(proof).digest('hex');

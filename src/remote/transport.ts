@@ -11,6 +11,7 @@ import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/
 import { PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { SINGER_INBOX_HEADER } from '../domain/singer-inbox';
 import { ROOM_PROFILE_LINKS_HEADER } from '../domain/room-profile-links';
+import { projectCoHostReply } from '../domain/cohost';
 
 /** Same-origin HTTPS only. This adapter exposes no host operations. */
 export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetch): GuestTransport {
@@ -41,6 +42,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
       const response = await fetcher(new URL(path, base), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit',
         mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'strict-origin', signal });
       if (!response.ok) {
+        if (path === '/api/v1/queue-management' && response.status === 404) return { role: 'guest' } as T;
         if (path === '/api/v1/join' && response.status === 409) {
           const conflict = parseGuestJoinConflict(await response.json().catch(() => null));
           if (conflict === 'REVISION_CONFLICT') throw new JoinRevisionConflict();
@@ -58,6 +60,11 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
       post('/api/v1/join', { invitation, joinId, resumeSecret, name, expectedRevision }, undefined, identity, roomRulesVersion),
     resume: resumeSecret => post('/api/v1/resume', { resumeSecret }),
     snapshot: (session, roomRulesVersion) => post('/api/v1/snapshot', {}, session, undefined, roomRulesVersion),
+    coHost: async (session, _accountToken, command) => {
+      const reply = projectCoHostReply(await post('/api/v1/queue-management', command ? { command } : {}, session));
+      if (!reply || reply.role !== 'guest' && reply.role !== 'queue') throw new Error('Invalid queue management response.');
+      return reply;
+    },
     catalog: (session, offset, limit, query, source) => {
       const text = prepareGuestCatalogQuery(query ?? '');
       return post('/api/v1/catalog', { offset, limit, ...(text ? { query: text } : {}), ...(source ? { source } : {}) }, session);

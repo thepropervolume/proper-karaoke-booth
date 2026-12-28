@@ -26,7 +26,9 @@ Open **Account → Privacy Policy** to read [KaraBooth’s privacy policy](https
 
 Read and accept the [Room Rules](https://thepropervolume.com/room-rules/) before joining for the first time. KaraBooth remembers your agreement to the current rules on this device when you return as the same singer. If a compatible room asks again while you are connected, choose **Review Room Rules** and confirm the current version before sharing.
 
-Scan the host’s QR code and open the detected link. On supported installed builds KaraBooth opens and joins with your saved singer name when you’ve already accepted the current Room Rules on that device. If either is missing, complete the Join Room form. The link can also open the browser join screen.
+Scan the host’s QR code and open the detected link. On supported installed builds KaraBooth opens and joins with your saved singer name when you’ve already accepted the current Room Rules on that device. If either is missing, complete the Join Room form. If your phone opens the link in a browser, use the KaraBooth bar to open the app or get it from your store. Close the offer to keep joining in the browser.
+
+When the host enables guest queue management, open **Queue → Manage Queue** after joining and accepting the Room Rules. You can reorder upcoming songs, remove waiting requests, and review requests that need approval. This device uses the same queue as the host. If the show changes while you work, review the refreshed order before trying again.
 
 ## Delete a Booth Account
 

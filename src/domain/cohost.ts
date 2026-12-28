@@ -4,8 +4,10 @@ import { canonicalAccountEmail } from './account-email';
 import type { SourceId } from './settings';
 
 export type CoHostScope = 'session' | 'permanent';
+export const GUEST_QUEUE_MANAGEMENT_HEADER = 'x-tpv-guest-queue-management';
+export const GUEST_QUEUE_MANAGEMENT_HOST_HEADER = 'x-tpv-guest-queue-management-host';
 export type CoHostSong = { id: string; title: string; artist: string; source?: SourceId };
-export type CoHostTurn = CoHostSong & { versionId: string; singerIds: string[] };
+export type CoHostTurn = CoHostSong & { versionId: string; singerIds: string[]; locked?: true };
 export type CoHostShow = {
   showId: string; hostEpoch: string; revision: number; liveQueue: boolean; volume: number;
   subscribedSources?: SubscribedCatalogSource[];
@@ -15,7 +17,7 @@ export type CoHostShow = {
     stems: { id: string; label: string; volume: number }[] }) | null;
 };
 export type CoHostReply = { role: 'guest' } | {
-  role: CoHostScope; show: CoHostShow; outcome?: 'applied' | 'conflict' | 'unavailable'; songs?: CoHostSong[];
+  role: CoHostScope | 'queue'; show: CoHostShow; outcome?: 'applied' | 'conflict' | 'unavailable'; songs?: CoHostSong[];
 };
 type Action =
   | { action: 'play' }
@@ -98,7 +100,8 @@ function song(v: unknown): CoHostSong | null {
 }
 function turn(v: unknown): CoHostTurn | null {
   const item = song(v);
-  return item && record(v) && id(v.versionId) && singers(v.singerIds) ? { ...item, versionId: v.versionId, singerIds: v.singerIds } : null;
+  return item && record(v) && id(v.versionId) && singers(v.singerIds) && (v.locked === undefined || v.locked === true)
+    ? { ...item, versionId: v.versionId, singerIds: v.singerIds, ...(v.locked === true && { locked: true as const }) } : null;
 }
 function list<T>(v: unknown, max: number, parse: (value: unknown) => T | null): T[] | null {
   if (!Array.isArray(v) || v.length > max) return null;
@@ -135,10 +138,11 @@ function show(v: unknown, includeProfileLinks: boolean): CoHostShow | null {
 export function projectCoHostReply(v: unknown, includeProfileLinks = true): CoHostReply | null {
   if (!record(v)) return null;
   if (v.role === 'guest') return { role: 'guest' };
-  if (v.role !== 'session' && v.role !== 'permanent') return null;
+  if (v.role !== 'session' && v.role !== 'permanent' && v.role !== 'queue') return null;
   const snapshot = show(v.show, includeProfileLinks), outcome = v.outcome;
   if (!snapshot || (outcome !== undefined && outcome !== 'applied' && outcome !== 'conflict' && outcome !== 'unavailable')) return null;
   const songs = v.songs === undefined ? undefined : list(v.songs, 50, song);
   if (songs === null) return null;
-  return { role: v.role, show: snapshot, ...(outcome ? { outcome } : {}), ...(songs ? { songs } : {}) };
+  const publicShow = v.role === 'queue' ? { ...snapshot, playback: null, volume: 0, subscribedSources: undefined } : snapshot;
+  return { role: v.role, show: publicShow, ...(outcome ? { outcome } : {}), ...(songs && v.role !== 'queue' ? { songs } : {}) };
 }

@@ -12,7 +12,7 @@ import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
 import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestJoinConflict, parseGuestOutcome, parseGuestOutcomeLookup, parseGuestSnapshot } from './guest-response';
 import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
-import { projectCoHostReply } from '../domain/cohost';
+import { GUEST_QUEUE_MANAGEMENT_HEADER, projectCoHostReply } from '../domain/cohost';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { SINGER_INBOX_HEADER } from '../domain/singer-inbox';
 
@@ -75,6 +75,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
       if (session) headers.Authorization = `Bearer ${session}`;
       if ((operation === 'cohost' || operation === 'account-contact') && accountToken && /^[A-Za-z0-9_-]{43}$/.test(accountToken)) headers['X-TPV-CoHost-Account'] = accountToken;
+      if (operation === 'cohost') headers[GUEST_QUEUE_MANAGEMENT_HEADER] = '1';
       if (operation === 'admission' || identity) headers[REMOTE_SINGER_IDENTITY_HEADER] = '1';
       if (identity?.deviceProof) headers[REMOTE_SINGER_DEVICE_HEADER] = identity.deviceProof;
       if (identity?.accountToken) headers['X-TPV-CoHost-Account'] = identity.accountToken;

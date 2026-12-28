@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { validSessionLink, validateSessionSlug, type InternetSessionBridge, type InternetSessionStatus } from './internet-session-control';
+import { mobileRoomInviteUrl, validSessionLink, validateSessionSlug, type InternetSessionBridge, type InternetSessionStatus } from './internet-session-control';
 import './host-control.css';
 
 /** The main process owns the internet connection; this panel receives singer links only. */
@@ -42,7 +42,7 @@ export function InternetSessionPanel({ bridge }: { bridge: InternetSessionBridge
   };
   const canStart = !!status?.available && status.state === 'stopped';
   const active = !!status && !['stopped', 'failed'].includes(status.state);
-  const shareable = status?.state === 'online' && validSessionLink(status.joinUrl, status.slug);
+  const joinLink = status?.state === 'online' && validSessionLink(status.joinUrl, status.slug) ? mobileRoomInviteUrl(status.slug) : null;
   return <section className="remote-host-panel" aria-label="Live Queue">
     <h2>Live Queue</h2>
     <p>Let singers browse your songs and send requests from their phones. Keep KaraBooth open and online.</p>
@@ -52,9 +52,9 @@ export function InternetSessionPanel({ bridge }: { bridge: InternetSessionBridge
       aria-describedby="internet-session-address-help" /></label>
     <p id="internet-session-address-help">Singers can enter this code on queue.thepropervolume.com. KaraBooth remembers the code after the room opens.</p>
     {canStart && <button type="button" disabled={busy} onClick={start}>Start Session</button>}
-    {shareable && <>
+    {joinLink && status && <>
       <p>Anyone with this link can join. Share it with the people you want in your show.</p>
-      <label>Singer link<input readOnly value={status.joinUrl!} onFocus={event => event.currentTarget.select()} /></label>
+      <label>Singer link<input readOnly value={joinLink} onFocus={event => event.currentTarget.select()} /></label>
       <button type="button" disabled={busy} onClick={() => void run(() => bridge.copyLink(), 'Singer link copied.')}>Copy Link</button>
       <h3>Internet Singer Screen</h3>
       <p>Share a visual-only screen with anyone who has the full link. Audio stays at the venue. If the connection is lost, the last frame can remain visible for a few seconds.</p>

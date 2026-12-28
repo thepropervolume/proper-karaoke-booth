@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, request, type Server, type ServerOptions } from 'node:https';
 import type { RequestListener } from 'node:http';
 import { connect as tcpConnect, type Socket } from 'node:net';
@@ -14,6 +14,7 @@ import { Store } from '../../src/main/store';
 import { createInitialState, type ShowState } from '../../src/domain';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { createSingerStaticHandler } from '../../src/main/remote-static';
+import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 
 // Deliberately public test-only key. Never use this self-signed certificate in an app deployment.
 const cert = readFileSync('tests/fixtures/tls/test-only.crt');
@@ -32,12 +33,12 @@ const authority = {
   submitMissing(value: unknown, command: unknown) { calls.push(['missing-request', value, command]); return { ok: true, revision: 3 }; }
 } as unknown as LanTransportOptions['authority'];
 const base = { address: '127.0.0.1', hostname: 'localhost', port: 0, cert, key, authority, onError: (_error: Error) => {} };
-async function post(origin: string, path: string, value: unknown, overrides: { host?: string; origin?: string; authorization?: string; contentType?: string; body?: string; ca?: Buffer; servername?: string; method?: string; chunked?: boolean } = {}) {
+async function post(origin: string, path: string, value: unknown, overrides: { host?: string; origin?: string; authorization?: string; contentType?: string; body?: string; ca?: Buffer; servername?: string; method?: string; chunked?: boolean; headers?: Record<string, string> } = {}) {
   const endpoint = new URL(origin), data = overrides.body ?? JSON.stringify(value);
   return new Promise<{ status: number; json: unknown; headers: import('node:http').IncomingHttpHeaders }>((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port: Number(endpoint.port), servername: overrides.servername ?? 'localhost', method: overrides.method ?? 'POST', path,
       ca: overrides.ca ?? cert, agent: false, headers: { host: overrides.host ?? endpoint.host, origin: overrides.origin ?? origin,
-        'content-type': overrides.contentType ?? 'application/json', ...(!overrides.chunked ? { 'content-length': Buffer.byteLength(data) } : {}), ...(overrides.authorization ? { authorization: overrides.authorization } : {}) } }, response => {
+        'content-type': overrides.contentType ?? 'application/json', ...(!overrides.chunked ? { 'content-length': Buffer.byteLength(data) } : {}), ...(overrides.authorization ? { authorization: overrides.authorization } : {}), ...overrides.headers } }, response => {
       const chunks: Buffer[] = []; response.on('data', chunk => chunks.push(chunk));
       response.on('end', () => resolve({ status: response.statusCode ?? 0, json: JSON.parse(Buffer.concat(chunks).toString('utf8')), headers: response.headers }));
     });
@@ -214,6 +215,38 @@ test('HTTPS guest admission and missing-song retries use the real SQLite authori
     assert.equal(requests.length, 1);
     assert.equal(requests[0].singer, 'Alice');
     assert.equal(requests[0].title, 'Popular');
+  } finally { await server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('LAN guest queue management is authenticated and bounded to its queue-only commands', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tpv-https-queue-management-'));
+  const store = new Store<ShowState>(join(dir, 'show.sqlite'));
+  const state = createInitialState('show-00001', 'epoch-0001');
+  state.versions.push({ id: 'version-0001', title: 'Track', artist: 'Artist', rating: 'clean' });
+  store.save(state);
+  const settings = { ...DEFAULT_SETTINGS, allowEveryoneQueueManagement: true };
+  const service = store.openRemoteQueue(() => settings, () => {});
+  const invitation = service.createInvitation(60000);
+  const server = await startLanTransport({ ...base, authority: service });
+  try {
+    const path = '/api/v1/queue-management';
+    assert.equal((await post(server.origin, path, {})).status, 400);
+    const joined = await post(server.origin, '/api/v1/join', { invitation, joinId: 'join-queue-management',
+      resumeSecret: randomBytes(32).toString('base64url'), name: 'Example singer', expectedRevision: 0 },
+      { headers: { [ROOM_RULES_ACCEPTED_HEADER]: ROOM_RULES_VERSION } });
+    assert.equal(joined.status, 200);
+    const session = (joined.json as { session: string }).session;
+    const authorization = { authorization: `Bearer ${session}` };
+    const snapshot = await post(server.origin, path, {}, authorization);
+    assert.equal(snapshot.status, 200);
+    const queue = snapshot.json as { role: string; show: { showId: string; hostEpoch: string; revision: number } };
+    assert.equal(queue.role, 'queue');
+    const { showId, hostEpoch, revision } = queue.show;
+    const control = await post(server.origin, path, { command: { id: randomUUID(), showId, hostEpoch,
+      revision, action: 'volume', volume: 0.4 } }, authorization);
+    assert.equal((control.json as { outcome: string }).outcome, 'unavailable');
+    settings.allowEveryoneQueueManagement = false;
+    assert.deepEqual((await post(server.origin, path, {}, authorization)).json, { role: 'guest' });
   } finally { await server.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

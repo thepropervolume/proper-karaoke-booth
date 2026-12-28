@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { SingerClient } from './client';
 import { SingerPage } from './SingerPage';
+import { RoomAppBanner } from './RoomAppBanner';
 import { InternetSessionEnded, SHOW_UNAVAILABLE_MESSAGE, internetGuestTransport, lookupInternetSingerRoom } from './internet-transport';
 
 /** No credentials are persisted. A changed generation creates a new, explicitly joined page. */
@@ -24,8 +25,8 @@ export function InternetSingerEntry({ slug }: { slug: string }) {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [slug, attempt]);
-  if (client) return <SingerPage client={client} />;
-  return <main className="singer-page"><header><h1>The Proper Volume Karaoke</h1></header>
+  if (client) return <SingerPage client={client} publicSlug={slug} />;
+  return <main className="singer-page"><RoomAppBanner slug={slug} /><header><h1>The Proper Volume Karaoke</h1></header>
     <p role="status">{message}</p><button type="button" disabled={loading} onClick={() => setAttempt(value => value + 1)}>Check Session</button>
     {!loading && <p><a href="/app/?rooms=1">Find a Room</a></p>}
   </main>;

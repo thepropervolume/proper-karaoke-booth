@@ -1348,6 +1348,10 @@ function App() {
         <DisplayToolbar bridge={window.tpv.queueDisplay} singerHint={shortcutHint('Singer Display', 'singerDisplay')}
           toggleSinger={() => run(() => window.tpv.toggleDisplay())} toggleQueue={() => run(() => window.tpv.queueDisplay.command('toggle'))} />
         <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Live Queue', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
+        <Tooltip text="Let Guests Manage Queue"><button type="button" className={settings.allowEveryoneQueueManagement ? 'icon-button primary' : 'icon-button'}
+          aria-label="Let Guests Manage Queue" aria-pressed={settings.allowEveryoneQueueManagement}
+          disabled={!settingsPath || busy}
+          onClick={() => void savePreferencePatch({ allowEveryoneQueueManagement: !settings.allowEveryoneQueueManagement })}><Icon name="singers" /></button></Tooltip>
         {window.tpv.djDirectAlerts && <DjDirectAlertButton bridge={window.tpv.djDirectAlerts} />}
         <BumperToolbar volume={settings.bumperVolume} muted={settings.bumperMuted} trackId={settings.autoBumperTrackId} includeBuiltIn={settings.includeBuiltInBumpers}
           onError={message => setNotice(message, 'error')} />
@@ -1392,6 +1396,11 @@ function App() {
         </div>
         <div hidden={actualLiveQueueView !== 'room'}>
           <InternetSessionPanel bridge={window.tpv.internetSessions} />
+          <label className="live-queue-guest-management"><input type="checkbox" checked={settings.allowEveryoneQueueManagement}
+            disabled={!settingsPath || busy}
+            onChange={event => void savePreferencePatch({ allowEveryoneQueueManagement: event.target.checked })} />
+            <span>Let Guests Manage Queue</span>
+          </label>
           <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
             onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
         </div>

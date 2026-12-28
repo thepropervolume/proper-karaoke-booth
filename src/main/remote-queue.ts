@@ -26,7 +26,7 @@ import type { GuestSnapshot, Song } from '../remote/client';
 import { GUEST_APPLAUSE_WINDOW_MS, guestPerformerLabel, guestStageText, MAX_GUEST_FULFILLMENTS, MAX_GUEST_PLAYBACK_DEFERRALS, MAX_GUEST_ROTATION, projectGuestStage, type GuestSongFulfillment } from '../domain/guest-stage';
 import type { PlaybackTimelineState } from '../domain/playback-timeline';
 import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
-import { isCoHostAccountKey } from '../domain/cohost';
+import { isCoHostAccountKey, parseCoHostCommand, type CoHostReply, type CoHostShow, type CoHostTurn } from '../domain/cohost';
 import { cleanRemoteSingerName, remoteSingerNameKey, type RemoteSingerIdentity } from '../domain/remote-singer-identity';
 import { isNumberedSingerNameFor } from '../domain/singer-names';
 import { MAX_MODERATION_MEMBERS, parseRoomModerationCommand, type RoomModerationMember, type RoomModerationReply,
@@ -41,7 +41,7 @@ type SingerIdentityHashes = { deviceHash: string | null; accountHash: string | n
 type Receipt = { fingerprint: string; outcome: string };
 type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
-  Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility' | 'boothName'>> &
+  Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility' | 'boothName' | 'allowEveryoneQueueManagement'>> &
   { versionAvailable?: (version: Version) => boolean; photoReviewRequired?: boolean } & RecordingSelection;
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   stillAuthorized: () => boolean) => Promise<Outcome>;
@@ -475,6 +475,78 @@ export class RemoteQueue {
   notifications(token: unknown, scope = '') {
     const { guest, state } = this.authorizedState(token, scope);
     return this.singerInbox.forSinger(this.moderationRoom(state, scope), guest.singerId, this.now());
+  }
+  private guestQueueShow(state: ShowState, guest: Guest, scope: string, settings: RemoteQueueSettings): CoHostShow {
+    const { visible } = this.library(state, settings);
+    const blocked = this.blockedOfferContacts(state, guest.singerId, scope);
+    const sources = this.remoteCatalog?.sources();
+    const describe = (request: SongRequest): CoHostTurn[] => {
+      const version = visible.get(request.versionId), singerIds = performerIds(request);
+      if (!version || !this.catalogSourceAvailable(version, settings, sources) || singerIds.some(blocked) ||
+          !guestStageText(request.id, 500) || !guestStageText(request.versionId, 500)) return [];
+      return [{ id: request.id, versionId: request.versionId, singerIds,
+        ...(request.status === 'staged' && { locked: true as const }),
+        title: guestCatalogText(version.title, 500, 'Unknown song'), artist: guestCatalogText(version.artist, 500) }];
+    };
+    const upcoming = orderedFuture(state, settings.rotationMode, this.now()).flatMap(describe).slice(0, 200);
+    const pending = state.requests.filter(value => value.status === 'pending').flatMap(describe).slice(0, 200);
+    const performerSet = new Set([...upcoming, ...pending].flatMap(value => value.singerIds));
+    const singers = state.singers.filter(singer => performerSet.has(singer.id)).slice(0, 1024)
+      .map(singer => ({ id: singer.id, name: guestCatalogText(singer.name, 100, 'Singer') }));
+    return { showId: state.showId, hostEpoch: state.hostEpoch, revision: state.revision,
+      liveQueue: true, volume: 0, singers, upcoming, pending, playback: null };
+  }
+  manageGuestQueue(token: unknown, input?: unknown, scope = ''): CoHostReply {
+    const { state, guest } = this.authorizedState(token, scope);
+    const settings = this.settings();
+    if (!settings.allowEveryoneQueueManagement || this.roomRulesReceipt(guest).acceptedAt === null) return { role: 'guest' };
+    const show = this.guestQueueShow(state, guest, scope, settings);
+    if (input === undefined) return { role: 'queue', show };
+    const command = parseCoHostCommand(input);
+    if (!command) throw denied();
+    if (command.action !== 'move' && command.action !== 'remove' && command.action !== 'approve' && command.action !== 'decline')
+      return { role: 'queue', show, outcome: 'unavailable' };
+    if (command.showId !== show.showId || command.hostEpoch !== show.hostEpoch) return { role: 'queue', show, outcome: 'conflict' };
+    const receiptId = 'queue-management:' + command.id;
+    const fingerprint = digest(JSON.stringify(command));
+    let committed: ShowState | undefined;
+    const outcome = this.transaction(() => {
+      const prior = this.db.prepare('SELECT fingerprint, outcome FROM remote_receipts WHERE guest_id = ? AND command_id = ?')
+        .get(guest.id, receiptId) as Receipt | undefined;
+      if (prior) return prior.fingerprint === fingerprint && (JSON.parse(prior.outcome) as Outcome).ok ? 'applied' : 'unavailable';
+      if (command.revision !== show.revision) return 'conflict';
+      const upcoming = show.upcoming.some(item => item.id === command.requestId);
+      const pending = show.pending.some(item => item.id === command.requestId);
+      let action: Command;
+      switch (command.action) {
+        case 'move':
+          if (!show.upcoming.some(item => item.id === command.requestId && !item.locked) ||
+              command.beforeRequestId !== null && !show.upcoming.some(item => item.id === command.beforeRequestId && !item.locked))
+            return 'unavailable';
+          action = { type: 'moveRequest', requestId: command.requestId, beforeRequestId: command.beforeRequestId };
+          break;
+        case 'remove':
+          if (!upcoming && !pending) return 'unavailable';
+          action = { type: 'removeRequest', requestId: command.requestId };
+          break;
+        case 'approve': case 'decline':
+          if (!pending) return 'unavailable';
+          action = { type: command.action === 'approve' ? 'accept' : 'rejectRequest', requestId: command.requestId };
+          break;
+      }
+      const now = this.now();
+      const applied = applyCommand(state, { commandId: `remote-${guest.id}-${receiptId}`, showId: show.showId,
+        hostEpoch: show.hostEpoch, expectedRevision: show.revision, actor: { role: 'host', id: guest.singerId }, command: action }, settings, now);
+      if (!applied.outcome.ok) return 'unavailable';
+      this.save(applied.state);
+      recordQueuedSongs(this.db, state, applied.state);
+      this.db.prepare('INSERT INTO remote_receipts (guest_id, command_id, fingerprint, outcome) VALUES (?, ?, ?, ?)')
+        .run(guest.id, receiptId, fingerprint, JSON.stringify(applied.outcome));
+      committed = applied.state;
+      return 'applied';
+    });
+    if (committed) this.onCommitted(committed);
+    return { role: 'queue', show: committed ? this.guestQueueShow(committed, guest, scope, settings) : show, outcome };
   }
   backgroundInboxParticipants(generation: string, scope: string): string[] {
     const state = this.state();

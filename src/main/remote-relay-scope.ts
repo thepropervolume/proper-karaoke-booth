@@ -12,7 +12,8 @@ export class RemoteRelayScope {
   private revoked = false;
   readonly coHosts?: RoomCoHosts;
   constructor(private readonly queue: RemoteQueue, private readonly notify: { guests?: () => void; missing?: () => void } = {},
-    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }, private readonly room?: () => RoomIdentity | undefined) {
+    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }, private readonly room?: () => RoomIdentity | undefined,
+    private readonly guestQueueOpen: () => boolean = () => true) {
     this.scope = queue.beginRelayScope();
     if (coHost) this.coHosts = new RoomCoHosts(coHost.permanent, token => {
       this.requireActive();
@@ -45,8 +46,12 @@ export class RemoteRelayScope {
       if (isCoHostAccountKey(input.accountKey) && this.queue.bindVerifiedAccount(token, this.scope, input.accountKey)) {
         this.changed(this.notify.guests);
       }
-      if (!this.coHosts || !this.coHost) return Promise.resolve({ role: 'guest' } as const);
-      const reply = await this.coHosts.invoke(token, input, this.coHost.operate);
+      const reply = this.coHosts && this.coHost
+        ? await this.coHosts.invoke(token, input, this.coHost.operate)
+        : { role: 'guest' as const };
+      this.requireActive();
+      if (reply.role === 'guest' && input.guestQueueManagement === true && this.guestQueueOpen())
+        return this.queue.manageGuestQueue(token, input.command, this.scope);
       const generation = profiles && this.room?.()?.generation;
       const profileLinks = generation && reply.role !== 'guest' && this.queue.coHostProfileMetadata(token, this.scope, generation, reply.show.singers);
       return { ...reply, ...(profileLinks && { profileLinks }) };

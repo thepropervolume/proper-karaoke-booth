@@ -16,7 +16,7 @@ import { ROOM_PROFILE_LINKS_HEADER } from '../domain/room-profile-links';
 
 export type GuestAuthority = Pick<RemoteQueue, 'admissionInfo' | 'join' | 'resume' | 'snapshot' | 'catalog' | 'outcome' | 'submit' | 'submitMissing' | 'withdraw'> &
   Partial<Pick<RemoteQueue, 'setAvailability' | 'applaud' | 'submitPhoto' | 'searchCatalog' | 'songOffers' | 'changeSongOffer' |
-    'songInvitations' | 'changeSongInvitation' | 'roomModeration' | 'guestRoomRules' | 'notifications'>> &
+    'songInvitations' | 'changeSongInvitation' | 'roomModeration' | 'guestRoomRules' | 'notifications' | 'manageGuestQueue'>> &
   {
     coHost?(session: string, input: Record<string, unknown>, profiles?: string): Promise<import('../domain/cohost').CoHostReply>;
     accountContact?(session: string, input: Record<string, unknown>): { shared: boolean };
@@ -132,6 +132,10 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           if (!command && !exact(payload, [])) throw new Error();
           result = authority.roomModeration(bearer, command ?? undefined); break;
         }
+        case '/api/v1/queue-management':
+          if (!authority.manageGuestQueue) { fail(response, 404); return true; }
+          if (!bearer || !exact(payload, []) && !exact(payload, ['command'])) throw new Error();
+          result = authority.manageGuestQueue(bearer, payload.command); break;
         case '/api/v1/song-offers':
           if (!bearer) throw new Error();
           if (exact(payload, []) && authority.songOffers) result = authority.songOffers(bearer);

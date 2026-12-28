@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { canSubmitGuestPhoto, SingerClient, takeInvitation, type GuestView } from './client';
 import { ROOM_RULES_VERSION } from '../domain/room-rules';
 import { SingerProfileName, SingerProfileNames } from './SingerProfileName';
@@ -13,10 +13,18 @@ import { SingerStarButton, useSingerProfile } from '../mobile/SingerProfilePanel
 import { singerRecordingIdentity, starredPlaylist } from '../mobile/singer-profile';
 import { prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { playbackDeferralMessage } from './playback-deferral';
+import { RoomAppBanner } from './RoomAppBanner';
+import { GuestQueueManagement } from './GuestQueueManagement';
+import { cohostUnavailable } from '../mobile/cohost-connection';
+import { createRoomCohostConnection } from '../mobile/room-cohost-connection';
 
 /** Embeddable page; a secure server and asset bundle are still required to use it. */
-export function SingerPage({ client }: { client: SingerClient }) {
+export function SingerPage({ client, publicSlug }: { client: SingerClient; publicSlug?: string }) {
   const [view, setView] = useState<GuestView>(() => client.state());
+  const queueAccess = useMemo(() => createRoomCohostConnection(client), [client]);
+  const subscribeQueue = useCallback((listen: () => void) =>
+    view.joined ? queueAccess.subscribe(listen) : () => {}, [view.joined, queueAccess]);
+  const queueState = useSyncExternalStore(subscribeQueue, queueAccess.getState);
   const [name, setName] = useState('');
   const [rulesAgreed, setRulesAgreed] = useState(false);
   const [query, setQuery] = useState('');
@@ -63,6 +71,7 @@ export function SingerPage({ client }: { client: SingerClient }) {
   const availableIn = Math.ceil(((view.snapshot?.unavailableUntilMs ?? 0) - (view.snapshot?.serverNowMs ?? Date.now())) / 60000);
   const playbackDeferrals = view.joined && view.connection === 'live' ? view.snapshot?.stage?.playbackDeferrals?.length ?? 0 : 0;
   return <main className="singer-page">
+    {publicSlug && <RoomAppBanner slug={publicSlug} />}
     <header><h1>The Proper Volume Karaoke</h1><p>Find a song and join the rotation.</p></header>
     {view.message && <p role="status" className="singer-message">{view.message}</p>}
     {playbackDeferrals > 0 && <p role="status" className="singer-message">{playbackDeferralMessage(playbackDeferrals)}</p>}
@@ -83,6 +92,8 @@ export function SingerPage({ client }: { client: SingerClient }) {
         {view.snapshot && <button type="button" aria-expanded={!!safety} aria-controls={safety ? safetyRegion : undefined}
           onClick={() => setSafety(safety ? null : true)}>Room Safety</button>}
       </div>
+      {queueState.kind !== 'unavailable' && queueState.snapshot.queueOnly &&
+        <GuestQueueManagement connection={queueAccess} state={queueState} live={!locked} />}
       {roomRules?.acceptedAt === null && <section>
         <h2>Room Rules</h2>
         {roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {

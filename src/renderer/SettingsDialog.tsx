@@ -335,6 +335,12 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
           </> },
         { title: 'Live Queue', keywords: 'enable live queue remote queueing internet room discover nearby mobile guest invitation access QR code image', controls: <>
           <LiveQueuePreferenceActions bridge={window.tpv.internetSessions} />
+          <div className="settings-inline-help"><label className="settings-check">
+            <input type="checkbox" checked={draft.allowEveryoneQueueManagement}
+              onChange={event => setDraft({ ...draft, allowEveryoneQueueManagement: event.target.checked })} />
+            Let Guests Manage Queue
+          </label><SettingsHelp label="Guest queue management help"
+            text="Joined singers can reorder, approve, decline or remove waiting requests. Playback and room controls still require a co-host." /></div>
           <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show Live Queue QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
           <div className="settings-field">

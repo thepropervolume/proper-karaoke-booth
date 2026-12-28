@@ -32,6 +32,8 @@ export type CohostTrack = Readonly<{
 
 export type CohostSnapshot = Readonly<{
   revision: number;
+  queueOnly?: true;
+  pending?: readonly CohostQueueEntry[];
   playback: CohostTrack | null;
   volume: number;
   canPlayNext: boolean;
@@ -55,6 +57,7 @@ export type CohostAction =
   | { type: 'stem-volume'; requestId: string; stemId: string; volume: number }
   | { type: 'move-request'; requestId: string; anchorId: string; position: 'before' | 'after' }
   | { type: 'remove-request'; requestId: string }
+  | { type: 'approve-request' | 'decline-request'; requestId: string }
   | { type: 'edit-request'; requestId: string; versionId: string; partnerIds: readonly string[] }
   | { type: 'rename-singer'; singerId: string; name: string }
   | { type: 'live-queue'; enabled: boolean };

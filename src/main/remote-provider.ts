@@ -154,6 +154,7 @@ export function createLanHostProvider(options: LanProviderOptions): HostRoomProv
           },
           snapshot: token => { requireActive(); return queue!.snapshot(token); },
           notifications: token => { requireActive(); return queue!.notifications(token); },
+          manageGuestQueue: (token, command) => { requireActive(); return queue!.manageGuestQueue(token, command); },
           songOffers: token => { requireActive(); return queue!.songOffers(token); },
           changeSongOffer: (token, command) => {
             requireActive();

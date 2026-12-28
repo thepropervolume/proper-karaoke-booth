@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
-import { INTERNET_QUEUE_ORIGIN, validateSessionSlug, type InternetSessionStatus } from '../remote/internet-session-control';
+import { INTERNET_QUEUE_ORIGIN, mobileRoomInviteUrl, validateSessionSlug, type InternetSessionStatus } from '../remote/internet-session-control';
 import { RemoteAuthorityCoordinator } from './remote-authority-coordinator';
 import { JoinRevisionConflict, RemoteSingerNameConflict } from './remote-queue';
 import { RemoteRelayScope } from './remote-relay-scope';
@@ -17,7 +17,7 @@ import { COHOST_EMAIL_GRANTS_HEADER } from '../relay/cohost-email-proof';
 import type { CoHostAuthority, PermanentCoHosts } from './cohost-access';
 import type { LocalPresenceIdentity } from './local-show-presence-http';
 import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HOST_HEADER } from '../domain/photo';
-import { isCoHostAccountKey } from '../domain/cohost';
+import { GUEST_QUEUE_MANAGEMENT_HOST_HEADER, isCoHostAccountKey } from '../domain/cohost';
 import { ROOM_MODERATION_HOST_HEADER } from '../domain/room-moderation';
 import { SONG_INVITATIONS_HOST_HEADER } from '../domain/song-offers';
 import { isRoomRulesVersion, ROOM_RULES_HOST_HEADER } from '../domain/room-rules';
@@ -251,7 +251,8 @@ async function post(fetcher: Fetcher, config: Connection | null, operation: 'ope
         method: 'POST', headers: { ...(config ? { Authorization: `Bearer ${config.ownerToken}` } : { Origin: INTERNET_QUEUE_ORIGIN }),
           'Content-Type': 'application/json', Accept: 'application/json', ...(coHostMode ? { 'X-TPV-CoHost-Mode': coHostMode } : {}),
           ...(operation === 'poll' ? { [ROOM_RULES_HOST_HEADER]: '1', [PHOTO_LIVE_HOST_HEADER]: '1', [GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER]: '1',
-            [SONG_INVITATIONS_HOST_HEADER]: '1', [SINGER_INBOX_HOST_HEADER]: '1', [ROOM_PROFILE_LINKS_HOST_HEADER]: '1' } : {}),
+            [SONG_INVITATIONS_HOST_HEADER]: '1', [SINGER_INBOX_HOST_HEADER]: '1', [ROOM_PROFILE_LINKS_HOST_HEADER]: '1',
+            [GUEST_QUEUE_MANAGEMENT_HOST_HEADER]: '1' } : {}),
           ...(emailProofs.length ? { [COHOST_EMAIL_GRANTS_HEADER]: emailProofs.join(',') } : {}),
           ...(roomModerationEnabled ? { [ROOM_MODERATION_HOST_HEADER]: '1' } : {}),
           ...(operation === 'poll' && backgroundTurn !== undefined ? { [BACKGROUND_TURN_HEADER]: backgroundTurn } : {}) },
@@ -508,7 +509,7 @@ export class InternetQueueClient {
         this.changed();
         this.publishBackgroundInbox?.();
       }, missing: this.options.onMissingRequest },
-        this.options.coHost, () => this.currentRoom);
+        this.options.coHost, () => this.currentRoom, () => this.admissionEnabled);
     } catch { throw new ShowRecoveryError(); }
     const value = await post(this.options.fetch ?? fetch, this.config, 'open', this.pendingOpen, controller.signal, 10000);
     const opened = room(value, this.pendingOpen.slug);
@@ -668,7 +669,7 @@ export class InternetQueueClient {
         }
         publishInbox();
         const value = await post(this.options.fetch ?? fetch, config, 'poll', { roomId: current.roomId, generation: current.generation }, controller.signal, 25000,
-          MAX_POLL, this.options.coHost ? (this.admissionEnabled ? 'open' : 'closed') : undefined, !!this.scope.authority.roomModeration,
+          MAX_POLL, this.admissionEnabled ? 'open' : 'closed', !!this.scope.authority.roomModeration,
           this.options.coHost?.permanent.emailProofs(current), backgroundTurn, (enabled, inbox, membership) => {
             backgroundAlerts = enabled; backgroundInbox = enabled && inbox;
             inboxMembership = membership;
@@ -743,8 +744,9 @@ export class InternetQueueClient {
     }
   }
   copyLink(): void | Promise<void> {
-    if (this.state !== 'online' || !this.currentRoom || !this.options.writeClipboard) throw new Error('The singer link is unavailable.');
-    return this.options.writeClipboard(this.currentRoom.publicUrl);
+    const link = this.state === 'online' && this.admissionEnabled && this.currentRoom && mobileRoomInviteUrl(this.currentRoom.slug);
+    if (!link || !this.options.writeClipboard) throw new Error('The singer link is unavailable.');
+    return this.options.writeClipboard(link);
   }
   revokeGuest(singerId: unknown): void {
     if (this.state !== 'online' || !this.scope || typeof singerId !== 'string' || !UUID.test(singerId)) throw new Error('Singer access is unavailable.');

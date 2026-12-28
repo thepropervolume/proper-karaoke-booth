@@ -25,6 +25,8 @@ Under **Photo Display**, choose **Review before display** (default) or **Allow l
 
 Set the host handle, Live Queue QR display, optional custom QR link and nearby room discovery. Open, pause or end the current room from **Live Queue**. Under **Remote Host Controller**, review the room link and manage permanent co-host grants. See [Queue Management](queue-management.md) and [Internet Sessions](internet-sessions.md#co-host-playback).
 
+**Let Guests Manage Queue** is off by default and stays saved across shows and app launches. Turn it on in the toolbar, on **Live Queue**, or under **Queue & Rooms → Live Queue**. Joined singers who accepted the Room Rules can manage waiting requests. Playback controls and room settings still require co-host access. Set the same preference from the CLI with `karabooth-cli settings set allowEveryoneQueueManagement true`.
+
 ## Audio
 
 Use **System Default** to follow the operating system's selected output, or select a particular device. KaraBooth can temporarily use System Default when the saved output disappears. **Playback Volume** controls the show, and **Applause Volume** sets the applause level within that output.

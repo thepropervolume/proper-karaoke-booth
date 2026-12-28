@@ -1,4 +1,4 @@
-import { isRoomEmailAction } from '../domain/cohost';
+import { GUEST_QUEUE_MANAGEMENT_HEADER, GUEST_QUEUE_MANAGEMENT_HOST_HEADER, isRoomEmailAction } from '../domain/cohost';
 import { ROOM_PROFILE_LINKS_HEADER, ROOM_PROFILE_LINKS_HOST_HEADER } from '../domain/room-profile-links';
 import { RoomProfileDirectory } from './room-profile-directory';
 import { SONG_OFFERS_HEADER, SONG_INVITATIONS_HEADER, SONG_INVITATIONS_HOST_HEADER } from '../domain/song-offers';
@@ -595,6 +595,10 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         const profileLinks = request.headers[ROOM_PROFILE_LINKS_HOST_HEADER];
         if (profileLinks !== undefined && (headerCount(request, ROOM_PROFILE_LINKS_HOST_HEADER) !== 1 || profileLinks !== '1'))
           throw new HttpError(400, 'INVALID_PROFILE_LINKS_CAPABILITY');
+        const guestQueueManagement = request.headers[GUEST_QUEUE_MANAGEMENT_HOST_HEADER];
+        if (guestQueueManagement !== undefined &&
+            (headerCount(request, GUEST_QUEUE_MANAGEMENT_HOST_HEADER) !== 1 || guestQueueManagement !== '1'))
+          throw new HttpError(400, 'INVALID_GUEST_QUEUE_MANAGEMENT_CAPABILITY');
         const emailHeader = request.headers[COHOST_EMAIL_GRANTS_HEADER];
         const emailProofs = emailHeader === undefined ? [] : parseCoHostEmailGrants(emailHeader);
         if (!emailProofs || emailHeader !== undefined && (!coHostMode || headerCount(request, COHOST_EMAIL_GRANTS_HEADER) !== 1))
@@ -604,7 +608,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1', options.backgroundAlerts ? lease => {
             if (coHostMode === 'closed') options.backgroundAlerts?.pause(identity);
             else options.backgroundAlerts?.observe(lease, turn);
-          } : undefined, singerInbox === '1', profileLinks === '1');
+          } : undefined, singerInbox === '1', profileLinks === '1', guestQueueManagement === '1');
         if (options.backgroundAlerts) {
           response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
           response.setHeader(BACKGROUND_INBOX_HEADER, '1');
@@ -649,6 +653,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       }
       const parsed = parseGuestRequest(guest[3], input, token);
       if (!parsed) throw new HttpError(400, 'INVALID_GUEST_REQUEST');
+      if (parsed.operation === 'cohost' && request.headers[GUEST_QUEUE_MANAGEMENT_HEADER] === '1' &&
+          headerCount(request, GUEST_QUEUE_MANAGEMENT_HEADER) === 1) parsed.payload.guestQueueManagement = true;
       const includeSongInvitations = request.headers[SONG_INVITATIONS_HEADER] === '1' && headerCount(request, SONG_INVITATIONS_HEADER) === 1;
       const includeSingerInbox = parsed.operation === 'snapshot' && request.headers[SINGER_INBOX_HEADER] === '1' &&
         headerCount(request, SINGER_INBOX_HEADER) === 1;

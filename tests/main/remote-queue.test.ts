@@ -6,6 +6,9 @@ import { applyCommand, createInitialState, type Command, type ShowState } from '
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
 import { disambiguateSingerNames } from '../../src/domain/singer-names';
+import { ROOM_RULES_VERSION } from '../../src/domain/room-rules';
+import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
+import { parseGuestRequest } from '../../src/relay/protocol';
 import { JoinRevisionConflict, RemoteQueue, RemoteSingerNameConflict, SINGER_CONNECTION_TIMEOUT_MS } from '../../src/main/remote-queue';
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -21,6 +24,68 @@ function setup(preferences = DEFAULT_SETTINGS) {
   const read = () => JSON.parse((db.prepare('SELECT value FROM show_state WHERE id = 1').get() as { value: string }).value) as ShowState;
   return { db, service, read, tick: (ms: number) => { time += ms; }, commits: () => committed };
 }
+
+test('guest queue management needs a current admission, room agreement and host opt-in', async () => {
+  const preferences = { ...DEFAULT_SETTINGS, autoApprove: false };
+  const s = setup(preferences);
+  try {
+    const service = s.service();
+    let admissionsOpen = true;
+    const scope = new RemoteRelayScope(service, {}, undefined, undefined, () => admissionsOpen);
+    const invitation = scope.createInvitation(5000);
+    const host = scope.authority;
+    const singer = host.join(invitation, 'join-manager-1', secret(), 'Queue manager', 0);
+    const other = host.join(invitation, 'join-manager-2', secret(), 'Another singer', 1, undefined, { roomRulesVersion: ROOM_RULES_VERSION });
+    const openManager = () => host.coHost(singer.session, { guestQueueManagement: true });
+    assert.deepEqual(await openManager(), { role: 'guest' });
+    preferences.allowEveryoneQueueManagement = true;
+    assert.deepEqual(await openManager(), { role: 'guest' });
+    host.guestRoomRules(singer.session, undefined, ROOM_RULES_VERSION);
+    assert.deepEqual(await host.coHost(singer.session, {}), { role: 'guest' });
+    assert.throws(() => service.manageGuestQueue(singer.session), /denied/i);
+    assert.equal(parseGuestRequest('cohost', { guestQueueManagement: true }, singer.session), null);
+    assert.equal(parseGuestRequest('cohost', { guestQueueManagement: true }, singer.session, true)?.payload.guestQueueManagement, true);
+    const base = s.read();
+    assert.equal(host.submit(other.session, { commandId: 'pending-queue-management', showId: base.showId,
+      hostEpoch: base.hostEpoch, expectedRevision: base.revision, versionId: 'version-clean' }).ok, true);
+    const permission = await openManager();
+    assert.equal(permission.role, 'queue');
+    if (permission.role !== 'queue') throw new Error('Expected queue-only access.');
+    assert.equal(permission.show.playback, null);
+    const [turn] = permission.show.pending;
+    const command = { id: randomUUID(), showId: base.showId, hostEpoch: base.hostEpoch,
+      revision: permission.show.revision, action: 'approve', requestId: turn.id };
+    const invoke = (value: object) => host.coHost(singer.session, { guestQueueManagement: true, command: value });
+    const notAllowed = await invoke({ id: randomUUID(), showId: base.showId, hostEpoch: base.hostEpoch,
+      revision: command.revision, action: 'live-queue', enabled: false });
+    assert.equal(notAllowed.role !== 'guest' && notAllowed.outcome, 'unavailable');
+    host.roomModeration(other.session, { commandId: randomUUID(), showId: base.showId, hostEpoch: base.hostEpoch,
+      action: 'block', singerId: singer.singerId });
+    const stale = await invoke(command);
+    assert.equal(stale.role !== 'guest' && stale.outcome, 'conflict');
+    command.revision = s.read().revision;
+    const blocked = await invoke(command);
+    assert.equal(blocked.role !== 'guest' && blocked.show.pending.length, 0);
+    assert.equal(blocked.role !== 'guest' && blocked.outcome, 'unavailable');
+    host.roomModeration(other.session, { commandId: randomUUID(), showId: base.showId, hostEpoch: base.hostEpoch,
+      action: 'unblock', singerId: singer.singerId });
+    command.revision = s.read().revision;
+    const result = await invoke(command);
+    assert.equal(result.role !== 'guest' && result.outcome, 'applied');
+    assert.equal(s.read().requests[0].status, 'accepted');
+    const replay = await invoke(command);
+    assert.deepEqual(replay, result);
+    assert.deepEqual(s.read().playback, null);
+    admissionsOpen = false;
+    assert.deepEqual(await openManager(), { role: 'guest' });
+    admissionsOpen = true;
+    preferences.allowEveryoneQueueManagement = false;
+    assert.deepEqual(await openManager(), { role: 'guest' });
+    preferences.allowEveryoneQueueManagement = true;
+    scope.revokeGuest(singer.singerId);
+    await assert.rejects(openManager, /denied/i);
+  } finally { s.db.close(); }
+});
 
 test('failed request notice follows a committed removal, is private to the singer, and deduplicates', () => {
   const s = setup();

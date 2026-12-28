@@ -56,6 +56,8 @@ import { SingerHistory, useSingerHistory } from './SingerHistory';
 import { SingerNotificationInvitation, SingerNotificationSettings, useSingerNotifications } from './SingerNotifications';
 import { SingerNotificationBadge, SingerNotificationCenter, SingerNotificationToast, useSingerInbox } from './SingerInbox';
 import { playbackDeferralMessage } from '../remote/playback-deferral';
+import { RoomAppBanner } from '../remote/RoomAppBanner';
+import { GuestQueueManagement } from '../remote/GuestQueueManagement';
 import { SingerLiveActivitySetting, useSingerLiveActivity } from './SingerLiveActivity';
 import { SingerApplause, useSingerApplause } from './SingerApplause';
 import { SingerAccountProfile } from './SingerProfileDetailsEditor';
@@ -95,6 +97,7 @@ type WorkspaceProps = {
   onAccountSessionEnded?: (token: string) => void;
   onAccountUpdated?: (token: string, account: MobileAccount) => void;
   roomInvite?: RoomInviteRequest;
+  webInviteSlug?: string;
   vibe?: SingerVibe;
   onVibeChange?: (value: SingerVibe) => void;
   appearance?: SingerAppearance;
@@ -220,7 +223,7 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
 
 export function SingerWorkspace({
   accountSession, accountDashboardRequest, accountStatus, onRetryAccount, onSignIn, onSignOut,
-  onAccountSessionEnded, onAccountUpdated, roomInvite, kioskRoom, onKioskDone,
+  onAccountSessionEnded, onAccountUpdated, roomInvite, webInviteSlug, kioskRoom, onKioskDone,
   vibe = 'blue', onVibeChange, appearance, onAppearanceChange, notificationInvitationBlocked, connectCohost,
 }: WorkspaceProps = {}) {
   const account = accountSession?.account;
@@ -327,7 +330,7 @@ export function SingerWorkspace({
   }, [cohostRoom, connectCohost, accountSession?.token]);
   const subscribeCohost = useCallback((listener: () => void) => cohost ? cohost.subscribe(listener) : () => {}, [cohost]);
   const cohostState = useSyncExternalStore(subscribeCohost, () => cohost?.getState() ?? cohostUnavailable);
-  const cohostEnabled = cohostState.kind !== 'unavailable';
+  const cohostEnabled = cohostState.kind !== 'unavailable' && !cohostState.snapshot.queueOnly;
   const cohostPreviouslyEnabled = useRef(false);
 
   useLayoutEffect(() => {
@@ -1183,6 +1186,8 @@ export function SingerWorkspace({
         {joined && room && guest ? <>
           <p className="mobile-quiet">{label}</p>
           {!drawerView && <SingerNotificationInvitation controller={notifications} />}
+          {!drawerView && cohost && cohostState.kind !== 'unavailable' && cohostState.snapshot.queueOnly &&
+            <GuestQueueManagement key={room.number} connection={cohost} state={cohostState} live={roomLive} />}
           {stage && <>
             {drawerView && playing && <><h2 className="singer-subheading">Now Playing</h2>
               <NowButton playing={playing} live={roomLive} onClick={openNowPlaying} onOpenSong={opener => openPlayingSong(playing, opener)} onOpenProfile={kiosk ? undefined : openRoomProfile} /></>}
@@ -1242,6 +1247,7 @@ export function SingerWorkspace({
 
   return <div ref={drawerHost} className={'mobile-app singer-workspace' + (tab === 'playing' ? ' singer-player-open' : '')}
     data-mode="singer" data-dock={showTabs} data-keyboard={softKeyboard} data-drawer-swipes={!drawerSwipeBlocked}>
+    {webInviteSlug && sheet?.kind !== 'join' && !softKeyboard && <RoomAppBanner slug={webInviteSlug} />}
     <main className={'singer-workspace-main' + (tab === 'profile' ? ' singer-account-main' : '') +
       (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
       onScroll={event => { if (scrollKey) scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop); }}>
@@ -1785,6 +1791,7 @@ export function SingerWorkspace({
       }}
       focusField={sheet.kind === 'name' ? 'select' : sheet.kind === 'playlist' ||
         (sheet.kind === 'join' && !sheet.automatic && !joinView?.joinUncertain && !joinUnavailable)}>
+      {sheet.kind === 'join' && sheet.slug === webInviteSlug && <RoomAppBanner slug={sheet.slug} />}
       {sheet.kind === 'notifications' ? <SingerNotificationCenter controller={inbox} onOpenProfile={openRoomProfile} onOpenQueue={joined ? () => changeTab('queue') : undefined} /> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
         event.preventDefault();
         if (!room || !rulesAgreed || !roomLive) return;

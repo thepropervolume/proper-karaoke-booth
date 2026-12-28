@@ -45,6 +45,7 @@ function takeAccountLink(): string | undefined {
 export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } = {}) {
   const [link, setLink] = useState(takeAccountLink);
   const [roomInvite, setRoomInvite] = useState(webRoomInvite);
+  const [webInviteSlug] = useState(() => Capacitor.isNativePlatform() ? undefined : webRoomInvite()?.slug);
   const [entered, setEntered] = useState(() => entersRooms() || welcomeComplete());
   const [showAccount, setShowAccount] = useState(() => !!link ||
     location.pathname === '/app/' && new URLSearchParams(location.search).get('account') === '1');
@@ -215,7 +216,7 @@ export function MobileApp({ connectCohost }: { connectCohost?: ConnectCohost } =
         accountDashboardRequest={accountDashboardRequest} onAccountSessionEnded={endAccountSession}
         onAccountUpdated={updateAccount} roomInvite={showAccount || accountStatus === 'checking' ? undefined : roomInvite}
         vibe={vibe} onVibeChange={changeVibe} appearance={appearance} onAppearanceChange={changeAppearance} notificationInvitationBlocked={showAccount}
-        accountStatus={accountStatus} onRetryAccount={() => setAccountRetry(attempt => attempt + 1)} />
+        accountStatus={accountStatus} webInviteSlug={webInviteSlug} onRetryAccount={() => setAccountRetry(attempt => attempt + 1)} />
     </div>}
     {showAccount
       ? <AccountAccess key={link} initialLink={link} onBack={exitAccount} onGuest={enter} onSignedIn={signedIn} />

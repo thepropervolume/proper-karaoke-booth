@@ -1772,6 +1772,11 @@ ion-app > .intro-hidden { block-size: 100%; min-block-size: 0; }
 .singer-drawer-section .singer-invite-actions { margin-block-start: .6rem; }
 
 .singer-workspace[data-keyboard="true"] .singer-workspace-dock { display: none; }
+.singer-sheet .room-app-banner {
+  margin-block-end: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
 
 .singer-side-drawer .singer-settings-list { margin: 0; }
 .singer-drawer-close {

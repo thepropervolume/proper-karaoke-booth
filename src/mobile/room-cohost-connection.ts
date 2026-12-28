@@ -10,12 +10,24 @@ const suspendedReadMs = 20_000;
 const changed = 'The host changed the show. Review the current state and try again.';
 const accessEnded = 'Co-host access ended.';
 
-function projectShow(show: CoHostShow): CohostSnapshot {
+function projectShow(show: CoHostShow, queueOnly: boolean): CohostSnapshot {
   const singers = new Map(show.singers.map(singer => [singer.id, singer]));
   const performers = (ids: readonly string[]) => ids.map(id => singers.get(id) ?? { id, name: 'Unknown singer' });
   const { playback } = show;
+  const queueEntry = (item: CoHostShow['upcoming'][number]) => ({
+    id: item.id,
+    song: { id: item.versionId, title: item.title, artist: item.artist },
+    leadSingerId: item.singerIds[0] ?? null,
+    partnerIds: item.singerIds.slice(1),
+    singers: performers(item.singerIds),
+    status: item.locked ? 'staged' as const : 'accepted' as const,
+    canMove: !item.locked,
+    canEdit: !queueOnly,
+    canRemove: true,
+  });
   return {
     revision: show.revision,
+    ...(queueOnly && { queueOnly: true as const, pending: show.pending.map(queueEntry) }),
     liveQueueEnabled: show.liveQueue,
     volume: show.volume,
     canPlayNext: !!show.upcoming.length,
@@ -33,17 +45,7 @@ function projectShow(show: CoHostShow): CohostSnapshot {
       durationSeconds: playback.duration,
       stems: playback.stems,
     },
-    queue: show.upcoming.map(item => ({
-      id: item.id,
-      song: { id: item.versionId, title: item.title, artist: item.artist },
-      leadSingerId: item.singerIds[0] ?? null,
-      partnerIds: item.singerIds.slice(1),
-      singers: performers(item.singerIds),
-      status: 'accepted',
-      canMove: true,
-      canEdit: true,
-      canRemove: true,
-    })),
+    queue: show.upcoming.map(queueEntry),
   };
 }
 
@@ -66,6 +68,8 @@ function wireCommand(show: CoHostShow, action: CohostAction): CoHostCommand {
     case 'live-queue': return { ...base, action: 'live-queue', enabled: action.enabled };
     case 'rename-singer': return { ...base, action: 'rename', singerId: action.singerId, name: action.name };
     case 'remove-request': return { ...base, action: 'remove', requestId: action.requestId };
+    case 'approve-request': return { ...base, action: 'approve', requestId: action.requestId };
+    case 'decline-request': return { ...base, action: 'decline', requestId: action.requestId };
     case 'edit-request': {
       const item = show.upcoming.find(turn => turn.id === action.requestId);
       if (!item) throw new Error(changed);
@@ -111,7 +115,7 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
     if (sequence < latest) return;
     latest = sequence;
     show = reply.role === 'guest' ? undefined : reply.show;
-    publish(show ? { kind: 'ready', snapshot: projectShow(show) } : cohostUnavailable);
+    publish(reply.role === 'guest' ? cohostUnavailable : { kind: 'ready', snapshot: projectShow(reply.show, reply.role === 'queue') });
   }
 
   function connectionLost(sequence: number) {
@@ -219,6 +223,8 @@ export function createRoomCohostConnection(client: Pick<SingerClient, 'coHost'>,
     async command(action, expectedRevision) {
       if (!show || state.kind !== 'ready' || !listeners.size) throw new Error('Reconnect before changing the show.');
       if (writing || show.revision !== expectedRevision) throw new Error(changed);
+      if (state.snapshot.queueOnly && !['move-request', 'remove-request', 'approve-request', 'decline-request'].includes(action.type))
+        throw new Error('This action requires co-host access.');
       const command = wireCommand(show, action);
       const active = lifecycle, writeFreshness = freshness, sequence = ++issued;
       writing = true;

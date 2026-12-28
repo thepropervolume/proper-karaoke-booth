@@ -68,6 +68,7 @@ karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
 karabooth-cli singers list --page 0
 karabooth-cli queue add VERSION_ID --singer SINGER_ID
 karabooth-cli settings get hostZoom
+karabooth-cli settings set allowEveryoneQueueManagement true
 karabooth-cli settings explain sourceVisibility.karaokenerds
 karabooth-cli settings toggle sourceVisibility.karaokenerds
 karabooth-cli settings set hostZoom 120
