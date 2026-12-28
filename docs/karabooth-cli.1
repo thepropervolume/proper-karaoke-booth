@@ -83,12 +83,21 @@ Submit an exact revisioned queue envelope. Use
 .B \-
 to read the envelope from standard input.
 .TP
-.BR "room status" ", " "room start" ", " "room stop" ", " "room toggle"
+.BR "room status" ", " "room start" ", " "room resume" ", " "room stop" ", " "room toggle"
 Read or change Live Queue.
 .B room start
 accepts an optional room code. Check
 .B room status
 for the resulting connection state.
+.B room resume
+uses an eligible Smart Live Queue Recovery checkpoint for the same show.
+.B room stop
+cancels saved startup and recovery intent even when disconnected.
+The global settings
+.B autoEnableLiveQueue
+and
+.B smartLiveQueueRecovery
+are both off by default. Set or explain them with the settings commands.
 .B live-queue
 is an alias for
 .BR room .

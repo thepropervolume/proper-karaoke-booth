@@ -12,14 +12,20 @@ export class RemoteRelayScope {
   private revoked = false;
   readonly coHosts?: RoomCoHosts;
   constructor(private readonly queue: RemoteQueue, private readonly notify: { guests?: () => void; missing?: () => void } = {},
-    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }, private readonly room?: () => RoomIdentity | undefined) {
-    this.scope = queue.beginRelayScope();
+    private readonly coHost?: { permanent: PermanentCoHosts; operate: CoHostAuthority }, private readonly room?: () => RoomIdentity | undefined,
+    recovery?: { scopeId: string; showId: string; roomEpoch: string }) {
+    this.scope = queue.beginRelayScope(recovery);
     if (coHost) this.coHosts = new RoomCoHosts(coHost.permanent, token => {
       this.requireActive();
       return this.queue.coHostSinger(token, this.scope);
     }, () => this.guests(), () => this.changed(this.notify.guests), room);
   }
   private requireActive(): void { if (!this.active) throw new Error('Guest access denied.'); }
+  /** Main-process checkpoint only; this identifier is never a guest capability. */
+  get recoveryScopeId(): string { return this.scope; }
+  get recoveryRoomEpoch(): string { return this.queue.relayRoomEpoch(this.scope); }
+  /** Block this process immediately while preserving durable participant resumes. */
+  detach(): void { this.active = false; }
   private changed(callback: (() => void) | undefined): void { try { callback?.(); } catch { /* Never turn a committed request into a failure. */ } }
   createInvitation(ttlMs: number): string { this.requireActive(); return this.queue.createInvitation(ttlMs, this.scope); }
   revokeInvitations(): void { this.requireActive(); this.queue.revokeInvitations(this.scope); }

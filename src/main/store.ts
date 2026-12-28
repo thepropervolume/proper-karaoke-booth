@@ -194,8 +194,8 @@ export class Store<T> {
   openRemoteQueue(this: Store<ShowState>, settings: () => RemoteQueueSettings,
     installCommitted: (state: ShowState) => void, now: () => number = Date.now, onAuthorityFailure: () => void = () => {},
     onApplause?: RemoteApplause, onPhoto?: RemotePhoto, remoteCatalog?: RemoteCatalog, stageTelemetry?: RemoteStageTelemetry,
-    localRecordingFor?: RemoteQueueLocalRecording): RemoteQueue {
-    this.assertRemoteAuthority();
+    localRecordingFor?: RemoteQueueLocalRecording, cleanupOnly = false): RemoteQueue {
+    if (cleanupOnly) this.assertAuthority(); else this.assertRemoteAuthority();
     if (this.remoteQueueOpened) throw new Error('Remote queue authority is already open.');
     const failAuthority = () => {
       this.authorityFault = true;

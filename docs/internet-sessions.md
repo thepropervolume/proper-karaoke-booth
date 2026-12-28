@@ -10,9 +10,30 @@ KaraBooth uses an outbound HTTPS connection to [the queue service](https://queue
 4. Review joined singers in the workspace. **Remove Access** revokes a current singer session. End the session if its public link has spread beyond the intended group.
 5. Choose **End Session** when finished. This closes internet guest access and keeps your library and show history.
 
-KaraBooth remembers the room code on this computer. After relaunching, turn on Live Queue when you are ready to admit singers. KaraBooth obtains private, temporary relay access automatically. It keeps the generated device key in its app profile and uses that key to reopen an existing code on the same device. Older relays can open rooms with temporary access that lasts for the current app process. Installations with an existing administrator-provisioned profile continue to use it.
+KaraBooth remembers the room code on this computer. By default, turn on Live Queue after relaunching when you are ready to admit singers. KaraBooth obtains private, temporary relay access automatically. It keeps the generated device key in its app profile and uses that key to reopen an existing code on the same device. Older relays can open rooms with temporary access that lasts for the current app process. Installations with an existing administrator-provisioned profile continue to use it.
 
-**Ctrl+Alt+R** on Windows or Linux and **Cmd+Option+R** on macOS toggle the same room as the toolbar. Enable the local API to use `karabooth-cli room status`, `room start [CODE]`, `room stop`, or `room toggle`. Read status to confirm a requested transition. When the relay cannot confirm a room opened, choose **End Session** to resolve the previous attempt before retrying.
+**Ctrl+Alt+R** on Windows or Linux and **Cmd+Option+R** on macOS toggle the same room as the toolbar. Enable the local API to use `karabooth-cli room status`, `room start [CODE]`, `room resume`, `room stop`, or `room toggle`. Read status to confirm a requested transition. When the relay cannot confirm a room opened, choose **End Session** to resolve the previous attempt before retrying.
+
+## Advanced Queue Options
+
+Open **Advanced Queue Options** in Live Queue or Preferences. Both settings are off by default and apply to this desktop profile across shows:
+
+| Setting | Behavior |
+| --- | --- |
+| Auto-Enable Live Queue | Reopens Live Queue at launch only when it was active when the app closed. Turning on this preference does not open a room immediately. |
+| Smart Live Queue Recovery | A compatible relay holds the exact room for up to 15 minutes after its last authenticated host contact, within the room's existing hard expiry. The same show on the same desktop profile can recover its admitted singers and command receipts. |
+
+With recovery alone, choose **Resume Session** after relaunching, or run `karabooth-cli room resume`. With both settings enabled, launch attempts recovery automatically. Auto-enable without recovery opens a fresh session and does not preserve singer admission. Launch and recovery never start karaoke playback or Internet screen sharing.
+
+Recovery requires the matching updated desktop and relay. The desktop shows recovery as available only after the relay confirms support. During an outage singers cannot change the show; after recovery their clients refresh authorization for the same singer identity. Session-only co-host grants must be confirmed again. A relay restart, expired lease, revoked singer, replaced show or missing private recovery file requires a fresh session. Recovery does not extend the room's maximum lease.
+
+**End Session**, `room stop`, and **End Show** cancel both startup intent and recovery before network cleanup. Restoring a show or importing configuration also cancels recovery. An uncertain close still needs confirmation; an automatic startup must never undo an explicit stop. Recovery credentials are kept separately from settings and portable show/configuration exports. Ordinary singers and CLI status never receive them.
+
+Use `karabooth-cli settings set autoEnableLiveQueue true` and `karabooth-cli settings set smartLiveQueueRecovery true` for the same preferences. `settings explain KEY` describes each control. `room status` reports safe recovery availability and expiry, without credentials.
+
+## Host name and room code
+
+Edit the DJ/brand name and Host Handle in Preferences. The display name can be shared by several computers. The Host Handle selects the next suggested room code; it is not a permanent account username. Saving a different handle leaves an active room at its current address. After End Session confirms closure, the host can release that unused old code. Availability is checked when opening the next room. Releasing an unused old reservation requires an authenticated confirmation from a compatible relay; active and recoverable rooms remain protected. An older relay or an unknown prior reservation retains its ordinary expiry.
 
 ## Singer flow
 
@@ -31,7 +52,7 @@ The **Playback** tab appears first in the native singer app and in the mobile we
 
 ## Outages and limits
 
-Session names reserve a temporary room, not a permanent account address. A configured host owner can hold up to four names during the lease window; reuse a prior name rather than making a new one for every restart. End revokes guest access but does not immediately release ownership of the name. The current relay lease is at most 12 hours. A temporary connection loss keeps the same room and singer credentials so guests can reconnect and recover their original request receipts. Ending, replacing or restarting the host session fences its old generation; guests then need to join again. An interrupted request can have an uncertain outcome, so the singer client checks its original receipt rather than silently sending a second performance request. An ended or replaced generation cannot route to another show that later chooses the same name.
+Session names reserve a temporary room, not a permanent account address. A configured host owner can hold up to four names during the lease window; automatic device owners can hold one. Reuse a prior name rather than making a new one for every restart. End revokes guest access; unused-name release is a separate confirmed operation. The current relay lease is at most 12 hours. A temporary connection loss keeps the same room so guests can reconnect and recover their original request receipts. Ending or replacing the room fences its old generation. A host restart also requires a fresh join unless Smart Live Queue Recovery succeeds. An interrupted request can have an uncertain outcome, so the singer client checks its original receipt rather than silently sending a second performance request. An ended or replaced generation cannot route to another show that later chooses the same name.
 
 The relay handles only a fixed, bounded set of singer operations. There is no arbitrary URL proxy or inbound host listener. The booth keeps the single local show database authority. Local songs and the running show remain available during an internet outage; internet singers cannot make new changes while the booth is disconnected. Physical phone, venue-network, non-root platform and long-show checks remain part of release verification. This is an experimental remote flow, not a paid-provider login or a full user-account system.
 

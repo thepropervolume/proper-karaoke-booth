@@ -38,10 +38,10 @@ export function LiveQueuePreferenceActions({ bridge }: { bridge: InternetSession
     <div className="settings-inline-help" role="group" aria-label="Live Queue actions">
       <button type="button" aria-pressed={active} disabled={busy || !status?.available || requiresCode || !bridge.toggle || status.recoveryAvailable}
         onClick={() => void run(bridge.toggle)}>Enable Live Queue Mode</button>
-      {status?.recoveryAvailable && <>
-        <button type="button" disabled={busy || !status.available || !bridge.resume} onClick={() => void run(bridge.resume)}>Resume Live Queue</button>
-        <button type="button" disabled={busy} onClick={() => void run(() => bridge.stop())}>End Session</button>
-      </>}
+      {status?.recoveryAvailable && <button type="button" disabled={busy || !status.available || !bridge.resume}
+        onClick={() => void run(bridge.resume)}>Resume Live Queue</button>}
+      {(status?.recoveryAvailable || status?.state === 'failed') && <button type="button" disabled={busy}
+        onClick={() => void run(() => bridge.stop())}>End Session</button>}
       <button type="button" disabled={busy || status?.state !== 'online'} onClick={() => {
         setCopied(false);
         setError('');

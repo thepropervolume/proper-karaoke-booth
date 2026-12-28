@@ -672,6 +672,7 @@ async function transferConfiguration(direction: 'import' | 'export'): Promise<vo
       buttons: ['Cancel', 'Import and Restart'], defaultId: 0, cancelId: 0, noLink: true });
     if (answer.response !== 1 || shuttingDown) return;
     if (restoreBusy() || restorePending || internetQueue?.needsShutdownWait()) throw new Error('Finish the current activity before importing.');
+    internetQueue?.invalidateRecovery();
     saveConfiguration(pendingConfiguration(), configuration);
     updateHandoffAllowed = false;
     const flag = `--${restoreRestartSwitch}`;
@@ -706,6 +707,7 @@ function chooseShowRestore(file?: string): Promise<RestoreResult> {
         buttons: ['Cancel', 'Restore and Restart'], defaultId: 0, cancelId: 0, noLink: true });
       if (review.response !== 1 || shuttingDown || window.isDestroyed()) return { status: 'cancelled' };
       if (restoreBusy()) return { status: 'busy' };
+      internetQueue?.invalidateRecovery();
       restorePending = candidate;
       writeShowReport(reports => reports.finish(Date.now()));
       localShowPresence?.stopShow();
@@ -1960,6 +1962,8 @@ function persistSearchSettings(proposed: Settings): void {
 
 /** Apply validated preferences while the caller holds SettingsUpdateQueue. */
 async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal): Promise<Settings> {
+  const previousHandle = settings.hostHandle;
+  const hostHandleChanged = proposed.hostHandle !== previousHandle;
   const disabledPrecacheDirectory = settings.karaokeNerdsAutoCache && settings.retainRemoteMedia &&
     (!proposed.karaokeNerdsAutoCache || !proposed.retainRemoteMedia) ? videoCacheDirectory() : null;
   if (proposed.lyricBackdrop === 'custom' && (settings.lyricBackdrop !== 'custom' || proposed.lyricBackdropFile !== settings.lyricBackdropFile))
@@ -1990,6 +1994,7 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
     const singerScreenEnabledChanged = settings.singerScreenEnabled !== proposed.singerScreenEnabled;
     const singerScreenPortChanged = settings.singerScreenPort !== proposed.singerScreenPort;
     persistSearchSettings(proposed);
+    internetQueue?.preferencesChanged();
     photoReview.setRequired(settings.photoReviewRequired);
     if (autoApproveChanged) eventLog?.record('info', 'Queue', settings.autoApprove ? 'Automatic request approval enabled.' : 'Requests now require host approval.');
     else eventLog?.record('debug', 'Preferences', 'Preferences updated.');
@@ -2014,6 +2019,12 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
     if (internetQueue) {
       const room = internetQueue.status();
       mobileRoomBeacon.update(room, settings.boothName, settings.mobileRoomDiscovery && room.admissionsOpen !== false);
+      if (hostHandleChanged && room.state === 'stopped' && !room.recoveryAvailable) {
+        // Saving a suggestion never renames or ends a live room. Release only
+        // an exact known inactive reservation; older relays retain their TTL.
+        const released = await internetQueue.releaseUnusedReservation(previousHandle).catch(() => false);
+        if (!released) eventLog?.record('info', 'Live Queue', 'The next room code changed. Release of the previous reservation was not confirmed; normal expiry still applies.');
+      }
     }
     await reconcileLocalControl();
     if (disabledPrecacheDirectory) setImmediate(() => {
@@ -2069,6 +2080,8 @@ function defaultRoomCode(client: InternetQueueClient): string {
 }
 async function startInternetRoom(input: unknown): Promise<void> {
   let slug: string | undefined;
+  if (activeRoomClient().status().recoveryAvailable)
+    throw new ControlError('busy', 'Resume the previous Live Queue or end it before opening a fresh session.');
   try { slug = await activeRoomClient().start(input); }
   catch (error) { diagnostics?.record('room-start-failed'); throw error; }
   if (!slug) return;
@@ -2089,13 +2102,25 @@ async function startInternetRoom(input: unknown): Promise<void> {
 }
 async function stopInternetRoom(): Promise<void> {
   const client = activeRoomClient();
-  if (client.needsShutdownWait()) { await client.stop(); diagnostics?.record('room-ended'); }
+  const endedSlug = client.status().slug;
+  // Stop also cancels a saved startup/recovery intent when no live room exists.
+  await client.stop();
+  // A handle edited during the show can release its old code only after End
+  // has confirmed closure. Failure leaves ordinary reservation expiry intact.
+  if (endedSlug && client.status().suggestedSlug !== endedSlug)
+    await client.releaseUnusedReservation(endedSlug).catch(() => false);
+  diagnostics?.record('room-ended');
+}
+async function resumeInternetRoom(): Promise<void> {
+  await activeRoomClient().resume();
 }
 async function toggleInternetRoom(): Promise<void> {
   const client = activeRoomClient(), status = client.status();
   if (status.state === 'starting' || status.state === 'stopping') throw new ControlError('busy', 'Wait for the current room action to finish.');
   if (status.state === 'online' && status.admissionsOpen === false) { client.setAdmissions(true); return; }
-  if (client.needsShutdownWait()) await stopInternetRoom();
+  if (status.recoveryAvailable) { await resumeInternetRoom(); return; }
+  // Pending disk recovery is shutdown work, but Enable is not an explicit End.
+  if (status.state === 'online' || status.state === 'reconnecting' || status.state === 'failed') await stopInternetRoom();
   else await startInternetRoom({ slug: defaultRoomCode(client) });
 }
 function coHostText(value: string, limit: number, fallback = ''): string {
@@ -2247,12 +2272,18 @@ function controlRoomAction(command: ControlRoomAction, signal: AbortSignal) {
   signal.throwIfAborted();
   const client = activeRoomClient(), status = client.status();
   if (status.state === 'starting' || status.state === 'stopping') throw new ControlError('busy', 'Wait for the current room action to finish.');
+  if (command.action === 'toggle' && status.state === 'online' && status.admissionsOpen === false) {
+    client.setAdmissions(true); return projectControlRoom(client.status());
+  }
   if (command.action === 'start' && client.needsShutdownWait()) throw new ControlError('busy', 'End the current room before starting another.');
+  if (command.action === 'resume' && !status.recoveryAvailable)
+    throw new ControlError('unavailable', 'Smart Live Queue Recovery is unavailable or expired.');
   const slug = command.action === 'start' ? command.slug || defaultRoomCode(client) :
-    command.action === 'toggle' && !client.needsShutdownWait() ? defaultRoomCode(client) : undefined;
+    command.action === 'toggle' && status.state === 'stopped' ? defaultRoomCode(client) : undefined;
   // A relay action may outlast the local API deadline. Report its accepted
   // transition immediately and expose recovery through the room status.
-  const work = slug ? startInternetRoom({ slug }) : stopInternetRoom();
+  const work = command.action === 'resume' || command.action === 'toggle' && status.recoveryAvailable ? resumeInternetRoom() :
+    slug ? startInternetRoom({ slug }) : stopInternetRoom();
   void work.catch(() => {});
   return projectControlRoom(client.status());
 }
@@ -2277,7 +2308,7 @@ const homeAssistantMqtt = new HomeAssistantMqtt({
     const room = client.status();
     if (action.action === 'start' && client.needsShutdownWait() &&
         (room.state === 'online' || room.state === 'reconnecting') && (!action.slug || action.slug === room.slug)) return;
-    if (action.action === 'stop' && (room.state === 'stopped' || room.state === 'stopping')) return;
+    if (action.action === 'stop' && room.state === 'stopping') return;
     if (!room.available && action.action === 'start') throw new ControlError('unavailable', 'Live Queue is unavailable.');
     controlRoomAction(action, new AbortController().signal);
   },
@@ -3889,6 +3920,8 @@ else {
     try { permanentCoHosts = new PermanentCoHosts(join(app.getPath('userData'), 'cohosts.json')); }
     catch { eventLog?.record('warning', 'Live Queue', 'The permanent co-host list could not be opened.'); }
     internetQueue = new InternetQueueClient({ coordinator: remoteAuthority, configurationFile: roomConnectionFile, deviceProof: roomDeviceProof,
+      recovery: { file: join(app.getPath('userData'), 'live-queue-recovery.json'), showIdentity: () => state.showId,
+        preferences: () => ({ autoEnableLiveQueue: settings.autoEnableLiveQueue, smartLiveQueueRecovery: settings.smartLiveQueueRecovery }) },
       coHost: permanentCoHosts && { permanent: permanentCoHosts, operate: operateCoHost },
       suggestedSlug: () => settings.liveQueueRoomCode || settings.hostHandle,
       publish: value => {
@@ -4795,6 +4828,7 @@ else {
   ipcMain.handle('host:remote-status', event => { guardHost(event.sender.id); return remoteHost.status(); });
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});
   ipcMain.handle('host:internet-start', async (event, input: unknown) => { guardHost(event.sender.id); await startInternetRoom(input); });
+  ipcMain.handle('host:internet-resume', async event => { guardHost(event.sender.id); await resumeInternetRoom(); });
   ipcMain.handle('host:internet-toggle', async event => { guardHost(event.sender.id); await toggleInternetRoom(); });
   ipcMain.handle('host:internet-cohost', (event, input: unknown) => {
     guardHost(event.sender.id);
@@ -5192,6 +5226,11 @@ else {
   if (shuttingDown) return;
   createHost();
   broadcast();
+  // A restored/imported show must never reuse a former room's private grant.
+  if (app.commandLine.hasSwitch(restoreRestartSwitch)) internetQueue?.invalidateRecovery();
+  else void internetQueue?.startup().catch(() => {
+    if (!shuttingDown) eventLog?.record('warning', 'Live Queue', 'Live Queue could not reopen. Open Live Queue to review its status.');
+  });
   void karaFunAccount.restore();
   void partyTymeAccount.restore();
   void dropboxCloud?.restore().catch(() => {});
@@ -5279,7 +5318,7 @@ app.on('before-quit', event => {
   const downloadShutdown = Promise.race([Promise.all([queuedDownloads.shutdown(),youtubeDownloads?.shutdown(),nativeShutdown,cacheTrashWork?.catch(() => {})]).then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 12000))]);
   const wait = !!remoteControllerShutdown || !!homeAssistantShutdown || !!presenceShutdown || !!temporaryRemoteMedia || singerScreenWasActive || !!localControl || !!internetQueue?.needsShutdownWait() || remoteHost.needsShutdownWait() || importing || convertingCdg || downloading || showBackup.needsShutdownWait() || !!restoreRequest || !!restorePending || historyExport.needsShutdownWait() || playlistTransfer.needsShutdownWait() || playbackTimeline.snapshot().seeking || settingsUpdates.needsShutdownWait();
   const shutdown = remoteHost.shutdown();
-  const internetShutdown=internetQueue?.shutdown() ?? Promise.resolve(true);
+  const internetShutdown=internetQueue?.shutdown(5000, { preserveRecovery: !restorePending && !configurationBusy }) ?? Promise.resolve(true);
   const backupShutdown = showBackup.shutdown();
   const exportShutdown = Promise.all([historyExport.shutdown(), playlistTransfer.shutdown()]).then(results => results.every(Boolean));
   if (!wait) { quitReady = true; closeStore(); return; }

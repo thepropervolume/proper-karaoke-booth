@@ -4,7 +4,7 @@ The actual `SettingsDialog`, `LiveQueueAdvancedOptions`, `LiveQueuePreferenceAct
 
 All 12 cases passed: Preferences and Live Queue workspace, Day and Night, at 390 and 1440 pixels, plus 1440 pixels with body text set to 200%. The latter is an enlarged body-text check rather than a claim about native OS scaling. The narrow Preferences screenshots scroll the existing dialog content to keep both new controls visible; the header and save/cancel actions remain available.
 
-Checks included keyboard expansion of Advanced Queue Options, default-off settings, explicit opt-in saving, a Host Handle edit selecting the next code while preserving the display brand, a single Resume action, End Session returning to a fresh-start state, and no unexpected new-session action. All cases had no horizontal overflow, uncaught page errors or external requests. All 12 original PNGs were visually reviewed.
+Checks included keyboard expansion of Advanced Queue Options, default-off settings, explicit opt-in saving, a Host Handle edit selecting the next code while preserving the display brand, a single Resume action, End Session returning to a fresh-start state, an actionable End Session after a failed cleanup, and no unexpected new-session action. All cases had no horizontal overflow, uncaught page errors or external requests. All 12 original PNGs were visually reviewed.
 
 The [machine-readable receipt](live-queue-recovery-ui-2026-12-28.json) records source-input hashes, capture hashes and individual cases. Reproduce with `node scripts/live-queue-recovery-ui-smoke.mjs [OUTPUT_DIRECTORY]` using a Playwright-compatible Chromium installation. The script uses only a temporary loopback Vite server and ignored `release/` fixtures.
 

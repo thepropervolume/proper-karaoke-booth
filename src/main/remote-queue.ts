@@ -113,6 +113,8 @@ export class RemoteQueue {
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
   private readonly invitationClients = new Map<string, { showId: string; hostEpoch: string; scope: string; seenAt: number }>();
   private readonly lateInboxBindings = new Map<string, Map<string, number>>();
+  private readonly recoveredInboxCutoffs = new Map<string, number>();
+  private readonly relayRoomEpochs = new Map<string, string>();
   constructor(private readonly db: DatabaseSync, private readonly settings: () => RemoteQueueSettings,
     private readonly onCommitted: (state: ShowState) => void, private readonly now: () => number = Date.now,
     private readonly assertAuthority: (cleanup?: boolean) => void = () => {},
@@ -204,19 +206,29 @@ export class RemoteQueue {
     return state;
   }
   /** Called by trusted host code before the first relay scope of this process is made available. */
-  beginRelayScope(): string {
+  beginRelayScope(recovery?: { scopeId: string; showId: string; roomEpoch: string }): string {
     const showId = this.state().showId;
+    if (recovery && (recovery.showId !== showId || !/^relay-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(recovery.scopeId) || !recovery.roomEpoch || recovery.roomEpoch.length > 200 || /[\x00-\x1f\x7f]/.test(recovery.roomEpoch)))
+      throw new Error('Live Queue recovery does not match this show.');
     if (!this.relayScopesInitialized) {
       const closed = this.transaction(() => {
-        this.db.prepare('UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND token_hash IN (SELECT token_hash FROM remote_invitation_scopes)').run(showId);
-        this.db.prepare('UPDATE remote_guests SET revoked = 1 WHERE show_id = ? AND id IN (SELECT guest_id FROM remote_guest_scopes)').run(showId);
-        this.db.prepare('UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE show_id = ? AND id IN (SELECT guest_id FROM remote_guest_scopes))').run(showId);
-        return this.closeUnansweredOffers(scope => scope.startsWith('relay-'));
+        const retained = recovery?.scopeId ?? '';
+        this.db.prepare('UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND token_hash IN (SELECT token_hash FROM remote_invitation_scopes WHERE scope_id <> ?)').run(showId, retained);
+        this.db.prepare('UPDATE remote_guests SET revoked = 1 WHERE show_id = ? AND id IN (SELECT guest_id FROM remote_guest_scopes WHERE scope_id <> ?)').run(showId, retained);
+        this.db.prepare('UPDATE remote_sessions SET revoked = 1 WHERE guest_id IN (SELECT id FROM remote_guests WHERE show_id = ? AND id IN (SELECT guest_id FROM remote_guest_scopes WHERE scope_id <> ?))').run(showId, retained);
+        return this.closeUnansweredOffers(scope => scope.startsWith('relay-') && scope !== retained);
       });
       this.relayScopesInitialized = true;
       if (closed) this.onCommitted(closed);
     }
-    return `relay-${randomUUID()}`;
+    if (recovery) { this.recoveredInboxCutoffs.set(recovery.scopeId, this.now()); this.relayRoomEpochs.set(recovery.scopeId, recovery.roomEpoch); }
+    return recovery?.scopeId ?? `relay-${randomUUID()}`;
+  }
+  relayRoomEpoch(scopeId: string): string { return this.relayRoomEpochs.get(scopeId) ?? this.state().hostEpoch; }
+  revokeRecoveryScope(scopeId: string, showId: string): void {
+    if (this.state(true).showId !== showId || !/^relay-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scopeId))
+      throw new Error('Recovery cleanup does not match this show.');
+    this.closeRoom(scopeId);
   }
   /** Host-only API: this reusable secret admits guests until it expires or is revoked. */
   createInvitation(ttlMs: number, scope = ''): string {
@@ -489,6 +501,9 @@ export class RemoteQueue {
     const cutoffs = this.lateInboxBindings.get(scope);
     for (const row of this.singerInbox.recent(this.moderationRoom(state, scope), this.now())) {
       if (!admitted.has(row.singerId)) continue;
+      // Recovery must not republish historical messages after the attachment's
+      // membership sequence is reset. The private in-app inbox stays intact.
+      if (row.createdAt <= (this.recoveredInboxCutoffs.get(scope) ?? -1)) continue;
       if (row.createdAt <= (cutoffs?.get(row.singerId) ?? -1)) continue;
       const accountHash = this.singerIdentity(state.showId, row.singerId)?.accountHash;
       if (!accountHash) continue;
@@ -582,6 +597,7 @@ export class RemoteQueue {
   revokeInvitations(scope = ''): void { this.db.prepare("UPDATE remote_invitations SET revoked = 1 WHERE show_id = ? AND COALESCE((SELECT scope_id FROM remote_invitation_scopes WHERE token_hash = remote_invitations.token_hash), '') = ?").run(this.state().showId, scope); }
   /** Host-only: permanently close this room and all guest/resume credentials. */
   closeRoom(scope = ''): void {
+    this.recoveredInboxCutoffs.delete(scope);
     this.lateInboxBindings.delete(scope);
     const showId = this.state(true).showId;
     for (const [singerId, guest] of this.recentGuests) {
@@ -1178,7 +1194,7 @@ export class RemoteQueue {
     return outcome;
   }
   private moderationRoom(state: ShowState, scope: string): string {
-    return digest(JSON.stringify([state.showId, state.hostEpoch, scope || this.lanModerationGeneration]));
+    return digest(JSON.stringify([state.showId, this.relayRoomEpochs.get(scope) ?? state.hostEpoch, scope || this.lanModerationGeneration]));
   }
 
   private moderationKeys(showId: string, singerId: string): string[] {

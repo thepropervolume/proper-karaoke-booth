@@ -42,7 +42,7 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 | `queue edit REQUEST_ID VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID]` | Set a request’s recording and singer assignments. Omitting the singer clears the assignment. |
 | `queue (accept \| reject \| remove \| promote) REQUEST_ID`, `queue move REQUEST_ID [--before REQUEST_ID]`, `queue reset-order` | Change an existing request or return the queue to automatic order. Omit `--before` to move a request to the end. |
 | `queue command (JSON \| -)` | Send an exact revisioned queue envelope and retain the original command ID for receipt recovery. `-` reads UTF-8 JSON from standard input. |
-| `room [status]`, `room start [CODE]`, `room (stop \| toggle)` | Manage Live Queue. `live-queue` is an alias. Poll `room status` for `online` or `stopped` after a transition is accepted. |
+| `room [status]`, `room start [CODE]`, `room (resume \| stop \| toggle)` | Manage Live Queue. `resume` uses an eligible private Smart Recovery checkpoint. `live-queue` is an alias. Poll `room status` for `online` or `stopped` after a transition is accepted. |
 | `home-assistant [status] [--include-token]` | Read the registered bridge URL and device ID. Explicit token export uses JSON on stdout. |
 | `settings [list]`, `settings get KEY`, `settings explain [KEY]` | Read saved settings and see types, defaults, choices, and restrictions. List and get accept `--include-private-paths` as an explicit owner request. |
 | `settings set KEY VALUE`, `settings toggle KEY` | Save a validated preference or invert a writable Boolean. Use literal text for strings and JSON for numbers, booleans, arrays, and objects. |
@@ -84,6 +84,8 @@ karabooth-cli reports list --period 30 --page 0 --json
 Set `photoReviewRequired` to `true` to require review (default), or `false` to allow compatible guests to choose live photo display. The setting persists across shows and restarts.
 
 Use IDs from `library search`, `singers list`, `queue list`, and `reports list` for the corresponding commands. An explicit room code must be 3–48 lowercase letters, digits, or internal hyphens. Reserved codes are rejected. Live Queue returns its public singer URL, which can differ from the desktop’s custom QR destination.
+
+`settings get|set|toggle|explain` exposes the global `autoEnableLiveQueue` and `smartLiveQueueRecovery` preferences, both off by default, plus `boothName` and `hostHandle`. Duplicate booth names are allowed. Changing the handle selects the next room code without renaming an active room. `room status` includes `recoveryAvailable` and `recoveryExpiresAt`; it excludes private recovery proofs and participant details. `room stop` cancels a saved startup/recovery intent even when the host is currently disconnected. See [recovery behavior and limits](internet-sessions.md#advanced-queue-options).
 
 Tempo uses 75–125 percent in one-percentage-point increments. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
 

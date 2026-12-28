@@ -1,5 +1,9 @@
 # Queue Management
 
+## Live Queue restart preferences
+
+**Advanced Queue Options** in Live Queue and Preferences contains two global, opt-in controls. **Auto-Enable Live Queue** reopens requests at launch only when Live Queue was active at closure. **Smart Live Queue Recovery** lets the same desktop profile and show recover admitted singers within a compatible relay's bounded 15-minute grace. Both default off. Recovery alone offers **Resume Live Queue**; both enabled attempt it at launch. This never starts karaoke playback. Explicit End Session, `karabooth-cli room stop`, End Show, show restore and configuration import cancel the saved intent. See [Internet session recovery](internet-sessions.md#advanced-queue-options) for credentials, expiry and compatibility limits.
+
 A host can queue a song without assigning a singer. The queue labels it **Unassigned**. Use **Edit Queued Request** to assign, replace or clear a singer before playback. Remote singers make requests under their own identity.
 
 The application automatically stages the next eligible approved request. Auto-approval is enabled by default; with manual moderation, pending requests wait for Accept. Staging prepares the selected turn without starting audio. The host presses **Play/Pause** to start or resume; there is no routine Stage Next step.

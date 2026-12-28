@@ -38,6 +38,8 @@ let status = { available: true, state: 'stopped', slug: mode === 'workspace' ? '
 const listeners = new Set();
 const emit = next => { status = { ...status, ...next }; for (const listener of listeners) listener(status); };
 window.__qa = { settings: initial, patches: [], resumed: 0, ended: 0, started: 0 };
+window.__qa.failedCleanup = () => emit({ state: 'failed', recoveryAvailable: false, recoveryExpiresAt: null,
+  joinUrl: null, message: 'Session cleanup is incomplete. Choose End Session again.' });
 const bridge = {
   status: async () => status,
   subscribe: callback => { listeners.add(callback); return () => listeners.delete(callback); },
@@ -130,6 +132,9 @@ try {
     const bytes = await readFile(resolve(output, filename));
     receipt.screenshots.push({ file: filename, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
     if (mode === 'preferences') {
+      await page.evaluate(() => window.__qa.failedCleanup());
+      await page.getByRole('button', { name: 'End Session', exact: true }).click();
+      await page.waitForFunction(() => window.__qa.ended === 1);
       await auto.check(); await smart.check();
       await page.getByRole('textbox', { name: 'Host handle' }).fill('midnight-after-party');
       await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
@@ -149,10 +154,13 @@ try {
       assert.equal(await page.getByRole('button', { name: 'Start Session', exact: true }).isEnabled(), true);
       await auto.check();
       await page.waitForFunction(() => window.__qa.settings.autoEnableLiveQueue);
+      await page.evaluate(() => window.__qa.failedCleanup());
+      await page.getByRole('button', { name: 'End Session', exact: true }).click();
+      await page.waitForFunction(() => window.__qa.ended === 2);
       assert.equal((await page.evaluate(() => window.__qa)).started, 0);
     }
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    receipt.cases.push({ mode, theme, width, bodyTextScalePercent: large ? 200 : 100, keyboardExpansion: true, noHorizontalOverflow: true, interactions: 'passed', pageErrors: 0, externalRequests: 0 });
+    receipt.cases.push({ mode, theme, width, bodyTextScalePercent: large ? 200 : 100, keyboardExpansion: true, noHorizontalOverflow: true, interactions: 'passed', failedCleanupEnd: true, pageErrors: 0, externalRequests: 0 });
     await page.close();
   }
   await writeFile(resolve(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n');

@@ -251,7 +251,7 @@ paths:
         default: {$ref: '#/components/responses/ControlFailure'}
     post:
       operationId: changeRemoteRoom
-      summary: Start, stop or toggle the desktop's internet request room.
+      summary: Start, resume, stop or toggle the desktop's internet request room.
       description: Consult capabilities.roomActions first. Success means the operation was accepted. Poll GET to confirm the transition completed.
       requestBody:
         required: true
@@ -486,7 +486,7 @@ components:
         roomActions:
           type: array
           uniqueItems: true
-          items: {type: string, enum: [start, stop, toggle]}
+          items: {type: string, enum: [start, resume, stop, toggle]}
         actions:
           type: object
           additionalProperties: false
@@ -587,7 +587,7 @@ components:
           additionalProperties: false
           required: [action]
           properties:
-            action: {type: string, enum: [stop, toggle]}
+            action: {type: string, enum: [resume, stop, toggle]}
     RoomStatus:
       type: object
       additionalProperties: false
@@ -599,6 +599,10 @@ components:
         slug: {type: [string, 'null']}
         joinUrl: {type: [string, 'null'], format: uri}
         message: {type: string}
+        recoveryAvailable: {type: boolean}
+        recoveryExpiresAt:
+          type: [integer, 'null']
+          description: UTC Unix milliseconds for the private recovery grace; no recovery credential is exposed.
     NavigationAction:
       type: object
       additionalProperties: false
