@@ -52,6 +52,20 @@ test('MySQL relay metadata lifecycle, isolation and transaction invariants', { s
       await store.initializeRuntime(); assert.equal((await store.assertActive(owner, first)).active, true);
     });
 
+    await t.test('release locks only the expected inactive lease, preserves tombstones and cannot delete a newer owner', async () => {
+      const store = await fresh(), owner = randomUUID(), input = request('released-room'), first = await store.open(owner, input);
+      const expected = { roomId: first.roomId, generation: first.generation, slug: first.slug };
+      await assert.rejects(store.release(owner, expected), code(409, 'lease-active'));
+      await store.close(owner, first);
+      await assert.rejects(store.release(randomUUID(), expected), code(403));
+      await store.release(owner, expected); assert.equal(await store.lookup(first.slug), null);
+      await assert.rejects(store.open(owner, input), code(410));
+      const replacementOwner = randomUUID(), replacement = await store.open(replacementOwner, request(first.slug));
+      await store.release(owner, expected);
+      assert.equal((await store.assertActive(replacementOwner, replacement)).roomId, replacement.roomId);
+      await assert.rejects(store.release(owner, { ...expected, generation: randomUUID() }), code(410));
+    });
+
     await t.test('rotation, close, expiry and restart fence old generations while preserving reservations', async () => {
       let now = 1000; const store = await fresh(() => now), owner = randomUUID(), input = request();
       const first = await store.open(owner, input), fences: string[] = [];

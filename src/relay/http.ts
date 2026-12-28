@@ -13,7 +13,7 @@ import type { SingerStaticHandler } from '../main/remote-static';
 import { RelayBroker } from './broker';
 import { COHOST_EMAIL_GRANTS_HEADER, coHostEmailProof, parseCoHostEmailGrants } from './cohost-email-proof';
 import { RelayError } from './store';
-import { isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGuestRequest, parseHostOpen, parseRoomIdentity, projectGuestResponse } from './protocol';
+import { HOST_ATTACHMENT_HEADER, isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGuestRequest, parseHostOpen, parseHostRecover, parseHostRelease, parseRoomIdentity, projectGuestResponse } from './protocol';
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER } from '../domain/guest-catalog-search';
@@ -44,7 +44,7 @@ type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly R
   mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence; spotifyArtists?: SpotifyArtistImports;
   spotifyNativeAuth?: boolean; backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
 const POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen|inbox)$/;
+const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen|inbox|recover|detach|release)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
 const GUEST_ROUTE = /^\/v1\/relay\/rooms\/([^/]+)\/([^/]+)\/guest\/([a-z-]+)$/;
 const LOOKUP_ROUTE = /^\/v1\/relay\/lookup\/([a-z0-9-]+)$/;
@@ -522,10 +522,23 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         for (const owner of owners) if (timingSafeEqual(digest, owner.hash)) ownerId = owner.id;
         if (!ownerId && token && options.mobileEnabled) ownerId = mobile.authenticate(token);
         if (!token || !ownerId) { if (!limits.take('failed-host:' + client, 30)) throw new HttpError(429, 'RATE_LIMITED'); throw new HttpError(401, 'UNAUTHORIZED'); }
+        const attachment = request.headers[HOST_ATTACHMENT_HEADER];
+        if (attachment !== undefined && (headerCount(request, HOST_ATTACHMENT_HEADER) !== 1 || !isRelaySecret(attachment)))
+          throw new HttpError(400, 'INVALID_HOST_ATTACHMENT');
         if (!limits.take('owner:' + ownerId, 3_000) || host[1] === 'open' && !limits.take('open:' + ownerId, 120, 3_600_000)) throw new HttpError(429, 'RATE_LIMITED');
         const input = await readJson(request, host[1] === 'reply' ? MAX_HOST_REPLY_BYTES : host[1] === 'screen' ? Math.ceil(SCREEN_FRAME_BYTES * 4 / 3) + 2048 :
           host[1] === 'inbox' ? 64 * 1024 : 8192, bodyTimeout);
         if (controller.signal.aborted) return;
+        if (host[1] === 'recover') {
+          const value = parseHostRecover(input); if (!value) throw new HttpError(400, 'INVALID_RECOVERY');
+          respond(response, 200, await options.broker.recover(ownerId, value, () => {
+            screens.clear(value); options.backgroundAlerts?.reattach(value);
+          })); return;
+        }
+        if (host[1] === 'release') {
+          const value = parseHostRelease(input); if (!value) throw new HttpError(400, 'INVALID_RELEASE');
+          respond(response, 200, await options.broker.release(ownerId, value)); return;
+        }
         if (host[1] === 'inbox') {
           if (!options.backgroundAlerts) throw new HttpError(404, 'NOT_FOUND');
           if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -536,7 +549,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           const events = parseBackgroundInboxEvents(value.events);
           const membership = Object.hasOwn(value, 'membership') ? parseBackgroundInboxMembership(value.membership) : undefined;
           if (!identity || !events || membership === null) throw new HttpError(400, 'INVALID_INBOX_EVENTS');
-          const lease = await options.broker.screenLease(ownerId, identity);
+          const lease = await options.broker.screenLease(ownerId, identity, attachment);
           if (controller.signal.aborted) return;
           options.backgroundAlerts.observeInbox(lease, events, membership);
           respond(response, 200, { ok: true }); return;
@@ -549,7 +562,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           const keys = Object.keys(value).sort().join(',');
           if (keys !== (value.action === 'frame' ? 'action,frame,generation,roomId,sequence,streamId' : value.action === 'start' ? 'action,generation,roomId,streamId,viewerDigest' : 'action,generation,roomId,streamId')) throw new HttpError(400, 'INVALID_SCREEN');
           const identity = { roomId: value.roomId, generation: value.generation };
-          const lease = await options.broker.screenLease(ownerId, identity);
+          const lease = await options.broker.screenLease(ownerId, identity, attachment);
           if (controller.signal.aborted) return;
           if (value.action === 'start') { if (typeof value.viewerDigest !== 'string') throw new HttpError(400, 'INVALID_SCREEN'); screens.start(lease, value.streamId, value.viewerDigest); }
           else if (value.action === 'stop') screens.clear(identity, value.streamId);
@@ -566,9 +579,14 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           nearby.record(room, client, request.headers['x-tpv-room-discovery'] === 'yes');
           respond(response, 200, room); return;
         }
-        if (host[1] === 'reply') { respond(response, 200, await options.broker.reply(ownerId, input)); return; }
+        if (host[1] === 'reply') { respond(response, 200, await options.broker.reply(ownerId, input, attachment)); return; }
         const identity = parseRoomIdentity(input); if (!identity) throw new HttpError(400, 'INVALID_ROOM');
-        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity); screens.clear(identity); profileDirectory.close(identity); options.backgroundAlerts?.close(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
+        if (host[1] === 'close') { const result = await options.broker.close(ownerId, identity, attachment); screens.clear(identity); profileDirectory.close(identity); options.backgroundAlerts?.close(identity); respond(response, 200, result); nearby.forget(identity.roomId); return; }
+        if (host[1] === 'detach') {
+          const result = await options.broker.detach(ownerId, identity, attachment);
+          screens.clear(identity); options.backgroundAlerts?.pause(identity); nearby.forget(identity.roomId);
+          respond(response, 200, result); return;
+        }
         const mode = request.headers['x-tpv-cohost-mode'];
         if (mode !== undefined && (headerCount(request, 'x-tpv-cohost-mode') !== 1 || mode !== 'open' && mode !== 'closed'))
           throw new HttpError(400, 'INVALID_COHOST_MODE');
@@ -604,7 +622,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
           roomRules === '1', emailProofs, livePhoto === '1', catalogSourceFilter === '1', songInvitations === '1', options.backgroundAlerts ? lease => {
             if (coHostMode === 'closed') options.backgroundAlerts?.pause(identity);
             else options.backgroundAlerts?.observe(lease, turn);
-          } : undefined, singerInbox === '1', profileLinks === '1');
+          } : undefined, singerInbox === '1', profileLinks === '1', attachment);
         if (options.backgroundAlerts) {
           response.setHeader(BACKGROUND_ALERTS_HEADER, '1');
           response.setHeader(BACKGROUND_INBOX_HEADER, '1');

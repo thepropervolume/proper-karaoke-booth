@@ -14,9 +14,9 @@ export interface BackgroundPushStore {
   discard(installationHash: string, tokenHash: string): Promise<void>;
 }
 export type PushProvider = (delivery: PushDelivery) => Promise<'sent' | 'gone'>;
-type Observed = { room: PushRoom; deadline: number; turn: string | null; admitted: Set<string>; pendingBindings: Set<string>;
+type Observed = { room: PushRoom; epoch: number; deadline: number; turn: string | null; admitted: Set<string>; pendingBindings: Set<string>;
   inbox: Map<string, Set<string>>; membershipSequence: number; membershipDeadline: number; members: Map<string, number> };
-type Pending = { event: PushEvent; deadline: number; members?: Map<string, number> };
+type Pending = { event: PushEvent; deadline: number; members?: Map<string, number>; epoch?: number };
 const MAX_ROOMS = 250, MAX_PENDING = 500, PAGE = 128;
 
 /** Host heartbeats publish only event digests. Provider work never blocks host polls or guest commands. */
@@ -39,7 +39,7 @@ export class BackgroundAlerts {
     const participants = turn?.participants.filter(participant => admitted.has(participant)).sort() ?? [];
     const scopedEvent = turn ? sha256('tpv-push-event-v1:' + key + ':' + turn.event) : null;
     const turnKey = scopedEvent && participants.length ? [scopedEvent, ...participants].join(',') : null;
-    this.rooms.set(key, { room, deadline, turn: turnKey, admitted, pendingBindings: prior?.pendingBindings ?? new Set(),
+    this.rooms.set(key, { room, epoch: prior?.epoch ?? 0, deadline, turn: turnKey, admitted, pendingBindings: prior?.pendingBindings ?? new Set(),
       inbox: prior?.inbox ?? new Map(), membershipSequence: prior?.membershipSequence ?? 0,
       membershipDeadline: prior?.membershipDeadline ?? 0, members: prior?.members ?? new Map() });
     if (!prior) this.enqueue({ event: { room, kind: 'favorite-room', eventKey: favoritePushEvent(room.roomId, room.generation), participants: [] }, deadline });
@@ -87,7 +87,13 @@ export class BackgroundAlerts {
 
   pause(room: { roomId: string; generation: string }): void {
     const seen = this.rooms.get(room.roomId + ':' + room.generation);
-    if (seen) { seen.deadline = this.now(); seen.turn = null; seen.members.clear(); seen.membershipDeadline = this.now(); }
+    if (seen) { seen.epoch++; seen.deadline = this.now(); seen.turn = null; seen.members.clear(); seen.membershipDeadline = this.now(); }
+  }
+  /** A new host process must prove fresh membership; old queued sends stay fenced. */
+  reattach(room: { roomId: string; generation: string }): void {
+    this.pause(room);
+    const seen = this.rooms.get(room.roomId + ':' + room.generation);
+    if (seen) { seen.membershipSequence = 0; seen.pendingBindings.clear(); }
   }
   close(room: { roomId: string; generation: string }): void {
     this.rooms.delete(room.roomId + ':' + room.generation);
@@ -101,7 +107,7 @@ export class BackgroundAlerts {
   private currentEvent(item: Pending): PushEvent | null {
     const { event, deadline } = item, seen = this.rooms.get(event.room.roomId + ':' + event.room.generation);
     const now = this.now();
-    if (this.stopped || !seen || now >= Math.min(deadline, seen.deadline) ||
+    if (this.stopped || !seen || item.epoch !== seen.epoch || now >= Math.min(deadline, seen.deadline) ||
         event.kind === 'my-turn' && seen.turn !== [event.eventKey, ...event.participants].join(',')) return null;
     if (!item.members) return event;
     if (now >= seen.membershipDeadline) return null;
@@ -112,6 +118,7 @@ export class BackgroundAlerts {
 
   private enqueue(item: Pending): void {
     if (this.pending.length >= MAX_PENDING) return;
+    item.epoch = this.rooms.get(item.event.room.roomId + ':' + item.event.room.generation)?.epoch;
     this.pending.push(item);
     this.pump();
   }

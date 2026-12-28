@@ -1,9 +1,9 @@
 /** Memory-only, at-most-once RPC forwarding. The host remains the show authority. */
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { parseGuestRequest, parseHostReplyEnvelope, projectGuestResponse, type GuestRequest, type GuestResponse,
   type RelayOperation, type RoomIdentity } from './protocol';
 import { RelayError, type RelayStoreApi, type HostOpenResult, type RoomLease } from './store';
-import type { HostOpen } from './protocol';
+import { HOST_RECOVERY_GRACE_MS, isRelaySecret, parseHostOpen, parseHostRecover, parseHostRelease, type HostOpen, type HostRecover, type HostRelease } from './protocol';
 import { parseRoomProfileMetadata } from '../domain/room-profile-links';
 import type { LocalShowPresence } from './local-presence';
 
@@ -16,13 +16,16 @@ type Poll = { resolve: (value: { requests: RpcEnvelope[] }) => void; reject: (er
 type Rpc = { envelope: RpcEnvelope; delivered: boolean; verifiedEmailProof?: string;
   livePhoto?: true; profileLinks?: true;
   resolve: (reply: GuestResponse) => void; reject: (error: RelayError) => void; cleanup: () => void };
+type Recovery = { secretHash: Buffer; attachmentHash: Buffer; publicUrl: string; recoverUntil: number; detached: boolean; timer?: Timer;
+  operations: Map<string, { attachmentHash: Buffer; previousAttachmentHash: Buffer; recoverUntil: number }> };
+export type HostPollResult = { requests: RpcEnvelope[]; recovery?: { version: 1; recoverUntil: number } };
 type Room = { lease: RoomLease; lastPoll: number | null; activityId: string; songOffersEnabled?: boolean; singerIdentityEnabled?: boolean;
   coHostMode?: 'open' | 'closed'; roomModerationEnabled?: boolean; roomRulesEnabled?: boolean; livePhotoSupported?: boolean; catalogSourceFilterSupported?: boolean;
   songInvitationsSupported?: boolean;
   singerInboxSupported?: boolean;
   profileLinksSupported?: boolean;
   coHostEmailProofs?: ReadonlySet<string>;
-  queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer };
+  queue: string[]; pending: Map<string, Rpc>; poll?: Poll; expiry?: Timer; recovery?: Recovery };
 export type RelayActivitySnapshot = { ok: true; observedAt: string; onlineWindowSeconds: number; onlineCount: number;
   sessions: { id: string; lastHostPollAt: string; expiresAt: string }[]; truncated: boolean };
 export type ReportingShowSnapshot = { ok: true; version: 2; observedAt: string; scope: 'reporting-shows';
@@ -82,11 +85,55 @@ export class RelayBroker {
     this.running();
     if (ownerId !== undefined && lease.ownerId !== ownerId) throw new RelayError(403, 'owner-forbidden');
     if (expected && (lease.roomId !== expected.roomId || lease.generation !== expected.generation)) throw new RelayError(410, 'room-ended');
+    const room = this.rooms.get(lease.roomId);
+    if (room?.lease.generation === lease.generation && room.recovery && room.recovery.recoverUntil <= this.now())
+      this.endRecovery(room);
     if (!lease.active || lease.expiresAt <= this.now() || this.blocked.has(this.key(lease))) {
       this.fence(lease, new RelayError(410, 'room-ended'), lease.expiresAt);
       throw new RelayError(410, 'room-ended');
     }
     return lease;
+  }
+  private hash(secret: string): Buffer { return createHash('sha256').update(secret).digest(); }
+  private matches(secret: unknown, hash: Buffer): boolean { return isRelaySecret(secret) && timingSafeEqual(this.hash(secret), hash); }
+  private hostAttachment(room: Room, attachment?: string, allowDetached = false): void {
+    if (room.recovery && !this.matches(attachment, room.recovery.attachmentHash)) throw new RelayError(403, 'host-attachment-rejected');
+    if (room.recovery?.detached && !allowDetached) throw new RelayError(409, 'host-detached');
+  }
+  private recoveryStatus(room: Room): { recovery: { version: 1; recoverUntil: number } } | Record<string, never> {
+    return room.recovery ? { recovery: { version: 1, recoverUntil: room.recovery.recoverUntil } } : {};
+  }
+  private renewRecovery(room: Room): void {
+    if (!room.recovery) return;
+    room.recovery.recoverUntil = Math.min(room.lease.expiresAt, this.activityTime() + HOST_RECOVERY_GRACE_MS);
+    this.armRecovery(room);
+  }
+  private armRecovery(room: Room): void {
+    const recovery = room.recovery; if (!recovery) return;
+    if (recovery.timer !== undefined) this.clearTimer(recovery.timer);
+    recovery.timer = this.setTimer(() => {
+      if (this.rooms.get(room.lease.roomId) !== room || room.recovery !== recovery) return;
+      if (this.now() >= recovery.recoverUntil) this.endRecovery(room); else this.armRecovery(room);
+    }, Math.max(0, recovery.recoverUntil - this.now()));
+  }
+  private endRecovery(room: Room): void {
+    this.fence(room.lease, new RelayError(410, 'room-ended'), room.lease.expiresAt);
+    // Fence synchronously even if the metadata database is slow or unavailable.
+    void Promise.resolve().then(() => this.store.close(room.lease.ownerId, room.lease)).catch(() => {});
+  }
+  private retireAttachment(room: Room): void {
+    const poll = room.poll; room.poll = undefined;
+    if (poll) { poll.cleanup(); poll.reject(new RelayError(503, 'host-detached')); }
+    for (const [id, rpc] of room.pending) {
+      if (rpc.delivered) this.remember(`${room.lease.roomId}:${room.lease.generation}:${id}`,
+        { operation: rpc.envelope.operation, expiresAt: this.now() + 60_000, ...(rpc.envelope.profileLinks && { profileLinks: true }) });
+      rpc.cleanup(); this.outstanding--; rpc.reject(new RelayError(503, rpc.delivered ? 'request-uncertain' : 'host-offline'));
+    }
+    room.pending.clear(); room.queue.length = 0; room.lastPoll = null;
+    room.coHostMode = undefined; room.coHostEmailProofs = undefined;
+    room.songOffersEnabled = room.singerIdentityEnabled = room.roomModerationEnabled = room.roomRulesEnabled = false;
+    room.livePhotoSupported = room.catalogSourceFilterSupported = room.songInvitationsSupported = false;
+    room.singerInboxSupported = room.profileLinksSupported = false;
   }
   private memory(lease: RoomLease): Room {
     this.lease(lease);
@@ -119,6 +166,7 @@ export class RelayBroker {
     if (!room || room.lease.generation !== identity.generation) return;
     this.rooms.delete(identity.roomId);
     if (room.expiry !== undefined) this.clearTimer(room.expiry);
+    if (room.recovery?.timer !== undefined) this.clearTimer(room.recovery.timer);
     const poll = room.poll; room.poll = undefined;
     if (poll) { poll.cleanup(); poll.reject(error); }
     for (const rpc of room.pending.values()) { rpc.cleanup(); this.outstanding--; rpc.reject(error); }
@@ -127,22 +175,75 @@ export class RelayBroker {
     for (const key of this.receipts.keys()) if (key.startsWith(prefix)) this.receipts.delete(key);
   }
   async open(ownerId: string, input: HostOpen): Promise<HostOpenResult> {
-    this.running(); const result = await this.store.open(ownerId, input);
+    this.running(); const parsed = parseHostOpen(input);
+    if (!parsed) throw new RelayError(400, 'invalid-open');
+    const result = await this.store.open(ownerId, { slug: parsed.slug, openId: parsed.openId });
     this.running();
     if (this.blocked.has(this.key(result)) || result.expiresAt <= this.now()) throw new RelayError(410, 'room-ended');
     const lease = await this.store.assertActive(ownerId, result);
-    this.memory(this.lease(lease, result, ownerId)); return result;
+    const room = this.memory(this.lease(lease, result, ownerId));
+    if (room.recovery) {
+      if (!parsed.recovery || !this.matches(parsed.recovery.secret, room.recovery.secretHash) ||
+          !this.matches(parsed.recovery.attachment, room.recovery.attachmentHash)) throw new RelayError(409, 'open-conflict');
+    } else if (parsed.recovery) {
+      room.recovery = { secretHash: this.hash(parsed.recovery.secret), attachmentHash: this.hash(parsed.recovery.attachment), publicUrl: result.publicUrl,
+        recoverUntil: Math.min(room.lease.expiresAt, this.activityTime() + HOST_RECOVERY_GRACE_MS), detached: false, operations: new Map() };
+      this.armRecovery(room);
+    }
+    return { ...result, ...this.recoveryStatus(room) };
   }
-  async close(ownerId: string, identity: RoomIdentity): Promise<{ ok: true }> {
+  async recover(ownerId: string, input: HostRecover, onReattached?: () => void): Promise<HostOpenResult> {
+    this.running(); const parsed = parseHostRecover(input);
+    if (!parsed) throw new RelayError(400, 'invalid-recovery');
+    const lease = await this.store.assertActive(ownerId, parsed); this.lease(lease, parsed, ownerId);
+    const room = this.rooms.get(parsed.roomId), recovery = room?.recovery;
+    if (!room || !recovery || !this.matches(parsed.secret, recovery.secretHash)) throw new RelayError(403, 'recovery-rejected');
+    const prior = recovery.operations.get(parsed.operationId);
+    if (prior) {
+      if (!this.matches(parsed.attachment, prior.attachmentHash) || !this.matches(parsed.previousAttachment, prior.previousAttachmentHash) ||
+          !timingSafeEqual(prior.attachmentHash, recovery.attachmentHash))
+        throw new RelayError(409, 'recovery-conflict');
+      return { ...this.result(room), recovery: { version: 1, recoverUntil: prior.recoverUntil } };
+    }
+    if (recovery.operations.size >= 64) throw new RelayError(429, 'recovery-limit');
+    if (!this.matches(parsed.previousAttachment, recovery.attachmentHash)) throw new RelayError(409, 'recovery-conflict');
+    if (this.matches(parsed.attachment, recovery.attachmentHash)) throw new RelayError(409, 'recovery-conflict');
+    this.retireAttachment(room);
+    const previousAttachmentHash = recovery.attachmentHash;
+    recovery.attachmentHash = this.hash(parsed.attachment); recovery.detached = false;
+    recovery.operations.set(parsed.operationId, { attachmentHash: recovery.attachmentHash, previousAttachmentHash, recoverUntil: recovery.recoverUntil });
+    try { onReattached?.(); } catch { /* Optional projections never renew or replace room authority. */ }
+    return { ...this.result(room), ...this.recoveryStatus(room) };
+  }
+  private result(room: Room): HostOpenResult {
+    return { roomId: room.lease.roomId, generation: room.lease.generation, slug: room.lease.slug,
+      publicUrl: room.recovery!.publicUrl, expiresAt: room.lease.expiresAt, pollAfterMs: 0 };
+  }
+  async detach(ownerId: string, identity: RoomIdentity, attachment?: string): Promise<{ ok: true; recovery: { version: 1; recoverUntil: number } }> {
+    const lease = await this.store.assertActive(ownerId, identity);
+    const room = this.memory(this.lease(lease, identity, ownerId)); this.hostAttachment(room, attachment, true);
+    if (!room.recovery) throw new RelayError(409, 'recovery-not-enabled');
+    if (!room.recovery.detached) { this.retireAttachment(room); this.renewRecovery(room); room.recovery.detached = true; }
+    return { ok: true, recovery: { version: 1, recoverUntil: room.recovery.recoverUntil } };
+  }
+  async release(ownerId: string, input: HostRelease): Promise<{ ok: true }> {
+    this.running(); const parsed = parseHostRelease(input);
+    if (!parsed) throw new RelayError(400, 'invalid-release');
+    await this.store.release(ownerId, parsed); this.running(); return { ok: true };
+  }
+  async close(ownerId: string, identity: RoomIdentity, attachment?: string): Promise<{ ok: true }> {
     this.running();
     const known = identity && this.rooms.get(identity.roomId);
-    if (known && known.lease.generation === identity.generation && known.lease.ownerId === ownerId)
+    if (known && known.lease.generation === identity.generation && known.lease.ownerId === ownerId) {
+      this.hostAttachment(known, attachment, true);
       this.fence(identity, new RelayError(410, 'room-ended'), known.lease.expiresAt);
-    else {
+    } else {
       const lease = await this.store.assertActive(ownerId, identity);
       this.running();
       if (lease.ownerId !== ownerId) throw new RelayError(403, 'owner-forbidden');
       if (lease.roomId !== identity.roomId || lease.generation !== identity.generation) throw new RelayError(410, 'room-ended');
+      const current = this.rooms.get(identity.roomId);
+      if (current?.lease.generation === identity.generation) this.hostAttachment(current, attachment, true);
       this.fence(identity, new RelayError(410, 'room-ended'), lease.expiresAt);
     }
     await this.store.close(ownerId, identity); this.running(); return { ok: true };
@@ -200,10 +301,11 @@ export class RelayBroker {
       truncated: onlineCount > sessions.length, localReportingEnabled: !!localPresence };
   }
   /** Screen publishers must own the current active lease, just like queue hosts. */
-  async screenLease(ownerId: string, identity: RoomIdentity): Promise<RoomLease> {
+  async screenLease(ownerId: string, identity: RoomIdentity, attachment?: string): Promise<RoomLease> {
     this.running();
     const lease = await this.store.assertActive(ownerId, identity);
-    return this.lease(lease, identity, ownerId);
+    const current = this.lease(lease, identity, ownerId);
+    this.hostAttachment(this.memory(current), attachment); return current;
   }
   private dispatch(room: Room): void {
     if (this.stopped || this.blocked.has(this.key(room.lease)) || this.rooms.get(room.lease.roomId) !== room) return;
@@ -263,12 +365,13 @@ export class RelayBroker {
   async poll(ownerId: string, identity: RoomIdentity, signal?: AbortSignal, coHostMode?: 'open' | 'closed',
     roomModerationEnabled = false, roomRulesEnabled = false, coHostEmailProofs: readonly string[] = [], livePhotoSupported = false,
     catalogSourceFilterSupported = false, songInvitationsSupported = false,
-    onAuthenticatedPoll?: (lease: RoomLease) => void, singerInboxSupported = false, profileLinksSupported = false): Promise<{ requests: RpcEnvelope[] }> {
+    onAuthenticatedPoll?: (lease: RoomLease) => void, singerInboxSupported = false, profileLinksSupported = false, attachment?: string): Promise<HostPollResult> {
     this.running(); const deadline = this.now() + this.pollTimeout;
     const lease = await this.gate(identity, () => this.store.assertActive(ownerId, identity), deadline, signal, 'poll-timeout', 'poll-cancelled');
     const remaining = deadline - this.now();
     if (remaining <= 0) throw new RelayError(503, 'poll-timeout');
     const room = this.memory(this.lease(lease, identity, ownerId));
+    this.hostAttachment(room, attachment);
     if (signal?.aborted) throw new RelayError(503, 'poll-cancelled');
     if (room.poll) throw new RelayError(409, 'poll-already-pending');
     room.coHostMode = coHostMode;
@@ -283,12 +386,24 @@ export class RelayBroker {
     if (room.lastPoll === null || this.now() - room.lastPoll > this.offlineAfter)
       room.activityId = randomBytes(18).toString('base64url');
     room.lastPoll = this.now();
+    this.renewRecovery(room);
     try { onAuthenticatedPoll?.(lease); } catch { /* Optional delivery must not interfere with live queue traffic. */ }
     return new Promise((resolve, reject) => {
       let timer: Timer;
       const abort = () => { if (room.poll !== poll) return; room.poll = undefined; poll.cleanup(); reject(new RelayError(503, 'poll-cancelled')); };
-      const poll: Poll = { resolve, reject, cleanup: () => { this.clearTimer(timer); signal?.removeEventListener('abort', abort); } };
-      timer = this.setTimer(() => { if (room.poll !== poll) return; room.poll = undefined; room.lastPoll = this.now(); poll.cleanup(); resolve({ requests: [] }); }, remaining);
+      const poll: Poll = { resolve: value => resolve({ ...value, ...this.recoveryStatus(room) }), reject,
+        cleanup: () => { this.clearTimer(timer); signal?.removeEventListener('abort', abort); } };
+      timer = this.setTimer(() => {
+        if (room.poll !== poll) return;
+        // A suspended event loop can run this timeout after the recovery timer
+        // was due. It must not renew a deadline that has already expired.
+        try { this.lease(room.lease, identity, ownerId); this.hostAttachment(room, attachment); }
+        catch (error) {
+          if (room.poll === poll) { room.poll = undefined; poll.cleanup(); poll.reject(error instanceof RelayError ? error : new RelayError(503, 'relay-unavailable')); }
+          return;
+        }
+        room.poll = undefined; room.lastPoll = this.now(); this.renewRecovery(room); poll.cleanup(); poll.resolve({ requests: [] });
+      }, remaining);
       room.poll = poll; signal?.addEventListener('abort', abort, { once: true });
       this.dispatch(room);
     });
@@ -367,11 +482,12 @@ export class RelayBroker {
     const metadata = result?.status === 200 && parseRoomProfileMetadata(profileLinks);
     return result && { ...result, ...(metadata && { privateProfileLinks: metadata }) };
   }
-  async reply(ownerId: string, input: unknown): Promise<{ ok: true }> {
+  async reply(ownerId: string, input: unknown, attachment?: string): Promise<{ ok: true }> {
     this.running(); const batch = parseHostReplyEnvelope(input);
     if (!batch) throw new RelayError(400, 'invalid-reply');
     const lease = await this.store.assertActive(ownerId, batch); this.lease(lease, batch, ownerId);
     const room = this.rooms.get(batch.roomId);
+    if (room) this.hostAttachment(room, attachment);
     this.pruneReceipts();
     const prepared: { id: string; rpc?: Rpc; projected: GuestResponse; operation: RelayOperation; key: string; hash: string }[] = [];
     for (const response of batch.responses) {

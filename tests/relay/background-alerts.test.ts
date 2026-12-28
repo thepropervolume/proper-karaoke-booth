@@ -136,6 +136,31 @@ test('a private push is fenced before claiming and sending when membership disap
   assert.equal(parseBackgroundInboxMembership({ sequence: 1, participants: [participant, participant] }), null);
 });
 
+test('host reattachment accepts a fresh membership sequence and fences old provider work without replaying inbox events', async () => {
+  const { store } = fakeStore(), sent: string[] = [];
+  let release!: () => void, waiting = false;
+  const gate = new Promise<boolean>(resolve => { release = () => resolve(true); });
+  store.stillEligible = async (_installation, _token, event) => {
+    if (event.kind === 'dj-alert' && !waiting) { waiting = true; return gate; }
+    return true;
+  };
+  const alerts = new BackgroundAlerts(store, async value => { sent.push(value.eventKey); return 'sent'; }, async () => true);
+  const participant = generationParticipant(accountPushHash(42), room.generation);
+  alerts.observe(room, null); await tick();
+  alerts.admit(room, sha256('tpv-cohost-account-v1:42'));
+  const historical = { eventKey: 'e'.repeat(64), kind: 'dj-alert' as const, participants: [participant] };
+  alerts.observeInbox(room, [historical], { sequence: 41, participants: [participant] }); await tick();
+  assert.equal(waiting, true);
+  alerts.reattach(room); alerts.observe(room, null);
+  // A restarted host begins at one. Old in-flight work must not acquire this new membership.
+  alerts.observeInbox(room, [historical], { sequence: 1, participants: [participant] });
+  release(); await tick(); assert.equal(sent.includes(historical.eventKey), false);
+  const fresh = { ...historical, eventKey: 'f'.repeat(64) };
+  alerts.observeInbox(room, [fresh], { sequence: 2, participants: [participant] }); await tick();
+  assert.equal(sent.filter(key => key === fresh.eventKey).length, 1);
+  alerts.stop();
+});
+
 test('late co-host account authorization requires matching current host membership', async () => {
   const { store } = fakeStore(), sent: string[] = [];
   const alerts = new BackgroundAlerts(store, async value => { sent.push(value.kind); return 'sent'; }, async () => true);

@@ -42,6 +42,7 @@ class Store implements RelayStoreApi {
     for (const fn of this.listeners) fn(identity);
   }
   deactivateAll() { for (const row of this.leases.values()) { row.active = false; for (const fn of this.listeners) fn(row); } }
+  release() { throw new Error('Not used by read-only activity tests.'); }
 }
 function fixture() {
   const store = new Store(), timers = new Set<number>(); let next = 0;

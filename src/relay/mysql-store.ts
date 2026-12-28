@@ -1,7 +1,7 @@
 /** MySQL 8 relay metadata only. Guest credentials, payloads and replies are never persisted here. */
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { isRelaySlug, isRelayUuid, type HostOpen, type RoomIdentity } from './protocol';
+import { isRelaySlug, isRelayUuid, type HostOpen, type HostRelease, type RoomIdentity } from './protocol';
 import { RelayError, type HostOpenResult, type RelayStoreApi, type RoomLease } from './store';
 
 const TABLES = ['relay_version', 'relay_owners', 'relay_leases', 'relay_opens'] as const;
@@ -305,6 +305,28 @@ export class MySqlRelayStore implements RelayStoreApi {
       const [rows] = await connection.query<LeaseRow[]>('SELECT slug,owner_id,room_id,generation,expires_at,active FROM relay_leases WHERE active=1 FOR UPDATE');
       for (const row of rows) { const lease = this.row(row); fenced.push({ roomId: lease.roomId, generation: lease.generation }); }
       await connection.query('UPDATE relay_leases SET active=0 WHERE active=1');
+    });
+  }
+  /** No credentials or recovery state enter MySQL; retain old-open tombstones. */
+  async release(ownerId: string, identity: HostRelease): Promise<void> {
+    this.owner(ownerId); this.identity(identity);
+    if (!isRelaySlug(identity.slug)) throw new RelayError(400, 'invalid-release');
+    await this.transaction(async (connection, fenced) => {
+      await this.expireIn(connection, fenced, this.clock());
+      await connection.execute('SELECT owner_id FROM relay_owners WHERE owner_id=? FOR UPDATE', [ownerId]);
+      const [rows] = await connection.execute<LeaseRow[]>('SELECT slug,owner_id,room_id,generation,expires_at,active FROM relay_leases WHERE slug=? FOR UPDATE', [identity.slug]);
+      if (rows.length && rows[0].room_id === identity.roomId && rows[0].generation === identity.generation) {
+        const lease = this.row(rows[0]);
+        if (lease.ownerId !== ownerId) throw new RelayError(403, 'owner-forbidden');
+        if (lease.active) throw new RelayError(409, 'lease-active');
+        const [result] = await connection.execute<ResultSetHeader>('DELETE FROM relay_leases WHERE slug=? AND room_id=? AND generation=? AND owner_id=? AND active=0',
+          [identity.slug, identity.roomId, identity.generation, ownerId]);
+        if (result.affectedRows !== 1) throw failure();
+        return;
+      }
+      const [prior] = await connection.execute<RowDataPacket[]>('SELECT owner_id FROM relay_opens WHERE owner_id=? AND slug=? AND room_id=? AND generation=?',
+        [ownerId, identity.slug, identity.roomId, identity.generation]);
+      if (!prior.length) throw new RelayError(410, 'room-ended');
     });
   }
 }

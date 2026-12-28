@@ -49,6 +49,29 @@ test('reopening the same slug rotates its room and generation without growing re
   assert.throws(() => store.assertActive(id, one), code(410));
 }));
 
+test('exact inactive reservation release preserves replay tombstones and cannot delete a replacement lease', () => fixture((store, db) => {
+  const id = owner(), input = request(), room = store.open(id, input), expected = { roomId: room.roomId, generation: room.generation, slug: room.slug };
+  assert.throws(() => store.release(id, expected), code(409));
+  store.close(id, room);
+  assert.throws(() => store.release(owner(), expected), code(403));
+  store.release(id, expected); assert.equal(store.lookup(room.slug), null);
+  assert.equal((db.prepare('SELECT COUNT(*) AS total FROM relay_opens').get() as { total: number }).total, 1);
+  assert.throws(() => store.open(id, input), code(410));
+  const replacementOwner = owner(), replacement = store.open(replacementOwner, request(room.slug));
+  store.release(id, expected);
+  assert.equal(store.assertActive(replacementOwner, replacement).roomId, replacement.roomId);
+  assert.throws(() => store.release(id, { ...expected, generation: owner() }), code(410));
+}));
+
+test('releasing an inactive anonymous reservation restores its single-name quota without changing other reservations', () => fixture((store) => {
+  const id = 'f17e0001-1234-4123-8123-123456789abc', input = request('prior-room'), room = store.open(id, input);
+  store.close(id, room); assert.throws(() => store.open(id, request('next-room')), code(429));
+  store.release(id, { ...room, slug: room.slug });
+  const next = store.open(id, request('next-room'));
+  assert.equal(store.assertActive(id, next).slug, 'next-room');
+  assert.throws(() => store.open(id, input), code(410));
+}));
+
 test('server restart invalidates active rooms while preserving reservations and closed-open tombstones', () => {
   const directory = mkdtempSync(join(tmpdir(), 'tpv-relay-store-')), filename = join(directory, 'leases.sqlite');
   const id = owner(), input = request(); let db = new DatabaseSync(filename);

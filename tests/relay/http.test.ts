@@ -12,6 +12,7 @@ import { MobileAccounts, SITE_ONLY_PASSWORD } from '../../src/relay/mobile-accou
 import { COHOST_EMAIL_GRANTS_HEADER, coHostEmailProof } from '../../src/relay/cohost-email-proof';
 import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
+import { HOST_ATTACHMENT_HEADER } from '../../src/relay/protocol';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
 import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../../src/domain/singer-inbox';
@@ -35,6 +36,40 @@ const token = 'a'.repeat(43), second = 'b'.repeat(43);
 const ownerId = randomUUID(), otherId = randomUUID();
 const owners = [{ id: ownerId, tokenSha256: createHash('sha256').update(token).digest('hex') },
   { id: otherId, tokenSha256: createHash('sha256').update(second).digest('hex') }];
+
+test('recovery host routes authenticate exact private capabilities and leave legacy callers unchanged', async () => fixture(async call => {
+  const recovery = { version: 1, secret: 'r'.repeat(43), attachment: 'h'.repeat(43) };
+  const opened = await call('/v1/relay/host/open', { slug: 'recovery-room', openId: randomUUID(), recovery }, { token });
+  assert.equal(opened.status, 200); const room = await opened.json(), identity = { roomId: room.roomId, generation: room.generation };
+  const headers = { [HOST_ATTACHMENT_HEADER]: recovery.attachment };
+  assert.equal(room.recovery.version, 1);
+  assert.equal((await call('/v1/relay/host/poll', identity, { token })).status, 403);
+  assert.equal((await call('/v1/relay/host/poll', identity, { token, headers: { [HOST_ATTACHMENT_HEADER]: [recovery.attachment, recovery.attachment] } })).status, 400);
+  const polled = await (await call('/v1/relay/host/poll', identity, { token, headers })).json();
+  assert.deepEqual(polled.requests, []); assert.equal(polled.recovery.version, 1);
+  const detached = await call('/v1/relay/host/detach', identity, { token, headers }); assert.equal(detached.status, 200);
+  assert.equal((await call('/v1/relay/lookup/recovery-room')).status, 200);
+  assert.equal((await (await call('/v1/relay/lookup/recovery-room')).json()).online, false);
+  assert.equal((await call('/v1/relay/host/poll', identity, { token, headers })).status, 409);
+  assert.equal((await call('/v1/relay/host/release', { ...identity, slug: room.slug }, { token })).status, 409);
+  const resume = { ...identity, secret: recovery.secret, attachment: 'n'.repeat(43), previousAttachment: recovery.attachment, operationId: randomUUID() };
+  assert.equal((await call('/v1/relay/host/recover', resume)).status, 401);
+  assert.equal((await call('/v1/relay/host/recover', { ...resume, actor: ownerId }, { token })).status, 400);
+  assert.equal((await call('/v1/relay/host/recover', resume, { token: second })).status, 403);
+  const resumed = await (await call('/v1/relay/host/recover', resume, { token })).json();
+  assert.equal(resumed.publicUrl, room.publicUrl); assert.equal(resumed.roomId, room.roomId);
+  assert.deepEqual(await (await call('/v1/relay/host/recover', resume, { token })).json(), resumed);
+  assert.equal((await call('/v1/relay/host/close', identity, { token, headers })).status, 403);
+  assert.equal((await call('/v1/relay/host/close', identity, { token, headers: { [HOST_ATTACHMENT_HEADER]: resume.attachment } })).status, 200);
+  assert.equal((await call('/v1/relay/host/recover', resume, { token })).status, 410);
+  assert.equal((await call('/v1/relay/host/release', { ...identity, slug: room.slug }, { token })).status, 200);
+  assert.equal((await call('/v1/relay/lookup/recovery-room')).status, 404);
+  const legacy = await (await call('/v1/relay/host/open', { slug: 'legacy-recovery', openId: randomUUID() }, { token })).json();
+  assert.equal(legacy.recovery, undefined);
+  const legacyIdentity = { roomId: legacy.roomId, generation: legacy.generation };
+  assert.equal((await call('/v1/relay/host/poll', legacyIdentity, { token })).status, 200);
+  assert.equal((await call('/v1/relay/host/close', legacyIdentity, { token })).status, 200);
+}));
 
 test('mobile endpoints remain disabled unless explicitly enabled', async () => fixture(async call => {
   assert.equal((await call('/v1/mobile/hosts', {}, { origin })).status, 404);

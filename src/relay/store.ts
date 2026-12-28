@@ -1,13 +1,14 @@
 /** Durable room leases only. Guest credentials, payloads and replies never enter SQLite. */
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { isRelaySlug, isRelayUuid, type HostOpen, type RoomIdentity } from './protocol';
+import { isRelaySlug, isRelayUuid, type HostOpen, type HostRelease, type RoomIdentity } from './protocol';
 
 export class RelayError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); this.name = 'RelayError'; }
 }
 export type RoomLease = RoomIdentity & { ownerId: string; slug: string; expiresAt: number; active: boolean };
-export type HostOpenResult = RoomIdentity & { slug: string; publicUrl: string; expiresAt: number; pollAfterMs: 0 };
+export type HostRecoveryStatus = { version: 1; recoverUntil: number };
+export type HostOpenResult = RoomIdentity & { slug: string; publicUrl: string; expiresAt: number; pollAfterMs: 0; recovery?: HostRecoveryStatus };
 /** Production adapters may use an asynchronous shared database. */
 export interface RelayStoreApi {
   readonly now: () => number;
@@ -17,6 +18,7 @@ export interface RelayStoreApi {
   assertActive(ownerId: string | undefined, identity: RoomIdentity): RoomLease | Promise<RoomLease>;
   open(ownerId: string, input: HostOpen): HostOpenResult | Promise<HostOpenResult>;
   close(ownerId: string, identity: RoomIdentity): void | Promise<void>;
+  release(ownerId: string, identity: HostRelease): void | Promise<void>;
   deactivateAll(): void | Promise<void>;
 }
 type LeaseRow = { owner_id: string; slug: string; room_id: string; generation: string; expires_at: number; active: number };
@@ -170,6 +172,26 @@ export class RelayStore {
     this.assertActive(ownerId, identity);
     this.db.prepare('UPDATE relay_leases SET active=0 WHERE room_id=? AND generation=?').run(identity.roomId, identity.generation);
     this.fence([identity]);
+  }
+  /** Release only the exact inactive reservation; old-open tombstones remain. */
+  release(ownerId: string, identity: HostRelease): void {
+    this.owner(ownerId);
+    if (!identity || !isRelayUuid(identity.roomId) || !isRelayUuid(identity.generation) || !isRelaySlug(identity.slug))
+      throw new RelayError(400, 'invalid-release');
+    this.expire();
+    this.transaction(() => {
+      const row = this.db.prepare('SELECT * FROM relay_leases WHERE slug=?').get(identity.slug) as LeaseRow | undefined;
+      if (row && row.room_id === identity.roomId && row.generation === identity.generation) {
+        if (row.owner_id !== ownerId) throw new RelayError(403, 'owner-forbidden');
+        if (row.active) throw new RelayError(409, 'lease-active');
+        this.db.prepare('DELETE FROM relay_leases WHERE slug=? AND room_id=? AND generation=? AND owner_id=? AND active=0')
+          .run(identity.slug, identity.roomId, identity.generation, ownerId);
+        return;
+      }
+      const prior = this.db.prepare('SELECT 1 FROM relay_opens WHERE owner_id=? AND slug=? AND room_id=? AND generation=?')
+        .get(ownerId, identity.slug, identity.roomId, identity.generation);
+      if (!prior) throw new RelayError(410, 'room-ended');
+    });
   }
   deactivateAll(): void {
     const active = this.db.prepare('SELECT room_id AS roomId,generation FROM relay_leases WHERE active=1').all() as RoomIdentity[];

@@ -231,6 +231,7 @@ async function asyncFixture(run: (broker: RelayBroker, store: RelayStore, hooks:
       return read ? await read(lease) : lease;
     },
     close: async (id, identity) => { if (hooks.close) await hooks.close(); store.close(id, identity); },
+    release: async (id, identity) => store.release(id, identity),
     deactivateAll: async () => { if (hooks.deactivate) await hooks.deactivate(); store.deactivateAll(); },
   };
   const broker = new RelayBroker(adapter, { setTimer: clock.set, clearTimer: clock.clear });
