@@ -514,6 +514,28 @@ export class RemoteQueue {
       return this.singerInbox.directAlert(this.moderationRoom(state, scope), alert.commandId, alert.body, alert.target, recipients, this.now());
     });
   }
+  /** Host-only notice after a failed request's removal or skip has committed. */
+  notifyFailedRequest(showId: string, hostEpoch: string, requestId: string): void {
+    this.transaction(() => {
+      const state = this.state();
+      if (state.showId !== showId || state.hostEpoch !== hostEpoch) return;
+      const request = state.requests.find(value => value.id === requestId);
+      if (!request?.singerId || request.status !== 'removed' && request.status !== 'skipped' ||
+          !state.singers.some(singer => singer.id === request.singerId && !singer.archived)) return;
+      const now = this.now();
+      const scopes = this.db.prepare(`SELECT DISTINCT COALESCE(scopes.scope_id, '') AS scope
+        FROM remote_guests guests LEFT JOIN remote_guest_scopes scopes ON scopes.guest_id = guests.id
+        WHERE guests.show_id = ? AND guests.singer_id = ? AND guests.revoked = 0 AND guests.resume_expires > ?`)
+        .all(showId, request.singerId, now) as { scope: string }[];
+      const title = state.versions.find(version => version.id === request.versionId)?.title;
+      const safeTitle = title?.replace(/[\u0000-\u001f\u007f\ufffd]/gu, ' ').trim();
+      const song = safeTitle ? '“' + [...safeTitle].slice(0, 100).join('') + '”' : 'Your song';
+      for (const { scope } of scopes) {
+        this.singerInbox.record(this.moderationRoom(state, scope), request.singerId, 'system',
+          song + ' couldn’t play and was taken out of the queue. You can request another song.', 'failed-request:' + requestId, now);
+      }
+    });
+  }
   private offerNotice(state: ShowState, scope: string, recipient: string, kind: SingerInboxHostKind, seed: string,
     actorId: string, actorName: string, message: string) {
     // Keep the private message bounded without breaking a surrogate pair.

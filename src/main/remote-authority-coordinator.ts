@@ -40,6 +40,11 @@ export class RemoteAuthorityCoordinator {
   connectedSingers() {
     return !this.failed && this.queue ? this.queue.connectedSingers() : [];
   }
+  notifyFailedRequest(showId: string, hostEpoch: string, requestId: string): void {
+    // The show change has committed. A notice cannot turn it into a failure.
+    const queue = this.failed ? undefined : this.queue;
+    if (queue) this.notify(() => queue.notifyFailedRequest(showId, hostEpoch, requestId));
+  }
   /** Failure callbacks must synchronously deny their transport before starting cleanup. */
   onFailure(callback: () => void): () => void {
     if (this.failed) { this.notify(callback); return () => {}; }

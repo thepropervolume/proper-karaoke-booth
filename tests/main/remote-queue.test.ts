@@ -22,6 +22,34 @@ function setup(preferences = DEFAULT_SETTINGS) {
   return { db, service, read, tick: (ms: number) => { time += ms; }, commits: () => committed };
 }
 
+test('failed request notice follows a committed removal, is private to the singer, and deduplicates', () => {
+  const s = setup();
+  try {
+    const service = s.service();
+    const scope = service.beginRelayScope();
+    const invitation = service.createInvitation(5000, scope);
+    const singer = service.join(invitation, 'join-failure-notice', secret(), 'Lead singer', 0, scope);
+    const other = service.join(invitation, 'join-failure-other', secret(), 'Other singer', 1, scope);
+    const { showId, hostEpoch, revision } = s.read();
+    assert.equal(service.submit(singer.session, { commandId: 'notice-request-1', showId, hostEpoch,
+      expectedRevision: revision, versionId: 'version-clean' }, scope).ok, true);
+    const state = s.read(), request = state.requests[0];
+    service.notifyFailedRequest(showId, hostEpoch, request.id);
+    assert.deepEqual(service.notifications(singer.session, scope), []);
+    request.status = 'removed';
+    s.db.prepare('UPDATE show_state SET value=? WHERE id=1').run(JSON.stringify(state));
+    service.notifyFailedRequest(showId, 'previous-epoch', request.id);
+    assert.deepEqual(service.notifications(singer.session, scope), []);
+    service.notifyFailedRequest(showId, hostEpoch, request.id);
+    service.notifyFailedRequest(showId, hostEpoch, request.id);
+    const notices = service.notifications(singer.session, scope);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].kind, 'system');
+    assert.match(notices[0].body, /Clean.*taken out of the queue/);
+    assert.deepEqual(service.notifications(other.session, scope), []);
+  } finally { s.db.close(); }
+});
+
 test('singer presence follows authenticated room refreshes and expires without a durable revision', () => {
   const s = setup();
   try {
