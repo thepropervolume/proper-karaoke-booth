@@ -62,6 +62,7 @@ export const grammar: Command = {
       start: leaf('Start Live Queue with the saved or supplied room code.', '[CODE]', [0, 1], undefined, 'room start my-room'),
       stop: leaf('Stop Live Queue.'),
       toggle: leaf('Toggle Live Queue. Run room status to confirm the transition.'),
+      resume: leaf('Resume the same recoverable Live Queue and admitted singers. Run room status to check availability.'),
     } },
     'home-assistant': { summary: 'Inspect the registered Home Assistant bridge.', defaultAction: 'status', commands: {
       status: leaf('Show the bridge URL and device ID. Request the token only for trusted local pairing.',

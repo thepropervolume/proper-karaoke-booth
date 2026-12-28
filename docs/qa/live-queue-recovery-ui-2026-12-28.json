@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "fixture": "Actual SettingsDialog and InternetSessionPanel with fictional host bridges",
+  "productionAccess": false,
+  "cases": [
+    {
+      "mode": "preferences",
+      "theme": "night",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "preferences",
+      "theme": "night",
+      "width": 390,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "preferences",
+      "theme": "night",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 200
+    },
+    {
+      "mode": "preferences",
+      "theme": "day",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "preferences",
+      "theme": "day",
+      "width": 390,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "preferences",
+      "theme": "day",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 200
+    },
+    {
+      "mode": "workspace",
+      "theme": "night",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "workspace",
+      "theme": "night",
+      "width": 390,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "workspace",
+      "theme": "night",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 200
+    },
+    {
+      "mode": "workspace",
+      "theme": "day",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "workspace",
+      "theme": "day",
+      "width": 390,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 100
+    },
+    {
+      "mode": "workspace",
+      "theme": "day",
+      "width": 1440,
+      "keyboardExpansion": true,
+      "noHorizontalOverflow": true,
+      "interactions": "passed",
+      "pageErrors": 0,
+      "externalRequests": 0,
+      "bodyTextScalePercent": 200
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "screenshots/live-queue-recovery-preferences-night-1440.png",
+      "bytes": 77771,
+      "sha256": "54d1dc5fe2723f277e1a19ac76a9e73d36283948fecaf6fda6331c45d6243281"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-preferences-night-390.png",
+      "bytes": 53088,
+      "sha256": "6af217f1229792888909aa0d98b5d4834138aa4fd15ece4fd3e18baebdc8d543"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-preferences-night-1440-text-200.png",
+      "bytes": 106588,
+      "sha256": "5341f57c25babd01b391afb182dc2489fddcd9e3cac97d3c4efeb72f3d86a7b3"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-preferences-day-1440.png",
+      "bytes": 80272,
+      "sha256": "7362668a0c3a16c37db6ab03ecd9a274806a4ee1aa3757a5d03203877e382227"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-preferences-day-390.png",
+      "bytes": 53296,
+      "sha256": "8f86ff6358fb7bad96ff648774593e1b60422f124140fc921c363dd1d51f227c"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-preferences-day-1440-text-200.png",
+      "bytes": 109315,
+      "sha256": "4840e78d33d04a07c7315e2bd47e63355abf274a146c9d20b0ecaed6f2add178"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-workspace-night-1440.png",
+      "bytes": 58466,
+      "sha256": "de87ca0f615baa01eb6960ce23e25185d0efae97f605b7e680671befaff80513"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-workspace-night-390.png",
+      "bytes": 51606,
+      "sha256": "9afe01325daea14cf385b1ba2b9151775dd41a8aee0d799547d9a1cfa3ef2edd"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-workspace-night-1440-text-200.png",
+      "bytes": 116106,
+      "sha256": "589a2f02ec3d01b430c0594c64ce201e077e607b474c83eacabb2d7f6610ab00"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-workspace-day-1440.png",
+      "bytes": 56176,
+      "sha256": "2b10efa17c5365c3ba7749dc8e7d16e7711dd9fc22a9c455eb05871c61af56cc"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-workspace-day-390.png",
+      "bytes": 49414,
+      "sha256": "89af5d8eb4d1bac60e00fa4f99e154615838457b1a88c51ce64d92dab3c1eefd"
+    },
+    {
+      "file": "screenshots/live-queue-recovery-workspace-day-1440-text-200.png",
+      "bytes": 110095,
+      "sha256": "2b13426074d62803fd2698629038a48a1b7c2270c846d1d979d62486833af71d"
+    }
+  ],
+  "browser": "158.0.8127.18",
+  "observedAt": "2026-12-28T18:22:26.950Z",
+  "sourceInputs": [
+    {
+      "path": "src/renderer/SettingsDialog.tsx",
+      "sha256": "30ec20dba7e977c86a7c499776900042d2ec8076987c26af8b6d4e04eccab350"
+    },
+    {
+      "path": "src/renderer/LiveQueueAdvancedOptions.tsx",
+      "sha256": "5d65abfcbb5958558e694c55981bbc7ec563fcd8632218f227c8feda73e95f4c"
+    },
+    {
+      "path": "src/renderer/live-queue-advanced.css",
+      "sha256": "969e565ce04fb1a6514a94b9b8b2ba7b988ed115a2c3b88209b5f8c3a4f16704"
+    },
+    {
+      "path": "src/renderer/LiveQueuePreferenceActions.tsx",
+      "sha256": "dbcaf4e1bfd475aec6a9138fb35dafe5503a92f5114490eb19ea3206445e5dc7"
+    },
+    {
+      "path": "src/remote/InternetSessionPanel.tsx",
+      "sha256": "f0d076ef75240f4faf6ba9b5867e2bf92efdd0a0b24f47e1ec1548865c9170cf"
+    },
+    {
+      "path": "src/remote/internet-session-control.ts",
+      "sha256": "cd69ee4c2020d14b788d5be1fa030f529f278bd4cfe1803f34d0a28c5270307d"
+    },
+    {
+      "path": "src/domain/booth-workspace-settings.ts",
+      "sha256": "9d1b348618be00161c1c6774cb1223d321e7183711d77ad8794e72a91b31088b"
+    },
+    {
+      "path": "src/main/settings-patch.ts",
+      "sha256": "aa03b4e09a4151e68b830f07710c38ade5963ca45912c859e39e2d011d3328e1"
+    }
+  ],
+  "visuallyReviewed": true
+}

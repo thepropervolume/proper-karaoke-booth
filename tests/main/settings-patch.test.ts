@@ -28,3 +28,15 @@ test('invalid or unknown patches fail before installing any setting, including i
   assert.deepEqual(before, DEFAULT_SETTINGS);
   assert.deepEqual(applySettingsPatch(before, {}), before);
 });
+
+test('editing the host handle selects the next code without overwriting an explicitly supplied room code', () => {
+  const current = { ...DEFAULT_SETTINGS, hostHandle: 'old-brand', liveQueueRoomCode: 'last-party' };
+  const renamed = applySettingsPatch(current, { hostHandle: 'new-brand' });
+  assert.equal(renamed.hostHandle, 'new-brand');
+  assert.equal(renamed.liveQueueRoomCode, 'new-brand');
+  assert.equal(current.liveQueueRoomCode, 'last-party');
+  assert.equal(applySettingsPatch(current, { hostHandle: 'old-brand' }).liveQueueRoomCode, 'last-party');
+  assert.equal(applySettingsPatch(current, { hostHandle: 'new-brand', liveQueueRoomCode: 'chosen-party' }).liveQueueRoomCode, 'chosen-party');
+  assert.equal(applySettingsPatch(current, { boothName: 'Shared DJ Brand' }).liveQueueRoomCode, 'last-party');
+  assert.throws(() => applySettingsPatch(current, { hostHandle: 'admin' }), /host handle/);
+});

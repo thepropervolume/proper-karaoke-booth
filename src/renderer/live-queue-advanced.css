@@ -1,0 +1,8 @@
+.live-queue-advanced { min-width: 0; margin-block: .5rem; }
+.live-queue-advanced > summary { cursor: pointer; font-weight: 700; padding-block: .35rem; }
+.live-queue-advanced .settings-control-help { display: flex; align-items: start; gap: .6rem; margin-block: .6rem; min-width: 0; }
+.live-queue-advanced label.settings-check { display: flex; align-items: start; gap: .6rem; flex: 1; min-width: 0; }
+.live-queue-advanced .settings-check input { width: 1.2rem; min-height: 1.2rem; flex: none; margin-top: .15rem; }
+.live-queue-advanced p { overflow-wrap: anywhere; }
+.live-queue-recovery { display: grid; gap: .5rem; }
+.live-queue-recovery button { justify-self: start; }

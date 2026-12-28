@@ -12,6 +12,8 @@ export type InternetSessionStatus = {
   screenUrl?: string | null;
   canImportConnection?: boolean;
   admissionsOpen?: boolean;
+  recoveryAvailable?: boolean;
+  recoveryExpiresAt?: number | null;
   coHosts?: import('../domain/cohost').CoHostAccess;
 };
 export type InternetSessionBridge = {
@@ -19,6 +21,7 @@ export type InternetSessionBridge = {
   subscribe(callback: (status: InternetSessionStatus) => void): () => void;
   start(input: { slug: string }): Promise<void>;
   toggle?(): Promise<void>;
+  resume?(): Promise<void>;
   chooseConnectionFile?(): Promise<void>;
   stop(): Promise<void>;
   copyLink(): Promise<void>;

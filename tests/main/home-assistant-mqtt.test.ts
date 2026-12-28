@@ -110,7 +110,7 @@ function desktop(brokerPort: number, displayName: string, beforeBumper?: (signal
       version: '0.0.1-test',
       room: {
         state: 'online', available: true, suggestedSlug: 'test-room',
-        slug: 'test-room', joinUrl: 'https://queue.example.net/test-room', message: '',
+        slug: 'test-room', joinUrl: 'https://queue.example.net/test-room', message: '', recoveryAvailable: false, recoveryExpiresAt: null,
       },
       queue: { queued: 3, pending: 2, truncated: false },
       playback: 'playing',

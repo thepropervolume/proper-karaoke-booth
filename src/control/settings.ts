@@ -29,8 +29,10 @@ type SettingEntry = { field: keyof Settings; member?: string; details: SettingDe
 const privateFile = 'Choose the private file in the desktop Preferences or Sources interface.';
 const localPermission = 'Change this authorization preference in the desktop Preferences interface.';
 const descriptions = {
-  hostHandle: { description: 'Public host handle used until a Live Queue room code has been saved. Use 3–48 lowercase letters, digits or internal hyphens.' },
+  hostHandle: { description: 'Suggested Live Queue room address. Changing this also selects the next room code; an active room keeps its current address. Availability is checked when opening a room.' },
   liveQueueRoomCode: { description: 'Last room code used to open Live Queue.', reason: 'Open a Live Queue session to remember a different code.' },
+  autoEnableLiveQueue: { description: 'On launch, reopen Live Queue only when it was enabled when KaraBooth closed. Explicitly ending Live Queue prevents automatic reopening.' },
+  smartLiveQueueRecovery: { description: 'Keep an opted-in Live Queue recoverable for up to 15 minutes after quit, crash or restart, preserving its admitted singers. End Session or End Show cancels recovery.' },
   hostSetupPending: { description: 'Whether the desktop is waiting for host onboarding.', reason: 'The first-run workflow manages this flag.' },
   hostZoom: { description: 'Host window zoom percentage.', choices: HOST_ZOOM_LEVELS },
   showRoomQr: { description: 'Show the Live Queue QR code when a room is online.' },
@@ -49,7 +51,7 @@ const descriptions = {
   bumperResumeEnabled: { description: 'Resume a bumper track from its last played position instead of restarting it.' },
   bumperFadeMs: { description: 'Automatic bumper fade duration in milliseconds.', minimum: 500, maximum: 1700 },
   bumperFadeOutMs: { description: 'Bumper fade-out duration in milliseconds. Zero stops instantly.', minimum: 0, maximum: 1700 },
-  boothName: { description: 'Public show or host name displayed on the singer screen.' },
+  boothName: { description: 'Public show or host name displayed on the singer screen. Multiple computers can use the same display name.' },
   displayLogoSize: { description: 'Singer-screen logo size percentage.', minimum: 10, maximum: 85 },
   displayLogoPosition: { description: 'Singer-screen logo location.', choices: LOGO_POSITIONS.map(position => position.id) },
   bannerEnabled: { description: 'Show the message banner on the singer screen.' },

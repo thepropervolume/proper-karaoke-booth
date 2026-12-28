@@ -21,6 +21,7 @@ import { SingerBrandingSettings } from './SingerBrandingSettings';
 import { QueueDisplayActions, SingerDisplayActions, SingerIntermissionSettings, SingerQueueDisplaySettings } from './SingerQueueSettings';
 import { SettingsHelp } from './SettingsHelp';
 import { LiveQueuePreferenceActions } from './LiveQueuePreferenceActions';
+import { LiveQueueAdvancedOptions } from './LiveQueueAdvancedOptions';
 import { Tooltip } from './Tooltip';
 import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
@@ -333,9 +334,12 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               <input id="future-requests-limit" type="number" min="0" max="50" step="1" required value={draft.maxFutureRequestsPerSinger} onChange={event => setDraft({ ...draft, maxFutureRequestsPerSinger: event.target.valueAsNumber })} />
             </div>
           </> },
-        { title: 'Live Queue', keywords: 'enable live queue remote queueing internet room discover nearby mobile guest invitation access QR code image', controls: <>
+        { title: 'Live Queue', keywords: 'enable live queue remote queueing internet room discover nearby mobile guest invitation access QR code image auto startup launch smart recovery reconnect crash restart advanced', controls: <>
           <LiveQueuePreferenceActions bridge={window.tpv.internetSessions} />
-          <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
+          <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" autoCapitalize="none" spellCheck={false}
+            aria-describedby="host-handle-help" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
+          <p id="host-handle-help" className="muted">Use this code for your next internet room. An open room keeps its current address. Availability is checked when the room opens. Your DJ or brand display name can be shared by multiple computers.</p>
+          <LiveQueueAdvancedOptions value={draft} onChange={patch => setDraft({ ...draft, ...patch })} />
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show Live Queue QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
           <div className="settings-field">
             <div className="settings-control-help"><label htmlFor="room-qr-destination">Custom QR destination</label>

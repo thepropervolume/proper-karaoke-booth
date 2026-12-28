@@ -1391,7 +1391,8 @@ function App() {
           </button>}
         </div>
         <div hidden={actualLiveQueueView !== 'room'}>
-          <InternetSessionPanel bridge={window.tpv.internetSessions} />
+          <InternetSessionPanel bridge={window.tpv.internetSessions} preferences={settings}
+            onSavePreferences={async patch => setSettings(await window.tpv.saveSettings(patch))} />
           <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
             onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
         </div>

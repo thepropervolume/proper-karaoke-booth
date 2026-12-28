@@ -36,7 +36,7 @@ test('CLI discovers one profile, returns JSON snapshots and uses only advertised
 
 test('CLI room commands use the authenticated host API and enforce exact arguments', async () => {
   const commands: ControlRoomAction[] = [];
-  const status: ControlRoomStatus = { available: true, state: 'stopped', slug: null, suggestedSlug: 'qa-room', joinUrl: null, message: '' };
+  const status: ControlRoomStatus = { available: true, state: 'stopped', slug: null, suggestedSlug: 'qa-room', joinUrl: null, message: '', recoveryAvailable: false, recoveryExpiresAt: null };
   await serverFixture(async (_server, _discovery, profile) => {
     const invoke = async (args: string[]) => {
       let stdout = '';

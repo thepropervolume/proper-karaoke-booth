@@ -304,6 +304,7 @@ contextBridge.exposeInMainWorld('tpv', {
     status:()=>ipcRenderer.invoke('host:internet-status'),
     start:(input:unknown)=>ipcRenderer.invoke('host:internet-start',input),
     toggle:()=>ipcRenderer.invoke('host:internet-toggle'),
+    resume:()=>ipcRenderer.invoke('host:internet-resume'),
     chooseConnectionFile: () => ipcRenderer.invoke('host:internet-choose-connection'),
     stop:()=>ipcRenderer.invoke('host:internet-stop'),
     copyLink:()=>ipcRenderer.invoke('host:internet-copy'),

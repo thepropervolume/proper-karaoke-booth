@@ -43,6 +43,30 @@ test('the saved Live Queue code survives reopening preferences and keeps the ori
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('Live Queue startup and recovery remain off for existing profiles and persist only explicit Boolean choices', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-room-recovery-settings-'));
+  const path = join(directory, 'settings.json');
+  try {
+    writeFileSync(path, JSON.stringify({ hostHandle: 'my-karaoke' }));
+    let current = readSettings(path);
+    assert.equal(current.autoEnableLiveQueue, false);
+    assert.equal(current.smartLiveQueueRecovery, false);
+    current = writeSettings(path, { ...current, autoEnableLiveQueue: true, smartLiveQueueRecovery: true });
+    assert.equal(readSettings(path).autoEnableLiveQueue, true);
+    assert.equal(readSettings(path).smartLiveQueueRecovery, true);
+    const before = readFileSync(path, 'utf8');
+    for (const key of ['autoEnableLiveQueue', 'smartLiveQueueRecovery']) {
+      for (const value of [null, 0, 1, 'true', [], {}]) {
+        assert.throws(() => writeSettings(path, { ...current, [key]: value }), /Live Queue startup and recovery/);
+        assert.equal(readFileSync(path, 'utf8'), before);
+      }
+    }
+    writeSettings(path, { ...current, autoEnableLiveQueue: false, smartLiveQueueRecovery: false });
+    assert.equal(readSettings(path).autoEnableLiveQueue, false);
+    assert.equal(readSettings(path).smartLiveQueueRecovery, false);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('custom library columns persist while older settings get defaults', () => {
   const directory = mkdtempSync(join(tmpdir(), 'tpv-library-columns-'));
   const path = join(directory, 'settings.json');

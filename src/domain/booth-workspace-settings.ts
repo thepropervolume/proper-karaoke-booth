@@ -12,13 +12,16 @@ export type HostZoom = (typeof HOST_ZOOM_LEVELS)[number];
 export type BoothWorkspaceSettings = {
   hostHandle: string;
   liveQueueRoomCode: string;
+  autoEnableLiveQueue: boolean;
+  smartLiveQueueRecovery: boolean;
   hostSetupPending: boolean;
   hostZoom: HostZoom;
   showRoomQr: boolean;
   roomQrUrl: string;
 };
 export const DEFAULT_BOOTH_WORKSPACE: BoothWorkspaceSettings = {
-  hostHandle: '', liveQueueRoomCode: '', hostSetupPending: false, hostZoom: 100, showRoomQr: true, roomQrUrl: '',
+  hostHandle: '', liveQueueRoomCode: '', autoEnableLiveQueue: false, smartLiveQueueRecovery: false,
+  hostSetupPending: false, hostZoom: 100, showRoomQr: true, roomQrUrl: '',
 };
 
 export function publicRoomUrl(value: string): string | null {
@@ -35,6 +38,8 @@ export function validateBoothWorkspace(value: Record<string, unknown>): void {
     throw new Error('Choose a host handle with 3–48 lowercase letters, numbers and internal hyphens.');
   if (value.liveQueueRoomCode !== '' && validateSessionSlug(value.liveQueueRoomCode))
     throw new Error('Invalid saved Live Queue room code.');
+  if (typeof value.autoEnableLiveQueue !== 'boolean' || typeof value.smartLiveQueueRecovery !== 'boolean')
+    throw new Error('Live Queue startup and recovery options must be true or false.');
   if (typeof value.hostZoom !== 'number' || !HOST_ZOOM_LEVELS.includes(value.hostZoom as HostZoom))
     throw new Error('Choose a supported host zoom between 80% and 140%.');
   if (typeof value.showRoomQr !== 'boolean' || typeof value.roomQrUrl !== 'string' || value.roomQrUrl !== '' && !publicRoomUrl(value.roomQrUrl))
