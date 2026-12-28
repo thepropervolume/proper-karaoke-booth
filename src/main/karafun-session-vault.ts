@@ -38,7 +38,7 @@ function parse(value: unknown): KaraFunRememberedSession {
   return { sessionKey: record.sessionKey, accountScope: record.accountScope, ...(record.clientId === undefined ? {} : { clientId: record.clientId }) };
 }
 
-async function systemCipher(): Promise<KaraFunVaultCipher> {
+export async function systemSecretCipher(): Promise<KaraFunVaultCipher> {
   const { safeStorage } = await import('electron');
   return {
     available: async () => {
@@ -62,7 +62,7 @@ export class ProtectedProviderVault<T extends { accountScope: string }> {
     const task = this.tail.then(operation, operation); this.tail = task.catch(() => {}); return task;
   }
   private async cipher(): Promise<KaraFunVaultCipher> {
-    try { const cipher = await (this.dependencies.cipher ?? systemCipher)(); if (!await cipher.available()) throw new KaraFunSessionVaultError('unavailable'); return cipher; }
+    try { const cipher = await (this.dependencies.cipher ?? systemSecretCipher)(); if (!await cipher.available()) throw new KaraFunSessionVaultError('unavailable'); return cipher; }
     catch { throw new KaraFunSessionVaultError('unavailable'); }
   }
   private async read(): Promise<{ bytes: Buffer; identity: Stats } | null> {

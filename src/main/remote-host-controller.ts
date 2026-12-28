@@ -37,9 +37,12 @@ export class RemoteHostController {
   running(): boolean { return !!this.pending || !!this.transport || !!this.closing; }
   status(): RemoteHostSettingsStatus {
     return { username: this.credentials.username(), url: this.url, interfaces: interfaces(),
+      ...(this.credentials.canRevealPassword() && { canRevealPassword: true }),
       certificate: this.files.certificate ? basename(this.files.certificate) : '',
       privateKey: this.files.privateKey ? basename(this.files.privateKey) : '' };
   }
+
+  revealPassword(): Promise<string> { return this.credentials.revealPassword(); }
 
   async setCredentials(input: unknown): Promise<RemoteHostSettingsStatus> {
     await this.credentials.save(input);

@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type IconName = 'search' | 'display' | 'singer-display' | 'queue-display' | 'satellite' | 'bumper' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume' | 'megaphone';
+export type IconName = 'search' | 'display' | 'singer-display' | 'queue-display' | 'satellite' | 'bumper' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume' | 'megaphone' | 'eye' | 'eye-off';
 
 /** Decorative icons: the containing control supplies an accessible name. */
 export function Icon({ name }: { name: IconName }) {
@@ -44,6 +44,8 @@ export function Icon({ name }: { name: IconName }) {
     check: <path d="m4.5 12.5 5 5 10-11" />,
     warning: <><path d="M12 3 2.5 20h19z" /><path d="M12 9v5M12 17.2v.1" /></>,
     info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.2v.1" /></>,
+    eye: <><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z" /><circle cx="12" cy="12" r="2.5" /></>,
+    'eye-off': <><path d="M3 3l18 18M9 6.4a12 12 0 0 1 3-.4c6.4 0 10 6 10 6a13.8 13.8 0 0 1-2.3 2.6M15.6 17.3c-1.1.5-2.3.7-3.6.7-6.4 0-10-6-10-6a13.6 13.6 0 0 1 3.3-3.5" /></>,
   };
   return <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }

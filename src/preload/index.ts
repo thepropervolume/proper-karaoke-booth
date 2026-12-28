@@ -80,10 +80,12 @@ contextBridge.exposeInMainWorld('tpv', {
   remoteHostController: {
     status: () => ipcRenderer.invoke('host:remote-controller-status'),
     setCredentials: (input: unknown) => ipcRenderer.invoke('host:remote-controller-credentials', input),
+    revealPassword: () => ipcRenderer.invoke('host:remote-controller-reveal-password'),
     chooseFile: (kind: unknown) => ipcRenderer.invoke('host:remote-controller-file', kind),
     start: (input: unknown) => ipcRenderer.invoke('host:remote-controller-start', input),
     stop: () => ipcRenderer.invoke('host:remote-controller-stop'),
     open: () => ipcRenderer.invoke('host:remote-controller-open'),
+    copyUrl: () => ipcRenderer.invoke('host:remote-controller-copy-url'),
   },
   showControlDocumentation: () => ipcRenderer.invoke('host:control-documentation'),
   installControlCli: () => ipcRenderer.invoke('host:install-control-cli'),

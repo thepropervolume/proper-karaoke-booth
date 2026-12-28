@@ -2,15 +2,18 @@ import { performerIds } from './performers';
 import { orderedFuture, type ShowState, type SongRequest } from './index';
 import type { RotationMode } from './settings';
 
-export type RemoteHostSettingsStatus = { username: string; url: string | null; interfaces: string[]; certificate: string; privateKey: string };
+export const MIN_CONTROLLER_PASSWORD_LENGTH = 4;
+export type RemoteHostSettingsStatus = { username: string; url: string | null; interfaces: string[]; certificate: string; privateKey: string; canRevealPassword?: true };
 export type RemoteHostStart = { address: string; hostname: string; port: number };
 export type RemoteHostSettingsBridge = {
   status(): Promise<RemoteHostSettingsStatus>;
   setCredentials(input: { username: string; password: string }): Promise<RemoteHostSettingsStatus>;
+  revealPassword(): Promise<string>;
   chooseFile(kind: 'certificate' | 'privateKey'): Promise<RemoteHostSettingsStatus>;
   start(input: RemoteHostStart): Promise<RemoteHostSettingsStatus>;
   stop(): Promise<RemoteHostSettingsStatus>;
   open(): Promise<void>;
+  copyUrl(): Promise<void>;
 };
 
 export type HostControllerAction = 'play-pause' | 'stop' | 'skip' | 'approve' | 'decline';

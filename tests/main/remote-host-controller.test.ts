@@ -84,3 +84,32 @@ test('the global sign-in survives a restart without storing the password', async
   await restored.save({ username: 'admin', password: 'replacement-test-password!' });
   assert.equal(await restored.authenticate('demo', password), false);
 });
+
+test('a four-character controller password can be displayed through secure storage after a restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'karabooth-remote-reveal-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'controller.json');
+  const password = 'demo';
+  const sealed = Buffer.from('opaque-protected-fixture');
+  let available = true;
+  const cipher = async () => ({
+    available: async () => available,
+    encrypt: async (value: string) => { assert.equal(value, password); return sealed; },
+    decrypt: async (value: Buffer) => { assert.deepEqual(value, sealed); return { result: password }; },
+  });
+  const credentials = new RemoteHostCredentials(path, cipher);
+  await assert.rejects(credentials.save({ username: 'dj', password: 'abc' }), /at least 4/);
+  await credentials.save({ username: 'dj', password });
+  assert.ok(!(await readFile(path, 'utf8')).includes(password));
+  const reopened = new RemoteHostCredentials(path, cipher);
+  await reopened.load();
+  assert.equal(reopened.canRevealPassword(), true);
+  assert.equal(await reopened.authenticate('dj', password), true);
+  assert.equal(await reopened.revealPassword(), password);
+  available = false;
+  await assert.rejects(reopened.revealPassword(), /unavailable/);
+  assert.equal(await reopened.authenticate('dj', password), true);
+  await reopened.save({ username: 'dj', password: 'other-password' });
+  assert.equal(reopened.canRevealPassword(), false);
+  await assert.rejects(reopened.revealPassword(), /cannot be displayed/);
+});

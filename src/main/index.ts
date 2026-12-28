@@ -4779,6 +4779,7 @@ else {
   });
   ipcMain.handle('host:remote-controller-status', event => { guardHost(event.sender.id); return remoteController.status(); });
   ipcMain.handle('host:remote-controller-credentials', (event, input: unknown) => { guardHost(event.sender.id); return remoteController.setCredentials(input); });
+  ipcMain.handle('host:remote-controller-reveal-password', event => { guardHost(event.sender.id); return remoteController.revealPassword(); });
   ipcMain.handle('host:remote-controller-file', (event, kind: unknown) => { guardHost(event.sender.id); return remoteController.chooseFile(kind); });
   ipcMain.handle('host:remote-controller-start', (event, input: unknown) => {
     guardHost(event.sender.id);
@@ -4791,6 +4792,12 @@ else {
     const { url } = remoteController.status();
     if (!url) throw new Error('Start the host controller first.');
     return shell.openExternal(url);
+  });
+  ipcMain.handle('host:remote-controller-copy-url', event => {
+    guardHost(event.sender.id);
+    const { url } = remoteController.status();
+    if (!url) throw new Error('Start the host controller first.');
+    clipboard.writeText(url);
   });
   ipcMain.handle('host:remote-status', event => { guardHost(event.sender.id); return remoteHost.status(); });
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});

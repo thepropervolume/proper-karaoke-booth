@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { canonicalAccountEmail } from '../domain/account-email';
-import type { RemoteHostSettingsBridge, RemoteHostSettingsStatus } from '../domain/remote-host-controller';
+import { MIN_CONTROLLER_PASSWORD_LENGTH, type RemoteHostSettingsBridge, type RemoteHostSettingsStatus } from '../domain/remote-host-controller';
 import { mobileCoHostRoomLink, validateSessionSlug, type InternetSessionBridge, type InternetSessionStatus } from '../remote/internet-session-control';
 import { SettingsHelp } from './SettingsHelp';
+import { Icon } from './Icon';
 import './remote-host-settings.scss';
 
 export function RemoteHostSettings({ bridge, room, onManageLiveQueue, onManageCoHosts }: {
@@ -130,12 +131,23 @@ function PrivateNetworkControllerSettings({ bridge }: { bridge: RemoteHostSettin
   const [status, setStatus] = useState<RemoteHostSettingsStatus | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [savedPassword, setSavedPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [address, setAddress] = useState('');
   const [hostname, setHostname] = useState('');
   const [port, setPort] = useState('8444');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
+  const [revealing, setRevealing] = useState(false);
+  const revealAttempt = useRef(0);
+
+  function hidePassword() {
+    ++revealAttempt.current;
+    setPasswordVisible(false);
+    setSavedPassword('');
+    setRevealing(false);
+  }
 
   useEffect(() => {
     let active = true;
@@ -146,6 +158,11 @@ function PrivateNetworkControllerSettings({ bridge }: { bridge: RemoteHostSettin
     }).catch(() => { if (active) { setMessage('Could not read controller settings.'); setFailed(true); } });
     return () => { active = false; };
   }, [bridge]);
+  useEffect(() => {
+    const hide = () => hidePassword();
+    window.addEventListener('blur', hide);
+    return () => { ++revealAttempt.current; window.removeEventListener('blur', hide); };
+  }, []);
 
   async function run(operation: () => Promise<RemoteHostSettingsStatus>, success = '') {
     if (busy) return;
@@ -161,25 +178,61 @@ function PrivateNetworkControllerSettings({ bridge }: { bridge: RemoteHostSettin
     } finally { setBusy(false); }
   }
 
+  async function togglePassword() {
+    if (revealing) return;
+    if (passwordVisible) { hidePassword(); return; }
+    if (password) { setPasswordVisible(true); return; }
+    const attempt = ++revealAttempt.current;
+    setRevealing(true);
+    try {
+      const value = await bridge.revealPassword();
+      if (attempt !== revealAttempt.current) return;
+      setSavedPassword(value);
+      setPasswordVisible(true);
+    } catch {
+      if (attempt === revealAttempt.current) {
+        setFailed(true);
+        setMessage('Could not display the saved password. You can save a new password.');
+      }
+    } finally {
+      if (attempt === revealAttempt.current) setRevealing(false);
+    }
+  }
+
   return <>
     <p className="muted">Control playback and approve song requests from a browser on your private network.</p>
     <label>Host username<input value={username} autoComplete="off" maxLength={64} onChange={event => setUsername(event.currentTarget.value)} /></label>
-    <label>New host password<input type="password" value={password} autoComplete="new-password" maxLength={256}
-      onChange={event => setPassword(event.currentTarget.value)} /></label>
+    <div className="settings-remote-host__password" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) hidePassword();
+    }}>
+      <label htmlFor="private-controller-password">Host password</label>
+      <div>
+        <input id="private-controller-password" type={passwordVisible ? 'text' : 'password'} value={password || savedPassword}
+          autoComplete="new-password" maxLength={256} spellCheck={false}
+          onChange={event => { ++revealAttempt.current; setRevealing(false); setSavedPassword(''); setPassword(event.currentTarget.value); }} />
+        <button type="button" className="icon-button" aria-label={passwordVisible ? 'Hide controller password' : 'Show controller password'}
+          aria-pressed={passwordVisible} aria-busy={revealing} disabled={!password && !status?.canRevealPassword}
+          onClick={() => void togglePassword()}><Icon name={passwordVisible ? 'eye-off' : 'eye'} /></button>
+      </div>
+    </div>
     <div className="settings-inline-help">
-      <button type="button" disabled={busy || !username.trim() || password.length < 12} onClick={() => void run(async () => {
+      <button type="button" disabled={busy || !username.trim() || [...password].length < MIN_CONTROLLER_PASSWORD_LENGTH} onClick={() => void run(async () => {
         const result = await bridge.setCredentials({ username, password });
         setPassword('');
+        hidePassword();
         return result;
       }, 'Sign-in saved. Remote browsers need to sign in again.')}>Save Host Sign-In</button>
-      <SettingsHelp label="Host sign-in help" text="Choose a password of at least 12 characters. Saving applies immediately on this computer and signs out existing controller sessions." />
+      <SettingsHelp label="Host sign-in help" text={`Choose at least ${MIN_CONTROLLER_PASSWORD_LENGTH} characters. Saving signs out controller sessions. Saved passwords can be displayed when secure device storage is available.`} />
     </div>
     {status?.url ? <>
       <p><strong>Controller URL</strong> <code>{status.url}</code></p>
       <div className="settings-inline-help">
+        <button type="button" disabled={busy} onClick={() => void bridge.copyUrl().then(() => {
+          setFailed(false); setMessage('Controller URL copied.');
+        }).catch(() => { setFailed(true); setMessage('Could not copy the controller URL.'); })}>Copy Controller URL</button>
         <button type="button" disabled={busy} onClick={() => void bridge.open().catch(() => {
           setFailed(true); setMessage('Could not open the controller in your browser.');
-        })}>Open Controller</button>
+        })}>View Live Controller</button>
         <button type="button" disabled={busy} onClick={() => void run(bridge.stop, 'Remote host controller stopped.')}>Stop Controller</button>
       </div>
     </> : <>

@@ -12,6 +12,15 @@
   font-size: .95rem;
 }
 .settings-remote-host__local { margin-block-start: .5rem; }
+.settings-remote-host__password { display: grid; gap: .35rem; }
+.settings-remote-host__password > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .4rem;
+  align-items: center;
+}
+.settings-remote-host__password input { min-width: 0; width: 100%; }
+.settings-remote-host__password button { min-width: 40px; min-height: 40px; }
 
 .settings-remote-host__cohosts {
   display: grid;
