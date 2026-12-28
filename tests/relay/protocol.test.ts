@@ -147,6 +147,8 @@ test('guest pitch and tempo are validated on request and negotiated only for new
   assert.equal(parseGuestSnapshot(projectGuestResponse('snapshot', 200, capable)?.body).requestAdjustments, true);
   assert.equal(parseGuestSnapshot(projectGuestResponse('snapshot', 200, capable, true, true, true, true, false)?.body).requestAdjustments, undefined);
   assert.throws(() => parseGuestSnapshot({ ...snapshot, requestAdjustments: 'true' }));
+  assert.throws(() => parseGuestSnapshot({ ...snapshot, requestAdjustmentsAllSources: true }));
+  assert.throws(() => parseGuestSnapshot({ ...capable, requestAdjustmentsAllSources: false }));
 });
 
 test('paid catalog availability is a bounded optional subset negotiated by guests', () => {

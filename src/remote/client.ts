@@ -8,7 +8,8 @@ import type { SongInvitationMode, SongOfferBoard, SongOfferInput } from '../doma
 import type { RoomModerationCommand, RoomModerationReply } from '../domain/room-moderation';
 import type { GuestStage } from '../domain/guest-stage';
 import { prepareGuestCatalogQuery, type GuestCatalogOrder } from '../domain/guest-catalog-search';
-import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
+import { isSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
+import { roomSupportsRequestAdjustments } from './request-adjustments';
 import type { GuestSongMetadata } from '../domain/guest-song-metadata';
 import type { CoHostCommand, CoHostReply } from '../domain/cohost';
 import { cleanRemoteSingerName, remoteSingerNameKey } from '../domain/remote-singer-identity';
@@ -18,7 +19,7 @@ import type { SingerInboxEvent } from '../domain/singer-inbox';
 export type Song = { id: string; title: string; artist: string; source?: SourceId; recordingId?: RecordingKey; metadata?: GuestSongMetadata };
 export type GuestSnapshot = { showId: string; hostEpoch: string; revision: number; singerId: string; singerName: string; roomBrand?: string; singerProfileSlug?: string;
   unavailableUntilMs?: number; serverNowMs?: number; applauseEnabled?: boolean; applauseCredits?: number; points?: number; photoEnabled?: boolean; sources?: SourceId[]; catalog: Song[]; catalogNextOffset: number | null; requestsTruncated?: boolean;
-  stage?: GuestStage; songOffersEnabled?: boolean; songInvitationsEnabled?: true; requestAdjustments?: true; subscribedSources?: SubscribedCatalogSource[];
+  stage?: GuestStage; songOffersEnabled?: boolean; songInvitationsEnabled?: true; requestAdjustments?: true; requestAdjustmentsAllSources?: true; subscribedSources?: SubscribedCatalogSource[];
   catalogOrder?: GuestCatalogOrder; catalogVersion?: string; catalogSourceFilter?: true; roomRules?: GuestRoomRules; photoReviewRequired?: true; photoLive?: true;
   singerInbox?: SingerInboxEvent[];
   requests: { id: string; versionId: string; status: RequestStatus; title?: string; artist?: string }[] };
@@ -555,7 +556,7 @@ export class SingerClient {
       return false;
     }
     if (adjustments !== undefined) {
-      if (!snapshot.requestAdjustments || !supportsSingerRequestAdjustments(song.source, song.metadata?.requestAdjustmentsUnavailable)) {
+      if (!roomSupportsRequestAdjustments(snapshot, song.source, song.metadata?.requestAdjustmentsUnavailable)) {
         this.emit(listener, { message: 'Key and tempo changes are unavailable for this recording.' });
         return false;
       }

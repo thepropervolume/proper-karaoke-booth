@@ -13,7 +13,7 @@ import { RemoteRelayScope } from '../../src/main/remote-relay-scope';
 import { createRelayGuestHandler } from '../../src/main/remote-relay-http';
 import { createSingerStaticHandler } from '../../src/main/remote-static';
 import { Store } from '../../src/main/store';
-import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../../src/shared/track-adjustments';
+import { GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER, GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../../src/shared/track-adjustments';
 import { ROOM_PROFILE_LINKS_HEADER } from '../../src/domain/room-profile-links';
 
 const cert = readFileSync('tests/fixtures/tls/test-only.crt'), key = readFileSync('tests/fixtures/tls/test-only.key');
@@ -29,7 +29,9 @@ test('real relay guest router enforces scope, origin, authorization and durable 
   const store = new Store<ShowState>(':memory:');
   let state = createInitialState('show-00001', 'epoch-0001');
   state.versions.push({ id: 'version-clean', title: 'Song', artist: 'Artist', rating: 'clean' }); store.save(state);
-  const queue = store.openRemoteQueue(() => ({ ...DEFAULT_SETTINGS, boothName: '  Example DJ  ' }), value => { state = value; });
+  let allSourceAdjustments: true | undefined;
+  const queue = store.openRemoteQueue(() => ({ ...DEFAULT_SETTINGS, boothName: '  Example DJ  ',
+    requestAdjustmentsAllSources: allSourceAdjustments }), value => { state = value; });
   const lanInvite = queue.createInvitation(60000), lan = queue.join(lanInvite, 'lan-join-0001', secret(), 'Lan Singer', 0);
   let guestUpdates = 0, missingUpdates = 0;
   const relay = new RemoteRelayScope(queue, { guests: () => { guestUpdates++; }, missing: () => { missingUpdates++; } });
@@ -78,6 +80,18 @@ test('real relay guest router enforces scope, origin, authorization and durable 
     assert.equal(branded.profileLinks, undefined);
     const snap = JSON.parse((await call('/api/v1/snapshot', {}, { ...auth, [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1' })).text);
     assert.equal(snap.requestAdjustments, true);
+    assert.equal(snap.requestAdjustmentsAllSources, undefined);
+    const adjustmentHeaders = { ...auth, [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1', [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1' };
+    const requestSnapshot = async (headers: Record<string, string>) => {
+      const result = await call('/api/v1/snapshot', {}, headers);
+      assert.equal(result.status, 200);
+      return JSON.parse(result.text);
+    };
+    assert.equal((await requestSnapshot(adjustmentHeaders)).requestAdjustmentsAllSources, undefined);
+    allSourceAdjustments = true;
+    assert.equal((await requestSnapshot(adjustmentHeaders)).requestAdjustmentsAllSources, true);
+    assert.equal((await requestSnapshot({ ...auth, [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1' })).requestAdjustmentsAllSources, undefined);
+    assert.equal((await requestSnapshot({ ...auth, [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1' })).requestAdjustmentsAllSources, undefined);
     const song = { commandId: 'relay-command-1', showId: snap.showId, hostEpoch: snap.hostEpoch, expectedRevision: snap.revision,
       versionId: 'version-clean', adjustments: { key: 2, tempo: 95 } };
     assert.equal(JSON.parse((await call('/api/v1/request', { command: song }, auth)).text).code, 'ROOM_RULES_REQUIRED');

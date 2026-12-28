@@ -9,6 +9,7 @@ export const TRACK_ADJUSTMENT_LIMITS = {
 
 export type SingerRequestAdjustments = Partial<Record<TrackAdjustmentKind, number>>;
 export const GUEST_REQUEST_ADJUSTMENTS_HEADER = 'x-tpv-guest-request-adjustments';
+export const GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER = 'x-tpv-guest-request-adjustments-all-sources';
 
 export function isTrackAdjustmentValue(kind: TrackAdjustmentKind, value: unknown): value is number {
   const { min, max, step } = TRACK_ADJUSTMENT_LIMITS[kind];

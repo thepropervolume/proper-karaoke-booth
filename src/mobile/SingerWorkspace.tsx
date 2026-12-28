@@ -66,7 +66,8 @@ import { SingerVibeSetting, type SingerVibe, type SingerAppearance } from './Sin
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 import { saveAccountName, type MobileAccount, type SignedInAccount } from './account';
 import { useAndroidSingerBack, useSingerNavigation, type SingerDrawer, type SingerScreen } from './singer-navigation';
-import { supportsSingerRequestAdjustments, TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
+import { TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
+import { roomSupportsRequestAdjustments } from '../remote/request-adjustments';
 import '@fontsource/nunito-sans/latin-400.css';
 import '@fontsource/nunito-sans/latin-500.css';
 import '@fontsource/nunito-sans/latin-700.css';
@@ -1092,16 +1093,16 @@ export function SingerWorkspace({
   const sheetCanQueue = !!sheetSong;
   const preferencesApplied = useRef<{ sheet: Sheet; songId: string; edited: boolean } | undefined>(undefined);
   const adjustmentWrite = useRef(0);
+  const supportsRequestAdjustments = roomSupportsRequestAdjustments(snapshot, sheetSong?.source, sheetSong?.metadata?.requestAdjustmentsUnavailable);
   useEffect(() => {
     if (sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
     if (preferencesApplied.current?.sheet !== sheet || preferencesApplied.current.songId !== sheetSong.id)
       preferencesApplied.current = { sheet, songId: sheetSong.id, edited: false };
-    if (preferencesApplied.current.edited || !snapshot?.requestAdjustments || !supportsSingerRequestAdjustments(sheetSong.source, sheetSong.metadata?.requestAdjustmentsUnavailable)) return;
+    if (preferencesApplied.current.edited || !supportsRequestAdjustments) return;
     const preference = findSongPreference(book.data, saveRecording(sheetSong));
     setRequestKey(preference?.key); setRequestTempo(preference?.tempo);
-  }, [sheet, sheetSong?.id, snapshot?.requestAdjustments, book.data.preferences, account, accountBook.ready]);
-  const canAdjustRequest = !kiosk && roomLive && !!snapshot?.requestAdjustments && sheetCanQueue &&
-    supportsSingerRequestAdjustments(sheetSong?.source, sheetSong?.metadata?.requestAdjustmentsUnavailable);
+  }, [sheet, sheetSong?.id, supportsRequestAdjustments, book.data.preferences, account, accountBook.ready]);
+  const canAdjustRequest = !kiosk && roomLive && sheetCanQueue && supportsRequestAdjustments;
   function rememberAdjustment(key: number | undefined, tempo: number | undefined) {
     if (!canAdjustRequest || !detailRecording || sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
     const nextKey = key === 0 ? undefined : key;

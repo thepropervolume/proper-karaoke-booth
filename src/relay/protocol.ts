@@ -228,7 +228,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
   includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true,
-  includeCatalogSourceFilter = true, includeSongInvitations = true, includeSingerInbox = true): GuestResponse | null {
+  includeCatalogSourceFilter = true, includeSongInvitations = true, includeSingerInbox = true, includeAllSourceAdjustments = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -315,6 +315,8 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(includeSongInvitations && includeSongOffers && input.songOffersEnabled === true && input.songInvitationsEnabled === true
             ? { songInvitationsEnabled: true } : {}),
           ...(includeAdjustments && input.requestAdjustments === true ? { requestAdjustments: true } : {}),
+          ...(includeAdjustments && includeAllSourceAdjustments && input.requestAdjustments === true && input.requestAdjustmentsAllSources === true
+            ? { requestAdjustmentsAllSources: true } : {}),
           ...(input.unavailableUntilMs === undefined ? {} : { unavailableUntilMs: input.unavailableUntilMs }),
           ...(input.serverNowMs === undefined ? {} : { serverNowMs: input.serverNowMs }),
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),

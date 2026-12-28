@@ -799,6 +799,41 @@ test('independent song reference lookup preserves the visible search and enables
   assert.equal(await client.request(visible.id, listen), true, 'The ordinary visible search is still actionable.');
 });
 
+test('queue requests respect all-source capability changes and per-recording limits', async () => {
+  const transport = fake();
+  let allSources: true | undefined;
+  const local: Song = { id: 'song-local', title: 'Local track', artist: 'Fixture', source: 'local' };
+  const karaFun: Song = { id: 'song-kf', title: 'KaraFun track', artist: 'Fixture', source: 'karafun' };
+  const partyTyme: Song = { id: 'song-pt', title: 'Party Tyme track', artist: 'Fixture', source: 'partytyme' };
+  const restricted: Song = { id: 'song-restricted', title: 'Restricted track', artist: 'Fixture', source: 'local',
+    metadata: { requestAdjustmentsUnavailable: true } };
+  transport.snapshot = async () => ({ ...show(), requestAdjustments: true, requestAdjustmentsAllSources: allSources,
+    sources: ['local', 'karafun', 'partytyme'], subscribedSources: ['karafun', 'partytyme'], catalog: [local, karaFun, partyTyme, restricted] });
+  const sent: { versionId: string; adjustments?: unknown }[] = [];
+  transport.submit = async (_, { versionId, adjustments }) => {
+    sent.push({ versionId, adjustments });
+    return { ok: true, revision: 4 };
+  };
+  const client = new SingerClient(transport, 'invite', secrets());
+  await client.join('Sam', listen);
+  const adjustments = { key: -2, tempo: 105 };
+  assert.equal(await client.request(karaFun.id, listen, adjustments), false);
+  assert.equal(await client.request(local.id, listen, adjustments), true);
+  allSources = true;
+  await client.refresh(listen);
+  assert.equal(await client.request(karaFun.id, listen, adjustments), true);
+  assert.equal(await client.request(partyTyme.id, listen, adjustments), true);
+  assert.equal(await client.request(restricted.id, listen, adjustments), false);
+  allSources = undefined;
+  await client.refresh(listen);
+  assert.equal(await client.request(partyTyme.id, listen, adjustments), false);
+  assert.equal(await client.request(partyTyme.id, listen), true);
+  assert.deepEqual(sent, [
+    { versionId: local.id, adjustments }, { versionId: karaFun.id, adjustments },
+    { versionId: partyTyme.id, adjustments }, { versionId: partyTyme.id, adjustments: undefined },
+  ]);
+});
+
 test('a reference lookup filters unsubscribed providers and revocation fences previously granted and late results', async () => {
   const transport = fake();
   let subscribedSources: GuestSnapshot['subscribedSources'] = ['karafun'];

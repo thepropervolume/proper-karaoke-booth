@@ -6,7 +6,7 @@ import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, parseGu
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { JoinRevisionConflict, RemoteSingerNameConflict, type RemoteQueue } from './remote-queue';
 import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
-import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
+import { GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER, GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { isRelaySecret } from '../relay/protocol';
 import { isRoomRulesVersion, ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER } from '../domain/room-rules';
@@ -97,9 +97,10 @@ export function createGuestApiHandler(authority: GuestAuthority) {
           const roomRules = request.headers[ROOM_RULES_CLIENT_HEADER] === '1'
             ? authority.guestRoomRules?.(bearer, undefined, roomRulesVersion) : undefined;
           const hostSnapshot: GuestSnapshot = authority.snapshot(bearer, undefined, undefined, false, request.headers[ROOM_PROFILE_LINKS_HEADER] === '1');
-          const { requestAdjustments, subscribedSources, catalogOrder, catalogVersion, catalogSourceFilter, photoReviewRequired, photoLive, roomBrand,
+          const { requestAdjustments, requestAdjustmentsAllSources, subscribedSources, catalogOrder, catalogVersion, catalogSourceFilter, photoReviewRequired, photoLive, roomBrand,
             songInvitationsEnabled: _invitationCapability, ...snapshot } = hostSnapshot;
           const livePhotos = photoLive && request.headers[PHOTO_LIVE_HEADER] === '1';
+          const includeAdjustments = requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
           result = { ...snapshot,
             ...(roomBrand && request.headers[ROOM_PROFILE_LINKS_HEADER] === '1' ? { roomBrand } : {}),
             ...(authority.notifications && request.headers[SINGER_INBOX_HEADER] === '1' ? { singerInbox: authority.notifications(bearer) } : {}),
@@ -112,7 +113,9 @@ export function createGuestApiHandler(authority: GuestAuthority) {
               request.headers[SONG_INVITATIONS_HEADER] === '1' ? { songInvitationsEnabled: true } : {}),
             ...(livePhotos ? { photoLive: true as const } :
               (photoReviewRequired || photoLive) && request.headers[PHOTO_REVIEW_HEADER] === '1' ? { photoReviewRequired: true as const } : {}),
-            ...(requestAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1' ? { requestAdjustments } : {}) };
+            ...(includeAdjustments ? { requestAdjustments } : {}),
+            ...(includeAdjustments && requestAdjustmentsAllSources === true && request.headers[GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER] === '1'
+              ? { requestAdjustmentsAllSources } : {}) };
           break;
         }
         case '/api/v1/catalog': {

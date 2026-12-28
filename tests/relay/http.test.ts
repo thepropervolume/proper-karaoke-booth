@@ -24,6 +24,7 @@ import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
 import { createInitialState, type ShowState } from '../../src/domain';
+import { GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER, GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../../src/shared/track-adjustments';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, type InternetGuestCall } from '../../src/main/internet-queue-client';
 import { PermanentCoHosts } from '../../src/main/cohost-access';
@@ -41,6 +42,41 @@ test('mobile endpoints remain disabled unless explicitly enabled', async () => f
   assert.equal((await call('/v1/mobile/nearby')).status, 404);
   assert.equal((await call('/')).status, 200);
   assert.equal((await call('/join/legacy-room')).headers.get('location'), '/legacy-room');
+}));
+
+test('internet snapshots exchange all-source adjustments only between compatible peers', async () => fixture(async call => {
+  const { roomId, generation } = await (await call('/v1/relay/host/open', { slug: 'adjustment-room', openId: randomUUID() }, { token })).json();
+  const identity = { roomId, generation };
+  const guest = `/v1/relay/rooms/${roomId}/${generation}/guest/snapshot`;
+  const legacyHeaders = { 'x-tpv-guest-catalog': 'sources', 'x-tpv-guest-rotation': '1', 'x-tpv-song-offers': '1',
+    'x-tpv-guest-song-metadata': '1', 'x-tpv-guest-catalog-order': '1', 'x-tpv-guest-subscribed-catalog': '1',
+    [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1' };
+  const modernHeaders = { ...legacyHeaders, [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1' };
+  const poll = () => call('/v1/relay/host/poll', identity, { token });
+  assert.equal((await poll()).status, 200);
+  const snapshot = async (headers: Record<string, string>, flags: object) => {
+    const pending = call(guest, {}, { origin, token: second, headers });
+    const { requests } = await (await poll()).json();
+    assert.equal(requests.length, 1);
+    const body = { showId: 'show-00001', hostEpoch: 'epoch-0001', singerId: 'singer-0001', singerName: 'Guest',
+      revision: 0, catalog: [], catalogNextOffset: null, requests: [], ...flags };
+    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [
+      { requestId: requests[0].requestId, status: 200, body },
+    ] }, { token })).status, 200);
+    const response = await pending;
+    assert.equal(response.status, 200);
+    return parseGuestSnapshot(await response.json());
+  };
+  const legacy = { requestAdjustments: true };
+  const modern = { ...legacy, requestAdjustmentsAllSources: true };
+  assert.equal((await snapshot(modernHeaders, modern)).requestAdjustmentsAllSources, true);
+  assert.equal((await snapshot(modernHeaders, legacy)).requestAdjustmentsAllSources, undefined);
+  const legacyClient = await snapshot(legacyHeaders, modern);
+  assert.equal(legacyClient.requestAdjustments, true);
+  assert.equal(legacyClient.requestAdjustmentsAllSources, undefined);
+  assert.equal((await snapshot({ [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1' }, modern)).requestAdjustments, undefined);
+  assert.equal((await snapshot({ ...modernHeaders, [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1, 1' }, modern)).requestAdjustmentsAllSources, undefined);
+  assert.equal((await snapshot(modernHeaders, { requestAdjustmentsAllSources: true })).requestAdjustmentsAllSources, undefined);
 }));
 
 test('room rules acknowledgements and screening capability are projected only to supported peers', async () => fixture(async call => {

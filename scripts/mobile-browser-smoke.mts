@@ -93,6 +93,7 @@ let announceIncomingOffer = false;
 let ambiguousStage = false;
 let stageStatus: 'playing' | 'paused' = 'playing';
 let subscribedSources: SubscribedCatalogSource[] | undefined;
+let allSourceAdjustments = false;
 const browser = await chromium.launch({ executablePath: process.env.TPV_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
 const errors: string[] = [], checks: string[] = [];
 const polling = (async () => {
@@ -128,6 +129,7 @@ const polling = (async () => {
             if (subscribedSources) reply.body.subscribedSources = subscribedSources;
             if (announceStage) {
               reply.body.requestAdjustments = true;
+              if (allSourceAdjustments) reply.body.requestAdjustmentsAllSources = true;
               reply.body.songOffersEnabled = true;
               const snapshot = reply.body;
               const current = show.state();
@@ -960,13 +962,49 @@ try {
   const paidSongDetails = singer.getByRole('region', { name: 'KaraFun Recording', exact: true });
   await paidSongDetails.waitFor();
   await exactButton('Add to Queue').waitFor();
+  const karaokeKey = paidSongDetails.getByRole('group', { name: 'Key', exact: true });
+  assert.equal(await karaokeKey.count(), 0);
+  await singer.screenshot({ path: resolve(evidence, 'kara-fun-legacy-host-390.png') });
+  // Force a fresh read even when the preceding snapshot was less than a second ago.
+  const refreshAdjustmentCapability = async () => {
+    const response = singer.waitForResponse(result => result.url().endsWith('/guest/snapshot') && result.ok());
+    await singer.evaluate(() => window.dispatchEvent(new Event('online')));
+    const snapshot = await (await response).json();
+    assert.equal(snapshot.requestAdjustmentsAllSources, allSourceAdjustments ? true : undefined);
+  };
+  allSourceAdjustments = true;
+  await refreshAdjustmentCapability();
+  await karaokeKey.waitFor();
+  await exactButton('Increase key').click();
+  await exactButton('Decrease tempo').click();
+  await paidSongDetails.getByText('+1 st', { exact: true }).waitFor();
+  await paidSongDetails.getByText('95%', { exact: true }).waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'kara-fun-key-tempo-390.png') });
+  allSourceAdjustments = false;
+  await refreshAdjustmentCapability();
+  await karaokeKey.waitFor({ state: 'hidden' });
+  assert.equal(await exactButton('Add to Queue').isEnabled(), true);
+  allSourceAdjustments = true;
   subscribedSources = ['partytyme'];
-  await refreshSearchRoom();
+  await refreshAdjustmentCapability();
   await paidSongDetails.waitFor({ state: 'hidden' });
   assert.equal(await exactButton('KaraFun').count(), 0);
   assert.equal(await songOptions('KaraFun Recording').count(), 0);
   await exactButton('Party Tyme Karaoke').waitFor();
   await songOptions('Party Tyme Recording').waitFor();
+  await singer.setViewportSize({ width: 320, height: 700 });
+  await songOptions('Party Tyme Recording').click();
+  const partyTymeDetails = singer.getByRole('region', { name: 'Party Tyme Recording', exact: true });
+  await partyTymeDetails.getByRole('group', { name: 'Key', exact: true }).waitFor();
+  await partyTymeDetails.getByRole('group', { name: 'Tempo', exact: true }).waitFor();
+  await exactButton('Decrease key').click();
+  await exactButton('Increase tempo').click();
+  await partyTymeDetails.getByText('-1 st', { exact: true }).waitFor();
+  await partyTymeDetails.getByText('105%', { exact: true }).waitFor();
+  await singer.screenshot({ path: resolve(evidence, 'party-tyme-key-tempo-320.png') });
+  await exactButton('Back to Catalog').click();
+  await singer.setViewportSize({ width: 390, height: 844 });
+  checks.push('KaraFun and Party Tyme expose Key and Tempo only with the all-source snapshot capability. A live downgrade removes the controls while ordinary queueing stays available.');
   await singer.getByRole('searchbox').fill('Oasis');
   await songOptions('Room Match 0').waitFor();
   checks.push('Legacy hosts hide both providers. Each paid access flag unlocks only its own provider and revoking access closes an already-open paid song screen.');

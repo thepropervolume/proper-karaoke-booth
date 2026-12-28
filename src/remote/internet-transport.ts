@@ -11,7 +11,7 @@ import { parseRoomModerationReply } from '../domain/room-moderation';
 import { MAX_PHOTO_BODY_BYTES } from '../domain/photo';
 import { INTERNET_QUEUE_ORIGIN, validateSessionSlug } from './internet-session-control';
 import { parseGuestAdmission, parseGuestCatalog, parseGuestJoin, parseGuestJoinConflict, parseGuestOutcome, parseGuestOutcomeLookup, parseGuestSnapshot } from './guest-response';
-import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
+import { GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER, GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { GUEST_QUEUE_MANAGEMENT_HEADER, projectCoHostReply } from '../domain/cohost';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
 import { SINGER_INBOX_HEADER } from '../domain/singer-inbox';
@@ -97,6 +97,7 @@ export function internetGuestTransport(room: InternetSingerRoom, options: { fetc
         if (options.rotation) headers[GUEST_ROTATION_HEADER] = '1';
         headers[SONG_OFFERS_HEADER] = '1';
         headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
+        headers[GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER] = '1';
       }
       if (operation === 'snapshot' || operation === 'song-invitations') headers[SONG_INVITATIONS_HEADER] = '1';
       if (['snapshot','song-offers','song-invitations','moderation','cohost'].includes(operation)) headers[ROOM_PROFILE_LINKS_HEADER] = '1';

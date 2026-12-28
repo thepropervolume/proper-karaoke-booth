@@ -3,7 +3,7 @@ import { parseSongOfferBoard, SONG_INVITATIONS_HEADER, SONG_OFFERS_HEADER } from
 import { parseRoomModerationReply } from '../domain/room-moderation';
 import { parseGuestAdmission, parseGuestJoinConflict, parseGuestOutcome } from './guest-response';
 import { GuestSessionRejected, JoinIdentityRejected, JoinRevisionConflict, type GuestJoinIdentity, type GuestTransport } from './client';
-import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
+import { GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER, GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, prepareGuestCatalogQuery } from '../domain/guest-catalog-search';
 import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../domain/remote-singer-identity';
@@ -35,6 +35,7 @@ export function httpsGuestTransport(origin: string, fetcher: typeof fetch = fetc
       headers[PHOTO_LIVE_HEADER] = '1';
       headers[SONG_OFFERS_HEADER] = '1';
       headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] = '1';
+      headers[GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER] = '1';
       headers[GUEST_SUBSCRIBED_CATALOG_HEADER] = '1';
     }
     if (path === '/api/v1/snapshot' || path === '/api/v1/song-invitations') headers[SONG_INVITATIONS_HEADER] = '1';

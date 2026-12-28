@@ -42,7 +42,7 @@ type Receipt = { fingerprint: string; outcome: string };
 type RequestInput = { commandId: string; showId: string; hostEpoch: string; expectedRevision: number; versionId: string; adjustments?: SingerRequestAdjustments };
 export type RemoteQueueSettings = Pick<Settings, 'autoApprove' | 'rotationMode' | 'pauseIntervalSeconds'> &
   Partial<Pick<Settings, 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist' | 'applauseEnabled' | 'pointsEnabled' | 'sourceVisibility' | 'boothName' | 'allowEveryoneQueueManagement'>> &
-  { versionAvailable?: (version: Version) => boolean; photoReviewRequired?: boolean } & RecordingSelection;
+  { versionAvailable?: (version: Version) => boolean; photoReviewRequired?: boolean; requestAdjustmentsAllSources?: true } & RecordingSelection;
 export type RemoteApplause = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
   stillAuthorized: () => boolean) => Promise<Outcome>;
 export type RemotePhoto = (singerId: string, eventId: string, showId: string, hostEpoch: string, expectedRevision: number,
@@ -773,6 +773,7 @@ export class RemoteQueue {
       ...(stage ? { stage } : {}), ...(profiles ? { profileLinks: profiles.metadata } : {}),
       unavailableUntilMs: state.singers.find(s => s.id === guest.singerId)?.unavailableUntilMs ?? 0, serverNowMs: now,
       catalog: catalog.items, catalogNextOffset: catalog.nextOffset, catalogOrder: catalog.order, catalogVersion: catalog.version, requestAdjustments: true as const,
+      ...(preferences.requestAdjustmentsAllSources === true ? { requestAdjustmentsAllSources: true as const } : {}),
       ...(sources ? { sources, subscribedSources, catalogSourceFilter: true as const } : {}),
       requests: selected.map(({ request }) => {
         const version = visible.get(request.versionId);

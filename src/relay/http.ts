@@ -17,7 +17,7 @@ import { isRelaySecret, isRelaySlug, isRelayUuid, MAX_HOST_REPLY_BYTES, parseGue
 import { GUEST_CATALOG_HEADER, GUEST_CATALOG_WITH_SOURCES, GUEST_ROTATION_HEADER, GUEST_SUBSCRIBED_CATALOG_HEADER } from '../domain/guest-sources';
 import { GUEST_SONG_METADATA_HEADER } from '../domain/guest-song-metadata';
 import { GUEST_CATALOG_ORDER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HEADER, GUEST_CATALOG_SOURCE_FILTER_HOST_HEADER } from '../domain/guest-catalog-search';
-import { GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
+import { GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER, GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../shared/track-adjustments';
 import { MobileHostAccess, NearbyRooms } from './mobile-access';
 import { MAX_PHOTO_BODY_BYTES, PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../domain/photo';
 import { MAX_PROFILE_DETAILS_BODY } from '../domain/singer-profile-details';
@@ -706,6 +706,8 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const includeCatalogOrder = request.headers[GUEST_CATALOG_ORDER_HEADER] === '1';
       const includeCatalogSourceFilter = request.headers[GUEST_CATALOG_SOURCE_FILTER_HEADER] === '1';
       const includeAdjustments = request.headers[GUEST_REQUEST_ADJUSTMENTS_HEADER] === '1';
+      const includeAllSourceAdjustments = includeAdjustments && request.headers[GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER] === '1' &&
+        headerCount(request, GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER) === 1;
       const includeSubscribedSources = request.headers[GUEST_SUBSCRIBED_CATALOG_HEADER] === '1';
       const includePhotoReview = request.headers[PHOTO_REVIEW_HEADER] === '1' && headerCount(request, PHOTO_REVIEW_HEADER) === 1;
       const includePhotoLive = request.headers[PHOTO_LIVE_HEADER] === '1' && headerCount(request, PHOTO_LIVE_HEADER) === 1;
@@ -714,6 +716,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       const legacyRoomData = result.status === 200 && (parsed.operation === 'snapshot' || parsed.operation === 'catalog') &&
         (!includeSources || !includeRotation || !includeSongOffers || !includeMetadata || !includeCatalogOrder ||
           parsed.operation === 'snapshot' && (!includeAdjustments || !includeSubscribedSources ||
+            !includeAllSourceAdjustments && result.body?.requestAdjustmentsAllSources === true ||
             !includeCatalogSourceFilter && result.body?.catalogSourceFilter === true ||
             !includeSongInvitations && result.body?.songInvitationsEnabled === true ||
             !includeSingerInbox && result.body?.singerInbox !== undefined ||
@@ -722,7 +725,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
       if (legacyIdentity || legacyRoomData) {
         const legacy = projectGuestResponse(parsed.operation, result.status, result.body, includeSources, includeRotation, includeSongOffers, includeMetadata,
           includeAdjustments, includeSubscribedSources, singerIdentity, includeCatalogOrder, includeRoomRules, includePhotoReview, includePhotoLive,
-          includeCatalogSourceFilter, includeSongInvitations, includeSingerInbox);
+          includeCatalogSourceFilter, includeSongInvitations, includeSingerInbox, includeAllSourceAdjustments);
         if (!legacy) throw new HttpError(503, 'UNAVAILABLE');
         respond(response, legacy.status, await withProfileLinks(legacy.body)); return;
       }
