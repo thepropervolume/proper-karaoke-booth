@@ -37,12 +37,14 @@ import { REMOTE_SINGER_DEVICE_HEADER, REMOTE_SINGER_IDENTITY_HEADER } from '../d
 import { startRelayAdminActivityService, type RelayAdminActivityConfig } from './admin-activity';
 import type { LocalShowPresence } from './local-presence';
 import { mobileRoomInvitePath } from '../remote/internet-session-control';
+import { INCIDENT_BODY_BYTES, INCIDENT_ROUTE, IncidentRateLimits, parseIncidentJson, type IncidentRecorder } from './incident-reporting';
 
 export type RelayOwner = { id: string; tokenSha256: string };
 type Options = { publicOrigin: string; screenOrigin?: string; owners: readonly RelayOwner[]; broker: RelayBroker; staticHandler: SingerStaticHandler;
   trustProxy?: boolean; rateNow?: () => number; bodyTimeoutMs?: number; onFailure?: () => void; isReady?: () => boolean;
   mobileEnabled?: boolean; mobileCatalog?: typeof searchMobileCatalog; mobileAccounts?: MobileAccounts; localPresence?: LocalShowPresence; spotifyArtists?: SpotifyArtistImports;
-  spotifyNativeAuth?: boolean; backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[] };
+  spotifyNativeAuth?: boolean; backgroundAlerts?: BackgroundAlerts; backgroundAlertPlatforms?: readonly PushPlatform[];
+  incidents?: IncidentRecorder };
 const POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const HOST_ROUTE = /^\/v1\/relay\/host\/(open|poll|reply|close|screen|inbox|recover|detach|release)$/;
 const PRESENCE_ROUTE = /^\/v1\/presence\/(enroll|heartbeat|close)$/;
@@ -65,12 +67,12 @@ function headerCount(request: IncomingMessage, name: string): number {
 function respond(response: ServerResponse, status: number, value: unknown, html = false): void {
   if (response.destroyed || response.writableEnded) return;
   const bytes = Buffer.from(html ? String(value) : JSON.stringify(value));
-  response.writeHead(status, { 'Content-Type': html ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
-    'Content-Length': bytes.length, 'Cache-Control': 'no-store', 'Content-Security-Policy': POLICY,
+  response.writeHead(status, { ...(status === 204 ? {} : { 'Content-Type': html ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
+    'Content-Length': bytes.length }), 'Cache-Control': 'no-store', 'Content-Security-Policy': POLICY,
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
     'Cross-Origin-Resource-Policy': 'same-origin', 'Cross-Origin-Opener-Policy': 'same-origin',
     ...(status === 401 ? { 'WWW-Authenticate': 'Bearer' } : {}), ...(status === 429 ? { 'Retry-After': '60' } : {}) });
-  response.end(bytes);
+  response.end(status === 204 ? undefined : bytes);
 }
 function bearer(request: IncomingMessage): string | undefined {
   const count = headerCount(request, 'authorization');
@@ -79,7 +81,7 @@ function bearer(request: IncomingMessage): string | undefined {
   if (count !== 1 || typeof value !== 'string' || !/^Bearer [A-Za-z0-9_-]{43}$/.test(value)) throw new HttpError(401, 'UNAUTHORIZED');
   return value.slice(7);
 }
-function readJson(request: IncomingMessage, max: number, timeoutMs: number): Promise<unknown> {
+function readJson(request: IncomingMessage, max: number, timeoutMs: number, parse: (text: string) => unknown = JSON.parse): Promise<unknown> {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers['content-type'] ?? '') || request.headers['content-encoding'])
     throw new HttpError(415, 'JSON_REQUIRED');
   const length = request.headers['content-length'];
@@ -97,7 +99,7 @@ function readJson(request: IncomingMessage, max: number, timeoutMs: number): Pro
     const failed = () => finish(new HttpError(400, 'INVALID_BODY'));
     const aborted = () => finish(new HttpError(400, 'INVALID_BODY'));
     const end = () => {
-      try { finish(undefined, JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)))); }
+      try { finish(undefined, parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)))); }
       catch { finish(new HttpError(400, 'INVALID_JSON')); }
     };
     request.on('data', data); request.once('end', end); request.once('error', failed); request.once('aborted', aborted);
@@ -135,6 +137,7 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
   });
   const limits = new RelayRateLimits(options.rateNow);
   const presenceLimits = new RelayRateLimits(options.rateNow);
+  const incidentLimits = new IncidentRateLimits(options.rateNow);
   const screens = new InternetSingerScreens();
   const mobile = new MobileHostAccess(), nearby = new NearbyRooms();
   const bodyTimeout = options.bodyTimeoutMs ?? 5_000;
@@ -170,6 +173,19 @@ export function createQueueRelayHandler(options: Options, getLocalPresence = () 
         client = request.headers['x-tpv-client-ip'];
       }
       const path = request.url;
+      if (path === INCIDENT_ROUTE) {
+        if (!options.incidents) throw new HttpError(404, 'NOT_FOUND');
+        if (request.method !== 'POST') throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+        if (!incidentLimits.take(client)) throw new HttpError(429, 'RATE_LIMITED');
+        // This counter is deliberately independent of room/account authority.
+        if (['authorization', 'cookie', 'x-tpv-cohost-account', HOST_ATTACHMENT_HEADER, REMOTE_SINGER_DEVICE_HEADER,
+          REMOTE_SINGER_IDENTITY_HEADER].some(name => headerCount(request, name) > 0)) throw new HttpError(400, 'CREDENTIALS_NOT_ACCEPTED');
+        const incident = await readJson(request, INCIDENT_BODY_BYTES, Math.min(bodyTimeout, 2000), parseIncidentJson);
+        if (!incident) throw new HttpError(400, 'INVALID_INCIDENT');
+        if (controller.signal.aborted) return;
+        if (!await options.incidents.record(incident as NonNullable<ReturnType<typeof parseIncidentJson>>)) throw new HttpError(503, 'UNAVAILABLE');
+        respond(response, 204, null); return;
+      }
       const presence = PRESENCE_ROUTE.exec(path);
       if (presence) {
         const localPresence = getLocalPresence();

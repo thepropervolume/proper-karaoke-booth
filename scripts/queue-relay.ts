@@ -19,6 +19,8 @@ import { BackgroundAlerts } from '../src/relay/background-alerts';
 import { gatewayPushProvider } from '../src/relay/background-push-provider';
 import { MySqlBackgroundPushStore } from '../src/relay/mysql-background-alerts';
 import { isPushPlatform, type PushPlatform } from '../src/domain/background-alerts';
+import { isMainThread, workerData } from 'node:worker_threads';
+import { configureIncidentReporter, runIncidentAggregateWorker } from '../src/relay/incident-reporting-worker';
 
 const validPath = (value: string | undefined): value is string => !!value && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 function privateValue(file: string | undefined): string {
@@ -133,7 +135,12 @@ async function main(): Promise<void> {
   let mobile: Awaited<ReturnType<typeof configureAccounts>>;
   let closed: Promise<void> | undefined;
   let backgroundAlerts: BackgroundAlerts | undefined;
-  const closeDependencies = () => closed ??= (async () => { backgroundAlerts?.stop(); await Promise.all([pool.end(), mobile?.pool.end()]); })();
+  const incidents = await configureIncidentReporter(__filename, process.env, () => console.error('Incident counters disabled: verify private aggregate storage.'));
+  const closeDependencies = () => closed ??= (async () => {
+    backgroundAlerts?.stop();
+    try { await incidents?.close(); } catch { /* Optional counters cannot interrupt relay cleanup. */ }
+    await Promise.all([pool.end(), mobile?.pool.end()]);
+  })();
   try {
     const store = new MySqlRelayStore(pool, { publicOrigin, retainedOwnerIds: (parsed.owners as RelayOwner[]).map(owner => owner.id) });
     await store.initializeRuntime();
@@ -170,7 +177,7 @@ async function main(): Promise<void> {
       port: Number(rawPort), adminActivity, localPresence, closeDependencies,
       isReady: () => store.isAvailable(), mobileEnabled: process.env.TPV_QUEUE_MOBILE === 'yes', mobileAccounts: mobile?.accounts, spotifyArtists,
       spotifyNativeAuth: process.env.TPV_SPOTIFY_NATIVE_AUTH === 'yes' && process.env.TPV_SPOTIFY_CLIENT_ID === SPOTIFY_NATIVE_CLIENT_ID,
-      backgroundAlerts, backgroundAlertPlatforms,
+      backgroundAlerts, backgroundAlertPlatforms, incidents,
       onAdminActivityFailure: () => console.error('Queue administration activity listener unavailable.'),
       onFailure: () => { process.exitCode = 1; console.error('Queue relay stopped unexpectedly.'); } });
     started = true;
@@ -179,4 +186,5 @@ async function main(): Promise<void> {
     process.once('SIGTERM', stop); process.once('SIGINT', stop);
   } finally { if (!started) await closeDependencies(); }
 }
-main().catch(() => { process.exitCode = 1; console.error('Queue relay failed to start.'); });
+if (!isMainThread) runIncidentAggregateWorker(workerData);
+else main().catch(() => { process.exitCode = 1; console.error('Queue relay failed to start.'); });
