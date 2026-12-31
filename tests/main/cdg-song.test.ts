@@ -163,3 +163,12 @@ test('MP3 frames skip tags and junk, and the MP4 wrapper decodes to the same aud
     }
   });
 });
+
+test('the MP3 scanner accepts exactly one hour and stops on the next frame', () => {
+  // MPEG-2 Layer III at 8 kbps, 24 kHz, 576 samples per 24-byte frame.
+  const frame = Buffer.alloc(24);
+  frame.set([0xff, 0xf3, 0x14, 0]);
+  const data = Buffer.alloc(24 * 150001, frame);
+  assert.equal(mp3Duration(data.subarray(0, -24)), 3600);
+  assert.throws(() => readMp3(data), /longer than one hour/);
+});

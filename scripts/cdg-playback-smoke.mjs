@@ -28,7 +28,7 @@ await Promise.all(Object.entries(formats).map(async ([name, options]) => {
   const loose = name === 'variable', directory = loose ? songs : join(temp, name); if (!loose) await mkdir(directory);
   await writeFile(join(directory, `Artist - ${name}.cdg`), graphics);
   run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', sound, ...options, join(directory, `Artist - ${name}.mp3`)]);
-  if (!loose) run('python3', ['-I', '-m', 'zipfile', '-c', join(songs, `Artist - ${name}.zip`), `Artist - ${name}.cdg`, `Artist - ${name}.mp3`], directory);
+  if (!loose) run(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-m', 'zipfile', '-c', join(songs, `Artist - ${name}.zip`), `Artist - ${name}.cdg`, `Artist - ${name}.mp3`], directory);
 }));
 const originals = new Map(await Promise.all((await readdir(songs)).map(async name => [name, await readFile(join(songs, name))])));
 

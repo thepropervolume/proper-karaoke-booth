@@ -119,3 +119,39 @@ test('schema 7 upgrades with a checked rollback copy and the current show preser
     assert.equal(store.load()?.singers[0].unavailableUntilMs, SINGER_ON_HOLD);
   } finally { store?.close(); rmSync(directory, { force: true, recursive: true }); }
 });
+
+test('v13 upgrade preserves converted CD+G media, backs it up once and reopens direct links', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-show-cdg-upgrade-'));
+  const filename = join(directory, 'show.sqlite');
+  const show = createInitialState('cdg-show', 'cdg-host');
+  const old = { id: 'converted', path: join(directory, 'old.mp4'), fingerprint: 'a'.repeat(64) };
+  show.versions.push({ id: old.id, title: 'Original', artist: 'Artist', rating: 'clean', localLyricPairFormat: 'cdg-zip' });
+  let store = new Store<ShowState>(filename);
+  try {
+    store.save(show, [old]);
+    store.close();
+    const legacy = new DatabaseSync(filename);
+    try { legacy.exec('DROP INDEX IF EXISTS media_fingerprint; PRAGMA user_version = 13;'); }
+    finally { legacy.close(); }
+    store = await Store.openForHost(filename);
+    assert.deepEqual(store.load(), show);
+    assert.equal(store.byFingerprint(old.fingerprint)?.path, old.path);
+    const backups = join(directory, 'show-upgrade-backups');
+    const files = readdirSync(backups);
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^show-v13-before-v/);
+    const direct = { id: 'direct', path: join(directory, 'new.zip'), fingerprint: 'b'.repeat(64) };
+    show.versions.push({ id: direct.id, title: 'New', artist: 'Artist', rating: 'unrated', localFormat: 'cdg', localDurationSeconds: 90 });
+    store.saveImportedMedia(show, [direct]);
+    store.close();
+    store = await Store.openForHost(filename);
+    assert.deepEqual(store.load(), show);
+    assert.equal(store.byFingerprint(direct.fingerprint)?.path, direct.path);
+    assert.deepEqual(readdirSync(backups), files);
+    const snapshot = new DatabaseSync(join(backups, files[0]), { readOnly: true });
+    try {
+      assert.equal(snapshot.prepare('PRAGMA user_version').get()?.user_version, 13);
+      assert.equal(snapshot.prepare('SELECT count(*) AS n FROM media').get()?.n, 1);
+    } finally { snapshot.close(); }
+  } finally { store.close(); rmSync(directory, { force: true, recursive: true }); }
+});

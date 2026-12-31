@@ -1,3 +1,6 @@
+export const MAX_CDG_SONG_SECONDS = 3600;
+// All supported sample rates divide this timebase, including MPEG-2.5.
+const TICKS_PER_SECOND = 14_112_000;
 const V1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
 const V2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 const RATES = [44_100, 48_000, 32_000];
@@ -18,7 +21,7 @@ function readFrame(data: Buffer, at: number): Frame | null {
 /** List every audio frame, skipping tags, damage and the encoder's silent index frame. */
 export function readMp3(data: Buffer): Mp3Audio {
   const frames: Frame[] = [];
-  let at = 0, durationSeconds = 0, synced = false;
+  let at = 0, ticks = 0, synced = false;
   if (data.length > 10 && data.toString('latin1', 0, 3) === 'ID3')
     at = 10 + ((data[6] & 127) << 21 | (data[7] & 127) << 14 | (data[8] & 127) << 7 | data[9] & 127);
   while (at + 4 <= data.length) {
@@ -28,11 +31,15 @@ export function readMp3(data: Buffer): Mp3Audio {
     synced = true;
     if (at + frame.bytes > data.length) break;
     if (frames.length || !/Xing|Info|VBRI/.test(data.toString('latin1', at, at + 48))) {
-      frames.push(frame); durationSeconds += frame.samples / frame.hertz;
+      // Bound memory while scanning. A low-bitrate input can otherwise build
+      // millions of frame records before the caller checks its duration.
+      ticks += frame.samples * (TICKS_PER_SECOND / frame.hertz);
+      if (ticks > MAX_CDG_SONG_SECONDS * TICKS_PER_SECOND) throw new Error('Songs longer than one hour are not supported.');
+      frames.push(frame);
     }
     at += frame.bytes;
   }
-  return { durationSeconds, frames };
+  return { durationSeconds: ticks / TICKS_PER_SECOND, frames };
 }
 
 const u16 = (...values: number[]) => { const out = Buffer.alloc(values.length * 2); values.forEach((value, i) => out.writeUInt16BE(value, i * 2)); return out; };

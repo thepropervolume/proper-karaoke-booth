@@ -9,7 +9,7 @@ import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import { RESULT_PROVIDER_COLORS, RESULT_PROVIDER_INK, RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import { LibraryFieldPicker } from './LibraryFieldPicker';
 import { Tooltip } from './Tooltip';
-import { renderedRowRanges } from './rendered-rows';
+import { pageSelection, renderedRowRanges } from './rendered-rows';
 import { useLibraryResultMetadata, type LibraryMetadataReader } from './use-library-result-metadata';
 import { brandBrowse, type LibraryBrowse } from './library-browse';
 import { brandForLibraryResult, catalogNumberForLibraryResult, djCodeForLibraryResult, trackNumberForLibraryResult } from './library-song-code';
@@ -119,10 +119,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
       const box = row.getBoundingClientRect();
       return box.top >= top - 2 && box.bottom <= bottom + 2;
     }).map(row => Number(row.dataset.songIndex));
-    const edge = visible.at(direction === 1 ? -1 : 0) ?? index;
-    // The old edge row stays in view as a landmark.
-    const target = edge === index ? index + direction * Math.max(1, visible.length - 1) : edge;
-    const next = Math.max(0, Math.min(orderedRows.length - 1, target));
+    const next = pageSelection(index, direction, visible, orderedRows.length);
     // The new row may not be drawn yet, and only a drawn row can take focus.
     flushSync(() => onSelect(orderedRows[next].id));
     focusRow(next);
@@ -157,14 +154,14 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
   }, [sortColumn, rows, filenames, resultMetadata]);
   const simpleOrder = useMemo(() => metadataSort ? rows : ordered(dateSort ? dates : undefined), [metadataSort, rows, ordered, dateSort, dates]);
   const metadataIds = useMemo(() => {
-    const candidates = metadataSort ? rows : simpleOrder.slice(visibleStart, visibleStart + 32);
+    const candidates = metadataSort ? rows : simpleOrder.slice(visibleStart, visibleStart + windowSize);
     const needsLocal = metadataSort || columns.some(field => localMetadataColumns.has(field) && !(dateSort && field === 'date'));
     const needsDuration = sortColumn?.field === 'duration' || columns.includes('duration');
     const local = needsLocal ? localResultIds(candidates, filenames) : [];
     const community = needsDuration ? candidates.filter(row => row.persisted && row.resultProvider === 'karaokenerds' &&
       cachedCommunityVideos.has(row.id)).map(row => row.id) : [];
     return [...local, ...community];
-  }, [metadataSort, rows, columns, dateSort, simpleOrder, visibleStart, filenames, sortColumn, cachedCommunityVideos]);
+  }, [metadataSort, rows, columns, dateSort, simpleOrder, visibleStart, windowSize, filenames, sortColumn, cachedCommunityVideos]);
   const { values: metadata, loading } = useLibraryResultMetadata(metadataIds, metadataRevision, readMetadata);
   const orderedRows = useMemo(() => metadataSort ? ordered(metadata) : simpleOrder, [metadataSort, metadata, ordered, simpleOrder]);
   // The selected and focused rows stay in the page when scrolled away, so focus and arrow keys keep working.

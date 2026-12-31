@@ -6,11 +6,10 @@ import * as yauzl from 'yauzl';
 import { CDG_PACKET_BYTES, CDG_PACKETS_PER_SECOND } from '../domain/cdg';
 import { useLrcPair } from './lrc-import';
 import { mediaIdentityMatches, type MediaIdentity } from './media-verification';
-import { readMp3, wrapMp3, type Mp3Audio } from './mp3-audio';
+import { MAX_CDG_SONG_SECONDS, readMp3, wrapMp3, type Mp3Audio } from './mp3-audio';
 import { openVerifiedMediaFile } from './verified-media-file';
 
 export const AUDIO_LIMIT = 256 * 1024 * 1024, CDG_LIMIT = 32 * 1024 * 1024;
-export const MAX_CDG_SONG_SECONDS = 3600;
 const ZIP_LIMIT = AUDIO_LIMIT + CDG_LIMIT, ZIP_OPTIONS = { lazyEntries: true, validateEntrySizes: true, strictFileNames: true };
 /** What the library needs to know about a song whose files have been checked. */
 export type CdgSource = { /** The file saved in the library: the ZIP, or the CDG of a loose pair. */ path: string; format: 'cdg' | 'cdg-zip';
@@ -184,7 +183,6 @@ function checkedFrames(mp3: Buffer, graphics: Buffer): Mp3Audio {
   if (graphics.length < CDG_PACKET_BYTES) throw damaged('The CDG file contains no graphics.');
   const frames = readMp3(mp3), { durationSeconds } = frames;
   if (!durationSeconds) throw damaged('The MP3 contains no playable audio.');
-  if (durationSeconds > MAX_CDG_SONG_SECONDS) throw new Error('Songs longer than one hour are not supported.');
   return frames;
 }
 

@@ -21,3 +21,10 @@ export function renderedRowRanges(total: number, visibleStart: number, visibleSi
   if (drawn < total) ranges.push({ blankBefore: total - drawn, start: total, end: total });
   return ranges;
 }
+
+/** Select the visible edge first. On the next page keep one row as a landmark. */
+export function pageSelection(index: number, direction: 1 | -1, visible: readonly number[], total: number): number {
+  const edge = visible.at(direction === 1 ? -1 : 0) ?? index;
+  const target = edge === index ? index + direction * Math.max(1, visible.length - 1) : edge;
+  return Math.max(0, Math.min(total - 1, target));
+}
