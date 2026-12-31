@@ -212,7 +212,12 @@ Supported shells are bash, zsh, fish, and powershell.
 The desktop and its local API can be closed during both completion commands.
 .SH UPGRADES
 Use the CLI bundled with the installation. Close KaraBooth for an offline upgrade, or use the normal desktop handoff when the local API is enabled.
-Follow system installer prompts and use
+Windows prompts only when a newer release exists. Enter keeps the displayed choice.
+Use \-\-no\-changes, \-\-use\-defaults, \-\-yes\-to\-all or \-\-no\-to\-all to skip questions.
+Override with \-\-global, \-\-local, \-\-location PATH (alias \-\-destination), \-\-path, \-\-api, \-\-live\-photos, \-\-share\-activity and \-\-launch.
+Checkbox options also accept the no\- prefix. \-\-yes\-to\-all enables unreviewed photos and activity sharing.
+Approve elevation if requested. The Setup PID confirms startup. After successful verification the temporary installer is removed.
+After Setup exits use
 .B karabooth-cli \-\-version
 to confirm the result.
 For a portable ZIP, use

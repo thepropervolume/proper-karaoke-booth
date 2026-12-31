@@ -118,7 +118,27 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 
 For a group, pass the primary singer with `--singer` and up to five more with `--with`. The older `--co-singer` flag remains available for one partner. The queue API accepts `additionalSingerIds` on request and edit commands. Use an empty array to remove all additional singers, or omit both partner fields to preserve them in an API edit. Group rows include an ordered `singerIds` array.
 
-Run `karabooth-cli upgrade` from the bundled CLI of a Windows Setup, macOS PKG, or Debian installation with KaraBooth closed. It checks the signed feed, verifies the package, and hands off to your system installer. Complete any installer prompts and run `karabooth-cli --version` to check the installed version. Use `update check` or `update download` to prepare an update with the app closed. For the portable Windows ZIP, use `update download` and extract the verified package. AppImage users can upgrade through KaraBooth’s Updates & Support preferences. When the Local API is enabled and running, the CLI uses the desktop handoff so playback, rooms, imports, and profile state are handled before quitting. Playback, queue and live show actions require the desktop because it owns the current show.
+### Upgrade the installed desktop
+
+End playback, imports and Live Queue first. Close KaraBooth or let the bundled CLI request a normal exit through the local API. A busy show can block shutdown. Run `karabooth-cli upgrade` or `karabooth-cli update install` with the bundled CLI. It checks the signed feed first. If an update is available on Windows, type **y** or **n** at each question, or press **Enter** to keep the displayed value. The folder prompt also accepts a new absolute path. Changing scope suggests the corresponding default folder. With no interactive terminal or in JSON mode, omitted choices keep their current values.
+
+Choose at most one preset to skip questions. Individual switches override the preset.
+
+- `--no-changes` keeps scope, folder and settings.
+- `--use-defaults` uses the all-users Program Files location and initial Setup choices.
+- `--yes-to-all` checks every box, including launch after setup. This also permits unreviewed photos and activity sharing.
+- `--no-to-all` clears every box. Both all-checkbox presets keep the current scope and folder.
+
+Use `--global` for all users or `--local` for this user. Use `--location` (alias `--destination`) for an empty folder or the existing installation. Setup choices include `--path` / `--no-path` for PATH, `--api` / `--no-api` for new profiles, `--live-photos` / `--no-live-photos` for photos without review, `--share-activity` / `--no-share-activity` for local activity sharing, and `--launch` / `--no-launch` to control startup.
+
+```powershell
+karabooth-cli upgrade --no-changes
+karabooth-cli upgrade --use-defaults --local --location "D:\Apps\KaraBooth" --no-launch
+```
+
+Approve Windows elevation when requested. The CLI reports the Setup process ID once Windows starts it. Setup completes after the CLI exits. A successful install removes its verified installer from `%TEMP%\karabooth-upgrade-*`. A failed install may retain the file for diagnosis. Check `karabooth-cli --version` after Setup finishes. If an older CLI reports a handoff and nothing opens, run the current Windows installer manually once.
+
+On macOS, complete the PKG installer. For the portable Windows ZIP use `update download` and extract the verified package. AppImage users can use Updates & Support in Preferences. Debian can prompt for package manager approval.
 
 Update independently installed CLI packages through their package manager or archive. If your bundled CLI predates closed-app updates, use **Preferences → Updates & Support** or install the current package once.
 
