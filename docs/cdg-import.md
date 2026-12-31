@@ -11,7 +11,7 @@ CD+G pictures are only 300 × 216 pixels, so the lettering looks blocky on a lar
 | Choice | Result |
 | --- | --- |
 | **None (Original Pixels)** | Square pixels, as stored in the file. |
-| **Smooth** | Softened pixels, with crisp edges where the letters meet the Lyric Backdrop. This is the default. |
+| **Smooth** | Softened pixels, with crisp edges where the letters meet the Lyric Backdrop. This is the default. With translucent lyrics, Smooth keeps the original opacity and skips edge contrast. |
 | **xBR** | Redraws the lettering with rounder curves and diagonals. It takes more processing whenever the lyrics change. |
 
 From the command line, use `karabooth-cli settings set cdgSmoothing xbr`. Songs converted to MP4 by an earlier version keep the picture they were converted with.

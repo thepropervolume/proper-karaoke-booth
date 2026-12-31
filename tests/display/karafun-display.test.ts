@@ -44,7 +44,13 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     setTransform() {}, clearRect() {}, save() {}, restore() {},
   }) };
   let cdgPixels: Uint8ClampedArray | null = null;
-  const cdgCanvas = { width: 300, height: 216, dataset: {} as Record<string, string>, getContext: () => ({ clearRect() { cdgPixels = null; }, createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+  const cdgCanvas = {
+    translucent: undefined as boolean | undefined,
+    toggleAttribute(name: string, force: boolean) {
+      assert.equal(name, 'data-translucent');
+      this.translucent = force;
+    },
+    width: 300, height: 216, dataset: {} as Record<string, string>, getContext: () => ({ clearRect() { cdgPixels = null; }, createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
     putImageData(image: { data: Uint8ClampedArray }) { cdgPixels = image.data.slice(); } }) };
   const frames = new Map<number, () => void>();
   let frameId = 0;
@@ -212,6 +218,7 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     assert.equal(cdgPixels!.length, 1200 * 864 * 4); assert.equal(cdgPixels![3], 0);
     await publish(view({ ...cdgSong, smoothing: 'smooth' })); tickFrame();
     assert.deepEqual([cdgCanvas.width, cdgCanvas.height, cdgCanvas.dataset.smoothing], [300, 216, 'smooth']);
+    assert.equal(cdgCanvas.translucent, false, 'binary alpha retains edge contrast');
     assert.equal(cdgPixels!.length, 300 * 216 * 4);
     await publish(view({ ...cdgSong, status: 'paused', backdropSrc: null })); tickFrame();
     assert.equal(backdrop.src, ''); assert.equal(cdgPixels![3], 255, 'the song background returns without a backdrop');
