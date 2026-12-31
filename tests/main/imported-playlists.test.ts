@@ -42,7 +42,7 @@ test('picker imports use the selected root across descendants, one-off files use
       const original = basename(path);
       const id = state.versions.some(version => version.id === original) ? original + '-reimport' : original;
       state.versions.push({ id, title: id, artist: 'QA', rating: 'unrated' });
-      store.saveImportedMedia(state, [{ id, path, fingerprint }], directory);
+      store.saveImportedMedia(state, [{ id, path, fingerprint, importDirectory: directory }]);
       return { outcome: 'imported' };
     }, undefined, async path => createHash('sha256').update(await readFile(path)).digest('hex'));
     importer.start('folder', [folder]);
@@ -158,7 +158,7 @@ test('case-distinct POSIX directory names get distinct Imported playlists', () =
     for (const name of ['Originals', 'originals']) {
       const directory = '/music/' + name;
       state.versions.push({ id: name, title: name, artist: 'QA', rating: 'unrated' });
-      store.saveImportedMedia(state, [{ id: name, path: directory + '/song.mp4', fingerprint: name }], directory);
+      store.saveImportedMedia(state, [{ id: name, path: directory + '/song.mp4', fingerprint: name, importDirectory: directory }]);
     }
     assert.deepEqual(itemGroups(store.collections.snapshot().imported), { Originals: 'Originals', originals: 'originals' });
   } finally { store.close(); }

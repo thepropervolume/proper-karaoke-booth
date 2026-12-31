@@ -9,8 +9,8 @@ export const LIBRARY_RECORDING_FORMATS = {
   mp4: { label: 'Video/MP4', help: 'MP4 karaoke video.' },
   kit: { label: 'KIT', help: 'Native KaraFun recording. KaraBooth reads the KIT for timed lyrics and audio parts.' },
   tpvkit: { label: 'TPVKIT', help: `A TPV Kit made with KaraStudio. Play timed lyrics and selectable audio stems in KaraBooth. Open KaraStudio downloads at ${KARASTUDIO_RELEASE_URL}` },
-  cdg: { label: 'CDG/MP3', help: 'CD+G graphics paired with MP3 audio. KaraBooth converts the pair to MP4 for playback.' },
-  'cdg-zip': { label: 'CDG/MP3', help: 'CD+G graphics and MP3 audio imported from a ZIP. KaraBooth converts the pair to MP4 for playback.' },
+  cdg: { label: 'CDG/MP3', help: 'CD+G graphics paired with MP3 audio. KaraBooth plays new imports directly from the original files.' },
+  'cdg-zip': { label: 'CDG/MP3', help: 'CD+G graphics and MP3 audio in a ZIP. KaraBooth plays new imports directly from the original file.' },
   'lrc-mp3': { label: 'LRC/MP3', help: lrcHelp('MP3') },
   'lrc-flac': { label: 'LRC/FLAC', help: lrcHelp('FLAC') },
   'lrc-wav': { label: 'LRC/WAV', help: lrcHelp('WAV') },
@@ -42,6 +42,7 @@ export function libraryRecordingFormat(version: Pick<Version, 'source' | 'localF
     return provider === 'dropbox' || isManagedLibraryProvider(provider) ? 'mp4' : 'stream';
   }
   if (version.localFormat === 'tpvkit') return 'tpvkit';
+  if (version.localFormat === 'cdg') return /\.cdg$/i.test(savedFilename ?? '') ? 'cdg' : 'cdg-zip';
   if (isLocalLyricPairFormat(version.localLyricPairFormat)) return version.localLyricPairFormat;
   if (!savedFilename) return 'unknown';
   // Media filenames use the persisted original selection for a converted pair.

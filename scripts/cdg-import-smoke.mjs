@@ -1,11 +1,10 @@
 // Synthetic sources, muted playback, isolated profile; never touches a real show.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtemp, mkdir, realpath, readdir, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, readdir, rename, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { waitForHostWindow } from './wait-for-host-window.mjs';
 const repo = await realpath(resolve('.')), root = await realpath(tmpdir());
 if (process.argv.length > 3) throw new Error('Usage: node scripts/cdg-import-smoke.mjs [packaged-executable]');
@@ -18,6 +17,7 @@ const data = Buffer.alloc(24 * 300 * 4); for (let i = 0; i < data.length; i += 2
 await writeFile(source, data);
 assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:a', 'libmp3lame', audio], { windowsHide: true }).status, 0);
 const originalAudio = await readFile(audio);
+await writeFile(join(profile, 'settings.json'), JSON.stringify({ hostHandle: 'cdg-qa', hostSetupPending: false }));
 const customBackdrop = join(temp, 'custom-backdrop.mp4');
 assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=navy:s=640x360:r=25:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', customBackdrop], { windowsHide: true }).status, 0);
 const bootstrap = join(temp, 'bootstrap.cjs');
@@ -61,7 +61,7 @@ try {
   assert.equal((await host.evaluate(() => window.tpv.getSettings())).settings.lyricBackdrop, 'none');
   await (await openBackdropPreferences(host)).selectOption('default'); await savePreferences(host);
   await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, source);
-  await host.getByRole('button', { name: 'Import CD+G / LRC / ZIP…' }).click();
+  await host.evaluate(() => window.tpv.cdg.start());
   const deadline = Date.now() + 60000;
   while (true) {
     const progress = await host.evaluate(() => window.tpv.cdg.status());
@@ -72,24 +72,23 @@ try {
   }
   const state = await host.evaluate(()=>window.tpv.getState());
   assert.equal(state.versions.length, 1, JSON.stringify(await host.evaluate(() => window.tpv.cdg.status()))); assert.equal(state.versions[0].title, 'CDG Smoke'); assert.equal(state.versions[0].artist, 'Artist');
-  await host.getByText('CDG Smoke', { exact: true }).waitFor();
-  const directories = await readdir(join(profile, 'cdg-library'));
-  assert.equal(directories.length, 1);
-  const converted = join(profile, 'cdg-library', directories[0], 'track.mp4');
-  const frame = (file, filter) => {
-    const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', filter, '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
-    assert.equal(decoded.status, 0, decoded.stderr?.toString()); return decoded.stdout;
+  await host.getByRole('searchbox').first().fill('CDG Smoke');
+  await host.getByText('CDG Smoke', { exact: true }).first().waitFor();
+  assert.equal(state.versions[0].localFormat, 'cdg');
+  assert.equal((await readdir(profile)).includes('cdg-library'), false, 'A CDG pair plays from its original files.');
+  // Relink needs both files of the pair in their new folder.
+  const moved = join(temp, 'moved'), movedSource = join(moved, 'Artist - CDG Smoke.cdg'), movedAudio = join(moved, 'Artist - CDG Smoke.mp3'); await mkdir(moved);
+  await rename(source, movedSource);
+  const relink = async () => {
+    await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, movedSource);
+    return host.evaluate(id => window.tpv.relinkMedia(id), state.versions[0].id);
   };
-  const actual = frame(converted, 'select=eq(n\\,10)');
-  const expected = frame(join(repo, 'assets/backdrops/tpv-karaoke-v3.mp4'), 'fps=25,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,select=eq(n\\,10)');
-  assert.equal(actual.length, 1280 * 720 * 3); assert.equal(actual.length, expected.length);
-  let difference = 0; for (let i = 0; i < actual.length; i++) difference += Math.abs(actual[i] - expected[i]);
-  assert.ok(difference / actual.length < 5, `Expected the actual bundled backdrop behind CDG: mean pixel error ${difference / actual.length}`);
-  const beforePreferenceChange = createHash('sha256').update(await readFile(converted)).digest('hex');
-  await (await openBackdropPreferences(host)).selectOption('none'); await savePreferences(host);
-  assert.equal(createHash('sha256').update(await readFile(converted)).digest('hex'), beforePreferenceChange, 'Changing preferences never rewrites an existing converted song.');
+  const incomplete = await relink(); assert.equal(incomplete.ok, false); assert.match(incomplete.error, /MP3 in the same folder/);
+  await rename(audio, movedAudio);
+  assert.deepEqual(await relink(), { ok: true, notice: 'Song file relinked.' });
+  await rename(movedSource, source); await rename(movedAudio, audio);
   assert.deepEqual(await readFile(source), data); assert.deepEqual(await readFile(audio), originalAudio);
-  console.log(`${packagedExecutable ? 'Packaged app: ' : ''}CD+G default bundled video pixels, persisted default/custom/solid preferences, native import, library metadata, unchanged existing conversion and original sources verified in an isolated muted profile.`);
+  console.log(`${packagedExecutable ? 'Packaged app: ' : ''}CD+G persisted default/custom/solid preferences, direct pair import, relink, library metadata and original sources verified in an isolated muted profile.`);
 } finally {
   if (app) await app.close();
   if (temp.startsWith(root + sep) && await realpath(temp) === temp) await rm(temp, { recursive: true, force: true });

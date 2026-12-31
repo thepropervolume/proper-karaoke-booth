@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -112,5 +112,25 @@ test('converted LRC lyrics follow audio and clear cues on the looping backdrop',
     let crossings = 0;
     for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings++;
     assert.ok(crossings > 200 && crossings < 240, `Only the selected 440 Hz audio should be audible, got ${crossings} crossings`);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('cleanup refuses a replaced managed directory for both retained and duplicate conversions', { skip: !hasLrcTools }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tpv-lrc-cleanup-'));
+  try {
+    const lyrics = join(dir, 'song.lrc'); await writeFile(lyrics, '[00:00.10]Synthetic');
+    ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', join(dir, 'song.wav')]);
+    for (const outcome of ['imported', 'duplicate'] as const) {
+      const victim = join(dir, `victim-${outcome}`); await mkdir(victim); await writeFile(join(victim, 'audio.wav'), 'preserve audio'); await writeFile(join(victim, 'lyrics.lrc'), 'preserve lyrics');
+      const job = new CdgImport(join(dir, `managed-${outcome}`), path => {
+        // This callback is synchronous like Store.save. Replace the job directory
+        // between publication and cleanup to reproduce a hostile junction swap.
+        const result = spawnSync(process.execPath, ['-e', `const f=require('node:fs'); f.renameSync(process.argv[1],process.argv[1]+'-moved'); f.symlinkSync(process.argv[2],process.argv[1],process.platform==='win32'?'junction':'dir');`, dirname(path), victim], { windowsHide: true });
+        assert.equal(result.status, 0); return outcome;
+      });
+      job.start(lyrics); const result = await waitForJob(job);
+      assert.equal(result.phase, 'completed', result.message); assert.match(result.message, /Temporary files could not be removed/);
+      assert.equal(await readFile(join(victim, 'audio.wav'), 'utf8'), 'preserve audio'); assert.equal(await readFile(join(victim, 'lyrics.lrc'), 'utf8'), 'preserve lyrics');
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

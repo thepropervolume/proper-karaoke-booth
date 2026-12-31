@@ -40,7 +40,7 @@ function parseRecording(value: unknown): LocalRecording {
       !text(version.title, 500) || !version.title.trim() || !text(version.artist, 500) ||
       typeof version.rating !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(version.rating) ||
       version.source !== undefined || version.removedFromLibrary !== undefined || version.discoveryOrigin !== undefined || !validLocalKitMetadata(version) ||
-      (version.localFormat === 'tpvkit' && (dropbox || win32.extname(media.path).toLowerCase() !== '.tpvkit')) ||
+      (version.localFormat !== undefined && (dropbox || !(version.localFormat === 'cdg' ? ['.zip', '.cdg'] : ['.tpvkit']).includes(win32.extname(media.path).toLowerCase()))) ||
       (version.localLyricPairFormat !== undefined && (dropbox || version.localFormat !== undefined ||
         win32.extname(media.path).toLowerCase() !== '.mp4' || !isLocalLyricPairFormat(version.localLyricPairFormat))) ||
       !['djCode', 'trackNumber', 'metadataTemplate'].every(key => version[key] === undefined || text(version[key], 1000)) ||

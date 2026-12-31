@@ -204,7 +204,7 @@ Choose **Import Songs** in the Song Library toolbar, then choose files or a fold
 
 Right-click a local song and select **Remove from Library**. Use **Manage library files and folders** in the Song Library toolbar to review indexed songs or folders, import more media, and remove entries. Confirm the song count before removing a folder. The **Review Missing Files** warning icon appears when a scan finds missing media. It also lets you remove a missing song or its saved parent folder. Booth keeps all source files and performance history. For CD+G archives, the initial import reads the song name inside the ZIP. Filename preview skips these archives so the archive name cannot overwrite the song title. Removed songs no longer appear in playlists, and Booth asks you to finish or remove any queued or active requests before removing their media entries.
 
-New CD+G and LRC conversions retain their original source folder and filename so that folder removal and filename sorting include them. Remove an older converted song from its individual row if it was imported before Booth recorded its original location.
+New LRC conversions retain their original source folder and filename so that folder removal and filename sorting include them. New CD+G songs link to their original files. Remove an older converted song from its individual row if it was imported before Booth recorded its original location.
 
 To restore a show, stop playback, finish any active import or relink, and choose **File → Load Session…**. Review the backup counts before confirming. Booth saves the current show under `show-restore-backups` in app data, ends remote sessions, and restarts silently. A restored performance stays paused until you press Play.
 

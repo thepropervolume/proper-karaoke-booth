@@ -21,6 +21,8 @@ test('classifies native kits and persisted imported file or lyric-pair origins',
   assert.equal(libraryRecordingFormat({ localLyricPairFormat: 'lrc-flac' }, 'Track.lrc'), 'lrc-flac');
   assert.equal(libraryRecordingFormat({ localLyricPairFormat: 'cdg' }, 'Track.mp3'), 'cdg');
   assert.equal(LIBRARY_RECORDING_FORMATS.mp4.label, 'Video/MP4');
+  assert.equal(libraryRecordingFormat({ localFormat: 'cdg' }, 'Track.zip'), 'cdg-zip');
+  assert.equal(libraryRecordingFormat({ localFormat: 'cdg' }, 'Track.CDG'), 'cdg');
   assert.equal(LIBRARY_RECORDING_FORMATS['cdg-zip'].label, 'CDG/MP3');
   assert.equal(LIBRARY_RECORDING_FORMATS['lrc-mp3'].label, 'LRC/MP3');
   assert.equal(LIBRARY_RECORDING_FORMATS['lrc-flac'].label, 'LRC/FLAC');

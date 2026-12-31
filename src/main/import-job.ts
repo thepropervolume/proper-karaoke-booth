@@ -9,11 +9,18 @@ export const DIRECT_IMPORT_EXTENSIONS = ['mp4', 'tpvkit'];
 const direct = new Set(DIRECT_IMPORT_EXTENSIONS.map(extension => '.' + extension));
 type Candidate = { path: string; name: string; kind: 'file' | 'directory'; error?: true; convert?: true; importDirectory?: string };
 type ImportCommitResult = { outcome: 'imported' | 'duplicate'; needsReview?: boolean };
+/** A checked song that waits to be saved together with others. */
+export type PreparedImport<T> = { prepared: T };
+/** Saves every song in one transaction and returns one result per song, in order. A thrown error means none were saved. */
+export type ImportSave<T> = (songs: T[]) => (ImportCommitResult | Error)[];
 /** Optional metadata reading may yield before the atomic commit. */
-export type ImportCommit = (path: string, fingerprint: string, importDirectory?: string, signal?: AbortSignal, sourceIdentity?: MediaIdentity) => ImportCommitResult | Promise<ImportCommitResult>;
-type Conversion = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal, importDirectory?: string): Promise<ImportCommitResult> };
+export type ImportCommit<T = never> = (path: string, fingerprint: string, importDirectory?: string, signal?: AbortSignal, sourceIdentity?: MediaIdentity) => ImportCommitResult | PreparedImport<T> | Promise<ImportCommitResult | PreparedImport<T>>;
+type Conversion<T> = { selectedExtensions: readonly string[]; convert(path: string, signal: AbortSignal, importDirectory?: string): Promise<ImportCommitResult | PreparedImport<T>> };
 export class KaraokeImportFileError extends Error {}
 type Hash = typeof hashImportFile;
+// Every save rewrites the whole show state, so one save per song makes a large
+// library slow and wears the disk. A crash loses at most this much work.
+const SAVE_SONGS = 100, SAVE_DELAY_MS = 5000;
 const changedRetryDelays = [100, 250] as const;
 function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -39,15 +46,17 @@ function failureMessage(error: unknown): string {
 }
 
 /** One import at a time. The injected commit remains the sole show authority. */
-// Hashing and progress yield between work items. Each completed file commits
-// independently, so cancellation keeps good imports instead of undoing a folder.
-export class ImportJob {
+// Hashing and progress yield between work items. Checked songs are saved in small
+// groups and reported only once saved. Cancellation saves the songs already checked.
+export class ImportJob<T = never> {
   private controller: AbortController | null = null;
   private progress: ImportProgress | null = null;
   private results: ImportResult[] = [];
   private completion: Promise<ImportProgress> | null = null;
-  constructor(private readonly commit: ImportCommit, private readonly publish: (progress: ImportProgress) => void = () => {},
-    private readonly hash: Hash = hashImportFile, private readonly conversion?: Conversion) {}
+  private waiting: { name: string; song: T }[] = [];
+  private saveTimer: NodeJS.Timeout | undefined;
+  constructor(private readonly commit: ImportCommit<T>, private readonly publish: (progress: ImportProgress) => void = () => {},
+    private readonly hash: Hash = hashImportFile, private readonly conversion?: Conversion<T>, private readonly save?: ImportSave<T>) {}
 
   snapshot(): ImportProgress | null {
     if (!this.progress) return null;
@@ -87,7 +96,32 @@ export class ImportJob {
     else current.cancelled++;
     if (result.needsReview) current.needsReview++;
   }
-  private async importVideo(candidate: Candidate, signal: AbortSignal): Promise<ImportCommitResult> {
+  /** Save the checked songs now. Shutdown calls this before the show closes to new work. */
+  flush(): void {
+    clearTimeout(this.saveTimer); this.saveTimer = undefined;
+    const songs = this.waiting; this.waiting = [];
+    if (!songs.length) return;
+    let results: (ImportCommitResult | Error)[];
+    try { results = this.save!(songs.map(item => item.song)); }
+    catch (error) { results = songs.map(() => error instanceof Error ? error : new Error('The songs could not be saved.')); }
+    songs.forEach(({ name }, index) => {
+      const result = results[index];
+      if (!result || result instanceof Error) this.add({ name, kind: 'file', outcome: 'failed', needsReview: false, message: failureMessage(result) });
+      else this.addCommitted(name, result);
+    });
+    this.changed();
+  }
+  private addCommitted(name: string, result: ImportCommitResult): void {
+    this.add({ name, kind: 'file', outcome: result.outcome, needsReview: result.outcome === 'imported' && !!result.needsReview });
+  }
+  private queue(name: string, song: T): void {
+    if (!this.save) throw new Error('This import cannot save songs together.');
+    this.waiting.push({ name, song });
+    if (this.waiting.length >= SAVE_SONGS) this.flush();
+    // The timer also saves while a long conversion or cloud download is running.
+    else this.saveTimer ??= setTimeout(() => this.flush(), SAVE_DELAY_MS);
+  }
+  private async importVideo(candidate: Candidate, signal: AbortSignal): Promise<ImportCommitResult | PreparedImport<T>> {
     const state = this.progress!;
     let fingerprint: string;
     let sourceIdentity: MediaIdentity | undefined;
@@ -132,12 +166,13 @@ export class ImportJob {
           this.changed(); continue;
         }
         state.phase = 'hashing';
-        state.current = { name: candidate.name, bytesRead: 0, bytesTotal: 0, ...(candidate.convert ? { converting: true } : {}) }; this.changed();
+        state.current = { name: candidate.name, bytesRead: 0, bytesTotal: 0, ...(candidate.convert && !['.zip', '.cdg'].includes(extname(candidate.path).toLowerCase()) ? { converting: true } : {}) }; this.changed();
         try {
           // Once an atomic commit begins, finish recording its actual result even if cancellation arrives.
           const committed = candidate.convert && this.conversion ? await this.conversion.convert(candidate.path, controller.signal, candidate.importDirectory)
             : await this.importVideo(candidate, controller.signal);
-          this.add({ name: candidate.name, kind: 'file', outcome: committed.outcome, needsReview: committed.outcome === 'imported' && !!committed.needsReview });
+          if ('prepared' in committed) this.queue(candidate.name, committed.prepared);
+          else this.addCommitted(candidate.name, committed);
         } catch (error) {
           if (controller.signal.aborted || error instanceof ImportCancelled) {
             this.add({ name: candidate.name, kind: 'file', outcome: 'cancelled', needsReview: false, message: 'Import was cancelled before this file was committed.' });
@@ -149,8 +184,9 @@ export class ImportJob {
         if (controller.signal.aborted) throw new ImportCancelled();
         state.phase = 'scanning'; this.changed();
       }
+      this.flush();
       state.phase = controller.signal.aborted ? 'cancelled' : 'completed';
-    } catch (error) { state.phase = controller.signal.aborted || error instanceof ImportCancelled ? 'cancelled' : 'failed'; }
+    } catch (error) { this.flush(); state.phase = controller.signal.aborted || error instanceof ImportCancelled ? 'cancelled' : 'failed'; }
     finally { state.current = null; this.controller = null; this.changed(); }
     return { ...state, current: null };
   }

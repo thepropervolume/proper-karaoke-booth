@@ -10,7 +10,7 @@ The shared service stores provider-identified votes/aggregates in its MySQL data
 
 - YouTube recordings use `youtube:<exact 11-character video ID>`, preserving case. A downloaded copy keeps that YouTube identity.
 - Local source-less recordings use `sha256:<64 lowercase hexadecimal characters>` from the imported playable file fingerprint and are routed to local storage. Neither that key nor its filesystem path is sent by the host router. Historical remote SHA256 records are not automatically migrated or deleted.
-- Each converted CDG MP4 currently has its own local asset fingerprint. Reimporting with a different backdrop can produce a distinct rating identity. Native CDG/LRC song identity remains future work.
+- A CD+G ZIP is identified by the contents of the ZIP, and a loose pair by the contents of its CDG and MP3 together. The same song as a ZIP and as a loose pair has two rating identities. Songs converted to MP4 by an earlier version, and all LRC imports, use the fingerprint of the converted file, so reimporting with a different backdrop can produce a distinct identity.
 
 Library search, queue and On Stage controls show the same recording's confirmed score. Identical local file contents share one local vote. Editing artist/title does not merge distinct recordings or change a YouTube key. An import must finish fingerprinting before its source-less file can be rated. Show backups include local ratings; global votes and the separate private writer profile are not part of that local database backup.
 

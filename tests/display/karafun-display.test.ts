@@ -43,11 +43,14 @@ test('native display isolates video events, serializes recovery, seeks, and cann
   const fakeCanvas = { width: 640, height: 360, clientWidth: 640, clientHeight: 360, getContext: () => ({
     setTransform() {}, clearRect() {}, save() {}, restore() {},
   }) };
+  let cdgPixels: Uint8ClampedArray | null = null;
+  const cdgCanvas = { getContext: () => ({ clearRect() { cdgPixels = null; }, createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+    putImageData(image: { data: Uint8ClampedArray }) { cdgPixels = image.data.slice(); } }) };
   const frames = new Map<number, () => void>();
   let frameId = 0;
   const tickFrame = () => { const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(); };
   const byId: Record<string, unknown> = { '#waiting': waiting, '#caption': caption, '#next': next, main: stage,
-    '#karafun-backdrop': backdrop, '#tpvkit-backdrop': kitImage, '#karafun-lyrics': fakeCanvas };
+    '#karafun-backdrop': backdrop, '#tpvkit-backdrop': kitImage, '#karafun-lyrics': fakeCanvas, '#cdg-graphics': cdgCanvas };
   const fakeWindow = { addEventListener() {},
     requestAnimationFrame(callback: () => void) { frames.set(++frameId, callback); return frameId; },
     cancelAnimationFrame(id: number) { frames.delete(id); },
@@ -181,6 +184,21 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     await publish(view({ ...common, generation: 'new-video', kind: 'video' }));
     assert.equal(context.gains[0].gain.value, 0); assert.equal(video.paused, false); assert.equal(backdrop.paused, true);
     assert.equal(kitImage.hidden, true); assert.equal(stage.style.backgroundColor, '');
+    // CDG songs keep the ordinary player and draw from its clock.
+    const cdgSong = { ...common, generation: 'cdg', kind: 'cdg', src: 'tpv-media://cdg-audio/cdg', graphicsSrc: 'tpv-media://cdg-graphics/cdg', backdropSrc: 'tpv-media://lyric-backdrop/cdg' };
+    const nativeSources = context.sources.length;
+    await publish(view(cdgSong)); await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(video.src, cdgSong.src); assert.equal(video.paused, false); assert.equal(context.sources.length, nativeSources);
+    const backdropTime = backdrop.currentTime;
+    video.currentTime = 4; tickFrame();
+    assert.equal(cdgPixels![3], 0, 'the border reveals a ready backdrop');
+    assert.equal(backdrop.src, cdgSong.backdropSrc); assert.equal(backdrop.paused, false); assert.equal(backdrop.currentTime, backdropTime, 'the backdrop loops without following the song'); assert.equal(backdrop.muted, true);
+    const readyState = backdrop.readyState; backdrop.readyState = 1; video.currentTime = 90; tickFrame();
+    assert.equal(cdgPixels![3], 0, 'a buffering backdrop stays visible'); backdrop.readyState = readyState;
+    await publish(view({ ...cdgSong, status: 'paused', backdropSrc: null })); tickFrame();
+    assert.equal(backdrop.src, ''); assert.equal(cdgPixels![3], 255, 'the song background returns without a backdrop');
+    await publish(view({ ...common, generation: 'new-video', kind: 'video' })); tickFrame();
+    assert.equal(cdgPixels, null, 'the next video starts without old lyrics'); assert.equal(backdrop.src, '');
     const reportFailure = (code: number, expectedInitialLoad: boolean) => {
       const count = events.filter(event => event.type === 'error').length;
       video.error = { code };

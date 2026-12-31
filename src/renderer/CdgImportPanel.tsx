@@ -27,7 +27,7 @@ export function CdgImportPanel({ bridge, showStart = true }: { bridge: CdgBridge
   };
   if (!showStart && !state && !error) return null;
   return <section className="import-panel" aria-label="Karaoke pair import">
-    {showStart && <><button type="button" disabled={busy || active} onClick={() => void start()}>{KARAOKE_PAIR_IMPORT_LABEL}…</button><span className="muted"> Choose matching CD+G or LRC and audio files, or a ZIP containing one MP3 + CDG pair. Requires FFmpeg.</span></>}
+    {showStart && <><button type="button" disabled={busy || active} onClick={() => void start()}>{KARAOKE_PAIR_IMPORT_LABEL}…</button><span className="muted"> Choose matching CD+G or LRC and audio files, or a ZIP containing one MP3 + CDG pair. LRC requires FFmpeg.</span></>}
     {active && <><p role="status">{state.name} · {state.phase}{state.phase === 'converting' ? ` · ${Math.floor(state.seconds)}s converted` : ''}</p><progress aria-label="Converting karaoke pair" /><button type="button" onClick={() => { void bridge.cancel(state.id).catch(() => setError('Could not cancel the karaoke pair import.')); }}>Cancel import</button></>}
     {state && !active && <p role={state.phase === 'failed' ? 'alert' : 'status'}>{state.message}</p>}
     {error && <p role="alert">{error}</p>}

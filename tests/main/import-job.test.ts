@@ -282,3 +282,57 @@ test('a file that changes during background hashing is rejected', async () => {
     assert.equal(changed, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('checked songs are saved together and reported only once saved', async () => {
+  const dir = fixture();
+  try {
+    const paths = Array.from({ length: 230 }, (_, index) => { const path = join(dir, `${index}.mp4`); writeFileSync(path, String(index)); return path; });
+    const groups: string[][] = [];
+    let saved = 0, early = false;
+    const job = new ImportJob<string>((path) => path === paths[3] ? { outcome: 'duplicate' } : { prepared: path },
+      progress => { if (progress.imported > saved) early = true; }, async path => path, undefined,
+      songs => { groups.push(songs); saved += songs.length; return songs.map(path => path === paths[5] ? new Error('private detail') : { outcome: 'imported', needsReview: path === paths[6] }); });
+    const started = job.start('files', paths);
+    const final = await job.wait(); assert.ok(final);
+    assert.deepEqual(groups.map(group => group.length), [100, 100, 29]);
+    assert.deepEqual([final.processed, final.imported, final.duplicates, final.failed, final.needsReview], [230, 228, 1, 1, 1]);
+    assert.equal(final.phase, 'completed'); assert.equal(early, false);
+    const failed = [0, 100, 200].flatMap(offset => job.page(started.jobId, offset, 100).items).filter(item => item.outcome === 'failed');
+    assert.equal(failed[0].name, '5.mp4'); assert.doesNotMatch(failed[0].message ?? '', /private/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('cancelling saves the songs already checked', async () => {
+  let job!: ImportJob<string>; const saved: string[] = [];
+  job = new ImportJob<string>((path) => { if (basename(path) === 'c.mp4') job.cancel(job.snapshot()!.jobId); return { prepared: path }; },
+    undefined, async path => path, undefined, songs => { saved.push(...songs.map(path => basename(path))); return songs.map(() => ({ outcome: 'imported' })); });
+  job.start('files', ['a', 'b', 'c', 'd'].map(name => join(tmpdir(), `${name}.mp4`)));
+  const final = await job.wait(); assert.ok(final);
+  assert.deepEqual(saved, ['a.mp4', 'b.mp4', 'c.mp4']);
+  assert.deepEqual([final.phase, final.imported, final.cancelled], ['cancelled', 3, 0]);
+});
+
+test('checked songs are saved while a slow file is still being read, and before shutdown', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saved: string[][] = []; let release!: () => void, reached!: () => void, next!: () => void;
+  const slow = new Promise<void>(resolve => { reached = resolve; }), last = new Promise<void>(resolve => { next = resolve; });
+  const job = new ImportJob<string>(path => ({ prepared: basename(path) }), undefined, async path => {
+    if (basename(path) === 'slow.mp4') { const held = new Promise<void>(resolve => { release = resolve; }); reached(); await held; }
+    if (basename(path) === 'last.mp4') { const held = new Promise<void>(resolve => { release = resolve; }); next(); await held; }
+    return path;
+  }, undefined, songs => { saved.push(songs); return songs.map(() => ({ outcome: 'imported' })); });
+  job.start('files', ['quick', 'slow', 'last'].map(name => join(tmpdir(), `${name}.mp4`)));
+  await slow; assert.deepEqual(saved, []); assert.equal(job.snapshot()?.processed, 0);
+  t.mock.timers.tick(5000); assert.deepEqual(saved, [['quick.mp4']]); assert.equal(job.snapshot()?.imported, 1);
+  release(); await last;
+  job.flush(); assert.deepEqual(saved, [['quick.mp4'], ['slow.mp4']]);
+  release(); assert.equal((await job.wait())?.imported, 3);
+});
+
+test('a failed save reports every song in it as failed', async () => {
+  const job = new ImportJob<string>(path => ({ prepared: path }), undefined, async path => path, undefined, () => { throw new Error('disk full at /private'); });
+  const started = job.start('files', ['a', 'b'].map(name => join(tmpdir(), `${name}.mp4`)));
+  const final = await job.wait(); assert.ok(final);
+  assert.deepEqual([final.phase, final.imported, final.failed], ['completed', 0, 2]);
+  assert.match(job.page(started.jobId).items[0].message ?? '', /could not be saved/);
+});

@@ -9,6 +9,7 @@ import { createPhotoOverlay } from './photo-overlay';
 import { mediaFailure, playFailure, type MediaFailure } from './media-error';
 import { KaraFunPlayer, type KaraFunPlayerEvent, type KaraFunStemSource } from './karafun-player';
 import { paintKaraFunLyrics } from './karafun-lyrics';
+import { CDG_HEIGHT, CDG_WIDTH, CdgDecoder } from '../domain/cdg';
 import type { KaraFunTiming } from '../domain/karafun-kit-timing';
 import type { TpvKitTiming } from '../domain/tpvkit-timing';
 import type { KaraFunStemVolumes } from '../domain/karafun-mix';
@@ -22,7 +23,8 @@ import type { AudioRouteChange } from '../shared/audio-route-notice';
 import { SingerQueueBoard } from './singer-queue';
 type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'paused'; singer: string; title: string; position: number; volume: number; outputId: string };
 type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { timing: KaraFunTiming | TpvKitTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null; backdropKind?: 'image' | 'video' | 'cdg'; backdropLoop?: boolean };
-type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
+type CdgPlayback = PlaybackCommon & { kind: 'cdg'; graphicsSrc: string; backdropSrc: string | null };
+type PlaybackState = PlaybackCommon & { kind?: 'video' } | CdgPlayback | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun' || state?.kind === 'tpvkit';
 type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction, generation?: string): void; mediaSession?(action: string, generation: string): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
@@ -169,6 +171,66 @@ function nativeVisuals(state: NativePlayback): void {
     } else if (!state.backdropSrc && backdrop.hasAttribute('src')) { backdrop.pause(); backdrop.removeAttribute('src'); backdrop.load(); }
   }
   if (lyrics && nativeAnimation === null) animateNativeLyrics();
+}
+// CDG songs stream their MP3 through the ordinary player. The graphics only
+// follow its clock, so seeking, tempo and output routing need no second path.
+const cdgCanvas = document.querySelector<HTMLCanvasElement>('#cdg-graphics');
+let cdg: { generation: string; decoder: CdgDecoder | null; backdropReady: boolean; image: ImageData | null } | null = null;
+let cdgAnimation: number | null = null;
+function stopCdg(): void {
+  if (!cdg) return;
+  cdg = null;
+  if (cdgAnimation !== null) window.cancelAnimationFrame(cdgAnimation);
+  cdgAnimation = null;
+  clearNativeBackdrop();
+  cdgCanvas?.getContext('2d')?.clearRect(0, 0, CDG_WIDTH, CDG_HEIGHT);
+}
+/** The backdrop is only decoration. Seeking it to follow the song can take seconds and freeze it. */
+function loopCdgBackdrop(playing: boolean): void {
+  if (!backdrop?.hasAttribute('src')) return;
+  if (!playing) { backdrop.pause(); kitBackdropPlayRequested = false; }
+  else if (backdrop.paused && !kitBackdropPlayRequested) {
+    kitBackdropPlayRequested = true;
+    void backdrop.play().catch(() => { /* An optional visual cannot interrupt the audio. */ });
+  }
+}
+function animateCdg(): void {
+  if (!cdg || current?.generation !== cdg.generation) { cdgAnimation = null; return; }
+  const position = video.currentTime || 0;
+  loopCdgBackdrop(!video.paused);
+  const context = cdgCanvas?.getContext('2d');
+  // Keep the song's own background until the optional backdrop can be shown. After
+  // that, it holds its last frame while it loops or buffers, so it stays visible.
+  const backdropReady = !!backdrop?.hasAttribute('src') && !backdrop.error && (cdg.backdropReady || backdrop.readyState >= 2);
+  if (cdg.decoder && context) {
+    const changed = cdg.decoder.seek(position);
+    if (changed || !cdg.image || backdropReady !== cdg.backdropReady) {
+      cdg.image ??= context.createImageData(CDG_WIDTH, CDG_HEIGHT);
+      cdg.backdropReady = backdropReady;
+      cdg.decoder.paint(cdg.image.data, backdropReady);
+      context.putImageData(cdg.image, 0, 0);
+    }
+  }
+  cdgAnimation = window.requestAnimationFrame(animateCdg);
+}
+function updateCdg(state: CdgPlayback): void {
+  if (cdg?.generation !== state.generation) {
+    stopCdg();
+    const loading: NonNullable<typeof cdg> = { generation: state.generation, decoder: null, backdropReady: false, image: null };
+    cdg = loading;
+    void fetch(state.graphicsSrc).then(async response => {
+      if (!response.ok) throw new Error('The CDG graphics are unavailable.');
+      loading.decoder = new CdgDecoder(new Uint8Array(await response.arrayBuffer()));
+    }).catch(() => { if (cdg === loading) reportVideoFailure(video, state.generation, 'MEDIA_ERR_DECODE'); });
+    cdgAnimation = window.requestAnimationFrame(animateCdg);
+  }
+  if (!backdrop) return;
+  if (!state.backdropSrc) { if (backdrop.hasAttribute('src')) clearNativeBackdrop(); return; }
+  if (backdrop.getAttribute('src') === state.backdropSrc) return;
+  backdrop.muted = true; backdrop.volume = 0; backdrop.loop = true;
+  kitBackdropPlayRequested = false;
+  cdg.backdropReady = false; cdg.image = null;
+  backdrop.src = state.backdropSrc; backdrop.load();
 }
 function reportTimeline(force = false): void {
   if (!current || isNative(current) || (!force && Date.now() - lastTimelineReport < 350)) return;
@@ -527,6 +589,8 @@ window.tpvDisplay.subscribe(async (view) => {
   updateRoomQr(view.roomQrUrl ?? null, view.roomQrTheme ?? 'night');
   document.body.classList.toggle('idle', !state);
   document.body.classList.toggle('native-karafun', isNative(state));
+  document.body.classList.toggle('cdg-playback', state?.kind === 'cdg');
+  if (state?.kind !== 'cdg') stopCdg();
   next.textContent = view.next.length ? `Coming up: ${view.next.join(' · ')}` : '';
   branding.update(view.branding, view.logo);
   if (!state) {
@@ -596,6 +660,7 @@ window.tpvDisplay.subscribe(async (view) => {
   }
   if (nativePlayer.snapshot()) { nativePlayer.stop(); nativeLoading = null; nativeRecovery = null; stopNativeVisuals(); }
   const player = changed || retry ? playerFor(state, !!view.adjustment?.key, firstGenerationLoad) : video;
+  if (state.kind === 'cdg') updateCdg(state);
   player.volume = state.volume;
   updateVideoTempo(player, state.generation, view.adjustment);
   const keyReady = updateVideoKey(player, state, view.adjustment);

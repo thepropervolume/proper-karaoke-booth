@@ -194,3 +194,14 @@ test('rejection and singer withdrawal preserve history, ownership and staged pla
   assert.equal(s.send({ type: 'withdrawRequest', requestId: 'playing-1' }, alice).outcome.ok, false);
   assert.equal(s.get().playback?.requestId, 'playing-1');
 });
+
+test('a group of versions is added in one revision or not at all', () => {
+  const s = setup(); const version = (id: string, title = id) => ({ id, title, artist: '', rating: 'unrated' as const });
+  const before = s.get().revision;
+  s.ok({ type: 'addVersions', versions: [version('a'), version('b')] });
+  assert.equal(s.get().revision, before + 1); assert.deepEqual(s.get().versions.map(item => item.id), ['a', 'b']);
+  for (const versions of [[], [version('c'), version('a')], [version('c'), version('c')], [version('c'), version('d', '')]])
+    assert.equal(s.send({ type: 'addVersions', versions }).outcome.ok, false);
+  assert.deepEqual(s.get().versions.map(item => item.id), ['a', 'b']);
+  assert.equal(s.send({ type: 'addVersions', versions: [version('c')] }, { role: 'singer', id: 'a' }).outcome.ok, false);
+});

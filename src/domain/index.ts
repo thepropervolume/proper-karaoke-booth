@@ -26,13 +26,13 @@ export type Rating = 'clean' | 'explicit' | 'unrated' | 'uncertain';
 export type Version = { id: string; title: string; artist: string; rating: Rating; removedFromLibrary?: true;
   source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
   metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean; hostAnnotations?: HostSongAnnotations;
-  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit'; localDurationSeconds?: number;
+  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit' | 'cdg'; localDurationSeconds?: number;
   localLyricPairFormat?: LocalLyricPairFormat };
 
-/** Portable kits are local media with a bounded manifest duration. */
+/** Portable kits and directly played CDG songs are local media with a bounded duration. */
 export function validLocalKitMetadata(version: { source?: unknown; localFormat?: unknown; localDurationSeconds?: unknown }): boolean {
   if (version.localFormat === undefined && version.localDurationSeconds === undefined) return true;
-  return version.source === undefined && version.localFormat === 'tpvkit' && typeof version.localDurationSeconds === 'number' &&
+  return version.source === undefined && (version.localFormat === 'tpvkit' || version.localFormat === 'cdg') && typeof version.localDurationSeconds === 'number' &&
     Number.isFinite(version.localDurationSeconds) && version.localDurationSeconds > 0 && version.localDurationSeconds <= 3600;
 }
 export type Singer = { id: string; name: string; unavailableUntilMs?: number; archived?: boolean; accountLinked?: true; remoteReplaced?: true };
@@ -45,6 +45,7 @@ export type SongRequest = SingerPartners & { id: string; singerId: string | null
 export type Playback = { requestId: string; generationId: string; status: 'playing' | 'paused' };
 export type Command =
   | { type: 'addVersion'; version: Version }
+  | { type: 'addVersions'; versions: Version[] }
   | { type: 'editVersion'; id: string; title: string; artist: string; isDuet?: boolean; hostAnnotations?: HostSongAnnotations }
   | { type: 'removeLocalVersions'; ids: string[] }
   | { type: 'addSinger'; singer: Singer }
@@ -285,6 +286,21 @@ function permitted(actor: Actor, command: Command): boolean {
 export type PointsHistoryContext = { songSeenBefore(version: Version): boolean };
 export type LocalRecordingFor = (remote: Version, state: ShowState) => string | undefined;
 
+/** Why a new recording cannot be added, or null. Imports use this to refuse one song without its batch. */
+export function versionRejection(v: Version): { code: string; message: string } | null {
+  const annotations = parseHostSongAnnotations(v?.hostAnnotations);
+  if (!v || !nonempty(v.id) || !nonempty(v.title) || typeof v.artist !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(v.rating) ||
+      (v.source !== undefined && !validStreamingSource(v.source)) || (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
+      (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
+      (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
+      !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.source !== undefined && v.localAddedDate !== undefined || !validLocalKitMetadata(v) ||
+      (v.localLyricPairFormat !== undefined && (v.source !== undefined || v.localFormat !== undefined || !isLocalLyricPairFormat(v.localLyricPairFormat))) ||
+      (v.hostAnnotations !== undefined && (v.source !== undefined || !annotations)) ||
+      (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube')))
+    return { code: 'INVALID', message: 'Invalid version' };
+  return v.source?.provider === 'singa' ? { code: 'NOT_AVAILABLE', message: 'Singa browser turns have been retired.' } : null;
+}
+
 // This is the pure decision layer: validate the actor/revision, deduplicate the
 // command, and return a new state. The main process persists it before replying.
 export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } & RecordingSelection = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext, localRecordingFor?: LocalRecordingFor): CommandResult {
@@ -321,21 +337,19 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
   // checks still apply, and the output layer rechecks eligibility at delivery.
   if (envelope.expectedRevision !== original.revision && cmd.type !== 'applause' && cmd.type !== 'photo') reject('REVISION_CONFLICT', 'Show state has changed');
   else switch (cmd.type) {
-    case 'addVersion': {
-      const v = cmd.version;
-      const annotations = parseHostSongAnnotations(v?.hostAnnotations);
-      if (!v || !nonempty(v.id) || !nonempty(v.title) || typeof v.artist !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(v.rating) ||
-          (v.source !== undefined && !validStreamingSource(v.source)) || (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
-          (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
-          (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
-          !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.source !== undefined && v.localAddedDate !== undefined || !validLocalKitMetadata(v) ||
-          (v.localLyricPairFormat !== undefined && (v.source !== undefined || v.localFormat !== undefined || !isLocalLyricPairFormat(v.localLyricPairFormat))) ||
-          (v.hostAnnotations !== undefined && (v.source !== undefined || !annotations)) ||
-          (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube'))) reject('INVALID', 'Invalid version');
-      else if (v.source?.provider === 'singa') reject('NOT_AVAILABLE', 'Singa browser turns have been retired.');
-      else if (state.versions.some(x => x.id === v.id)) reject('DUPLICATE', 'Version already exists');
-      else state.versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}),
-        ...(annotations ? { hostAnnotations: annotations } : {}) });
+    case 'addVersion': case 'addVersions': {
+      const added = cmd.type === 'addVersion' ? [cmd.version] : cmd.versions;
+      const ids = new Set(state.versions.map(version => version.id));
+      if (!Array.isArray(added) || !added.length) reject('INVALID', 'Invalid version');
+      else for (const v of added) {
+        const problem = versionRejection(v);
+        if (problem) { reject(problem.code, problem.message); break; }
+        if (ids.has(v.id)) { reject('DUPLICATE', 'Version already exists'); break; }
+        ids.add(v.id);
+        const annotations = parseHostSongAnnotations(v.hostAnnotations);
+        state.versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}),
+          ...(annotations ? { hostAnnotations: annotations } : {}) });
+      }
       break;
     }
     case 'editVersion': {

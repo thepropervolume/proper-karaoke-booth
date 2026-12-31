@@ -52,6 +52,9 @@ export class Store<T> {
       // WAL keeps reads responsive; FULL asks SQLite to durably commit before
       // we acknowledge a show edit. Media bytes remain separate from this DB.
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+      // Imports look up every song by its contents, which must not scan a large library.
+      if (this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media'").get())
+        this.db.exec('CREATE INDEX IF NOT EXISTS media_fingerprint ON media (fingerprint)');
       pruneStoredSingerInbox(this.db);
       this.collections = new Collections(this.db, () => this.assertAuthority());
     } catch (error) { this.db.close(); throw error; }
@@ -96,10 +99,10 @@ export class Store<T> {
     });
   }
 
-  saveImportedMedia(state: T, media: StoredMedia[], directory?: string): void {
+  saveImportedMedia(state: T, media: (StoredMedia & { importDirectory?: string })[]): void {
     this.writeTransaction(() => {
       this.writeState(state, media);
-      for (const item of media) addImportedPlaylistItem(this.db, item.id, directory);
+      for (const item of media) addImportedPlaylistItem(this.db, item.id, item.importDirectory);
     });
   }
 
@@ -251,6 +254,15 @@ export class Store<T> {
     const matches = this.db.prepare(`SELECT id FROM media WHERE tpv_media_path_key(path) = ?
       UNION SELECT version_id AS id FROM library_media_origins WHERE tpv_media_path_key(source_path) = ?`);
     return (matches.all(normalized, normalized) as { id: string }[]).map(row => row.id);
+  }
+
+  /** Whether a path already belongs to a Dropbox recording. Reads only Dropbox rows, so imports stay fast in a large library. */
+  isDropboxPath(path: string): boolean {
+    const normalized = mediaPathKey(path);
+    // CROSS JOIN makes SQLite start from the Dropbox rows instead of scanning all media.
+    return !!this.db.prepare(`SELECT 1 FROM dropbox_media d CROSS JOIN media m ON m.id = d.version_id
+      LEFT JOIN library_media_origins o ON o.version_id = d.version_id
+      WHERE tpv_media_path_key(m.path) = ? OR tpv_media_path_key(o.source_path) = ? LIMIT 1`).get(normalized, normalized);
   }
 
   /** Build a private lookup for portable recording matches without reading stored paths. */

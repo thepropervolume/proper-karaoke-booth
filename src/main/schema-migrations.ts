@@ -18,7 +18,8 @@ import { ensurePlaylistActivity } from './playlist-activity';
 // Version 11 remembers that a recording was added to an intentional playlist.
 // Version 12 preserves every performer’s identity in group queue and history records.
 // Version 13 keeps Dropbox placeholders distinct from verified media.
-export const SHOW_SCHEMA_VERSION = 13;
+// Version 14 saves CDG ZIPs and pairs that play directly. Older hosts would treat them as MP4s.
+export const SHOW_SCHEMA_VERSION = 14;
 
 export function ensurePerformanceSingers(db: DatabaseSync): void {
   db.exec("CREATE TABLE IF NOT EXISTS performance_singers (generation_id TEXT NOT NULL REFERENCES performance_history(generation_id), singer_id TEXT NOT NULL, PRIMARY KEY (generation_id, singer_id))");

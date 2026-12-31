@@ -428,7 +428,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <label>Singer Screen Port<input aria-label="Singer Screen Port" type="number" min="1024" max="65535" step="1" required value={draft.singerScreenPort} onChange={event => setDraft({ ...draft, singerScreenPort: event.target.valueAsNumber })} /></label>
             <div className="settings-field">
               <div className="settings-control-help"><label htmlFor="lyric-backdrop">Lyric Backdrop</label>
-                <SettingsHelp label="Lyric backdrop help" text="Loops silently behind new CD+G and LRC imports. Save before importing. Reimport an existing pair to update its backdrop." /></div>
+                <SettingsHelp label="Lyric backdrop help" text="Loops silently behind CD+G songs when they play. For LRC, it is added during import: save before importing, and reimport a pair to change it." /></div>
               <select id="lyric-backdrop" value={draft.lyricBackdrop} onChange={event => setDraft({ ...draft, lyricBackdrop: event.target.value as Settings['lyricBackdrop'] })}>
                 <option value="default">TPV Animated Backdrop (Version 3)</option><option value="none">Solid Background</option><option value="custom">Custom Video</option>
               </select>

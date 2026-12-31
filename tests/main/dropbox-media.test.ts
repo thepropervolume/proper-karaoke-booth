@@ -23,11 +23,12 @@ test('legacy Dropbox media defers binding until playback, persists the hash, and
     const dropbox = await snapshotDropboxMedia(path);
     store = new Store(db);
     const media = { id: version.id, path, fingerprint: '', dropbox };
-    store.saveImportedMedia(state, [media], temp);
+    store.saveImportedMedia(state, [{ ...media, importDirectory: temp }]);
     store.close(); store = undefined;
     store = await Store.openForHost(db);
     assert.deepEqual(store.media(version.id), media);
     assert.equal(store.byFingerprint(''), undefined);
+    assert.equal(store.isDropboxPath(path), true); assert.equal(store.isDropboxPath(path + '.other'), false);
     const signal = new AbortController().signal;
     const metadata = new LibraryMediaMetadata(async () => { assert.fail('Legacy Dropbox media must not be probed in the background.'); });
     await metadata.load([media]);
