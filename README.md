@@ -36,7 +36,7 @@ KaraBooth 1.5.1 on Windows and mobile web with fictional show data. The native m
 
 ### Host workspace
 
-![KaraBooth 1.5.1 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-f21fc2c4fd4c.png)
+![KaraBooth 1.5.1 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-8f6f0b22a7f6.png)
 
 ### Imported playlists
 
@@ -44,7 +44,7 @@ KaraBooth 1.5.1 on Windows and mobile web with fictional show data. The native m
 
 ### Account Songbook
 
-![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-09ac1d3d6346.png)
+![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-b3354cd03a56.png)
 
 ### Discover
 
@@ -52,23 +52,23 @@ KaraBooth 1.5.1 on Windows and mobile web with fictional show data. The native m
 
 ### Filesystem sources
 
-![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-ec0753ced2bd.png)
+![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-7342111027c0.png)
 
 ### Recording formats
 
-![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-066b8fdf81af.png)
+![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-8125769569ec.png)
 
 ### Add to Queue
 
-![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-6f12c11b4794.png)
+![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-336a8fce6ed0.png)
 
 ### Singer Display
 
-![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-aa26472f1e0d.png)
+![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-0e63507abeea.png)
 
 ### Live Queue preferences
 
-![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-e99da46336fc.png)
+![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-39e796f2fab8.png)
 
 ### My Music on mobile
 
@@ -80,7 +80,7 @@ KaraBooth 1.5.1 on Windows and mobile web with fictional show data. The native m
 
 ### Mobile song details
 
-![A playlist song on mobile with key, tempo, queue, star and save actions.](docs/screenshots/screenshot-booth-mobile-web-song-details-a089c3dbbef9.png)
+![A playlist song on mobile with key, tempo, queue, star and save actions.](docs/screenshots/screenshot-booth-mobile-web-song-details-6cb19caed17a.png)
 
 ### Mobile companion on Android
 

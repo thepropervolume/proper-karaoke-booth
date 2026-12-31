@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "product": "booth",
   "version": "1.5.1",
-  "sourceCommit": "65f0d91fe909ce6b8ea28e8b2659180e6f4894ef",
+  "sourceCommit": "8bdfbfa365a1f704d9b2482b2e7566f02ca7387a",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-f21fc2c4fd4c.png",
+      "file": "screenshot-booth-desktop-host-8f6f0b22a7f6.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 185479,
-      "sha256": "f21fc2c4fd4cccd582a0a50cc3b684f2ea458bd7918c91c20ab74c53a61d4bc3",
+      "bytes": 185497,
+      "sha256": "8f6f0b22a7f6b89dc2dfb605c55579431b990b792d5a53cd8a310a4ae7bf080f",
       "alt": "KaraBooth 1.5.1 with a library search, singer preview, rotation and playback controls.",
       "caption": "Search for a song while keeping the next singers in view."
     },
@@ -27,13 +27,13 @@
       "caption": "Select an imported playlist to see its songs, rename it or move a recording."
     },
     {
-      "file": "screenshot-booth-desktop-account-songbook-09ac1d3d6346.png",
+      "file": "screenshot-booth-desktop-account-songbook-b3354cd03a56.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1280,
       "height": 930,
-      "bytes": 144746,
-      "sha256": "09ac1d3d63467ce78fa8ee31d03216b8848077d03ec1e8a6bc232402bfd7d802",
+      "bytes": 144735,
+      "sha256": "b3354cd03a5614246d05950c1ba81498e4eb44fe1f506134a24a1d7cc5c65309",
       "alt": "A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.",
       "caption": "Queue songs you saved on your phone from the same account."
     },
@@ -49,57 +49,57 @@
       "caption": "Browse the catalog or match songs in your own library."
     },
     {
-      "file": "screenshot-booth-desktop-sources-ec0753ced2bd.png",
+      "file": "screenshot-booth-desktop-sources-7342111027c0.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1366,
       "height": 940,
-      "bytes": 129787,
-      "sha256": "ec0753ced2bd8192c50a4bcbf86781e53cd018b59b9fc39c848b30171a708ccd",
+      "bytes": 129788,
+      "sha256": "7342111027c0b65bfbb7e9d2a0d58774246f018b0d0d0b0eb325b7e18ad7e5a5",
       "alt": "The Sources page with file and folder import, library management and search visibility.",
       "caption": "Add files and folders or remove their entries from the library."
     },
     {
-      "file": "screenshot-booth-desktop-format-066b8fdf81af.png",
+      "file": "screenshot-booth-desktop-format-8125769569ec.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1424,
       "height": 835,
-      "bytes": 159039,
-      "sha256": "066b8fdf81af5ee125ab17ac03c4b5f2cc58e6c4102561b01d331633e34421f3",
+      "bytes": 158963,
+      "sha256": "8125769569ecd088e68c668bfe417ae5f854e4a628c7453de2abff99c20f935f",
       "alt": "The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.",
       "caption": "Check the recording format and learn what a TPV Kit contains."
     },
     {
-      "file": "screenshot-booth-desktop-queue-6f12c11b4794.png",
+      "file": "screenshot-booth-desktop-queue-336a8fce6ed0.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1424,
       "height": 835,
-      "bytes": 118807,
-      "sha256": "6f12c11b479448bbf25ec05726463e77b6711f95cad081ee2cfbe342c3bbde67",
+      "bytes": 118808,
+      "sha256": "336a8fce6ed0852c47c27c0d11b4a8f737e395775bdc66bfc2c3699c8369dc85",
       "alt": "A host choosing a singer, a key change and tempo for a single request.",
       "caption": "Choose the singer and adjust the key and tempo before queueing."
     },
     {
-      "file": "screenshot-booth-desktop-singer-aa26472f1e0d.png",
+      "file": "screenshot-booth-desktop-singer-0e63507abeea.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145286,
-      "sha256": "aa26472f1e0d2d29ae7022741d47ba3a8b5360ee47ccc27f933102092df33ff6",
+      "bytes": 145259,
+      "sha256": "0e63507abeea95a1b44b09ef29b514bec72425df82337b395afab2e8e9b5032e",
       "alt": "Singer Display with original demo lyrics, current performer and next singer.",
       "caption": "Follow the lyrics and see who is up next."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-e99da46336fc.png",
+      "file": "screenshot-booth-desktop-preferences-39e796f2fab8.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 109784,
-      "sha256": "e99da46336fc879eb25a6f424178219489a65772c3fb11ea862e74eaf25147a6",
+      "bytes": 109769,
+      "sha256": "39e796f2fab8db90da172456bbcac9a00d9b120a801c4dc59628708bd80040ad",
       "alt": "Live Queue preferences for room access, guest permissions and the on-screen QR code.",
       "caption": "Manage the live queue and choose how people join."
     },
@@ -126,16 +126,16 @@
       "caption": "Arrange a playlist before the show."
     },
     {
-      "file": "screenshot-booth-mobile-web-song-details-a089c3dbbef9.png",
+      "file": "screenshot-booth-mobile-web-song-details-6cb19caed17a.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 59425,
-      "sha256": "a089c3dbbef939218e695c28b74aff92746f6f1f28d8d8fe8f4f2a3ee38d6305",
+      "bytes": 59428,
+      "sha256": "6cb19caed17a630ab0d2af69fe3042b1904b8f5c75096248cd2800ebcfd5fd95",
       "alt": "A playlist song on mobile with key, tempo, queue, star and save actions.",
       "caption": "Open a song to request it or save it for another show."
     }
   ],
-  "captureTree": "3114f20939efcd7481b1bdea477d2abbfb1642c32ea6ff368c238be517e1642a"
+  "captureTree": "a5021c7145330d7ff7a3f3380912eef387d942e5575aa05d047a90dbb2f442ef"
 }

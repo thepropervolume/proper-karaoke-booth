@@ -33,6 +33,12 @@ export class CdgDecoder {
     return changed;
   }
 
+  /** Edge contrast is only safe for binary alpha. Ignore the background
+   * because paint always clears it when a backdrop is present. */
+  get hasTranslucentInk(): boolean {
+    return this.alpha.some((alpha, index) => index !== this.background && alpha > 0 && alpha < 255);
+  }
+
   /** With a backdrop, the background color, border and transparent colors reveal it. */
   paint(output: Uint8ClampedArray, backdrop: boolean): void {
     const colors = new Uint8Array(16 * 4);

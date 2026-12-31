@@ -129,7 +129,7 @@ Choose at most one preset to skip questions. Individual switches override the pr
 - `--yes-to-all` checks every box, including launch after setup. This also permits unreviewed photos and activity sharing.
 - `--no-to-all` clears every box. Both all-checkbox presets keep the current scope and folder.
 
-Use `--global` for all users or `--local` for this user. Use `--location` (alias `--destination`) for an empty folder or the existing installation. Setup choices include `--path` / `--no-path` for PATH, `--api` / `--no-api` for new profiles, `--live-photos` / `--no-live-photos` for photos without review, `--share-activity` / `--no-share-activity` for local activity sharing, and `--launch` / `--no-launch` to control startup.
+Use `--global` for all users or `--local` for this user. Use `--location` (alias `--destination`) for an empty folder or the existing installation. Setup choices include `--path` / `--no-path` for PATH, `--api` / `--no-api` for new profiles, `--live-photos` / `--no-live-photos` for photos without review, `--share-activity` / `--no-share-activity` for local activity sharing with The Proper Volume (also enables incident summaries on a new profile), and `--launch` / `--no-launch` to control startup.
 
 ```powershell
 karabooth-cli upgrade --no-changes

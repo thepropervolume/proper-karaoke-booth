@@ -19,6 +19,12 @@ const graphics = Buffer.alloc(24 * 300 * DURATION);
 const packet = (index, instruction, payload) => { graphics[index * 24] = 9; graphics[index * 24 + 1] = instruction; Buffer.from(payload).copy(graphics, index * 24 + 4); };
 packet(0, 30, [0, 0, 63, 63, ...Array(12).fill(0)]); packet(1, 1, [0, 0]);
 for (let second = 0; second < DURATION; second++) packet(second * 300 + 2, 6, [0, 1, 1 + Math.floor(second / 48), 1 + second % 48, ...Array(12).fill(63)]);
+// Between 20 and 60 seconds the author wants a faint white title. The smooth
+// edge filter would otherwise turn the entire title (alpha 63) invisible.
+for (const [second, transparency] of [[20, 48], [60, 0]]) {
+  packet(second * 300, 28, [0, transparency]);
+  packet(second * 300 + 1, 30, [0, 0, 63, 63, ...Array(12).fill(0)]);
+}
 // The pitch rises steadily, so the sound tells the time too. The noise makes a
 // real encoder spend far more bits on the first quarter than on the rest.
 const sound = `aevalsrc='0.4*sin(2*PI*(400*t+10*t*t))+if(lt(t,60),0.25*(random(0)-0.5),0)':d=${DURATION}:s=44100`;
@@ -99,6 +105,14 @@ try {
       const sample = await heard(display); shown = await picture(display);
       assert.ok(Math.abs(shown.time - position - 1.3) < 1.5, `sought to ${position}, at ${shown.time}`);
       assert.ok(Math.abs(shown.tiles - Math.floor(shown.time + 1)) <= 1, `picture ${shown.tiles} at ${shown.time}`);
+      if (name === 'constant' && position === 30) {
+        const ink = await display.evaluate(() => {
+          const canvas = document.querySelector('#cdg-graphics');
+          return [canvas.getContext('2d').getImageData(9, 18, 1, 1).data[3], getComputedStyle(canvas).filter];
+        });
+        assert.deepEqual(ink, [63, 'none'], 'translucent lyrics retain their authored opacity');
+        if (process.argv[3]) await display.screenshot({ path: process.argv[3] });
+      }
       drift[position] = Number((sample.heard + lag - sample.time).toFixed(2));
     }
     // Seeking the song must not hide the backdrop behind the song's own background.

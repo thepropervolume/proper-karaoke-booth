@@ -210,6 +210,8 @@ function animateCdg(): void {
       cdg.image ??= context.createImageData(CDG_WIDTH, CDG_HEIGHT);
       cdg.backdropReady = backdropReady;
       cdg.decoder.paint(cdg.image.data, backdropReady);
+      // Preserve authored opacity while keeping normal bilinear enlargement.
+      cdgCanvas?.toggleAttribute('data-translucent', backdropReady && cdg.decoder.hasTranslucentInk);
       if (cdg.smoothing === 'xbr') {
         cdg.smoothed ??= { scaler: new XbrScaler(), image: context.createImageData(CDG_WIDTH * XBR_SCALE, CDG_HEIGHT * XBR_SCALE) };
         const area = cdg.smoothed.scaler.scale(cdg.image.data, cdg.smoothed.image.data);
