@@ -105,7 +105,7 @@ async function boothChoices(options: Options, interactive: boolean) {
       { key: 'path', label: 'Add karabooth-cli to PATH?', current: settings.path, initial: true },
       { key: 'api', label: 'Enable the local API for new profiles?', current: settings.api, initial: true },
       { key: 'live-photos', label: 'Allow live photos without host review?', current: bypass, initial: false },
-      { key: 'share-activity', label: 'Share local show activity?', current: consent, initial: false },
+      { key: 'share-activity', label: 'Share local show activity with The Proper Volume?\nThis also enables incident summaries on a new profile.', current: consent, initial: false },
       { key: 'launch', label: 'Launch KaraBooth after setup?', current: false, initial: true },
     ],
   }, options, interactive);

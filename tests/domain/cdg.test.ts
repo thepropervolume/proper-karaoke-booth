@@ -72,6 +72,21 @@ test('a backdrop shows through the background index and border but not through s
   assert.equal(pixel(image, 122, 62)[3], 3);
 });
 
+test('only latched foreground transparency disables edge contrast, including after a seek', () => {
+  const decoder = new CdgDecoder(song(packet(28, [48]), packet(30, colors), packet(1, [0, 0]),
+    packet(6, [0, 2, 5, 20, ...solid]), packet(28, [0, 0, 48]), packet(30, colors),
+    packet(28, [0]), packet(30, colors)));
+  decoder.seek(at(5));
+  assert.equal(decoder.hasTranslucentInk, false);
+  decoder.seek(at(6));
+  assert.equal(decoder.hasTranslucentInk, true);
+  assert.equal(pixel(paint(decoder, true), 122, 62)[3], 63);
+  decoder.seek(at(8));
+  assert.equal(decoder.hasTranslucentInk, false);
+  decoder.seek(at(6));
+  assert.equal(decoder.hasTranslucentInk, true);
+});
+
 test('damaged data is tolerated: partial packets, unknown commands and tiles outside the screen', () => {
   const good = song(packet(30, colors), packet(1, [3, 0]), packet(6, [1, 2, 31, 63, ...solid]), packet(55), packet(20, [0, 7, 15]));
   const damaged = new Uint8Array(good.length + 10); damaged.set(good);
