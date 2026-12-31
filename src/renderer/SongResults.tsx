@@ -26,6 +26,11 @@ function localResultIds(rows: readonly SongResult[], filenames: Readonly<Record<
   return rows.filter(row => row.resultProvider === 'local' && row.persisted && Object.hasOwn(filenames, row.id)).map(row => row.id);
 }
 
+/** Imports save a date with each song. Only songs from before that need the date of their file. */
+export function undatedLocalResultIds(rows: readonly SongResult[], filenames: Readonly<Record<string, string>>): string[] {
+  return localResultIds(rows.filter(row => resultValue('date', row, undefined, undefined) === undefined), filenames);
+}
+
 function duration(seconds: number | null | undefined): string {
   if (seconds == null) return '';
   const rounded = Math.round(seconds);
@@ -99,7 +104,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
   const sortColumn = useMemo(() => activeLibrarySort(sort), [sort]);
   const dateSort = sortColumn?.field === 'date';
   const metadataSort = Boolean(sortColumn && !dateSort && localMetadataColumns.has(sortColumn.field));
-  const dateIds = useMemo(() => dateSort ? localResultIds(rows, filenames) : [], [dateSort, rows, filenames]);
+  const dateIds = useMemo(() => dateSort ? undatedLocalResultIds(rows, filenames) : [], [dateSort, rows, filenames]);
   const { values: dates, loading: datesLoading } = useLibraryResultMetadata(dateIds, metadataRevision, readDates);
   const ordered = useCallback((values?: ReadonlyMap<string, LibraryResultMetadata>) => {
     if (!sortColumn) return rows;

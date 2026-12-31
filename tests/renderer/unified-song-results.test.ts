@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { undatedLocalResultIds } from '../../src/renderer/SongResults';
 import { unifiedSongResults, RESULT_PROVIDER_COLORS } from '../../src/renderer/unified-song-results';
 import type { KaraFunSearchReply } from '../../src/domain/karafun';
 import { createInitialState } from '../../src/domain';
@@ -192,4 +193,13 @@ test('Karaoke Nerds revisions participate only with a verified complete producer
   assert.deepEqual(search([unknown, conflicting]), [
     'older', 'catalog:youtube:otherKN0001', 'catalog:youtube:otherKN0002',
   ]);
+});
+
+test('sorting by date looks up only local files without a saved date', () => {
+  const song = { title: 'Song', artist: 'Artist', rating: 'clean' as const };
+  const library = [{ ...song, id: 'imported', localAddedDate: '2026-12-01' }, { ...song, id: 'legacy' },
+    { ...song, id: 'named', metadataFields: [{ name: 'Date Added', value: '2025-06-01' }] }, { ...song, id: 'unlinked' }];
+  const rows = unifiedSongResults(library, new Set(library.map(item => item.id)), { karaFunConnected: false, sort: 'import-oldest' });
+  assert.equal(rows.length, 4);
+  assert.deepEqual(undatedLocalResultIds(rows, { imported: 'a.mp4', legacy: 'b.mp4', named: 'c.mp4' }), ['legacy']);
 });
