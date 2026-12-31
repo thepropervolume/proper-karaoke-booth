@@ -207,8 +207,44 @@ FunctionEnd
   !insertmacro MUI_PAGE_WELCOME
 !macroend
 
+!macro WaitForUpgradeCaller
+  System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i R9) p.R6'
+  ${If} $R6 != 0
+    System::Call 'kernel32::WaitForSingleObject(p R6, i 30000) i.R7'
+    System::Call 'kernel32::CloseHandle(p R6)'
+    ${If} $R7 != 0
+      SetErrorLevel 1618
+      Quit
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro customInit
   Call LoadBoothSetupOptions
+  ; Only the verified CLI path passes these switches. Allow both installed
+  ; executables to exit normally before the stock uninstaller moves files.
+  ${If} ${Silent}
+    ${GetParameters} $R8
+    ${GetOptions} $R8 "/TPVCLI=" $R9
+    ${IfNot} ${Errors}
+      !insertmacro WaitForUpgradeCaller
+      ${GetOptions} $R8 "/TPVWRAPPER=" $R9
+      ${IfNot} ${Errors}
+        !insertmacro WaitForUpgradeCaller
+      ${EndIf}
+      ${GetOptions} $R8 "/TPVPATH=" $R9
+      ${If} $R9 == "1"
+      ${OrIf} $R9 == "0"
+        StrCpy $boothInstallCli $R9
+      ${EndIf}
+      ${GetOptions} $R8 "/TPVAPI=" $R9
+      ${If} $R9 == "1"
+      ${OrIf} $R9 == "0"
+        StrCpy $boothEnableApi $R9
+      ${EndIf}
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
   ; A silent first install defaults to Program Files. Deploy it from an
   ; elevated process, or use /currentuser for an unattended per-user install.
   ${If} ${Silent}

@@ -4,7 +4,7 @@ import { ownerOnlyDiscoveryAccess, processIsRunning, readControlDiscovery, type 
 import type { ControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { parseControlRoomAction, type ControlRoomAction } from './room';
-import { CONTROL_INSTALL_OPERATION, CONTROL_PLAYBACK_OPERATIONS, parseControlOperation } from './operations';
+import { CONTROL_QUIT_OPERATION, CONTROL_INSTALL_OPERATION, CONTROL_PLAYBACK_OPERATIONS, parseControlOperation } from './operations';
 import { parseControlHomeAssistantStatus } from './home-assistant';
 
 export type ControlReply={ok:true;instance:ControlInstance;result:unknown};
@@ -142,7 +142,8 @@ export class LocalControlClient{
         ? 'Enable playback control in Local API and CLI preferences, or update KaraBooth.' : 'This desktop does not provide that operation. Update KaraBooth and try again.');
     return this.request(d, '/v1/operations', value);
   }
-  async upgradeDesktop(progress?: (message: string) => void): Promise<ControlReply> {
+  async upgradeDesktop(progress?: (message: string) => void,
+    localSetup?: (installed: string | undefined, available: string, quit: () => Promise<void>) => Promise<unknown>): Promise<ControlReply> {
     const discovery = await this.discover();
     const capabilities = (await this.capabilitiesFor(discovery)).result as { operations?: unknown; applicationVersion?: string };
     if (!Array.isArray(capabilities.operations) || !capabilities.operations.includes(CONTROL_INSTALL_OPERATION))
@@ -176,6 +177,17 @@ export class LocalControlClient{
     if (!checked.installable)
       throw new ControlError('unsupported', 'Use update download and extract the verified portable ZIP from Preferences → Updates & Support.');
 
+    if (localSetup) {
+      const operations = capabilities.operations;
+      const result = await localSetup(capabilities.applicationVersion, checked.version, async () => {
+        if (!operations.includes(CONTROL_QUIT_OPERATION))
+          throw new ControlError('unsupported', 'Quit KaraBooth before starting Windows Setup.');
+        const response = await this.request(discovery, '/v1/operations', { operation: CONTROL_QUIT_OPERATION });
+        if (!record(response.result) || response.result.phase !== 'quit-requested')
+          throw new ControlError('invalid-response', 'KaraBooth did not confirm shutdown.');
+      });
+      return { ...checked.reply, result };
+    }
     if (checked.phase === 'available') {
       progress?.(`Downloading and verifying KaraBooth ${checked.version}…`);
       const downloaded = await waitForUpdate('update.download', 630_000);

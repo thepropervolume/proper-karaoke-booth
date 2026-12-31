@@ -29,6 +29,16 @@ export class LocalShowPresenceConsent {
     return this.readChoice() === true;
   }
 
+  /** An absent record defaults off. An unreadable record must not be overwritten. */
+  setupChoice(): boolean | null {
+    const value = this.readChoice();
+    if (value !== null) return value;
+    try { lstatSync(this.path); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    }
+    return null;
+  }
+
   /** Setup must not replace a preference changed since its page was shown. */
   applySetupChoice(previous: boolean, enabled: boolean): void {
     const current = this.readChoice();
