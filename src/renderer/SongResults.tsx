@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, isCustomLibraryResultField, libraryBpm, libraryDate,
   libraryDuration, libraryMusicalKey, type BuiltInLibraryResultField, type LibraryColumn,
   type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
@@ -8,6 +8,7 @@ import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import { RESULT_PROVIDER_COLORS, RESULT_PROVIDER_INK, RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import { LibraryFieldPicker } from './LibraryFieldPicker';
 import { Tooltip } from './Tooltip';
+import { renderedRowRanges } from './rendered-rows';
 import { useLibraryResultMetadata, type LibraryMetadataReader } from './use-library-result-metadata';
 import { brandBrowse, type LibraryBrowse } from './library-browse';
 import { brandForLibraryResult, catalogNumberForLibraryResult, djCodeForLibraryResult, trackNumberForLibraryResult } from './library-song-code';
@@ -84,7 +85,28 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
   sort: LibraryResultSort; onSort(value: LibraryResultSort): void;
   savingColumns: boolean; onColumnsChange(value: readonly LibraryResultField[]): void; emptyMessage: string; searching: boolean;
 }) {
-  const [windowStart, setWindowStart] = useState(0);
+  // Only rows near the visible part of the list are drawn. Blank space stands in for the others.
+  const [{ start: windowStart, size: windowSize, rowHeight }, setRowWindow] = useState({ start: 0, size: 64, rowHeight: 34 });
+  const measureRows = useCallback(() => {
+    const list = listRef.current, height = list?.querySelector<HTMLElement>('.song-option')?.offsetHeight;
+    if (!list || !height) return;
+    const start = Math.floor(list.scrollTop / height / 16) * 16, size = Math.ceil(list.clientHeight / height) + 16;
+    setRowWindow(current => current.start === start && current.size === size && current.rowHeight === height ? current : { start, size, rowHeight: height });
+  }, [listRef]);
+  const hasRows = rows.length > 0;
+  useEffect(() => {
+    if (!hasRows || !listRef.current) return;
+    const observer = new ResizeObserver(measureRows);
+    observer.observe(listRef.current);
+    return () => observer.disconnect();
+  }, [hasRows, listRef, measureRows]);
+  const [focusedId, setFocusedId] = useState('');
+  const focusRow = (index: number) => {
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-song-index="${index}"]`);
+    // Focusing a row above the visible area would center it. Move the list only as far as needed.
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   const [studioLinkError, setStudioLinkError] = useState(false);
   const openKaraStudio = async () => {
     const bridge = window.tpv as typeof window.tpv & { openKaraStudio?: () => Promise<void> };
@@ -124,6 +146,9 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
   }, [metadataSort, rows, columns, dateSort, simpleOrder, visibleStart, filenames, sortColumn, cachedCommunityVideos]);
   const { values: metadata, loading } = useLibraryResultMetadata(metadataIds, metadataRevision, readMetadata);
   const orderedRows = useMemo(() => metadataSort ? ordered(metadata) : simpleOrder, [metadataSort, metadata, ordered, simpleOrder]);
+  // The selected and focused rows stay in the page when scrolled away, so focus and arrow keys keep working.
+  const rowRanges = useMemo(() => renderedRowRanges(orderedRows.length, visibleStart, windowSize,
+    [selected, focusedId].map(id => id ? orderedRows.findIndex(row => row.id === id) : -1)), [orderedRows, visibleStart, windowSize, selected, focusedId]);
   const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], resultMetadata(field, row, dateSort && field === 'date' ? dates : metadata));
   const fieldLabels = useMemo(() => new Map(columnChoices.map(field => [field.id, field.label])), [columnChoices]);
   const openColumns = (event: React.SyntheticEvent) => {
@@ -144,10 +169,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     <div className="library-results-searching" role="status">
       {searching && <><span className="library-results-spinner" aria-hidden="true" /> Searching connected catalogs…</>}
     </div>
-    <div ref={listRef} className="library-results" aria-busy={searching} style={{ '--result-grid': grid, '--result-min-width': `${gridWidth}px` } as React.CSSProperties} onScroll={event => {
-    const option = event.currentTarget.querySelector<HTMLElement>('.song-option');
-    if (option?.offsetHeight) setWindowStart(Math.floor(event.currentTarget.scrollTop / option.offsetHeight / 16) * 16);
-  }}><div className="song-list">
+    <div ref={listRef} className="library-results" aria-busy={searching} style={{ '--result-grid': grid, '--result-min-width': `${gridWidth}px` } as React.CSSProperties} onScroll={measureRows}><div className="song-list">
     <div className="song-list__columns" role="group" aria-label="Sort or choose result columns"
       onContextMenu={openColumns}
       onKeyDown={event => { if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openColumns(event); }}>
@@ -167,18 +189,23 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     </div>
     {(loading && metadataSort || datesLoading) && <p className="library-sort-status" role="status">Reading saved media details for sorting…</p>}
     <div role="list" aria-label="Songs">
-    {orderedRows.map((row, index) => {
+    {/* One flat list, so a row keeps its element and focus while the ranges around it change. */}
+    {rowRanges.flatMap(({ blankBefore, start, end }, range) => [
+    blankBefore > 0 && <div key={`blank-${range}`} role="presentation" style={{ height: blankBefore * rowHeight }} />,
+    ...orderedRows.slice(start, end).map((row, offset) => {
+      const index = start + offset;
       const missing = missingMedia?.has(row.id);
-      return <div key={row.id} className={`track-row song-option ${row.id === selected ? 'selected' : ''}`} data-provider={row.resultProvider} data-missing={missing || undefined}
+      return <div key={`row-${row.id}`} className={`track-row song-option ${row.id === selected ? 'selected' : ''}`} data-provider={row.resultProvider} data-missing={missing || undefined}
       style={{ '--provider-color': RESULT_PROVIDER_COLORS[row.resultProvider],
-        '--provider-ink': RESULT_PROVIDER_INK[row.resultProvider] } as React.CSSProperties} role="listitem" data-song-result aria-current={row.id === selected || undefined} tabIndex={0}
+        '--provider-ink': RESULT_PROVIDER_INK[row.resultProvider] } as React.CSSProperties} role="listitem" aria-setsize={orderedRows.length} aria-posinset={index + 1}
+      data-song-result data-song-index={index} onFocus={() => setFocusedId(row.id)} aria-current={row.id === selected || undefined} tabIndex={0}
       onClick={() => onSelect(row.id)} onDoubleClick={() => { onSelect(row.id); if (!missing) onQueue(row); }}
       onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY, resultMetadata('code', row, metadata)); }}
       onKeyDown={event => {
         if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter') { event.preventDefault(); if (!missing) onQueue(row); }
         else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, resultMetadata('code', row, metadata)); }
-        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); listRef.current?.querySelectorAll<HTMLElement>('[data-song-result]')[next]?.focus(); onSelect(orderedRows[next]?.id || ''); }
+        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); focusRow(next); onSelect(orderedRows[next]?.id || ''); }
       }}>
       {visibleColumns.map(field => {
         if (field === 'format') {
@@ -217,7 +244,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
       })}
       <span className="song-option__actions">{star(row)}</span>
     </div>;
-    })}
+    })])}
     </div>
   </div>
     {!rows.length && !searching && <p className="empty">{emptyMessage}</p>}

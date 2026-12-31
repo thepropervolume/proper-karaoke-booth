@@ -2,8 +2,8 @@ import { normalizeBlacklistIdentity } from './song-blacklist';
 
 /** Song identity is independent of its provider and recording version. */
 export function songIdentity(song: { artist: string; title: string }): string | null {
-  if (!normalizeBlacklistIdentity(song.artist) || !normalizeBlacklistIdentity(song.title)) return null;
-  return JSON.stringify([normalizeBlacklistIdentity(song.artist), normalizeBlacklistIdentity(song.title)]);
+  const artist = normalizeBlacklistIdentity(song.artist), title = normalizeBlacklistIdentity(song.title);
+  return artist && title ? JSON.stringify([artist, title]) : null;
 }
 
 /** Match visible search results across providers without changing stored recording identity. */

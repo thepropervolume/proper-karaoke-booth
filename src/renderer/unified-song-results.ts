@@ -91,8 +91,10 @@ export function unifiedSongResults(library: readonly LibrarySearchVersion[], sav
     youtubeSearchReceipt: { searchId: input.youtube.searchId, videoId: song.videoId },
   });
   const discovery = (row: SongResult) => !!row.youtubeSearchReceipt;
-  const availableSongs = new Set(rows.filter(row => row.resultProvider !== 'youtube').map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
-  const savedYouTubeSongs = new Set(rows.filter(row => row.resultProvider === 'youtube' && !discovery(row)).map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
+  // Only YouTube rows are compared by song, so a library without them skips the comparison.
+  const comparable = rows.some(row => row.resultProvider === 'youtube') ? rows : [];
+  const availableSongs = new Set(comparable.filter(row => row.resultProvider !== 'youtube').map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
+  const savedYouTubeSongs = new Set(comparable.filter(row => row.resultProvider === 'youtube' && !discovery(row)).map(row => songKey(row.artist, row.title)).filter((key): key is string => key !== null));
   const visible = rows.filter(row => {
     if (row.resultProvider !== 'youtube') return true;
     const song = row.youtubeSearchReceipt ? youtubeMetadata.get(row.youtubeSearchReceipt.videoId) : undefined;
