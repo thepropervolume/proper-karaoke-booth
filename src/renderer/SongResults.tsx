@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, isCustomLibraryResultField, libraryBpm, libraryDate,
   libraryDuration, libraryMusicalKey, type BuiltInLibraryResultField, type LibraryColumn,
   type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
@@ -107,6 +108,26 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
+  /** Select the last or first visible row. When it is already selected, move on by a page. */
+  const pageFrom = (index: number, direction: 1 | -1) => {
+    const list = listRef.current;
+    if (!list) return;
+    const top = list.querySelector('.song-list__columns')?.getBoundingClientRect().bottom ?? list.getBoundingClientRect().top;
+    const bottom = list.getBoundingClientRect().top + list.clientTop + list.clientHeight;
+    // Allow for rounding, so a row resting against either edge counts as visible.
+    const visible = [...list.querySelectorAll<HTMLElement>('[data-song-index]')].filter(row => {
+      const box = row.getBoundingClientRect();
+      return box.top >= top - 2 && box.bottom <= bottom + 2;
+    }).map(row => Number(row.dataset.songIndex));
+    const edge = visible.at(direction === 1 ? -1 : 0) ?? index;
+    // The old edge row stays in view as a landmark.
+    const target = edge === index ? index + direction * Math.max(1, visible.length - 1) : edge;
+    const next = Math.max(0, Math.min(orderedRows.length - 1, target));
+    // The new row may not be drawn yet, and only a drawn row can take focus.
+    flushSync(() => onSelect(orderedRows[next].id));
+    focusRow(next);
+    flushSync(measureRows);
+  };
   const [studioLinkError, setStudioLinkError] = useState(false);
   const openKaraStudio = async () => {
     const bridge = window.tpv as typeof window.tpv & { openKaraStudio?: () => Promise<void> };
@@ -206,6 +227,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
         if (event.key === 'Enter') { event.preventDefault(); if (!missing) onQueue(row); }
         else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, resultMetadata('code', row, metadata)); }
         else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); focusRow(next); onSelect(orderedRows[next]?.id || ''); }
+        else if ((event.key === 'PageDown' || event.key === 'PageUp') && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); pageFrom(index, event.key === 'PageDown' ? 1 : -1); }
       }}>
       {visibleColumns.map(field => {
         if (field === 'format') {

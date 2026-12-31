@@ -147,5 +147,6 @@
 .song-option .song-option__cell[data-field='artist'] { font-size: .9rem; }
 .song-option .song-option__cell[data-field='artist'] { display: block; }
 .song-option .song-option__artist:hover { background: transparent; text-decoration: underline; }
-.library-results { scroll-padding-block-start: 32px; }
+// Blank space stands in for rows that are not drawn. Scroll anchoring would shift the list when they are swapped.
+.library-results { scroll-padding-block-start: 32px; overflow-anchor: none; }
 .library-browse-filter { color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
