@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bundledDesktop, closedDesktopUpdate, desktopProcessIds, windowsUpgradeCommand } from '../../src/control/closed-desktop-update';
+import { bundledDesktop, closedDesktopUpdate, desktopProcessIds } from '../../src/control/closed-desktop-update';
 import { runControlCli } from '../../src/control/cli';
 import { CONTROL_DISCOVERY_NAME } from '../../src/control/protocol';
 import { fixtureAccess, privateFixture, serverFixture } from './fixtures';
@@ -43,14 +43,7 @@ test('Monterey bundled CLI keeps every closed-host update action manual', t =>
     assert.equal((await closedDesktopUpdate('status', '1.2.0', undefined, modern)).phase, 'idle');
   }));
 
-test('the Windows handoff waits for the wrappers, checks active hosts and verifies the exact installer again', () => {
-  const path = "C:\\Test files\\a'b; installer.exe", digest = 'a'.repeat(64);
-  const script = Buffer.from(windowsUpgradeCommand(path, digest, 23, 45), 'base64').toString('utf16le');
-  const argument = /FromBase64String\('([^']+)'\)/.exec(script)?.[1];
-  assert.ok(argument);
-  assert.deepEqual(JSON.parse(Buffer.from(argument, 'base64').toString('utf8')), { path, digest, cliPid: 23, parentPid: 45 });
-  assert.doesNotMatch(script, /Stop-Process|TaskKill|-ArgumentList/);
-  assert.match(script, /WaitForExit[\s\S]*Get-Process -Name proper-karaoke-booth[\s\S]*Get-FileHash -LiteralPath[\s\S]*Start-Process -FilePath/);
+test('desktop process checks exclude unrelated names', () => {
   assert.deepEqual(desktopProcessIds('123\r\n 767\r\n', 'win32'), [123, 767]);
   assert.deepEqual(desktopProcessIds('15 /opt/proper-karaoke-booth/proper-karaoke-booth\n16 proper-karaoke-\n17 unrelated', 'linux'), [15, 16]);
 });
@@ -89,4 +82,23 @@ test('an unreachable running host does not fall back to installing behind it', (
       offlineUpdate: async () => { assert.fail('offline installer must not run'); },
     });
     assert.equal(JSON.parse(reply.error).error.code, 'unavailable');
+  }));
+
+test('both Windows upgrade aliases forward explicit choices and reject ambiguous flags before network access', () =>
+  privateFixture(async profile => {
+    const calls: unknown[] = [];
+    const io: Parameters<typeof runControlCli>[1] = { platform: 'win32', offlineUpdate: async (action, version, _progress, _runtime, options, interactive) => {
+      calls.push({ action, options, interactive });
+      return { phase: 'current', version, message: 'Current' };
+    } };
+    for (const command of [['upgrade'], ['update','install']]) {
+      const reply = await run(profile, [...command, '--local', '--no-changes', '--destination', 'D:\\Show Files', '--no-api'], io);
+      assert.equal(reply.code, 0, reply.error);
+      assert.deepEqual(calls.pop(), { action: 'install', interactive: false,
+        options: { local: 'true', 'no-changes': 'true', destination: 'D:\\Show Files', 'no-api': 'true' } });
+    }
+    for (const args of [['--no-to-all','--yes-to-all'], ['--local','--global'], ['--api','--no-api'],
+      ['--location','D:\\A','--destination','D:\\B']])
+      assert.equal((await run(profile,['upgrade', ...args],io)).code, 2);
+    assert.equal(calls.length, 0);
   }));

@@ -78,7 +78,13 @@ export class XbrScaler {
           // Every fully transparent pixel shows the same backdrop, whatever its color.
           const key = bytes[3] ? color : 0;
           let number = numbers.get(key);
-          if (number === undefined) { numbers.set(key, number = numbers.size); colors.push(...(bytes[3] ? bytes : [0, 0, 0, 0])); }
+          if (number === undefined) {
+            // Sixteen CD+G palette entries plus one transparent border.
+            // Bound the quadratic distance table even for a malformed frame.
+            if (numbers.size >= 17) throw new RangeError('Invalid CD+G palette size.');
+            numbers.set(key, number = numbers.size);
+            colors.push(...(bytes[3] ? bytes : [0, 0, 0, 0]));
+          }
           lastNumber = number;
         }
         indexed[row + x] = lastNumber;

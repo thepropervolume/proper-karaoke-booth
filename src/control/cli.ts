@@ -4,9 +4,10 @@ import { homedir } from 'node:os';
 import packageInfo from '../../package.json';
 import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS } from '../domain/shortcuts';
 import { LocalControlClient, type ControlReply } from './client';
-import { closedDesktopUpdate } from './closed-desktop-update';
+import { bundledDesktop, closedDesktopUpdate, windowsUpgrade } from './closed-desktop-update';
 import { defaultControlProfile, loadCliConfig } from './cli-config';
-import { grammar, helpFor, parseCli, type CliFormat } from './cli-grammar';
+import { validateOptions, modes, type Options } from './windows-upgrade';
+import { grammar, setupKeys, setupFlags, helpFor, parseCli, type CliFormat } from './cli-grammar';
 import { formatControlCompletions, renderControlCompletion } from './cli-completion';
 import { controlCompletionUpdateHint, installControlCompletion, resolveCompletionShell } from './cli-completion-install';
 import { formatCliOutput } from './cli-output';
@@ -269,9 +270,26 @@ export async function runControlCli(args: string[], io: CliIO = {}): Promise<num
     const updateProgress = isTTY && format !== 'json' && !values['-q'] ? (message: string) => err(message + '\n') : undefined;
     const updateAction = path[0] === 'upgrade' ? 'install' : path[0] === 'update'
       ? path[1] as 'install' | 'check' | 'download' | 'status' : undefined;
-    const reply = updateAction && !config.endpoint && !await client.hasDiscoveredHost()
-      ? { ok: true, result: await (io.offlineUpdate ?? closedDesktopUpdate)(updateAction, build.version, updateProgress) }
-      : await invoke(client, parsed, io, updateProgress);
+    const options: Options = {};
+    if (updateAction === 'install') {
+      for (const name of [...setupFlags, 'location', 'destination']) if (values['--' + name]) options[name] = values['--' + name];
+      try { validateOptions(options, setupKeys); }
+      catch (error) { throw invalid((error as Error).message); }
+      if ((io.platform ?? process.platform) !== 'win32' && Object.keys(options).some(key => !modes.some(mode => key === mode)))
+        throw invalid('Scope, location and setup choices apply to Windows installations only.');
+    }
+    const offline = updateAction && !config.endpoint && !await client.hasDiscoveredHost();
+    const local = !offline && updateAction === 'install' && !config.endpoint && process.platform === 'win32'
+      ? await bundledDesktop() : undefined;
+    const localWindows = local && 'kind' in local && local.kind === 'nsis';
+    if (!offline && !localWindows && Object.keys(options).length)
+      throw invalid('Quit KaraBooth and run the installed command locally to select Setup options.');
+    const reply = offline
+      ? { ok: true, result: await (io.offlineUpdate ?? closedDesktopUpdate)(updateAction!, build.version, updateProgress, undefined, options, !!updateProgress) }
+      : localWindows ? await client.upgradeDesktop(updateProgress, async (installed, available, quit) => {
+        if (installed !== build.version) throw invalid('The running desktop version differs. Quit it before updating.');
+        return windowsUpgrade(build.version, updateProgress, options, !!updateProgress, { available, quit });
+      }) : await invoke(client, parsed, io, updateProgress);
     const result = record(reply) && record(reply.result) ? reply.result : undefined;
     if (result?.ok === false) {
       if (format === 'json') err(formatCliOutput(reply, format, false));

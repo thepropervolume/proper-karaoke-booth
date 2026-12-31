@@ -28,8 +28,11 @@ const scope = choice('--scope', ['track', 'singer']);
 const settingKeys = controlSettingsDefinitions(new URLSearchParams(), true).definitions.map(item => item.key);
 const shortcutKeys = SHORTCUT_ACTIONS.map(item => item.id);
 const refreshDiscover = leaf('Check Discover metadata and rematch the library in the background.');
-const upgrade = leaf('Upgrade the desktop and bundled CLI from a signed release. Works with KaraBooth closed.', '', [0, 0],
-  undefined, 'update install');
+export const setupKeys = ['path', 'api', 'live-photos', 'share-activity', 'launch'];
+export const setupFlags = ['no-changes', 'use-defaults', 'yes-to-all', 'no-to-all', 'global', 'local',
+  ...setupKeys.flatMap(key => [key, 'no-' + key])];
+const upgrade = leaf('Upgrade the desktop and bundled CLI from a signed release. On Windows, Enter keeps each choice. --yes-to-all also enables sharing and unreviewed photos.', '', [0, 0],
+  [...setupFlags.map(name => flag(['--' + name])), flag(['--location'], []), flag(['--destination'], [])], 'upgrade --no-changes');
 
 export const grammar: Command = {
   summary: 'Control KaraBooth and upgrade an installed desktop from the command line.',

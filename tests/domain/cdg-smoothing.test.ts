@@ -67,3 +67,10 @@ test('CD+G smoothing defaults to Smooth and accepts only the offered choices', (
   for (const choice of ['none', 'smooth', 'xbr']) assert.equal(parseSettings({ cdgSmoothing: choice }).cdgSmoothing, choice);
   for (const choice of ['', 'browser', true, null]) assert.throws(() => parseSettings({ cdgSmoothing: choice }), /CD\+G smoothing/);
 });
+
+test('the scaler accepts all sixteen colors plus a clear border and bounds invalid frames', () => {
+  const frame = picture((x, y) => y === 0 ? CLEAR : [x % 16 * 17, 0, 0, 255]);
+  assert.doesNotThrow(() => scale(frame));
+  frame.set([1, 1, 1, 255], 0);
+  assert.throws(() => scale(frame), /palette size/);
+});

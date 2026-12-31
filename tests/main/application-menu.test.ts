@@ -37,7 +37,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
     ['View', ['My Sources', 'Account Songbook', 'Discover', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Toggle Mute', 'Volume Up', 'Volume Down',
       'Rewind 10 Seconds', 'Forward 10 Seconds', 'Rewind 60 Seconds', 'Forward 60 Seconds']],
-    ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
+    ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen', 'Singer Display Preferences…']],
     ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'About', 'About The Proper Volume']],
   ] as const) {
     for (const label of labels) {
@@ -54,7 +54,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
     'showSources', 'showAccountSongbook', 'showDiscover', 'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'mute', 'volumeUp', 'volumeDown', 'seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute',
     'showHostWindow', 'toggleHostFullscreen',
-    'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about', 'aboutPublisher', 'getMobileApp', 'getKaraStudio']);
+    'singerDisplay', 'toggleFullscreen', 'settings:singer-display', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about', 'aboutPublisher', 'getMobileApp', 'getKaraStudio']);
 
   const view = children(named(menu, 'View'));
   assert.ok(!view.some(item => item.label === 'Refresh Discover Metadata'));

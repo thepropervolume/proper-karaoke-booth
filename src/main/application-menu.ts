@@ -249,6 +249,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' },
     { ...shortcutItem('Open Singer Display', 'singerDisplay', fileEnabled), type: 'checkbox', checked: singerDisplayVisible },
     shortcutItem('Toggle Singer Display Full Screen', 'toggleFullscreen', fileEnabled && singerDisplayVisible),
+    { label: 'Singer Display Preferences…', enabled: fileEnabled, click: () => dispatch('settings:singer-display') },
     { label: 'Show Event Logs', type: 'checkbox', checked: eventLogsVisible, click: () => dispatch('toggleEventLogs') },
     { label: 'Show Incident Logs', type: 'checkbox', checked: options.incidentLogsVisible === true,
       enabled: fileEnabled && options.incidentLogsVisible !== undefined, click: () => dispatch('toggleIncidentLogs') },

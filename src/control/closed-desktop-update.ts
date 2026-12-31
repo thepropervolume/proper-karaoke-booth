@@ -1,7 +1,10 @@
+import { chooseSetup, modes, readInstall, startSetup, windowsInstallerCommand, type Options } from './windows-upgrade';
+import { defaultControlProfile } from './cli-config';
+import { LocalShowPresenceConsent } from '../main/local-show-presence-consent';
 import { execFile, spawn } from 'node:child_process';
-import { lstat, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { lstat, mkdtemp, readFile, realpath, rmdir, unlink } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { createDesktopUpdater, runDesktopUpgrade, type PreparedUpdate } from '@thepropervolume/karaoke-core/desktop-updates';
 import { ControlError } from './protocol';
@@ -15,7 +18,9 @@ const exec = promisify(execFile);
 const application = 'proper-karaoke-booth';
 
 /** The CLI version describes the desktop only when invoked through its own packaged runtime. */
-export async function bundledDesktop({ platform, executable, resources, entry, electron, appImage }: Runtime): Promise<BundledDesktop | undefined> {
+const runtimeInfo = (): Runtime => ({ platform: process.platform, executable: process.execPath, resources: process.resourcesPath,
+  entry: process.argv[1], electron: process.versions.electron, appImage: process.env.APPIMAGE });
+export async function bundledDesktop({ platform, executable, resources, entry, electron, appImage }: Runtime = runtimeInfo()): Promise<BundledDesktop | undefined> {
   if (!electron || !resources || !entry || basename(executable).toLowerCase() !== (platform === 'win32' ? application + '.exe' : application)) return;
   try {
     const invoked = await realpath(entry), bundled = await realpath(join(resources, 'control', 'cli.cjs'));
@@ -78,49 +83,101 @@ async function ensureDesktopClosed(): Promise<void> {
     throw new ControlError('busy', 'KaraBooth is running. Quit it or enable the Local API for its active profile and retry.');
 }
 
-// Run outside the installation so Setup can replace Electron and its native CLI wrapper.
-export function windowsUpgradeCommand(path: string, digest: string, cliPid: number, parentPid: number): string {
-  const data = Buffer.from(JSON.stringify({ path, digest, cliPid, parentPid }), 'utf8').toString('base64');
-  const script = String.raw`
-$ErrorActionPreference = 'Stop'
-try {
-  $ticket = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@DATA@')) | ConvertFrom-Json
-  $cli = Get-Process -Id $ticket.cliPid -ErrorAction SilentlyContinue
-  $parent = Get-Process -Id $ticket.parentPid -ErrorAction SilentlyContinue
-  $wait = @()
-  if ($cli -and $cli.ProcessName -eq 'proper-karaoke-booth') { $wait += $cli }
-  if ($parent -and $parent.ProcessName -in @('karabooth-cli', 'tpv-karaoke-booth')) { $wait += $parent }
-  foreach ($process in $wait) { if (!$process.WaitForExit(30000)) { throw 'Close the KaraBooth CLI and try again.' } }
-  if (Get-Process -Name proper-karaoke-booth -ErrorAction SilentlyContinue) { throw 'Quit KaraBooth and run karabooth-cli upgrade again.' }
-  if ((Get-FileHash -LiteralPath $ticket.path -Algorithm SHA256).Hash -ne $ticket.digest) { throw 'The update file changed. Run karabooth-cli upgrade again.' }
-  Start-Process -FilePath $ticket.path
-} catch {
-  Add-Type -AssemblyName System.Windows.Forms
-  [void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'KaraBooth update')
-}
-`.replace('@DATA@', data);
-  return Buffer.from(script, 'utf16le').toString('base64');
+const registry = '354c6348-5bfc-5ca6-be66-1628459b3c6c';
+
+async function boothChoices(options: Options, interactive: boolean) {
+  const directory = dirname(process.execPath);
+  const settings = await readInstall(powershell(), registry, directory);
+  const profile = defaultControlProfile();
+  const consent = new LocalShowPresenceConsent(join(profile, 'local-show-presence.json')).setupChoice();
+  const raw = await readFile(join(profile, 'settings.json'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  const previous = raw ?? await readFile(join(profile, 'windows-setup-defaults.json'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  const bypass = previous !== null && JSON.parse(previous).photoReviewRequired === false;
+  const plan = await chooseSetup({
+    global: settings.global, location: directory, folder: 'The Proper Volume Karaoke Booth',
+    choices: [
+      { key: 'path', label: 'Add karabooth-cli to PATH?', current: settings.path, initial: true },
+      { key: 'api', label: 'Enable the local API for new profiles?', current: settings.api, initial: true },
+      { key: 'live-photos', label: 'Allow live photos without host review?', current: bypass, initial: false },
+      { key: 'share-activity', label: 'Share local show activity?', current: consent, initial: false },
+      { key: 'launch', label: 'Launch KaraBooth after setup?', current: false, initial: true },
+    ],
+  }, options, interactive);
+  const after: string[][] = [];
+  const photo = plan.values['live-photos'], share = plan.values['share-activity'];
+  if (consent !== null && consent !== share)
+    after.push(['--setup-local-show-activity', String(+consent), String(+share)]);
+  if (raw !== null && photo !== bypass) after.push(['--setup-photo-choice', String(+photo)]);
+  if (raw === null && (photo !== bypass || (consent !== null && consent !== share)))
+    after.push(['--setup-profile-defaults', String(+photo), share ? '1' : '0']);
+  return { plan, after };
 }
 
-function start(program: string, args: string[], options: { detached?: boolean; showOutput?: boolean } = {}): Promise<void> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+export async function windowsUpgrade(version: string, progress: ((msg: string) => void) | undefined, options: Options, interactive: boolean,
+  running?: { available: string; quit: () => Promise<void> }) {
+  const directory = await mkdtemp(join(tmpdir(), 'karabooth-upgrade-'));
+  try {
+    const updater = createDesktopUpdater({ product: 'booth', runningVersion: version, preferredKind: 'nsis', mode: 'notify', cacheDirectory: directory });
+    progress?.('Checking for a signed KaraBooth update...');
+    const reply = await updater.check({ manual: true });
+    if (!('update' in reply)) return { phase: 'current', version, message: 'KaraBooth is up to date.' };
+    const { update } = reply;
+    if (running && running.available !== update.version)
+      throw new ControlError('busy', 'The offered release changed. Check again.');
+    if (!running) await ensureDesktopClosed();
+    progress?.('KaraBooth ' + update.version + ' is available. Enter keeps each displayed choice.');
+    const choices = await boothChoices(options, interactive);
+    progress?.('Downloading and verifying the Windows installer...');
+    await updater.download(update);
+    const prepared = await updater.prepareInstall(update);
+    if (running) {
+      await running.quit();
+      const deadline = Date.now() + 30000;
+      for (;;) {
+        try { await ensureDesktopClosed(); break; }
+        catch (error) {
+          if (!(error instanceof ControlError) || error.code !== 'busy' || Date.now() >= deadline) throw error;
+          await new Promise(resolve => setTimeout(resolve, 350));
+        }
+      }
+    } else await ensureDesktopClosed();
+    const command = windowsInstallerCommand({ ...choices, file: prepared.path, version: update.version, sha256: update.artifact.sha256,
+      cliPid: process.pid, launcherPid: process.ppid, registry, desktopNames: [application], exe: application + '.exe', notify: interactive && !modes.some(mode => options[mode]) });
+    progress?.('Starting Windows Setup. Approve the Windows prompt if shown.');
+    const pid = await startSetup(powershell(), command, directory, cleanEnvironment());
+    return { phase: 'install-requested', version: update.version, installer: prepared.path, pid,
+      message: 'Windows Setup started (PID ' + pid + '). It will finish after this command exits. Check karabooth-cli --version before reopening your show.' };
+  } catch (error) {
+    if (error instanceof ControlError) throw error;
+    throw new ControlError('adapter-failed', (error instanceof Error ? error.message : 'Windows update failed.') + ' Temporary folder: ' + directory);
+  } finally {
+    await rmdir(directory).catch(() => {}); // Empty only. The monitor owns the verified package.
+  }
+}
+
+function cleanEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:ELECTRON_RUN_AS_NODE|NODE_OPTIONS|NODE_PATH)$/i.test(key)));
-  const child = spawn(program, args, { env, detached: options.detached, windowsHide: true,
+}
+
+function start(program: string, args: string[], options: { showOutput?: boolean } = {}): Promise<void> {
+  const env = cleanEnvironment();
+  const child = spawn(program, args, { env, windowsHide: true,
     stdio: options.showOutput ? ['inherit', process.stderr, process.stderr] : 'ignore' });
   return new Promise((done, fail) => {
     child.once('error', fail);
-    if (options.detached) child.once('spawn', () => { child.unref(); done(); });
-    else child.once('exit', code => code === 0 ? done() : fail(new Error('The system installer did not complete.')));
+    child.once('exit', code => code === 0 ? done() : fail(new Error('The system installer did not complete.')));
   });
 }
 
 async function launchInstaller({ path, update: { artifact } }: PreparedUpdate): Promise<'installed' | 'install-requested'> {
   try {
-    if (artifact.kind === 'nsis') {
-      await start(powershell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand',
-        windowsUpgradeCommand(path, artifact.sha256, process.pid, process.ppid)], { detached: true });
-      return 'install-requested';
-    }
     if (artifact.kind === 'pkg') {
       await start('/usr/bin/open', [path]);
       return 'install-requested';
@@ -136,8 +193,8 @@ async function launchInstaller({ path, update: { artifact } }: PreparedUpdate): 
 }
 
 export async function closedDesktopUpdate(action: Action, version: string, progress?: (message: string) => void,
-  runtime: Runtime = { platform: process.platform, executable: process.execPath, resources: process.resourcesPath,
-    entry: process.argv[1], electron: process.versions.electron, appImage: process.env.APPIMAGE }) {
+  runtime: Runtime = runtimeInfo(),
+  options: Options = {}, interactive = false) {
   const desktop = await bundledDesktop(runtime);
   if (!desktop) throw new ControlError('unsupported',
     'Use the CLI bundled with your KaraBooth installation to update it while closed. Update standalone CLI packages through their package manager.');
@@ -145,7 +202,9 @@ export async function closedDesktopUpdate(action: Action, version: string, progr
   if (action === 'status') return { phase: 'idle', version, message: 'Run karabooth-cli update check for the latest signed release.' };
   if (action === 'install' && !desktop.installable) throw new ControlError('unsupported',
     'Run karabooth-cli update download and use the verified package to update this copy manually.');
-  const updater = createDesktopUpdater({ product: 'booth', runningVersion: version, preferredKind: desktop.kind, mode: 'notify', cacheDirectory: cacheDirectory() });
+  if (action === 'install' && desktop.kind === 'nsis') return windowsUpgrade(version, progress, options, interactive);
+  const temporary = action === 'install' ? await mkdtemp(join(tmpdir(), 'karabooth-upgrade-')) : undefined;
+  const updater = createDesktopUpdater({ product: 'booth', runningVersion: version, preferredKind: desktop.kind, mode: 'notify', cacheDirectory: temporary ?? cacheDirectory() });
   const current = { phase: 'current', version, message: 'No newer signed package is available for this installation.' };
   const checking = () => progress?.('Checking for a signed KaraBooth update…');
   const downloading = (update: { version: string }) => progress?.('Downloading and verifying KaraBooth ' + update.version + '…');
@@ -153,8 +212,9 @@ export async function closedDesktopUpdate(action: Action, version: string, progr
     if (action === 'install') {
       const result = await runDesktopUpgrade(updater, { ensureClosed: ensureDesktopClosed, launchInstaller, appImage: desktop.appImage, checking, downloading });
       if (!('update' in result)) return current;
+      if (temporary && result.status === 'installed') await unlink(result.installer).catch(() => {});
       return { phase: result.status, version: result.update.version, message: result.status === 'installed' ? 'KaraBooth was updated.' :
-        'The verified installer was handed off. Follow any system prompts, then run karabooth-cli --version.' };
+        'The macOS installer was opened. Complete installation, then run karabooth-cli --version.' };
     }
     checking();
     const reply = await updater.check({ manual: true });
@@ -167,5 +227,7 @@ export async function closedDesktopUpdate(action: Action, version: string, progr
   } catch (error) {
     if (error instanceof ControlError) throw error;
     throw new ControlError('adapter-failed', 'The signed KaraBooth update could not be verified or applied. Check your connection and retry.');
+  } finally {
+    if (temporary) await rmdir(temporary).catch(() => {});
   }
 }
