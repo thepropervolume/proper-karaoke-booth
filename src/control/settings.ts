@@ -1,3 +1,4 @@
+import { CDG_SMOOTHING } from '../domain/cdg-smoothing';
 import { MAX_LATEST_TRACK_DAYS } from '../domain/latest-tracks';
 import { APPEARANCE_FONTS } from '../domain/appearance-font';
 import { HOST_ZOOM_LEVELS } from '../domain/booth-workspace-settings';
@@ -106,6 +107,7 @@ const descriptions = {
   singerDisplayFullscreen: { description: 'Open the singer window full-screen when applicable.' },
   lyricBackdrop: { description: 'Singer-screen lyric background. Custom uses a file already chosen in Preferences.', choices: ['default', 'none', 'custom'] },
   lyricBackdropFile: { description: 'Private path to the custom MP4 lyric backdrop.', reason: privateFile },
+  cdgSmoothing: { description: 'Smoothing for CD+G graphics: none keeps the original pixels, smooth softens them, xbr redraws the lettering with rounder curves and takes more processing.', choices: CDG_SMOOTHING },
   pauseIntervalSeconds: { description: 'Seconds to wait between eligible karaoke performances.', minimum: 0, maximum: 300 },
   retainRemoteMedia: { description: 'Keep supported remote recordings in the host’s selected cache.' },
   karaokeNerdsCacheDirectory: { description: 'Private directory used for downloaded karaoke videos.', reason: 'Choose the directory in desktop Preferences so its ownership can be checked.' },

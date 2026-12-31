@@ -419,7 +419,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
           </> },
     ] },
     { id: 'displays', title: 'Displays', topics: [
-        { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay between songs intermission full queue totals points songs sung', controls: <>
+        { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG smoothing pixels blocky xBR LRC MP4 video booth name logo banner size overlay between songs intermission full queue totals points songs sung', controls: <>
           <SingerDisplayActions bridge={window.tpv.queueDisplay} />
           <div className="settings-control-help">
             <label className="settings-check"><input type="checkbox" checked={draft.singerScreenEnabled} onChange={event => setDraft({ ...draft, singerScreenEnabled: event.target.checked })} /> Share the singer screen with browsers on the local network</label>
@@ -431,6 +431,13 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
                 <SettingsHelp label="Lyric backdrop help" text="Loops silently behind CD+G songs when they play. For LRC, it is added during import: save before importing, and reimport a pair to change it." /></div>
               <select id="lyric-backdrop" value={draft.lyricBackdrop} onChange={event => setDraft({ ...draft, lyricBackdrop: event.target.value as Settings['lyricBackdrop'] })}>
                 <option value="default">TPV Animated Backdrop (Version 3)</option><option value="none">Solid Background</option><option value="custom">Custom Video</option>
+              </select>
+            </div>
+            <div className="settings-field">
+              <div className="settings-control-help"><label htmlFor="cdg-smoothing">CD+G Smoothing</label>
+                <SettingsHelp label="CD+G smoothing help" text="Rounds off the large pixels in CD+G lyrics. Smooth suits most songs and computers. xBR draws rounder curves and takes more processing. Converted songs keep their own picture." /></div>
+              <select id="cdg-smoothing" value={draft.cdgSmoothing} onChange={event => setDraft({ ...draft, cdgSmoothing: event.target.value as Settings['cdgSmoothing'] })}>
+                <option value="none">None (Original Pixels)</option><option value="smooth">Smooth</option><option value="xbr">xBR</option>
               </select>
             </div>
             {draft.lyricBackdrop === 'custom' && <>

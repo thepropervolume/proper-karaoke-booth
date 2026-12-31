@@ -1834,7 +1834,7 @@ function publishDisplay(): void {
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
       stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })) },
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
-    ...(cdg ? { graphicsSrc: `tpv-media://cdg-graphics/${encodeURIComponent(playback.generationId)}`,
+    ...(cdg ? { smoothing: settings.cdgSmoothing, graphicsSrc: `tpv-media://cdg-graphics/${encodeURIComponent(playback.generationId)}`,
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: cdg ? `tpv-media://cdg-audio/${encodeURIComponent(playback.generationId)}`
       : `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,

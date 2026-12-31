@@ -43,7 +43,7 @@ Set the gap before the next automatic start. **Bumper Music** has its own level,
 
 ## Displays
 
-Under **Singer Display**, choose branding, lyric backdrop, next-singer captions, fullscreen and the between-song queue. The lyric backdrop is applied when you import or reimport timed lyrics. **LAN Singer Screens** shares the visual display over the local network. See [LAN Singer Screens](singer-screen-sharing.md).
+Under **Singer Display**, choose branding, lyric backdrop, [CD+G smoothing](cdg-import.md#smooth-cdg-lyrics), next-singer captions, fullscreen and the between-song queue. The lyric backdrop is applied when you import or reimport timed lyrics. **LAN Singer Screens** shares the visual display over the local network. See [LAN Singer Screens](singer-screen-sharing.md).
 
 Under **Queue Display**, choose Upcoming queue or All Singers, points and completed-song counts, larger text and automatic paging. **Count down to the next singer** is checked by default. It shows the remaining interval on a ready, scheduled turn. An explicit off survives restart. Use the actions in Preferences or **Window → Queue Display** to open it, move it to a screen, toggle fullscreen or change pages. See [Queue Display](playback-controls.md#queue-display).
 

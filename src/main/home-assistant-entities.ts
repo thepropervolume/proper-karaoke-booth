@@ -115,7 +115,7 @@ const ordinary = new Set([
   'showQueueDisplayPoints','showQueueDisplaySongsSung','queueDisplayLargeText','queueDisplayAutoCycle','showQueueCountdown',
   'includeBuiltInBumpers','applauseEnabled','applauseVolume','pointsEnabled','fontFamily','appearance','accentColor',
   'autoApprove','rotationMode','maxFutureRequestsPerSinger','layout','metadataFormat','masterVolume','bumperVolume',
-  'bumperMuted','autoBumper','showNextSingers','showDisplayLogo','singerDisplayFullscreen','lyricBackdrop',
+  'bumperMuted','autoBumper','showNextSingers','showDisplayLogo','singerDisplayFullscreen','lyricBackdrop','cdgSmoothing',
   'pauseIntervalSeconds','showUnavailableSources',
 ]);
 function sectionFor(key: string): SettingsSection {
@@ -126,7 +126,7 @@ function sectionFor(key: string): SettingsSection {
   if (/^khostBridge/.test(key)) return 'external-configuration';
   if (/^retainRemoteMedia|^karaokeNerdsCacheDirectory|^ytDlp/.test(key)) return 'library';
   if (/incident|desktopUpdate|activity/i.test(key)) return 'updates';
-  if (/boothName|banner|logo|backdrop/i.test(key)) return 'singer-display';
+  if (/boothName|banner|logo|backdrop|cdgSmoothing/i.test(key)) return 'singer-display';
   if (/audio|bumper/i.test(key)) return 'audio';
   if (/blacklist/i.test(key)) return 'blacklist';
   if (/youtube/i.test(key)) return 'youtube';

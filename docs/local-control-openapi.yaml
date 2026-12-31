@@ -1008,6 +1008,7 @@ components:
         singerDisplayFullscreen: {type: boolean}
         lyricBackdrop: {type: string, enum: [default, none, custom]}
         lyricBackdropFile: {$ref: '#/components/schemas/LocalPath'}
+        cdgSmoothing: {type: string, enum: [none, smooth, xbr]}
         pauseIntervalSeconds: {type: integer, minimum: 0, maximum: 300}
         karaokeNerdsCacheDirectory: {$ref: '#/components/schemas/LocalPath'}
         ytDlpExecutable: {$ref: '#/components/schemas/LocalPath'}

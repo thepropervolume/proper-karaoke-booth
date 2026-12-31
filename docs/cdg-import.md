@@ -4,6 +4,18 @@ In Song Library, select **Import Songs → Choose Files…**. You can also use *
 
 For LRC, select a UTF-8 `.lrc` file or its same-name MP3, WAV, FLAC, M4A, AAC, Ogg, or Opus audio file. The pair must be in one folder. FFmpeg with libass and FFprobe render timed lines into an MP4 with the same backdrop choice. Enhanced timing is rendered at line level. ZIP import remains available for one MP3/CDG pair.
 
+## Smooth CD+G lyrics
+
+CD+G pictures are only 300 × 216 pixels, so the lettering looks blocky on a large screen. Choose how it is enlarged in **Preferences → Displays → Singer Display → CD+G Smoothing**. The saved choice applies at once, including to the song that is playing. The original files are not changed.
+
+| Choice | Result |
+| --- | --- |
+| **None (Original Pixels)** | Square pixels, as stored in the file. |
+| **Smooth** | Softened pixels, with crisp edges where the letters meet the Lyric Backdrop. This is the default. |
+| **xBR** | Redraws the lettering with rounder curves and diagonals. It takes more processing whenever the lyrics change. |
+
+From the command line, use `karabooth-cli settings set cdgSmoothing xbr`. Songs converted to MP4 by an earlier version keep the picture they were converted with.
+
 ## CD+G songs play directly
 
 A CD+G ZIP or loose MP3/CDG pair is linked at import. It is not converted or copied, and FFmpeg is not needed. **Keep the files where they are**, because KaraBooth plays from the originals. Keep a loose pair together in one folder with matching names. Use relink if you move a song: choose its ZIP, or the CDG of a pair.

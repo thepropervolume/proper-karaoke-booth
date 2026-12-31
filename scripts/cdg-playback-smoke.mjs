@@ -51,7 +51,8 @@ try {
   // What the audience sees and hears, against what the player reports.
   const picture = display => display.evaluate(() => {
     const canvas = document.querySelector('#cdg-graphics'), player = document.querySelector('#video');
-    const pixels = canvas.getContext('2d').getImageData(0, 0, 300, 216).data, at = (x, y) => (y * 300 + x) * 4;
+    // xBR draws four output pixels for each CDG pixel.
+    const scale = canvas.width / 300, pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data, at = (x, y) => (y * scale * canvas.width + x * scale) * 4;
     let tiles = 0; for (let i = 0; i < 240; i++) if (pixels[at(9 + i % 48 * 6, 18 + Math.floor(i / 48) * 12)] === 255) tiles++;
     return { tiles, time: player.currentTime, paused: player.paused, duration: player.duration, rate: player.playbackRate, background: pixels[at(150, 150) + 3], border: pixels[3],
       visible: getComputedStyle(canvas).display, playerVisible: getComputedStyle(player).display, frame: getComputedStyle(document.querySelector('#karafun-backdrop')).display };
@@ -102,8 +103,8 @@ try {
     }
     // Seeking the song must not hide the backdrop behind the song's own background.
     const hidden = await display.evaluate(async () => {
-      const context = document.querySelector('#cdg-graphics').getContext('2d'), end = performance.now() + 6000; let frames = 0;
-      while (performance.now() < end) { await new Promise(requestAnimationFrame); if (context.getImageData(150, 150, 1, 1).data[3]) frames++; }
+      const canvas = document.querySelector('#cdg-graphics'), context = canvas.getContext('2d'), middle = canvas.width / 2, end = performance.now() + 6000; let frames = 0;
+      while (performance.now() < end) { await new Promise(requestAnimationFrame); if (context.getImageData(middle, middle, 1, 1).data[3]) frames++; }
       return frames;
     });
     assert.equal(hidden, 0, `The backdrop was hidden for ${hidden} frames.`);
@@ -112,6 +113,12 @@ try {
       assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
       const paused = await until(async () => { const value = await picture(display); return value.paused && value; }, 'Pause was ignored.');
       await wait(300); assert.equal((await picture(display)).tiles, paused.tiles, 'The picture holds while paused.');
+      // A saved smoothing choice applies at once, also to a paused picture.
+      for (const [cdgSmoothing, width, rendering, filter] of [['none', 300, 'pixelated', 'none'], ['smooth', 300, 'auto', 'url("#cdg-edges")'], ['xbr', 1200, 'auto', 'none']]) {
+        const saved = await host.evaluate(value => window.tpv.saveSettings(value), { cdgSmoothing }); assert.notEqual(saved?.ok, false, JSON.stringify(saved));
+        await until(() => display.evaluate(([width, rendering, filter]) => { const canvas = document.querySelector('#cdg-graphics'); return canvas.width === width && getComputedStyle(canvas).imageRendering === rendering && getComputedStyle(canvas).filter === filter; }, [width, rendering, filter]), `${cdgSmoothing} was not applied.`);
+        await until(async () => (await picture(display)).tiles === paused.tiles, `The picture is wrong with ${cdgSmoothing}.`);
+      }
       if (process.argv[2]) await display.screenshot({ path: process.argv[2] });
       // A restart restores the turn paused, then resumes from the original ZIP.
       await app.close(); app = undefined; ({ host, display } = await launch());

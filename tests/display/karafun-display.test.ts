@@ -44,7 +44,7 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     setTransform() {}, clearRect() {}, save() {}, restore() {},
   }) };
   let cdgPixels: Uint8ClampedArray | null = null;
-  const cdgCanvas = { getContext: () => ({ clearRect() { cdgPixels = null; }, createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+  const cdgCanvas = { width: 300, height: 216, dataset: {} as Record<string, string>, getContext: () => ({ clearRect() { cdgPixels = null; }, createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
     putImageData(image: { data: Uint8ClampedArray }) { cdgPixels = image.data.slice(); } }) };
   const frames = new Map<number, () => void>();
   let frameId = 0;
@@ -185,7 +185,7 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     assert.equal(context.gains[0].gain.value, 0); assert.equal(video.paused, false); assert.equal(backdrop.paused, true);
     assert.equal(kitImage.hidden, true); assert.equal(stage.style.backgroundColor, '');
     // CDG songs keep the ordinary player and draw from its clock.
-    const cdgSong = { ...common, generation: 'cdg', kind: 'cdg', src: 'tpv-media://cdg-audio/cdg', graphicsSrc: 'tpv-media://cdg-graphics/cdg', backdropSrc: 'tpv-media://lyric-backdrop/cdg' };
+    const cdgSong = { ...common, generation: 'cdg', kind: 'cdg', src: 'tpv-media://cdg-audio/cdg', graphicsSrc: 'tpv-media://cdg-graphics/cdg', backdropSrc: 'tpv-media://lyric-backdrop/cdg', smoothing: 'none' };
     const nativeSources = context.sources.length;
     const graphicsStarted = new Promise<void>(resolve => { fetchStarted = resolve; });
     held = new Promise<void>(resolve => { releaseFetch = resolve; });
@@ -205,6 +205,14 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     assert.equal(backdrop.src, cdgSong.backdropSrc); assert.equal(backdrop.paused, false); assert.equal(backdrop.currentTime, backdropTime, 'the backdrop loops without following the song'); assert.equal(backdrop.muted, true);
     const readyState = backdrop.readyState; backdrop.readyState = 1; video.currentTime = 90; tickFrame();
     assert.equal(cdgPixels![3], 0, 'a buffering backdrop stays visible'); backdrop.readyState = readyState;
+    // Smoothing can be changed during a song, even while the picture stands still.
+    assert.deepEqual([cdgCanvas.width, cdgCanvas.height, cdgCanvas.dataset.smoothing], [300, 216, 'none']);
+    await publish(view({ ...cdgSong, smoothing: 'xbr' })); tickFrame();
+    assert.deepEqual([cdgCanvas.width, cdgCanvas.height, cdgCanvas.dataset.smoothing], [1200, 864, 'xbr']);
+    assert.equal(cdgPixels!.length, 1200 * 864 * 4); assert.equal(cdgPixels![3], 0);
+    await publish(view({ ...cdgSong, smoothing: 'smooth' })); tickFrame();
+    assert.deepEqual([cdgCanvas.width, cdgCanvas.height, cdgCanvas.dataset.smoothing], [300, 216, 'smooth']);
+    assert.equal(cdgPixels!.length, 300 * 216 * 4);
     await publish(view({ ...cdgSong, status: 'paused', backdropSrc: null })); tickFrame();
     assert.equal(backdrop.src, ''); assert.equal(cdgPixels![3], 255, 'the song background returns without a backdrop');
     await publish(view({ ...common, generation: 'new-video', kind: 'video' })); tickFrame();
