@@ -3,6 +3,7 @@ import { isSongInvitationMode, MAX_SONG_OFFERS } from '../domain/song-offers';
 import { validTrackDate } from '../domain/latest-tracks';
 import { validLocalKitMetadata } from '../domain';
 import { validStreamingSource } from '../domain/streaming-source';
+import { isIndexedLibrarySource } from '../domain/managed-library';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 /** Snapshot primitives; callers must keep the source connection open until the promise settles. */
@@ -68,9 +69,9 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
         ['clean', 'explicit', 'unrated', 'uncertain'].includes(String(version.rating)) && (version.isDuet === undefined || typeof version.isDuet === 'boolean') &&
         (version.source === undefined || validStreamingSource(version.source)) &&
         validTrackDate(version.releaseDate) && validTrackDate(version.localAddedDate) &&
-        (version.source === undefined || version.localAddedDate === undefined) && validLocalKitMetadata(version) &&
+        (version.localAddedDate === undefined || isIndexedLibrarySource(version.source)) && validLocalKitMetadata(version) &&
         (version.hostAnnotations === undefined || version.source === undefined && !!parseHostSongAnnotations(version.hostAnnotations)) &&
-        (version.removedFromLibrary === undefined || version.removedFromLibrary === true && version.source === undefined) &&
+        (version.removedFromLibrary === undefined || version.removedFromLibrary === true && isIndexedLibrarySource(version.source)) &&
         (version.discoveryOrigin === undefined || version.discoveryOrigin === 'karaokenerds' && record(version.source) && version.source.provider === 'youtube'))) return false;
   const singers = new Set(value.singers.map(singer => (singer as Record<string, unknown>).id));
   const versions = new Set(value.versions.map(version => (version as Record<string, unknown>).id));
@@ -151,25 +152,28 @@ async function absent(path: string): Promise<void> {
   throw new Error('Destination or SQLite sidecar already exists.');
 }
 export type SnapshotSummary = { revision: number; singers: number; songs: number; requests: number };
+export class SnapshotStateError extends Error {
+  constructor() { super('Backup show state is incomplete or incompatible.'); }
+}
 export function inspectShowSnapshot(db: DatabaseSync): SnapshotSummary {
   const result = db.prepare('PRAGMA integrity_check').all() as Record<string, unknown>[];
   if (result.length !== 1 || Object.values(result[0])[0] !== 'ok') throw new Error('Backup integrity check failed.');
   const version = inspectShowSchema(db);
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'show_state'").get())
-    throw new Error('Backup show state is incomplete or incompatible.');
+    throw new SnapshotStateError();
   const row = db.prepare('SELECT value FROM show_state WHERE id = 1').get() as { value: string } | undefined;
-  if (!row) throw new Error('Backup show state is incomplete or incompatible.');
+  if (!row) throw new SnapshotStateError();
   const state: unknown = JSON.parse(row.value);
-  if (!validState(state, version >= 5) || !record(state)) throw new Error('Backup show state is incomplete or incompatible.');
-  if (version < 6 && (state.versions as Record<string,unknown>[]).some(item=>record(item.source)&&item.source.provider==='partytyme')) throw new Error('Backup show state is incomplete or incompatible.');
+  if (!validState(state, version >= 5) || !record(state)) throw new SnapshotStateError();
+  if (version < 6 && (state.versions as Record<string,unknown>[]).some(item=>record(item.source)&&item.source.provider==='partytyme')) throw new SnapshotStateError();
   if (version < 7 && (state.points !== undefined ||
     (state.versions as Record<string, unknown>[]).some(item => item.isDuet !== undefined) ||
     (state.requests as Record<string, unknown>[]).some(item => item.coSingerId !== undefined)))
-    throw new Error('Backup show state is incomplete or incompatible.');
+    throw new SnapshotStateError();
   if (version < 12 && (state.requests as Record<string, unknown>[]).some(item => item.additionalSingerIds !== undefined))
-    throw new Error('Backup show state is incomplete or incompatible.');
+    throw new SnapshotStateError();
   if (version < 8 && (state.singers as Record<string, unknown>[]).some(singer => singer.unavailableUntilMs === SINGER_ON_HOLD))
-    throw new Error('Backup show state is incomplete or incompatible.');
+    throw new SnapshotStateError();
   return { revision: state.revision as number, singers: (state.singers as unknown[]).length, songs: (state.versions as unknown[]).length, requests: (state.requests as unknown[]).length };
 }
 

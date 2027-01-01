@@ -3,7 +3,7 @@ import { lstat, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inspectShowUpgrade, migrateReservedShowSchema, SHOW_SCHEMA_VERSION } from './schema-migrations';
-import { createShowSnapshot } from './show-snapshots';
+import { createShowSnapshot, SnapshotStateError } from './show-snapshots';
 
 async function saveUpgradeSnapshot(filename: string, version: number): Promise<void> {
   const directory = join(dirname(filename), 'show-upgrade-backups');
@@ -28,6 +28,8 @@ export async function openHostShowDatabase(filename: string): Promise<DatabaseSy
     if (hasShow && current < SHOW_SCHEMA_VERSION) {
       try { await saveUpgradeSnapshot(filename, current); }
       catch (cause) {
+        if (cause instanceof SnapshotStateError)
+          throw new Error('KaraBooth could not verify the saved show data. The show was not upgraded. Keep your original show.sqlite and contact support before trying a restore.', { cause });
         throw new Error('The show upgrade stopped because its backup could not be saved and verified. Check space and write access to the show-upgrade-backups folder in your app data, then reopen the app.', { cause });
       }
     }

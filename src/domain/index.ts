@@ -1,5 +1,6 @@
 import { invalidRecording, type InvalidTrack } from './invalid-tracks';
 import { validStreamingSource, type StreamingSource } from './streaming-source';
+import { isIndexedLibrarySource } from './managed-library';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { futureRequestLimitMessage } from './future-request-limit';
 import { assignPartners, partnerIds, performerIds, samePartners, validAdditionalSingers, type SingerPartners } from './performers';
@@ -293,7 +294,7 @@ export function versionRejection(v: Version): { code: string; message: string } 
       (v.source !== undefined && !validStreamingSource(v.source)) || (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
       (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
       (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
-      !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.source !== undefined && v.localAddedDate !== undefined || !validLocalKitMetadata(v) ||
+      !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.localAddedDate !== undefined && !isIndexedLibrarySource(v.source) || !validLocalKitMetadata(v) ||
       (v.localLyricPairFormat !== undefined && (v.source !== undefined || v.localFormat !== undefined || !isLocalLyricPairFormat(v.localLyricPairFormat))) ||
       (v.hostAnnotations !== undefined && (v.source !== undefined || !annotations)) ||
       (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube')))
