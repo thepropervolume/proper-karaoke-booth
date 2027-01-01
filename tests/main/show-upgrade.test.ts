@@ -4,11 +4,83 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createInitialState, type ShowState } from '../../src/domain';
+import { createInitialState, versionRejection, type ShowState } from '../../src/domain';
 import { SINGER_ON_HOLD } from '../../src/domain/singer-availability';
 import { SHOW_SCHEMA_VERSION } from '../../src/main/schema-migrations';
-import { inspectShowSnapshot } from '../../src/main/show-snapshots';
+import { inspectShowSnapshot, restoreShowSnapshotToNewFile } from '../../src/main/show-snapshots';
+import { indexManagedLibrary } from '../../src/main/managed-library-index';
 import { Store } from '../../src/main/store';
+
+test('schema 13 managed library dates and missing files survive upgrade, backup and restore', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-managed-upgrade-'));
+  const filename = join(directory, 'show.sqlite');
+  const settings = { metadataFormat: 'artist-title' as const, metadataTemplates: [] };
+  let state = createInitialState('show-1', 'host-1');
+  for (const provider of ['google-drive', 'ftp'] as const) {
+    const library = 'a'.repeat(64);
+    const file = { id: 'b'.repeat(64), name: 'Artist - Title.mp4', revision: '1' };
+    state = indexManagedLibrary(state, provider, library, [file, { ...file, id: 'c'.repeat(64) }], settings);
+    state = indexManagedLibrary(state, provider, library, [file], settings);
+  }
+  assert.equal(state.versions.filter(v => v.removedFromLibrary).length, 2);
+  for (const recording of state.versions) {
+    assert.ok(recording.localAddedDate);
+    if (!recording.removedFromLibrary) assert.equal(versionRejection(recording), null);
+  }
+  const original = new Store<ShowState>(filename);
+  try { original.save(state); } finally { original.close(); }
+  const db = new DatabaseSync(filename);
+  try { db.exec('PRAGMA user_version = 13'); } finally { db.close(); }
+  const restored = join(directory, 'restored.sqlite');
+  const saved = join(directory, 'saved.sqlite');
+  try {
+    const store = await Store.openForHost(filename);
+    try {
+      assert.deepEqual(store.load(), state);
+      await store.backup(saved);
+    } finally { store.close(); }
+    const backups = join(directory, 'show-upgrade-backups');
+    const [backup] = readdirSync(backups);
+    await restoreShowSnapshotToNewFile(join(backups, backup), restored);
+    for (const [path, schema] of [[restored, 13], [saved, SHOW_SCHEMA_VERSION]] as const) {
+      const copy = new DatabaseSync(path, { readOnly: true });
+      try {
+        assert.equal(copy.prepare('PRAGMA user_version').get()?.user_version, schema);
+        assert.equal(inspectShowSnapshot(copy).songs, 4);
+        assert.deepEqual(JSON.parse(String(copy.prepare('SELECT value FROM show_state').get()?.value)), state);
+      } finally { copy.close(); }
+    }
+  } finally { rmSync(directory, { force: true, recursive: true }); }
+});
+
+test('invalid dates, malformed managed IDs and streaming-only records still block upgrade without changing the show', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-invalid-upgrade-'));
+  const filename = join(directory, 'show.sqlite');
+  const db = olderDatabase(filename);
+  const source = { provider: 'google-drive', libraryId: 'a'.repeat(64), fileId: 'b'.repeat(64), contentRevision: 'c'.repeat(64) };
+  const stream = { provider: 'karafun', catalog: 'catalog', songId: '123' };
+  try {
+    const invalidVersions = [
+      { source, localAddedDate: 'not-a-date' }, { source: { ...source, fileId: 'invalid' }, localAddedDate: '2026-12-31' },
+      { source: stream, localAddedDate: '2026-12-31' }, { source: stream, removedFromLibrary: true },
+    ];
+    const invalidStates = invalidVersions.map(extra => JSON.stringify({
+      ...createInitialState('show-1', 'host-1'),
+      versions: [{ id: '1', artist: 'Artist', title: 'Title', rating: 'clean', ...extra }],
+    }));
+    for (const value of invalidStates) {
+      db.prepare('UPDATE show_state SET value = ?').run(value);
+      await assert.rejects(Store.openForHost(filename), /could not verify the saved show data/);
+      assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
+      assert.equal(db.prepare('SELECT value FROM show_state').get()?.value, value);
+    }
+    // Malformed JSON fails the schema preflight before the snapshot is attempted.
+    db.prepare('UPDATE show_state SET value = ?').run('{');
+    await assert.rejects(Store.openForHost(filename), /Show database state is invalid/);
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
+    assert.equal(db.prepare('SELECT value FROM show_state').get()?.value, '{');
+  } finally { db.close(); rmSync(directory, { force: true, recursive: true }); }
+});
 
 function olderDatabase(filename: string): DatabaseSync {
   const store = new Store<ShowState>(filename);

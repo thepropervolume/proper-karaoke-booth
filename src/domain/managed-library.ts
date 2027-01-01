@@ -15,6 +15,11 @@ export function isManagedLibrarySource(value: unknown): value is ManagedLibraryS
     isHash(record.libraryId) && isHash(record.fileId) && isHash(record.contentRevision);
 }
 
+/** Files indexed by the host retain their date and removal status, even when stored remotely. */
+export function isIndexedLibrarySource(source: unknown): boolean {
+  return source === undefined || isManagedLibrarySource(source);
+}
+
 export const MANAGED_LIBRARY_LABELS: Record<ManagedLibraryProvider, string> = {
   'google-drive': 'Google Drive', ftp: 'FTP / SFTP',
 };
