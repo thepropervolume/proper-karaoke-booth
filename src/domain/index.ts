@@ -1,6 +1,6 @@
 import { invalidRecording, type InvalidTrack } from './invalid-tracks';
 import { validStreamingSource, type StreamingSource } from './streaming-source';
-import { isIndexedLibrarySource } from './managed-library';
+import { isManagedLibraryProvider } from './managed-library';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { futureRequestLimitMessage } from './future-request-limit';
 import { assignPartners, partnerIds, performerIds, samePartners, validAdditionalSingers, type SingerPartners } from './performers';
@@ -287,17 +287,34 @@ function permitted(actor: Actor, command: Command): boolean {
 export type PointsHistoryContext = { songSeenBefore(version: Version): boolean };
 export type LocalRecordingFor = (remote: Version, state: ShowState) => string | undefined;
 
+/**
+ * Common recording rules for imports and saved shows. A rescan can mark a file
+ * missing, and older shows can retain retired providers. Neither is a new import.
+ */
+export function validStoredRecording(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  const source = v.source;
+  if (source !== undefined && !validStreamingSource(source)) return false;
+  const tracksAddedDate = source === undefined || isManagedLibraryProvider(source.provider);
+  const tracksMissingFiles = tracksAddedDate || source?.provider === 'dropbox';
+  return nonempty(v.id) && nonempty(v.title) && typeof v.artist === 'string' &&
+    typeof v.rating === 'string' && ['clean', 'explicit', 'unrated', 'uncertain'].includes(v.rating) &&
+    (v.isDuet === undefined || typeof v.isDuet === 'boolean') &&
+    validTrackDate(v.releaseDate) && validTrackDate(v.localAddedDate) &&
+    (v.localAddedDate === undefined || tracksAddedDate) && validLocalKitMetadata(v) &&
+    (v.hostAnnotations === undefined || source === undefined && !!parseHostSongAnnotations(v.hostAnnotations)) &&
+    (v.removedFromLibrary === undefined || v.removedFromLibrary === true && tracksMissingFiles) &&
+    (v.discoveryOrigin === undefined || v.discoveryOrigin === 'karaokenerds' && source?.provider === 'youtube');
+}
+
 /** Why a new recording cannot be added, or null. Imports use this to refuse one song without its batch. */
 export function versionRejection(v: Version): { code: string; message: string } | null {
-  const annotations = parseHostSongAnnotations(v?.hostAnnotations);
-  if (!v || !nonempty(v.id) || !nonempty(v.title) || typeof v.artist !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(v.rating) ||
-      (v.source !== undefined && !validStreamingSource(v.source)) || (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
+  if (!validStoredRecording(v) || v.removedFromLibrary !== undefined ||
+      (v.djCode !== undefined && typeof v.djCode !== 'string') || (v.trackNumber !== undefined && typeof v.trackNumber !== 'string') ||
       (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
       (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
-      !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.localAddedDate !== undefined && !isIndexedLibrarySource(v.source) || !validLocalKitMetadata(v) ||
-      (v.localLyricPairFormat !== undefined && (v.source !== undefined || v.localFormat !== undefined || !isLocalLyricPairFormat(v.localLyricPairFormat))) ||
-      (v.hostAnnotations !== undefined && (v.source !== undefined || !annotations)) ||
-      (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube')))
+      (v.localLyricPairFormat !== undefined && (v.source !== undefined || v.localFormat !== undefined || !isLocalLyricPairFormat(v.localLyricPairFormat))))
     return { code: 'INVALID', message: 'Invalid version' };
   return v.source?.provider === 'singa' ? { code: 'NOT_AVAILABLE', message: 'Singa browser turns have been retired.' } : null;
 }

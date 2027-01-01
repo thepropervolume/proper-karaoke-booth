@@ -1,10 +1,6 @@
 import { validAdditionalSingers } from '../domain/performers';
 import { isSongInvitationMode, MAX_SONG_OFFERS } from '../domain/song-offers';
-import { validTrackDate } from '../domain/latest-tracks';
-import { validLocalKitMetadata } from '../domain';
-import { validStreamingSource } from '../domain/streaming-source';
-import { isIndexedLibrarySource } from '../domain/managed-library';
-import { parseHostSongAnnotations } from '../domain/host-song-annotations';
+import { validStoredRecording } from '../domain';
 import { SINGER_ON_HOLD } from '../domain/singer-availability';
 /** Snapshot primitives; callers must keep the source connection open until the promise settles. */
 import { backup, DatabaseSync } from 'node:sqlite';
@@ -65,14 +61,7 @@ function validState(value: unknown, allowUnassigned: boolean): boolean {
       (singer.accountLinked === undefined || singer.accountLinked === true) &&
       (singer.remoteReplaced === undefined || singer.remoteReplaced === true && singer.archived === true && !singer.accountLinked) &&
       (singer.unavailableUntilMs === undefined || whole(singer.unavailableUntilMs))) ||
-      !value.versions.every(version => record(version) && id(version.id) && id(version.title) && typeof version.artist === 'string' &&
-        ['clean', 'explicit', 'unrated', 'uncertain'].includes(String(version.rating)) && (version.isDuet === undefined || typeof version.isDuet === 'boolean') &&
-        (version.source === undefined || validStreamingSource(version.source)) &&
-        validTrackDate(version.releaseDate) && validTrackDate(version.localAddedDate) &&
-        (version.localAddedDate === undefined || isIndexedLibrarySource(version.source)) && validLocalKitMetadata(version) &&
-        (version.hostAnnotations === undefined || version.source === undefined && !!parseHostSongAnnotations(version.hostAnnotations)) &&
-        (version.removedFromLibrary === undefined || version.removedFromLibrary === true && isIndexedLibrarySource(version.source)) &&
-        (version.discoveryOrigin === undefined || version.discoveryOrigin === 'karaokenerds' && record(version.source) && version.source.provider === 'youtube'))) return false;
+      !value.versions.every(validStoredRecording)) return false;
   const singers = new Set(value.singers.map(singer => (singer as Record<string, unknown>).id));
   const versions = new Set(value.versions.map(version => (version as Record<string, unknown>).id));
   if (singers.size !== value.singers.length || versions.size !== value.versions.length) return false;
