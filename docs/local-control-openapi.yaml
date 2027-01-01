@@ -629,10 +629,13 @@ components:
       maximum: 1000000
     DesktopOperationName:
       description: >-
-        library.discover opens Discover. library.refresh rematches the library in the
-        background and returns status started or in-progress. The desktop reports completion.
+        library.refresh-local scans local folders and reapplies saved templates.
+        library.discover opens Discover. library.refresh checks Discover tags and
+        rematches saved songs in the background. It returns started or in-progress.
+        The desktop reports completion. Use Refresh local library in Song Library
+        for a filesystem rescan and filename templates.
       type: string
-      enum: [songbook.open, songbook.status, library.sources, library.files, library.add-files, library.add-folder, library.remove-file, library.remove-folder, library.discover, library.refresh, resources.mobile, resources.studio, app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.play, playback.pause, playback.stop, playback.skip, playback.restart, playback.seek, tempo.status, tempo.set, tempo.reset, tempo.save, tempo.check, singers.list, shortcuts.set, shortcuts.reset, cache.status, providers.status, reports.list, reports.tracks, update.status, update.check, update.download]
+      enum: [songbook.open, songbook.status, library.sources, library.files, library.add-files, library.add-folder, library.remove-file, library.remove-folder, library.discover, library.refresh-local, library.refresh, resources.mobile, resources.studio, app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.play, playback.pause, playback.stop, playback.skip, playback.restart, playback.seek, tempo.status, tempo.set, tempo.reset, tempo.save, tempo.check, singers.list, shortcuts.set, shortcuts.reset, cache.status, providers.status, reports.list, reports.tracks, update.status, update.check, update.download]
     DesktopOperation:
       oneOf:
         - type: object
@@ -641,7 +644,7 @@ components:
           properties:
             operation:
               type: string
-              enum: [songbook.open, songbook.status, library.sources, library.files, library.add-files, library.add-folder, library.remove-file, library.remove-folder, library.discover, library.refresh, resources.mobile, resources.studio, app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.pause, playback.stop, playback.skip, playback.restart, tempo.status, cache.status, providers.status, update.status, update.check, update.download]
+              enum: [songbook.open, songbook.status, library.sources, library.files, library.add-files, library.add-folder, library.remove-file, library.remove-folder, library.discover, library.refresh-local, library.refresh, resources.mobile, resources.studio, app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.pause, playback.stop, playback.skip, playback.restart, tempo.status, cache.status, providers.status, update.status, update.check, update.download]
         - type: object
           additionalProperties: false
           required: [operation]

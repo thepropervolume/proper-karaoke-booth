@@ -46,7 +46,20 @@ function proposal(version: Version, media: PreviewMedia, templates: readonly str
   return { result, next };
 }
 
-/** Older imports have no manual-edit provenance, so every change requires explicit host review. */
+// The Library refresh button is an explicit request to apply all saved templates.
+// Apply against one state revision and commit once, regardless of preview page size.
+export function refreshFilenameMetadata(state: ShowState, media: PreviewMedia, templates: readonly string[], fallback: MetadataFormat) {
+  let updated = 0;
+  const versions = state.versions.map(version => {
+    const match = proposal(version, media, templates, fallback);
+    if (!match) return version;
+    updated++;
+    return match.next;
+  });
+  return { state: updated ? { ...state, versions, revision: state.revision + 1 } : state, updated };
+}
+
+/** Preferences retains the selective review workflow. */
 export function previewMetadata(versions: readonly Version[], media: PreviewMedia,
   templates: readonly string[], fallback: MetadataFormat, includeUnchanged = false): MetadataProposal[] {
   return versions.flatMap(version => {

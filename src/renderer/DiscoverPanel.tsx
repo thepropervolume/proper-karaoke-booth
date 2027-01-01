@@ -2,7 +2,10 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CatalogRequestTrack } from '../domain/catalog-request';
 import { discoverRequestTrack, DISCOVER_PAGE_SIZE as PAGE_SIZE, type DiscoverQuery, type DiscoverFilters, type DiscoverRecording, type DiscoverResult, type DiscoverSong } from '../domain/discover';
 
-import { HostTrackTitle, type OpenHostTrack, type OpenCatalogHostTrack } from './HostTrackTitle';
+import { catalogRecording } from '../domain/catalog-request';
+import { CollectionTracks, type TrackEntry } from './CollectionTracks';
+import { useNavigationField } from './workspace-history';
+import { HostTrackActions, HostTrackTitle, type OpenHostTrack, type OpenCatalogHostTrack } from './HostTrackTitle';
 
 type Facet = 'genres' | 'styles' | 'moods';
 type DiscoverSort = 'title' | 'listened' | 'sung';
@@ -36,6 +39,15 @@ export function DiscoverPanel({ load, refreshMetadata, refreshing, allowed, open
   scrollTop: React.RefObject<number>;
   backFocus: React.RefObject<string | null>;
 }) {
+  const actions = React.useContext(HostTrackActions);
+  const [table, setTable] = useNavigationField('discoverRecordings', false);
+  const reference = (recording: DiscoverRecording) => {
+    const track = discoverRequestTrack(recording);
+    return {title:track.title, artist:track.artist, result:{
+      ...catalogRecording(track, 'catalog:youtube:' + track.youtubeId, 'karaokenerds'),
+      catalogTrack:track, resultProvider:'karaokenerds' as const, persisted:false,
+    }};
+  };
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<DiscoverResult | null>(null);
   const panel = useRef<HTMLElement>(null);
@@ -128,9 +140,15 @@ export function DiscoverPanel({ load, refreshMetadata, refreshing, allowed, open
       }))}>Unclassified</button>
       {(filters.unclassified || filters.genres.length + filters.styles.length + filters.moods.length > 0) &&
         <button type="button" onClick={() => setView(current => ({ ...current, filters: emptyFilters, offset: 0 }))}>Clear filters</button>}
+      <button type="button" aria-pressed={table} onClick={() => setTable(!table)}>{table ? 'Group by song' : 'Show recordings'}</button>
       <span role="status" title="Matching songs">{number.format(page.matches)} of {number.format(page.total)} songs</span>
     </div>
-    {matches.map(song => {
+    {table ? <CollectionTracks columns={[{label:'Find',width:130}]} entries={matches.flatMap((song): TrackEntry[] => [
+      ...(song.library ?? []).map(item => ({key:item.id, versionId:item.id, title:song.title, artist:song.artist,
+        cells:[<button key="find" disabled={busy} onClick={() => openSaved(item.id)}>Find in Library</button>]})),
+      ...song.recordings.map(track => ({key:track.youtubeId, ...reference(track),
+        cells:[<button key="find" data-discover-video={track.youtubeId} disabled={busy} onClick={() => openRecording(discoverRequestTrack(track))}>Find in Library</button>]})),
+    ])} /> : matches.map(song => {
       const local = song.library ?? [];
       const count = song.recordings.length + local.length;
       const evidence = [...new Set(Object.values(song.metadataEvidence ?? {}).map(item =>
@@ -140,15 +158,23 @@ export function DiscoverPanel({ load, refreshMetadata, refreshing, allowed, open
       const original = [song.originalBpm === undefined ? undefined : number.format(song.originalBpm) + ' BPM', song.originalKeys?.join(', ')].filter(Boolean);
       const listening = song.popularity;
       const recordingChoices = song.recordings.map(track => ({ track, label: track.title + ' · ' + (track.brandName ?? track.brandCode ?? 'Karaoke Nerds') }));
-      return <article className="track-row discover-song" key={song.id}>
+      const ref = (item: typeof local[number]) => ({versionId:item.id,title:song.title,artist:song.artist});
+      const single = count === 1 ? (local.length ? ref(local[0]) : reference(song.recordings[0])) : undefined;
+      const interaction = (track: ReturnType<typeof ref> | ReturnType<typeof reference>) => ({
+        draggable:true,
+        onDragStart:(event:React.DragEvent) => actions?.drag(track,event),
+        onContextMenu:(event:React.MouseEvent) => { event.preventDefault(); actions?.menu(track,event); },
+      });
+      return <article className="track-row discover-song" key={song.id} {...(single && interaction(single))}>
         <div className="discover-song__identity"><strong>{count > 1 ?
-          <button type="button" className="host-track-title" title="Choose a recording" onClick={event => {
+          <button type="button" className="host-track-title" title="Choose a recording"
+            onContextMenu={event => { event.preventDefault(); event.currentTarget.click(); }} onClick={event => {
             const disclosure = event.currentTarget.closest('article')?.querySelector('details');
             if (disclosure) { disclosure.open = !disclosure.open; disclosure.querySelector('summary')?.focus(); }
           }}>{song.title}</button> : local.length
           ? <HostTrackTitle track={{ versionId: local[0].id, title: song.title, artist: song.artist }} onOpen={openSavedDetails} />
           : openTrackDetails
-          ? <HostTrackTitle track={{ title: song.title, artist: song.artist }}
+          ? <HostTrackTitle track={reference(song.recordings[0])}
               onOpen={(_, trigger) => openTrackDetails(discoverRequestTrack(song.recordings[0]), trigger)} />
           : song.title}</strong><small>{descriptions.join(' · ')}</small></div>
         <div className="discover-song__metrics">
@@ -164,13 +190,13 @@ export function DiscoverPanel({ load, refreshMetadata, refreshing, allowed, open
           onClick={() => openRecording(discoverRequestTrack(song.recordings[0]))}
           title={recordingDetails(song.recordings[0])} aria-label={'Find ' + song.title + ' in Library'}>Find in Library</button> :
           <details className="discover-recordings"><summary>{count} recordings</summary>
-            {local.map((item, index) => <button type="button" key={item.id} disabled={busy} onClick={() => openSaved(item.id)}>
+            {local.map((item, index) => <button type="button" key={item.id} {...interaction(ref(item))} disabled={busy} onClick={() => openSaved(item.id)}>
               <span>{item.label}</span><small>My library{local.length > 1 ? ' · ' + (index + 1) : ''}</small>
             </button>)}
             {recordingChoices.map(({ label, track }) => {
               const detail = [recordingDetails(track), recordingChoices.filter(choice => choice.label === label).length > 1 ? track.youtubeId : undefined]
                 .filter(Boolean).join(' · ');
-              return <button key={track.youtubeId} type="button" disabled={busy} data-discover-video={track.youtubeId} aria-label={label} aria-description={detail}
+              return <button key={track.youtubeId} {...interaction(reference(track))} type="button" disabled={busy} data-discover-video={track.youtubeId} aria-label={label} aria-description={detail}
                 onClick={() => openRecording(discoverRequestTrack(track))}>
                 <span>{label}</span><small>{detail}</small>
               </button>;

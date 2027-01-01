@@ -1,8 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { DesktopSongbookLogin, DesktopSongbookPlaylist, DesktopSongbookView } from '../domain/desktop-songbook';
 import type { CatalogRequestTrack } from '../domain/catalog-request';
 import type { Version } from '../domain';
-import { parseSongbookReceipt, type SongbookReceipt } from '../domain/singer-songbook';
+import { parseSongbookMutation, parseSongbookReceipt, songbookRecordingIdentity, type SongbookReceipt, type SongbookRecording } from '../domain/singer-songbook';
+import type { AccountPlaylistTarget } from '../domain/playlist-save';
+import { sourceForVersion } from '../domain/source-visibility';
 import { isRecordingKey, recordingKeyFor, type RecordingKey } from '../domain/song-rating';
 import { INTERNET_QUEUE_ORIGIN } from '../remote/internet-session-control';
 import { ProtectedProviderVault } from './karafun-session-vault';
@@ -14,6 +17,21 @@ type Vault = Pick<ProtectedProviderVault<StoredSession>, 'load' | 'save' | 'clea
 const tokenFormat = /^[A-Za-z0-9_-]{43}$/;
 const responseLimit = 2 * 1024 * 1024;
 const scopeFor = (token: string) => createHash('sha256').update(token).digest('hex');
+
+// Stable only within this account and show. No media fingerprint, folder name,
+// provider file ID, real room ID or raw show identifier leaves the desktop.
+function desktopRoom(ownerKey: string, showId: string) {
+  return 'desktop-' + scopeFor(JSON.stringify(['local-show', ownerKey, showId]));
+}
+const localTrack = (room: string, versionId: string) => scopeFor(JSON.stringify([room, versionId]));
+
+function recordingFor(version: Version, ownerKey: string, showId: string): SongbookRecording {
+  const shared = { title: version.title, artist: version.artist, source: sourceForVersion(version) };
+  const recordingKey = recordingKeyFor(version.source);
+  if (recordingKey) return { ...shared, recordingKey };
+  const roomId = desktopRoom(ownerKey, showId);
+  return { ...shared, roomId, id: localTrack(roomId, version.id) };
+}
 
 function tokenRecord(value: unknown): StoredSession {
   const saved = object(value);
@@ -49,7 +67,7 @@ class AccountResponseError extends Error {
 
 export function projectDesktopSongbook(receipt: SongbookReceipt, versions: readonly Version[],
   fingerprints: ReadonlyMap<string, string>, roomId?: string,
-  catalog?: ReadonlyMap<string, CatalogRequestTrack>): DesktopSongbookPlaylist[] {
+  catalog?: ReadonlyMap<string, CatalogRequestTrack>, showId?: string): DesktopSongbookPlaylist[] {
   const keys = new Set(receipt.data.playlists.flatMap(playlist => playlist.recordings.flatMap(track =>
     isRecordingKey(track.recordingKey) ? [track.recordingKey] : [])));
   const matches = new Map<RecordingKey, string | null>();
@@ -58,10 +76,21 @@ export function projectDesktopSongbook(receipt: SongbookReceipt, versions: reado
     if (key && keys.has(key)) matches.set(key, matches.has(key) ? null : version.id);
   }
   const versionIds = roomId ? new Set(versions.map(version => version.id)) : undefined;
+  const local = showId && receipt.ownerKey ? desktopRoom(receipt.ownerKey, showId) : undefined;
+  const localVersions = new Map<string, string>();
+  if (local && receipt.data.playlists.some(p => p.recordings.some(track => track.roomId === local))) {
+    const wanted = new Set(receipt.data.playlists.flatMap(p => p.recordings.filter(t => t.roomId === local).map(t => t.id)));
+    for (const version of versions) {
+      const key = localTrack(local, version.id);
+      if (wanted.has(key)) localVersions.set(key, version.id);
+    }
+  }
   return receipt.data.playlists.map(playlist => ({
     id: playlist.id, name: playlist.name, starred: playlist.kind === 'starred',
+    ...(receipt.data.visibility.publicProfile && receipt.data.visibility.playlists.includes(playlist.id) && { shared: true as const }),
     tracks: playlist.recordings.map(track => {
       const versionId = track.recordingKey ? matches.get(track.recordingKey) :
+        local && track.roomId === local && track.id ? localVersions.get(track.id) :
         roomId && track.roomId === roomId && track.id && versionIds?.has(track.id) ? track.id : undefined;
       // An account reference can select an ID, never supply playback metadata.
       const video = track.source === 'karaokenerds' && track.recordingKey?.startsWith('youtube:') &&
@@ -98,10 +127,75 @@ export class DesktopSongbook {
   }
 
   view(versions: readonly Version[] = [], fingerprints: ReadonlyMap<string, string> = new Map(), roomId?: string,
-      catalog?: ReadonlyMap<string, CatalogRequestTrack>): DesktopSongbookView {
+      catalog?: ReadonlyMap<string, CatalogRequestTrack>, showId?: string): DesktopSongbookView {
     return this.session ? { state: this.offline ? 'offline' : 'ready', name: this.session.name, remembered: this.session.remembered,
-      playlists: this.receipt ? projectDesktopSongbook(this.receipt, versions, fingerprints, roomId, this.offline ? undefined : catalog) : [],
+      playlists: this.receipt ? projectDesktopSongbook(this.receipt, versions, fingerprints, roomId, this.offline ? undefined : catalog, showId) : [],
+      ...(this.receipt?.ownerKey && { accountKey: this.accountKey() }),
       refreshedAt: this.refreshedAt, message: this.message } : { state: 'signed-out', message: this.message };
+  }
+
+  private accountKey() {
+    return this.receipt?.ownerKey && scopeFor('desktop-playlists-' + this.receipt.ownerKey);
+  }
+
+  /** One optimistic account write. A stale or uncertain write must never overwrite a newer mobile edit. */
+  async addRecordings(target: AccountPlaylistTarget, versions: readonly Version[], showId: string,
+    local?: { fingerprint(id: string): string | undefined; roomId?: string }) {
+    const { session, receipt } = this;
+    if (!session || !receipt?.ownerKey || this.accountKey() !== target.accountKey || this.offline)
+      throw new Error('Refresh Account Songbook and choose a playlist for the current account.');
+    if (this.flight) throw new Error('Wait for Account Songbook to finish syncing.');
+    const owner = receipt.ownerKey;
+    const data = structuredClone(receipt.data);
+    let playlist = target.kind === 'account' ? data.playlists.find(p => p.id === target.id) :
+      target.kind === 'account-starred' ? data.playlists.find(p => p.kind === 'starred') : undefined;
+    if (!playlist) {
+      if (target.kind === 'account') throw new Error('That account playlist is no longer available.');
+      const name = target.kind === 'new-account' ? target.name.trim() :
+        session.name.slice(0, 85).trimEnd() + "'s Starred Songs";
+      if (data.playlists.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new Error('Choose a different playlist name.');
+      playlist = { name, id: randomUUID(), recordings: [], ...(target.kind === 'account-starred' && { kind: 'starred' as const }) };
+      data.playlists.push(playlist);
+    }
+    const existing = new Set(playlist.recordings.map(songbookRecordingIdentity));
+    const hasLegacyLocal = playlist.recordings.some(t => t.recordingKey?.startsWith('sha256:'));
+    for (const v of versions) {
+      // The older mobile/room identity and the private desktop identity may
+      // both resolve to this version. Compare locally without sending new hashes.
+      if (local?.roomId && existing.has(`room:${local.roomId}:${v.id}`)) continue;
+      if (hasLegacyLocal && !v.source && local) {
+        const previous = recordingKeyFor(undefined, local.fingerprint(v.id));
+        if (previous && existing.has(previous)) continue;
+      }
+      const recording = recordingFor(v, owner, showId);
+      const key = songbookRecordingIdentity(recording);
+      if (!existing.has(key)) { existing.add(key); playlist.recordings.push(recording); }
+    }
+    const input = parseSongbookMutation({ operationId: randomUUID(), expectedRevision: receipt.revision, data });
+    if (!input) throw new Error('Check the playlist name and Songbook limits of 50 playlists and 300 recordings per playlist.');
+    if (isDeepStrictEqual(input.data, receipt.data)) return;
+    return this.run(async signal => {
+      try {
+        const saved = parseSongbookReceipt(await this.request('songbook', { input, token: session.token, signal }));
+        if (signal.aborted || this.session !== session || !saved || saved.ownerKey !== owner ||
+            saved.revision !== receipt.revision + 1 || !isDeepStrictEqual(saved.data, input.data)) throw new Error('Unconfirmed');
+        this.receipt = saved;
+        this.refreshedAt = Date.now();
+        this.message = undefined;
+      } catch (error) {
+        if (signal.aborted) throw new Error('The account changed during the save. Refresh to check your playlist.');
+        if (error instanceof AccountResponseError && error.status === 401) {
+          this.reset('Your sign-in expired. Sign in to Account Songbook again.');
+          await this.vault.clear(session.accountScope).catch(() => {});
+          throw new Error('Your sign-in expired. Sign in to Account Songbook again.');
+        }
+        this.offline = true;
+        this.message = error instanceof AccountResponseError && error.status === 409 ?
+          'Account Songbook changed on another device. Refresh before saving again.' :
+          'Could not confirm this save. Refresh Account Songbook to check your playlist.';
+        throw new Error(this.message);
+      }
+    });
   }
 
   /** Safe to expose to the authenticated loopback CLI. */

@@ -22,11 +22,12 @@ export const RESULT_PROVIDER_LABELS: Record<SongResultProvider, string> = {
   local: 'Filesystem', dropbox: 'Dropbox', 'google-drive': 'Google Drive', ftp: 'FTP / SFTP', youtube: 'YouTube', karaokenerds: 'Karaoke Nerds', karafun: 'KaraFun', partytyme: 'Party Tyme', singa: 'Singa', sunfly: 'Sunfly', stingray: 'Stingray',
 };
 export const RESULT_PROVIDER_COLORS: Record<SongResultProvider, string> = {
-  local: '#601CE9', dropbox: '#1765cc', 'google-drive': '#167049', ftp: '#634b95', youtube: '#30070d', karaokenerds: '#007bff', karafun: '#d5167a', partytyme: '#FACC15', singa: '#59bf84', sunfly: '#d18300', stingray: '#278b91',
+  local: '#601CE9', dropbox: '#0061fe', 'google-drive': '#0EBC5F', ftp: '#000000', youtube: '#ff0033', karaokenerds: '#fb7f3f',
+  karafun: '#d5167a', partytyme: '#FACC15', singa: '#59bf84', sunfly: '#d18300', stingray: '#278b91',
 };
 export const RESULT_PROVIDER_INK: Record<SongResultProvider, string> = {
-  local: '#fff', dropbox: '#fff', 'google-drive': '#fff', ftp: '#fff', youtube: '#fff', karaokenerds: '#060d15', karafun: '#fff',
-  partytyme: '#201700', singa: '#062318', sunfly: '#140d02', stingray: '#050e0e',
+  local: '#FFFFF3', dropbox: '#FFFFF3', 'google-drive': '#FFFFF3', ftp: '#00FF41', youtube: '#FFFFF3', karaokenerds: '#000000',
+  karafun: '#FFFFF3', partytyme: '#000000', singa: '#000000', sunfly: '#000000', stingray: '#000000',
 };
 // Artist/title are editable and different recordings can share them. Deduplicate
 // only exact provider identities so a host edit wins without merging versions.

@@ -35,7 +35,7 @@ const hash = createHash('sha256').update(part).digest('hex');
 const catalog = {version:1, metadataRevision:hash, catalogRevision:'37',generatedAt:'2026-12-29T06:00:00Z',
   parts:[{file:'discover-'+hash+'.json', sha256:hash, bytes:Buffer.byteLength(part)}],
   coverage:{songs:1,recordings:1,genres:1,styles:0,moods:0,unclassified:0}};
-const receipt = { revision: 1, publicSlug: null, publicPlaylists: [], receiptHistoryStartRevision: 0,
+const receipt = { ownerKey: 'a'.repeat(64), revision: 1, publicSlug: null, publicPlaylists: [], receiptHistoryStartRevision: 0,
   data: { format: 1, playlists: [
     { id: 'favorites', name: 'Starred Songs', kind: 'starred', recordings: [record, publicSong, { title: 'Across the Room', artist: 'Example Artist', id: 'private-source-id', roomId: 'other-room' }] },
     { id: 'friday', name: 'Friday Set', recordings: [record] },
@@ -65,7 +65,15 @@ globalThis.fetch = async (input, options) => {
   }
   const index = tokens.indexOf(new Headers(options.headers).get('Authorization')?.slice(7));
   if (index < 0) return Response.json({}, {status:401});
-  if (action === 'songbook') return Response.json(index ? {...receipt, data:{...receipt.data, playlists:[]}} : receipt);
+  if (action === 'songbook') {
+    if (options.method === 'POST') {
+      const write = JSON.parse(options.body);
+      if (index || receipt.revision !== write.expectedRevision || !write.operationId) return Response.json({}, {status:409});
+      receipt.data = write.data;
+      receipt.revision++;
+    }
+    return Response.json(index ? {...receipt, ownerKey:'b'.repeat(64), data:{...receipt.data, playlists:[]}} : receipt);
+  }
   if (action === 'session') return Response.json({ account:accounts[index] });
   if (action === 'logout') return Response.json({ ok:true });
   throw new Error('Unexpected account path');
@@ -173,6 +181,42 @@ try {
   await panel.getByRole('button',{name:'Find Across the Room in Library',exact:true}).click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Search library"]')?.value === 'Across the Room');
   await returnToSongbook();
+  // Exercise the real context menu, dialog and authenticated main process IPC
+  // against only the in-memory server above. Keep the account and show isolated.
+  const save = page.getByRole('dialog', {name:'Add to Playlist'});
+  const fromAccount = async () => {
+    await panel.getByRole('button', {name:record.title, exact:true}).click({button:'right'});
+    await page.getByRole('menuitem', {name:'Add to Playlist', exact:true}).click({timeout:5000});
+    await save.getByRole('combobox').locator('option').filter({hasText:'Friday Set'}).waitFor({state:'attached',timeout:5000});
+  };
+  await fromAccount();
+  const choices = save.getByRole('combobox');
+  await choices.selectOption({label:firstName+' · Favorites'});
+  await save.getByRole('button',{name:'Add Song', exact:true}).click();
+  await save.waitFor({state:'hidden',timeout:5000});
+  const local = await page.evaluate(() => window.tpv.getCollections());
+  const favorites = local.playlists.find(p=>p.name==='Favorites' && p.singerId==='fixture-singer');
+  assert.ok(favorites && local.items.some(i=>i.playlistId===favorites.id && i.versionId==='matching-library-version'));
+  // A legacy saved local reference should also deduplicate when the new
+  // desktop writer would use an account-private reference for the same media.
+  await fromAccount();
+  await choices.selectOption({label:'Friday Set (1)'});
+  await save.getByRole('button',{name:'Add Song',exact:true}).click();
+  await save.waitFor({state:'hidden',timeout:5000});
+  const reread = await page.evaluate(() => window.tpv.desktopSongbookRefresh());
+  assert.equal(reread.playlists.find(p=>p.id==='friday').tracks.length,1);
+  await fromAccount();
+  await save.getByRole('button',{name:'New playlist…'}).click();
+  await choices.selectOption({label:'Account Songbook · '+firstName});
+  await save.getByRole('textbox',{name:'Playlist name'}).fill('Open Mic');
+  await save.screenshot({path:join(output,'account-songbook-create.png')});
+  await save.getByRole('button',{name:'Create and Add'}).click();
+  await save.waitFor({state:'hidden',timeout:5000});
+  const picker = panel.getByRole('combobox',{name:'Playlist',exact:true});
+  await picker.selectOption({label:'Open Mic (1)'},{timeout:5000});
+  await queue.waitFor({timeout:5000});
+  assert.equal((await page.evaluate(() => window.tpv.getCollections())).playlists.some(p=>p.name==='Open Mic'),false);
+  await picker.selectOption({label:'Starred Songs (3)'});
   await queue.click();
   const dialog = page.getByRole('dialog',{name:'Add to Queue'});
   await dialog.getByText(record.title, {exact:true}).waitFor();
@@ -199,7 +243,7 @@ try {
   assert.equal(await panel.getByText(record.title, {exact:true}).count(),0);
   await panel.getByText(/No playlists yet/).waitFor();
   assert.deepEqual(issues, []);
-  console.log('PASS actual desktop sign-in, account playlists, compact layout, exact local and saved catalog queue entries, local playlist isolation and account switching.');
+  console.log('PASS actual desktop sign-in, account playlist creation, singer Favorites, compact layout, exact local and saved catalog queue entries, local playlist isolation and account switching.');
 } catch (error) {
   console.error(error);
   throw error;

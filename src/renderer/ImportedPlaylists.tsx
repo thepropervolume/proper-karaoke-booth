@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigationField } from './workspace-history';
 import { IMPORTED_OTHER_ID, type ImportedPlaylistAction, type ImportedPlaylistsSnapshot } from '../domain/collections';
 import type { Version } from '../domain';
-import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
+import { CollectionTracks, useCollectionNavigation } from './CollectionTracks';
+import { PinButton } from './PinButton';
+import type { OpenHostTrack } from './HostTrackTitle';
 
 type Props = {
   data: ImportedPlaylistsSnapshot;
@@ -13,8 +16,9 @@ type Props = {
 };
 
 export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion, onOpenTrack }: Props) {
-  const [selected, setSelected] = useState('');
-  const [search, setSearch] = useState('');
+  const navigation = useCollectionNavigation();
+  const [selected, setSelected] = useNavigationField('importedPlaylist', '');
+  const [search, setSearch] = useNavigationField('importedSearch', '');
   const [newName, setNewName] = useState('');
   const [rename, setRename] = useState<string | null>(null);
   const [move, setMove] = useState<{ songId: string; destination: string } | null>(null);
@@ -36,6 +40,7 @@ export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion,
   }, [data.items, versions]);
   const playlist = playlists.find(item => item.id === selected) ?? playlists[0];
   const songs = playlist ? songsByPlaylist.get(playlist.id) ?? [] : [];
+  const moving = songs.find(song => song.id === move?.songId);
   const filtered = playlists.filter(item => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const disabled = busy || working;
   const run = async (action: ImportedPlaylistAction) => {
@@ -77,6 +82,7 @@ export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion,
     {playlist && <>
       <div className="inline-form">
         <h4>{playlist.name}</h4>
+        {navigation && <PinButton navigation={navigation} link={{ kind: 'imported', id: playlist.id, label: playlist.name }} />}
         {rename === null && <button type="button" disabled={disabled} onClick={() => setRename(playlist.name)}>Rename playlist</button>}
       </div>
       {rename !== null && <form className="inline-form" onSubmit={async event => {
@@ -87,27 +93,29 @@ export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion,
         <button type="submit" disabled={disabled || !rename.trim() || rename.trim() === playlist.name}>Save name</button>
         <button type="button" disabled={working} onClick={() => setRename(null)}>Cancel</button>
       </form>}
-      {songs.map(song => <div className="track-row" key={song.id}>
-        <div><strong><HostTrackTitle track={{ versionId: song.id, title: song.title, artist: song.artist }}
-          onOpen={onOpenTrack} /></strong><small>{song.artist || 'Unknown artist'}</small></div>
-        {move?.songId === song.id ? <form className="inline-form" onSubmit={async event => {
-          event.preventDefault();
-          const destination = playlists.find(item => item.id === move.destination);
-          if (destination && await run({ type: 'move-imported', playlistId: destination.id, versionId: song.id })) {
-            setMove(null); setStatus(`Moved ${song.title} to ${destination.name}.`);
-          }
-        }}>
-          <label>Move to<select autoFocus required value={move.destination} onChange={event => setMove({ songId: song.id, destination: event.target.value })}>
-            <option value="">Choose a playlist</option>
-            {playlists.filter(item => item.id !== playlist.id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></label>
-          <button type="submit" disabled={disabled || !move.destination}>Move song</button>
-          <button type="button" disabled={working} onClick={() => setMove(null)}>Cancel</button>
-        </form> : <div className="inline-form">
+      {move && moving && <form className="inline-form" onSubmit={async event => {
+        event.preventDefault();
+        const destination = playlists.find(item => item.id === move.destination);
+        if (destination && await run({ type: 'move-imported', playlistId: destination.id, versionId: moving.id })) {
+          setMove(null); setStatus(`Moved ${moving.title} to ${destination.name}.`);
+        }
+      }}>
+        <strong style={{ overflowWrap: 'anywhere' }}>{moving.title}</strong>
+        <label>Move to<select autoFocus required value={move.destination} onChange={event => setMove({ songId: moving.id, destination: event.target.value })}>
+          <option value="">Choose a playlist</option>
+          {playlists.filter(item => item.id !== playlist.id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        <button type="submit" disabled={disabled || !move.destination}>Move song</button>
+        <button type="button" disabled={working} onClick={() => setMove(null)}>Cancel</button>
+      </form>}
+      <CollectionTracks columns={[{ label: 'Actions', width: 180 }]} entries={songs.map(song => ({
+        key: song.id, versionId: song.id, title: song.title, artist: song.artist,
+        onFind: onOpenTrack ? trigger => onOpenTrack({ versionId: song.id, title: song.title, artist: song.artist }, trigger) : undefined,
+        cells: [<span key="actions" className="inline-form" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
           <button type="button" onClick={() => selectVersion(song.id)}>Select</button>
           <button type="button" aria-label={`Move ${song.title}`} disabled={disabled || playlists.length < 2} onClick={() => setMove({ songId: song.id, destination: '' })}>Move</button>
-        </div>}
-      </div>)}
+        </span>],
+      }))} />
       {!songs.length && <p className="empty">This playlist has no available songs.</p>}
     </>}
     {status && <p role="status">{status}</p>}

@@ -25,9 +25,12 @@ import { nextSingerReturnAt } from '../domain/singer-availability';
 import { disambiguateSingerNames } from '../domain/singer-names';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import { DesktopSongbook, desktopSongbookVault } from './desktop-songbook';
+import { planPlaylistSave } from './playlist-save';
+import { isAccountTarget } from '../domain/playlist-save';
 import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-request';
 import { metadataForImport } from '../domain/metadata';
-import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
+import { LibraryFolders, pathKey } from './library-folders';
+import { applyFilenameMetadata, previewMetadata, refreshFilenameMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
 import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
 import { Store, type StoredMedia, mediaPathKey } from './store';
@@ -257,7 +260,7 @@ async function hostSongbookView() {
   // Reproject the current receipt after the asynchronous lookup. No prior
   // account, show, preference or recording selection is captured by the wait.
   return desktopSongbook.view(visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility)),
-    store.mediaFingerprints(), internetQueue?.activeSongbookRoomId(), catalog);
+    store.mediaFingerprints(), internetQueue?.activeSongbookRoomId(), catalog, state.showId);
 }
 let trackAdjustments: TrackAdjustments;
 let localShowPresence: LocalShowPresence | undefined;
@@ -2868,6 +2871,10 @@ async function executeDesktopOperation(command: ImmediateControlOperation, signa
     case 'resources.mobile': case 'resources.studio':
       await shell.openExternal(command.operation === 'resources.mobile' ? new URL('#mobile', boothReleasePage).href : studioReleasePage);
       return { opened: true };
+    case 'library.refresh-local':
+      if (workspaceMenuContext.modal || importPickerOpen || cdgPickerOpen || removingLibraryMedia || relinking || catalogImportActive() || cdgImport?.active())
+        throw new ControlError('busy', 'Complete the pending desktop action first.');
+      return refreshLocalLibrary(signal);
     case 'library.refresh': return startDiscoverRefresh();
     case 'library.sources': case 'library.files': case 'library.add-files': case 'library.add-folder':
     case 'library.remove-folder': case 'library.remove-file': case 'library.discover':
@@ -4071,6 +4078,50 @@ async function startLyricImport(path: string, importSettings: Settings, signal?:
   cdgImportParsing = { metadataFormat: importSettings.metadataFormat, metadataTemplates: importSettings.metadataTemplates };
   return cdgImport!.start(path, backdrop, importDirectory);
 }
+let importBatchTime = 0;
+const libraryFolders = () => new LibraryFolders(app.getPath('userData'), state.showId).load();
+
+async function localFolderGroups() {
+  const {showId,hostEpoch} = state;
+  const folders = await libraryFolders();
+  const ids = new Set(state.versions.filter(v => !v.source && !v.removedFromLibrary).map(v => v.id));
+  const locations = store.libraryMediaLocations().filter(row => ids.has(row.id));
+  await folders.recover(locations, new Set(store.collections.snapshot().imported.playlists.map(p => p.id)));
+  if (shuttingDown || state.showId !== showId || state.hostEpoch !== hostEpoch) return [];
+  return folders.groups(locations);
+}
+
+async function refreshLocalLibrary(signal?: AbortSignal) {
+  if (shuttingDown || !importJob || removingLibraryMedia || relinking || restorePending || importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive())
+    throw new Error('Finish the current library operation first.');
+  importPickerOpen = true;
+  try {
+    const { showId, hostEpoch } = state;
+    const folders = await libraryFolders();
+    const ids = new Set(state.versions.filter(v => !v.source && !v.removedFromLibrary).map(v => v.id));
+    const locations = store.libraryMediaLocations().filter(row => ids.has(row.id));
+    const media = new Map(locations.map(row => [row.id, { path: row.path, sourcePath: row.sourcePath ?? undefined }]));
+    await folders.recover(locations, new Set(store.collections.snapshot().imported.playlists.map(p => p.id)));
+    if (shuttingDown || restorePending || state.showId !== showId || state.hostEpoch !== hostEpoch)
+      throw new Error('The show changed. Refresh the library again.');
+    signal?.throwIfAborted();
+    const applied = refreshFilenameMetadata(state, id => media.get(id), settings.metadataTemplates, settings.metadataFormat);
+    if (applied.state !== state) {
+      store.save(applied.state);
+      installShowState(applied.state);
+      broadcast();
+    }
+    const paths = folders.paths();
+    if (paths.length) {
+      batchImportSettings = structuredClone(settings);
+      importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
+      importBatchTime = Date.now();
+      const known = new Set(locations.map(row => pathKey(row.sourcePath ?? row.path)));
+      importJob.start('folder', paths, path => known.has(pathKey(path)) || folders.skip(path));
+    }
+    return { folders: paths.length, updated: applied.updated };
+  } finally { importPickerOpen = false; }
+}
 async function importFiles(kind: ImportSelection | 'choose') {
   if (!host || host.isDestroyed() || shuttingDown || !importJob) throw new Error('Import is unavailable.');
   if (removingLibraryMedia || importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive()) throw new Error('An import is already in progress.');
@@ -4087,6 +4138,9 @@ async function importFiles(kind: ImportSelection | 'choose') {
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
       : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, TPV Kit, paired lyrics and ZIP', extensions: [...DIRECT_IMPORT_EXTENSIONS, ...LYRIC_FILE_EXTENSIONS] }] });
     if (selection.canceled || shuttingDown || !selection.filePaths.length) return null;
+    if (kind === 'folder') await (await libraryFolders()).remember(selection.filePaths[0]);
+    if (shuttingDown || restorePending) return null;
+    importBatchTime = Date.now();
     batchImportSettings = structuredClone(settings);
     importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
     return importJob.start(kind, selection.filePaths);
@@ -4124,6 +4178,16 @@ async function removeIndexedMedia(input: { kind: 'file' | 'folder' | 'parent'; i
     }
     if (!current()) return { ok: false, error: 'The show changed. Choose the files again.' };
     const media = localMediaSelection(input, folder);
+    if (!media.length && folder) {
+      const folders = await libraryFolders();
+      if (folders.paths().some(path => pathKey(path) === pathKey(folder!))) {
+        const answer = await dialog.showMessageBox(window, { type:'question', message:'Stop scanning this empty library folder?',
+          detail:folder, buttons:['Remove Folder','Cancel'],defaultId:1,cancelId:1 });
+        if (answer.response !== 0 || !current()) return {ok:true,cancelled:true};
+        await folders.forget(folder);
+        return {ok:true,notice:'Folder removed. Files were kept.'};
+      }
+    }
     if (!media.length) return { ok: false, error: 'There are no indexed local files in this selection.' };
     const ids = media.map(row => row.id);
     const plan = () => applyCommand(state, { commandId: randomUUID(), showId, hostEpoch, expectedRevision: state.revision,
@@ -4143,9 +4207,14 @@ async function removeIndexedMedia(input: { kind: 'file' | 'folder' | 'parent'; i
       return { ok: false, error: 'The selection changed. Please review it again.' };
     const result = plan();
     if (!result.outcome.ok) return { ok: false, error: result.outcome.message };
+    const forgotten = folder ?? (input.id && (store.mediaSourcePath(input.id) ?? store.media(input.id)?.path));
     store.removeLocalMedia(result.state, media);
     installShowState(result.state);
     try { broadcast(); } catch { /* Durable library removal can be reloaded. */ }
+    if (forgotten) {
+      try { await (await libraryFolders()).forget(forgotten); }
+      catch { return { ok: false, error: 'Removed the songs, but could not exclude them from future folder scans.' }; }
+    }
     return { ok: true, notice: `${media.length === 1 ? '1 song' : `${media.length} songs`} removed from the library. Files were kept.` };
   } catch {
     return { ok: false, error: 'Could not remove the selected library entries. If a source location changed, select the files again.' };
@@ -4556,12 +4625,15 @@ else {
     const kitArtist = kit?.artist.replace(/\s+/g, ' ').trim(), kitTitle = kit?.title.replace(/\s+/g, ' ').trim();
     const artist = parsed.matchedTemplate ? parsed.artist || kitArtist || '' : kitArtist || parsed.artist;
     const title = parsed.matchedTemplate ? parsed.title : kitTitle || parsed.title;
-    let sourceDate: string | undefined;
+    let sourceDate: string | undefined, fileTime: number | undefined;
     try {
       const info = lstatSync(lyrics?.sourcePath ?? path);
-      if (info.isFile() && info.birthtimeMs > 0) sourceDate = libraryDate(info.birthtime.toISOString());
+      if (info.isFile()) {
+        fileTime = info.mtimeMs > 0 ? info.mtimeMs : info.birthtimeMs;
+        if (fileTime > 0) sourceDate = libraryDate(new Date(fileTime).toISOString());
+      }
     } catch { /* The first import date still records when the track entered the library. */ }
-    return { id: randomUUID(), title, artist, rating: 'unrated', localAddedDate: sourceDate ?? new Date(now).toISOString().slice(0, 10),
+    return { id: randomUUID(), title, artist, rating: 'unrated', localImportTime: importBatchTime || now, localFileTime: fileTime, localAddedDate: sourceDate ?? new Date(now).toISOString().slice(0, 10),
       ...(releaseDate ? { releaseDate } : {}), ...(kit ? { localFormat: 'tpvkit' as const, localDurationSeconds: kit.durationSeconds } : {}),
       ...(lyrics?.durationSeconds ? { localFormat: 'cdg' as const, localDurationSeconds: lyrics.durationSeconds }
         : lyrics ? { localLyricPairFormat: lyrics.format } : {}),
@@ -4833,6 +4905,7 @@ else {
     try {
       const picked = await dialog.showOpenDialog(host, { title: 'Import CD+G, LRC or ZIP', properties: ['openFile'], filters: [{ name: 'Karaoke lyrics, audio and ZIP', extensions: LYRIC_FILE_EXTENSIONS }] });
       if (picked.canceled || !picked.filePaths[0] || shuttingDown) return null;
+      importBatchTime = Date.now();
       return await startLyricImport(picked.filePaths[0], structuredClone(settings));
     } finally { cdgPickerOpen = false; }
   });
@@ -5194,6 +5267,25 @@ else {
     return desktopSongbook.view();
   });
   ipcMain.handle('host:get-collections', event => { guardHost(event.sender.id); return store.collections.snapshot(); });
+  ipcMain.handle('host:save-playlist-songs', async (event, input: unknown) => {
+    guardHost(event.sender.id);
+    if (shuttingDown || restorePending || restoreRequest) throw new Error('Show changes are unavailable right now.');
+    const { next, target, versions } = planPlaylistSave(input, state, settings, discoveredLibraryVersion);
+    if (isAccountTarget(target)) {
+      // Account playlists never create local show entries or change KJ Picks.
+      await desktopSongbook.addRecordings(target, versions, state.showId, {
+        fingerprint: id => store.media(id)?.fingerprint, roomId: internetQueue?.activeSongbookRoomId(),
+      });
+      guardHost(event.sender.id);
+    } else {
+      store.savePlaylistSelection(next, target, versions.map(v => v.id), next !== state);
+      if (next !== state) {
+        installShowState(next);
+        try { broadcast(); } catch { /* The durable save survives a closed view. */ }
+      }
+    }
+    return store.collections.snapshot();
+  });
   ipcMain.handle('host:save-discovered-kj-pick', (event, input: unknown) => { guardHost(event.sender.id); return saveDiscoveredKjPick(input); });
   ipcMain.handle('host:export-playlist', (event, id: unknown) => { guardHost(event.sender.id); return playlistTransfer.export(id); });
   ipcMain.handle('host:preview-playlist', event => { guardHost(event.sender.id); return playlistTransfer.preview(); });
@@ -5824,6 +5916,8 @@ else {
     if (kind !== undefined && kind !== 'files' && kind !== 'folder' && kind !== 'choose') throw new Error('Invalid import type.');
     return importFiles(kind ?? 'files');
   });
+  ipcMain.handle('host:local-folder-groups', event => { guardHost(event.sender.id); return localFolderGroups(); });
+  ipcMain.handle('host:refresh-local-library', event => { guardHost(event.sender.id); return refreshLocalLibrary(); });
   ipcMain.handle('host:import-status', event => { guardHost(event.sender.id); return importJob?.snapshot() ?? null; });
   ipcMain.handle('host:import-cancel', (event, id: unknown) => {
     guardHost(event.sender.id);

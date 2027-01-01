@@ -7,6 +7,7 @@ Open **Preferences → Keyboard Shortcuts** to review or edit keyboard commands.
 | Action | Default shortcuts | Scope |
 | --- | --- | --- |
 | Search Song Library | Ctrl+F; Cmd+F | Host or player window |
+| Back / Forward | Alt+Left / Alt+Right | Host window, also available in Window |
 | Play/Pause | Spacebar | Host or player window, outside text entry |
 | Rewind / Forward 10 Seconds | Left / Right | Host or singer player during a seekable song, outside other keyboard controls |
 | Rewind / Forward 60 Seconds | Ctrl+Left / Ctrl+Right | Host or singer player during a seekable song, outside other keyboard controls |
@@ -15,6 +16,8 @@ Open **Preferences → Keyboard Shortcuts** to review or edit keyboard commands.
 | Toggle Fullscreen | F; Shift+F | Active player window only |
 | Toggle Host Full Screen | F11 | Host window only |
 | Remove Selected Queue Request | Delete | Focused queue only; eligible selected request |
+
+**Window → Back** and **Window → Forward** revisit workspace screens, searches, collection filters, track details and Preferences. Consecutive keystrokes in a search count as one query. The last 200 destinations stay in memory for this show. Signing out or switching accounts clears navigation history. Choosing a new destination after going back replaces the forward path. Moving through history never replays playback, imports or queue edits. On macOS, text fields retain Option+Left and Option+Right for editing.
 
 When a host queue row has focus, use **Up** and **Down** to select the previous or next request. **Home** and **End** select the first or last request. **Shift+F10** opens the selected request’s actions.
 

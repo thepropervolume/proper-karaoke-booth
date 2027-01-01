@@ -42,7 +42,7 @@ export function PlaybackTimeline({ generation, disabled, shortcuts = DEFAULT_SHO
       onChange={event => setDraft(Number(event.target.value))}
       onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
       onPointerUp={event => void seek(Number(event.currentTarget.value))} onPointerCancel={() => setDraft(null)}
-      onKeyUp={event => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) void seek(Number(event.currentTarget.value)); }}
+      onKeyUp={event => { if (!event.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) void seek(Number(event.currentTarget.value)); }}
       onBlur={event => { if (draft !== null) void seek(Number(event.currentTarget.value)); }} />
     <span className="playback-timeline__time" aria-label="Remaining time">−{formatPlaybackTime(Math.max(0, duration - position))}</span>
     <Tooltip text={hint('Forward 10 seconds', 'seekForward')}><button type="button" aria-label="Forward 10 seconds" disabled={!available} onClick={() => void seek(timeline.position + 10)}>10s ↷</button></Tooltip>

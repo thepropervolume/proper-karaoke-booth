@@ -121,7 +121,7 @@
   .settings-logo-preview[data-position='bottom-left'] img, .settings-logo-preview[data-position='bottom-right'] img { bottom: 6%; }
   .settings-logo-preview[data-position$='left'] img { left: 3%; object-position: left; }
   .settings-logo-preview[data-position$='right'] img { right: 3%; object-position: right; }
-  .settings-logo-preview span { text-align: center; color: #f4f2e9; font-size: .78rem; overflow-wrap: anywhere; }
+  .settings-logo-preview span { text-align: center; color: #FFFFF3; font-size: .78rem; overflow-wrap: anywhere; }
   .settings-logo-preview[data-position='classic']:has(img) span { align-self: end; }
   .settings-range { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; }
   .settings-range input { flex: 1 1 12rem; min-width: 0; }

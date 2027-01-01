@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigationField } from './workspace-history';
 import type { Version } from '../domain';
 import type { ImportSelection } from '../domain/import-job';
 import type { LibraryMediaEntry, LibraryMediaRemoval } from '../domain/media-review';
@@ -23,9 +24,9 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [entries, setEntries] = useState<LibraryMediaEntry[] | null>(null);
-  const [tab, setTab] = useState<'songs' | 'folders'>('songs');
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
+  const [tab, setTab] = useNavigationField<'songs' | 'folders'>('mediaTab', 'songs');
+  const [query, setQuery] = useNavigationField('mediaSearch', '');
+  const [page, setPage] = useNavigationField('mediaPage', 0);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);

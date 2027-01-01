@@ -35,6 +35,18 @@ export function recentTrackDay(track: Pick<Version, 'releaseDate' | 'localAddedD
   return age >= 0 && age < days ? day : undefined;
 }
 
+type LatestTrack = {
+  song: Pick<Version, 'title' | 'id' | 'localImportTime' | 'localFileTime'> & { resultProvider: string };
+  date: string;
+};
+
+// A folder import shares one batch time. Preserve file order within that batch.
+export function compareLatestTracks(a: LatestTrack, b: LatestTrack): number {
+  return Number(b.song.resultProvider === 'local') - Number(a.song.resultProvider === 'local') ||
+    (b.song.localImportTime ?? 0) - (a.song.localImportTime ?? 0) || (b.song.localFileTime ?? 0) - (a.song.localFileTime ?? 0) ||
+    b.date.localeCompare(a.date) || a.song.title.localeCompare(b.song.title) || a.song.id.localeCompare(b.song.id);
+}
+
 export function knownTracks(data: CollectionsSnapshot, requests: ShowState['requests']): ReadonlySet<string> {
   return new Set([
     ...(data.everPlaylistedVersionIds ?? []),

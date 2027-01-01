@@ -53,3 +53,13 @@ test('simultaneous duet cues use bounded independent rows and no visible rows ov
   assert.ok(rows[0].y > 0 && rows.at(-1)!.y + rows.at(-1)!.height < value.bounds.height);
   assert.throws(() => tpvKitTiming({ durationSeconds: 10, lyrics: [...lyrics, lyric('9', 'Ninth', 3, 4)], manifest: {} }), /simultaneous lyric lines/);
 });
+
+test('a Studio phrase fills four slots ahead and recycles them on the audio clock', () => {
+  const lyrics = Array.from({ length: 9 }, (_, i) => lyric(String(i), 'Line ' + i, 3 + i * 3, 5 + i * 3));
+  const timing = tpvKitTiming({ durationSeconds: 60, lyrics: [...lyrics, lyric('later', 'Later', 54, 57)], manifest: {} });
+  const ids = (time: number) => karaFunLyricFrame(timing, time).pages.map(({ page }) => page.id);
+  assert.deepEqual(ids(3), [0, 1, 2, 3]);
+  assert.deepEqual(ids(8), [1, 2, 3, 4]);
+  assert.deepEqual(ids(40), []);
+  assert.deepEqual(ids(3), [0, 1, 2, 3]);
+});

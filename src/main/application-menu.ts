@@ -59,6 +59,8 @@ export type WorkspaceMenuContext = {
   canStop: boolean;
   performanceActive: boolean;
   canSeek: boolean;
+  canNavigateBack: boolean;
+  canNavigateForward: boolean;
   canMoveQueueUp: boolean;
   canMoveQueueDown: boolean;
   canPromoteQueue: boolean;
@@ -68,6 +70,7 @@ export type WorkspaceMenuContext = {
 export const INITIAL_WORKSPACE_MENU_CONTEXT: WorkspaceMenuContext = {
   busy: false, modal: false, videoImportBlocked: false, canPlay: false, canStop: false, performanceActive: false, canSeek: false,
   canMoveQueueUp: false, canMoveQueueDown: false, canPromoteQueue: false, canRemoveQueue: false,
+  canNavigateBack: false, canNavigateForward: false,
 };
 
 type ShortcutLabel = Pick<MenuItemConstructorOptions, 'label' | 'accelerator' | 'registerAccelerator' | 'sublabel'>;
@@ -146,6 +149,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' },
     { label: 'Manage Files and Folders…', enabled: fileEnabled, click: () => dispatch('manageFiles') },
     { label: 'Remove Folder…', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('removeFolder') },
+    { label: 'Refresh Local Library', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('refreshLocalLibrary') },
     { label: 'Refresh Discover Metadata', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('refreshDiscover') },
     { type: 'separator' },
     shortcutItem('Save Session As…', 'backupShow', fileEnabled),
@@ -233,6 +237,11 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     shortcutItem('Forward 60 Seconds', 'seekForwardMinute', fileEnabled && context.canSeek),
   ] });
   result.push({ label: 'Window', submenu: [
+    { ...displayShortcut('Back', 'Alt+ArrowLeft', platform, options.macMenuSublabels === true),
+      enabled: !context.busy && context.canNavigateBack, click: () => dispatch('navigateBack') },
+    { ...displayShortcut('Forward', 'Alt+ArrowRight', platform, options.macMenuSublabels === true),
+      enabled: !context.busy && context.canNavigateForward, click: () => dispatch('navigateForward') },
+    { type: 'separator' },
     { role: 'minimize' }, { role: 'close' }, { type: 'separator' },
     { label: 'Show Host Window', click: () => dispatch('showHostWindow') },
     shortcutItem('Toggle Host Full Screen', 'toggleHostFullscreen'),

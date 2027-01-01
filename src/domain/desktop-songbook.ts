@@ -12,12 +12,13 @@ export type DesktopSongbookPlaylist = {
   id: string;
   name: string;
   starred: boolean;
+  shared?: true;
   tracks: DesktopSongbookTrack[];
 };
 
 export type DesktopSongbookView =
   | { state: 'signed-out'; message?: string }
-  | { state: 'ready' | 'offline'; name: string; playlists: DesktopSongbookPlaylist[]; refreshedAt?: number; remembered: boolean; message?: string };
+  | { state: 'ready' | 'offline'; name: string; playlists: DesktopSongbookPlaylist[]; refreshedAt?: number; remembered: boolean; message?: string; accountKey?: string };
 
 export type DesktopSongbookLogin = { identifier: string; password: string; remember: boolean };
 export type DesktopSongbookBridge = {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { undatedLocalResultIds } from '../../src/renderer/SongResults';
-import { unifiedSongResults, RESULT_PROVIDER_COLORS } from '../../src/renderer/unified-song-results';
+import { unifiedSongResults, RESULT_PROVIDER_COLORS, RESULT_PROVIDER_INK } from '../../src/renderer/unified-song-results';
 import type { KaraFunSearchReply } from '../../src/domain/karafun';
 import { createInitialState } from '../../src/domain';
 import { unifiedLibrary, type LibraryCatalogTrack } from '../../src/domain/unified-library';
@@ -88,7 +88,14 @@ test('saved YouTube recordings remain selectable; discovery is last even when so
 });
 test('provider colors retain explicit identities and distinguish imported files from online recordings', () => {
   const rows = unifiedSongResults([{ id: 'file', title: 'A', artist: 'B', rating: 'clean' }, { id: 'yt', title: 'Y', artist: 'Z', rating: 'unrated', source: { provider: 'youtube', videoId: 'Abcdefghijk' } }, { id: 'kn', title: 'K', artist: 'N', rating: 'unrated', source: { provider: 'youtube', videoId: 'Abcdefghijl', brandSlug: 'TheProperVolume' } }], new Set(['file', 'yt', 'kn']), { karaFunConnected: false, sort: 'import-oldest' });
-  assert.deepEqual(rows.map(row => RESULT_PROVIDER_COLORS[row.resultProvider]), ['#601CE9', '#007bff', '#30070d']);
+  assert.deepEqual(rows.map(row => RESULT_PROVIDER_COLORS[row.resultProvider]), ['#601CE9', '#fb7f3f', '#ff0033']);
+  assert.equal(RESULT_PROVIDER_COLORS.dropbox, '#0061fe');
+  assert.equal(RESULT_PROVIDER_COLORS['google-drive'], '#0EBC5F');
+  assert.equal(RESULT_PROVIDER_COLORS.ftp, '#000000');
+  assert.deepEqual(RESULT_PROVIDER_INK, {
+    local: '#FFFFF3', dropbox: '#FFFFF3', 'google-drive': '#FFFFF3', ftp: '#00FF41', youtube: '#FFFFF3', karaokenerds: '#000000',
+    karafun: '#FFFFF3', partytyme: '#000000', singa: '#000000', sunfly: '#000000', stingray: '#000000',
+  });
   assert.equal(RESULT_PROVIDER_COLORS.karafun, '#d5167a');
   assert.equal(RESULT_PROVIDER_COLORS.partytyme, '#FACC15');
 });

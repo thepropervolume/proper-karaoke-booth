@@ -1,7 +1,20 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { knownTracks, recentTrackDay, recentTrackRange } from '../../src/domain/latest-tracks';
+import { compareLatestTracks, knownTracks, recentTrackDay, recentTrackRange } from '../../src/domain/latest-tracks';
 import { parseSettings } from '../../src/domain/settings';
+
+test('Latest puts filesystem batches first, newest file first, with deterministic legacy date fallback', () => {
+  const local = (id: string, localImportTime?: number, localFileTime?: number, date = '') => ({
+    song: { id, title: id, resultProvider: 'local', localImportTime, localFileTime }, date,
+  });
+  const rows = [
+    { song: { id: 'online', title: 'Song', resultProvider: 'karaokenerds' }, date: '2026-12-31' },
+    local('legacy', undefined, undefined, '2026-11-01'), local('first', 10, 30), local('newer', 10, 40),
+    local('next batch', 20, 5), local('legacy 2', undefined, undefined, '2026-11-20'),
+  ];
+  assert.deepEqual(rows.sort(compareLatestTracks).map(row => row.song.id),
+    ['next batch', 'newer', 'first', 'legacy 2', 'legacy', 'online']);
+});
 
 const today = Date.parse('2026-12-03T13:00:00Z');
 

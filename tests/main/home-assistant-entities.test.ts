@@ -47,6 +47,7 @@ test('Discover refresh is an independent, configurable host button without room 
   assert.equal(button(true)?.type,'button');
   assert.equal(button(true)?.name,'Refresh Discover Metadata');
   assert.deepEqual(opts.command(id,'press'),{operation:{operation:'library.refresh'}});
+  assert.deepEqual(opts.command('refresh_local_library','press'),{operation:{operation:'library.refresh-local'}});
   assert.throws(() => opts.command(id,'true'));
   await writeFile(file,defaultEntityYaml().replace(/(refresh_discover_metadata:\s+- name: "Refresh Discover Metadata"\s+enabled: )true/,'$1false'));
   await opts.load();

@@ -51,8 +51,8 @@ export function KaraFunMixControl({ bridge, generation }: { bridge: KaraFunMixBr
   }
 
   return <>
-    <Tooltip placement="above" text={current ? 'Vocal Mix — adjust vocal and instrumental levels' + (modified ? ' · Adjusted for this song' : '') : 'Vocal Mix is available during playback with separate audio stems'}>
-      <button ref={trigger} type="button" className="icon-button transport-setting" aria-label="Vocal Mix" aria-haspopup="dialog"
+    <Tooltip placement="above" text={current ? 'Adjust audio levels' + (modified ? ' · Adjusted for this song' : '') : 'Audio Levels are available during playback with separate audio stems'}>
+      <button ref={trigger} type="button" className="icon-button transport-setting" aria-label="Audio Levels" aria-haspopup="dialog"
         data-modified={modified || undefined} aria-disabled={!current || undefined} popoverTarget={current ? id : undefined} onClick={position}>
         <Icon name="vocal-mix" />
       </button>
@@ -78,11 +78,11 @@ function KaraFunMixChannels({ status, bridge, titleId, onClose }: {
       // Replies from an older drag position must not move the slider backwards.
       if (sequence.current === intent) setDraft(confirmed);
     } catch (reason) {
-      if (sequence.current === intent) { setDraft(status); setError(reason instanceof Error ? reason.message : 'Could not adjust this channel. Reopen Vocal Mix.'); }
+      if (sequence.current === intent) { setDraft(status); setError(reason instanceof Error ? reason.message : 'Could not adjust this channel. Reopen Audio Levels.'); }
     } finally { if (sequence.current === intent) pending.current = false; }
   };
   return <>
-    <header><h2 id={titleId}>Vocal Mix</h2><button type="button" className="karafun-mix-close" aria-label="Close Vocal Mix" onClick={onClose}>×</button></header>
+    <header><h2 id={titleId}>Audio Levels</h2><button type="button" className="karafun-mix-close" aria-label="Close Audio Levels" onClick={onClose}>×</button></header>
     <div className="karafun-mix-channels">{KARAFUN_STEM_ROLES.filter(role => draft.stems.some(stem => stem.role === role)).map(role => {
       const stems = draft.stems.filter(stem => stem.role === role);
       return <div role="group" aria-label={KARAFUN_ROLE_LABELS[role]} key={role}>

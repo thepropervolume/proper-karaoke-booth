@@ -1,0 +1,21 @@
+.settings-dialog.playlist-save:not(.settings-dialog--preferences) {
+  width: min(32rem, calc(100vw - 2rem));
+  padding: 0;
+}
+.settings-dialog.playlist-save h2 { padding: 1rem 1.25rem 0; }
+.settings-dialog.playlist-save .playlist-save-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .875rem;
+  padding: 1rem 1.25rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.playlist-save-body :is(label, select, input) { min-width: 0; width: 100%; }
+.playlist-save-body > button { justify-self: start; }
+.settings-dialog.playlist-save .playlist-save-body .muted { font-size: .875rem; }
+@media (max-height: 640px) {
+  .settings-dialog.playlist-save .playlist-save-body { gap: .65rem; padding-block: .8rem; }
+  .settings-dialog.playlist-save .settings-actions { padding-block: .7rem; }
+}
+.settings-dialog.playlist-save .settings-actions { flex-wrap: wrap; flex-shrink: 0; }

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { HistoryEntry } from '../domain/collections';
 import type { ShowReportDetails, ShowReportPage, ShowReportPeriod } from '../domain/show-reports';
-import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
+import { CollectionTracks } from './CollectionTracks';
+import { useNavigationField } from './workspace-history';
 
 export type ShowReportsBridge = {
   page: (period: ShowReportPeriod, page: number) => Promise<ShowReportPage>;
@@ -13,16 +14,15 @@ const formats = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const minutes = (ms: number) => formats.format(ms / 60_000);
 
-export function ShowReportsPanel({ bridge, history, onOpenTrack }: {
+export function ShowReportsPanel({ bridge, history }: {
   bridge: ShowReportsBridge | undefined;
   history?: readonly HistoryEntry[];
-  onOpenTrack?: OpenHostTrack;
 }) {
-  const [period, setPeriod] = useState<ShowReportPeriod>('all');
-  const [page, setPage] = useState(0);
+  const [period, setPeriod] = useNavigationField<ShowReportPeriod>('reportPeriod','all');
+  const [page, setPage] = useNavigationField('reportPage',0);
   const [data, setData] = useState<ShowReportPage | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [trackPage, setTrackPage] = useState(0);
+  const [selected, setSelected] = useNavigationField<string | null>('reportSelection',null);
+  const [trackPage, setTrackPage] = useNavigationField('reportTrackPage',0);
   const [details, setDetails] = useState<ShowReportDetails | null>(null);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState(false);
@@ -94,12 +94,10 @@ export function ShowReportsPanel({ bridge, history, onOpenTrack }: {
             </div>
             {expanded && (trackError ? <p role="status">Could not read the songs. Try refreshing.</p> :
               !details ? <p role="status">Loading songs…</p> : <>
-                <ul aria-label="Songs played">
-                  {details.tracks.map(track => <li key={track.id}>
-                    <strong><HostTrackTitle track={{ versionId: versionsByGeneration.get(track.id), title: track.title, artist: track.artist }}
-                      onOpen={onOpenTrack} /></strong>{track.artist ? ` · ${track.artist}` : ''} · <code>{track.songId}</code>
-                  </li>)}
-                </ul>
+                <CollectionTracks columns={[{label:'Song ID',width:155}]} entries={details.tracks.map(track => ({
+                  key:track.id, versionId:versionsByGeneration.get(track.id), title:track.title, artist:track.artist,
+                  cells:[<code key="id" title={track.songId}>{track.songId}</code>],
+                }))} />
                 <ReportPaging page={details.page} count={details.pageCount} change={setTrackPage} label="Songs" />
               </>)}
           </div>;

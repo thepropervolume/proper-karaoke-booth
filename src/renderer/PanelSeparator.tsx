@@ -19,7 +19,7 @@ export function PanelSeparator({ label, orientation, value, minimum, maximum, re
     onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) { const next = drag.current.current; drag.current = null; onCommit(next); } }}
     onDoubleClick={() => { const next = clamp(defaultValue); onChange(next); onCommit(next); }}
     onKeyDown={event => { const positive = orientation === 'vertical' ? 'ArrowRight' : 'ArrowDown', negative = orientation === 'vertical' ? 'ArrowLeft' : 'ArrowUp';
-      if (![positive, negative, 'Home', 'End'].includes(event.key)) return;
+      if (event.altKey || ![positive, negative, 'Home', 'End'].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation(); const next = clamp(event.key === 'Home' ? minimum : event.key === 'End' ? maximum : value + (event.key === positive ? 1 : -1) * (reverse ? -1 : 1) * (event.shiftKey ? 32 : 8)); onChange(next); onCommit(next);
     }}><span aria-hidden="true" /></div>;
 }

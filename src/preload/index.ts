@@ -194,6 +194,8 @@ contextBridge.exposeInMainWorld('tpv', {
     return () => ipcRenderer.removeListener('host:timeline', listener);
   },
   getLibraryFilenames: () => ipcRenderer.invoke('host:get-library-filenames'),
+  localFolderGroups: () => ipcRenderer.invoke('host:local-folder-groups'),
+  refreshLocalLibrary: () => ipcRenderer.invoke('host:refresh-local-library'),
   getLibraryMediaEntries: () => ipcRenderer.invoke('host:get-library-media-entries'),
   getMissingLocalMedia: () => ipcRenderer.invoke('host:get-missing-local-media'),
   getLibraryMetadata: (ids: string[]) => ipcRenderer.invoke('host:get-library-metadata', ids),
@@ -209,6 +211,7 @@ contextBridge.exposeInMainWorld('tpv', {
   desktopSongbookRefresh: () => ipcRenderer.invoke('host:desktop-songbook-refresh'),
   desktopSongbookSignIn: (input: unknown) => ipcRenderer.invoke('host:desktop-songbook-sign-in', input),
   desktopSongbookSignOut: () => ipcRenderer.invoke('host:desktop-songbook-sign-out'),
+  savePlaylistSongs: (input: unknown) => ipcRenderer.invoke('host:save-playlist-songs', input),
   saveDiscoveredKjPick: (recording: unknown) => ipcRenderer.invoke('host:save-discovered-kj-pick', recording),
   exportPlaylist: (id: string) => ipcRenderer.invoke('host:export-playlist', id),
   previewPlaylist: () => ipcRenderer.invoke('host:preview-playlist'),

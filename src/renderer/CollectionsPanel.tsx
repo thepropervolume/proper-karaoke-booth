@@ -1,5 +1,6 @@
 import { RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useNavigationField } from './workspace-history';
 import type { CollectionsAction, CollectionsSnapshot } from '../domain/collections';
 import type { Singer } from '../domain/index';
 import { playlistTracks, type PlaylistAvailability, type PlaylistTrack } from '../domain/playlist-tracks';
@@ -14,9 +15,11 @@ import { ShowReportsPanel } from './ShowReportsPanel';
 import { DiscoverPanel } from './DiscoverPanel';
 import { Tooltip } from './Tooltip';
 import { Icon } from './Icon';
-import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
+import { CollectionTracks, useCollectionNavigation } from './CollectionTracks';
+import { ArtistBrowser, PinButton } from './LibraryNavigation';
+import { type OpenHostTrack } from './HostTrackTitle';
 
-export type CollectionView = 'playlists' | 'account-songbook' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
+export type CollectionView = 'queue' | 'playlists' | 'account-songbook' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
 export type CollectionSingerTarget = { view: 'playlists' | 'history'; singerId: string };
 const collectionViews = [
   ['playlists', 'Singer Playlists', 'Browse and manage playlists saved for individual singers.'],
@@ -26,6 +29,7 @@ const collectionViews = [
   ['kj', 'KJ Picks', 'Curate tracks you recommend for the show.'],
   ['discover', 'Discover', 'Browse songs by genre, style, and mood.'],
   ['artists', 'Artists', 'Browse your saved songs by artist.'],
+  ['queue', 'Queue', 'Manage the current singing order.'],
   ['history', 'History', 'See completed and skipped performances.'],
   ['reports', 'Show Reports', 'Review show totals and individual show summaries.'],
 ] as const;
@@ -40,6 +44,7 @@ const playlistTrackStatus: Record<Exclude<PlaylistTrack['status'], 'available'>,
 };
 
 type Props = {
+  queue?: React.ReactNode;
   view: CollectionView;
   singerTarget?: CollectionSingerTarget;
   setView(view: CollectionView): void;
@@ -63,7 +68,8 @@ type Props = {
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, playlistAvailability, selectedVersionId, busy, mutate, refreshCollections, selectVersion, onOpenTrack, accountSongbook, discover }: Props) {
+export function CollectionsPanel({ queue, view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, playlistAvailability, selectedVersionId, busy, mutate, refreshCollections, selectVersion, onOpenTrack, accountSongbook, discover }: Props) {
+  const navigation = useCollectionNavigation();
   const versions = playlistAvailability.availableVersions;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -79,9 +85,9 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
     }
     return groups;
   }, [latest]);
-  const [playlistId, setPlaylistId] = useState('');
-  const [playlistSearch, setPlaylistSearch] = useState('');
-  const [playlistSinger, setPlaylistSinger] = useState(singerTarget?.view === 'playlists' ? singerTarget.singerId : '');
+  const [playlistId, setPlaylistId] = useNavigationField('playlistId', '');
+  const [playlistSearch, setPlaylistSearch] = useNavigationField('playlistSearch', '');
+  const [playlistSinger, setPlaylistSinger] = useNavigationField('playlistSinger', singerTarget?.view === 'playlists' ? singerTarget.singerId : '');
   const [ownerId, setOwnerId] = useState('');
   const [name, setName] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -94,9 +100,9 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
   const pendingPlaylistFocus = useRef('');
   const eligibleSingers = singers.filter(singer => !singer.archived);
   const owner = eligibleSingers.find(singer => singer.id === ownerId);
-  const [artist, setArtist] = useState('');
-  const [historySinger, setHistorySinger] = useState(singerTarget?.view === 'history' ? singerTarget.singerId : '');
-  const [historySearch, setHistorySearch] = useState('');
+  const [artist, setArtist] = useNavigationField('artist', '');
+  const [historySinger, setHistorySinger] = useNavigationField('historySinger', singerTarget?.view === 'history' ? singerTarget.singerId : '');
+  const [historySearch, setHistorySearch] = useNavigationField('historySearch', '');
   const [exportBusy, setExportBusy] = useState(false);
   const [exportCleanup, setExportCleanup] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
@@ -115,12 +121,11 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
     !playlistAvailability.missingMedia.has(version.id) && sourceIsVisible(version, playlistAvailability.sourceVisibility));
   const searchTerm = playlistSearch.trim().toLocaleLowerCase();
   const matchesPlaylist = (name: string, singer: string) => `${name} ${singer}`.toLocaleLowerCase().includes(searchTerm);
-  const playlists = data.playlists.filter(p => p.singerId !== null && (!playlistSinger || p.singerId === playlistSinger)).map(p => ({ playlist: p,
-    singer: singers.find(s => s.id === p.singerId)?.name ?? 'Unknown singer',
+  const playlists = data.playlists.filter(p => p.id !== 'kj-picks' && (!playlistSinger || p.singerId === playlistSinger)).map(p => ({ playlist: p,
+    singer: !p.singerId ? 'This show' : singers.find(s => s.id === p.singerId)?.name ?? 'Unknown singer',
     count: data.items.filter(item => item.playlistId === p.id).length,
   })).filter(({ playlist: item, singer }) => matchesPlaylist(item.name, singer))
     .sort((a, b) => a.playlist.name.localeCompare(b.playlist.name) || a.singer.localeCompare(b.singer));
-  const artists = [...new Set(versions.map(v => v.artist.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const history = useMemo(() => view === 'history' ? historyView(data.history, historySearch, historySinger) : [], [view, data.history, historySearch, historySinger]);
   const applyExportResult = (result: HistoryExportResult) => {
     setExportCleanup(result.status === 'cleanup-needed');
@@ -200,15 +205,17 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
           {discover.refreshing ? <span className="spinner" aria-hidden="true" /> : <Icon name="refresh" />}
         </button>
       </Tooltip>
+      {navigation && <PinButton navigation={navigation} link={{ kind: 'collection', id: view, label: collectionViews.find(row => row[0] === view)![1] }} />}
     </div>
     <nav className="collections-nav" aria-label="Collection views">
-      {collectionViews.map(([id, label, hint]) => <Tooltip key={id} text={hint}>
+      {collectionViews.map(([id, label, hint]) => <Tooltip key={id} text={hint} hoverOnly>
         <button type="button" aria-label={label} aria-pressed={view === id} onClick={() => setView(id)}>
           {id === 'latest' ? <>Latest<span className="collection-long-label"> Tracks</span></> :
             id === 'reports' ? <><span className="collection-long-label">Show </span>Reports</> : label}
         </button>
       </Tooltip>)}
     </nav>
+    {view === 'queue' && queue}
     {view === 'account-songbook' && <DesktopSongbookPanel {...accountSongbook} busy={busy} />}
     {view === 'latest' && <section aria-label="Latest Tracks">
       {latestLoading && <p role="status">Checking recent tracks…</p>}
@@ -216,11 +223,10 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
       {!latestLoading && !latest.length && <p className="empty">No new tracks found.</p>}
       {[...latestGroups].map(([provider, tracks]) => <section key={provider} aria-label={RESULT_PROVIDER_LABELS[provider]}>
         <h3>{RESULT_PROVIDER_LABELS[provider]}</h3>
-        {tracks.map(({ song, date }) => <div className="track-row" key={song.id}>
-          <div><strong><HostTrackTitle track={{ versionId: song.persisted ? song.id : undefined, title: song.title, artist: song.artist, result: song }}
-            onOpen={onOpenTrack} /></strong><small>{song.artist || 'Unknown artist'} · <time dateTime={date}>{date}</time></small></div>
-          <button type="button" onClick={() => findLatestTrack(song)} aria-label={`Find ${song.title} in Song Library`}>Find in Library</button>
-        </div>)}
+        <CollectionTracks entries={tracks.map(({ song }) => ({
+          key: song.id, result: song, title: song.title, artist: song.artist,
+          cells: [<button key="find" type="button" onClick={() => findLatestTrack(song)} aria-label={`Find ${song.title} in Song Library`}>Find in Library</button>],
+        }))} columns={[{label: 'Library', width: 130}]} />
       </section>)}
       {loadMoreLatest && <button type="button" disabled={latestLoading} onClick={loadMoreLatest}>More Karaoke Nerds Tracks</button>}
     </section>}
@@ -293,41 +299,38 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
       </div> : <h3>KJ Picks</h3>}
       <p className="muted">Select a song in the library to add it here.</p>
       <button disabled={busy || !playlist || !canAddSelected} onClick={() => void mutate({ type: 'add', playlistId: currentPlaylistId, versionId: selectedVersionId })}>Add selected song</button>
-      {tracks.map((track, index) => <div className="track-row playlist-track" data-status={track.status} key={track.id}>
-        <div>
-          <strong>{track.title ? <HostTrackTitle track={{ versionId: track.id, title: track.title, artist: track.artist }}
-            onOpen={onOpenTrack} /> : 'Unavailable track'}</strong>
-          {track.title && <small>{track.artist || 'Unknown artist'}</small>}
-          {track.status !== 'available' && <small>{playlistTrackStatus[track.status]}</small>}
-        </div>
-        <div>
-          <button type="button" disabled={track.status !== 'available'} onClick={() => selectVersion(track.id)}>Select</button>
+      {playlist && navigation && <PinButton navigation={navigation} link={{kind:'playlist', id:playlist.id, label:playlist.name}} />}
+      <CollectionTracks columns={[{ label: 'Playlist actions', width: 285 }]} entries={tracks.map((track, index) => ({
+        key: track.id, versionId: track.id, title: track.title || 'Unavailable track', artist: track.artist, readOnly: track.status !== 'available',
+        cells: [<React.Fragment key="actions">
+          {track.status !== 'available' ? playlistTrackStatus[track.status] :
+            <button type="button" onClick={() => selectVersion(track.id)}>Select</button>}
           <button type="button" disabled={busy} onClick={() => void mutate({ type: 'remove', playlistId: currentPlaylistId, versionId: track.id })}
             aria-label={`Remove ${track.title || `saved track ${index + 1}`} from ${playlist?.name ?? 'playlist'}`}>Remove</button>
-        </div>
-      </div>)}
+        </React.Fragment>],
+      }))} />
       {playlist && !tracks.length && <p className="empty">This playlist is empty.</p>}
     </>}
-    {view === 'artists' && <><label>Artist<select value={artist} onChange={e => setArtist(e.target.value)}><option value="">Choose an artist</option>{artists.map(a => <option value={a} key={a}>{a}</option>)}</select></label>
-      {versions.filter(v => artist && v.artist.trim() === artist).map(song => <div className="track-row" key={song.id}>
-        <strong><HostTrackTitle track={{ versionId: song.id, title: song.title, artist: song.artist }} onOpen={onOpenTrack} /></strong>
-        <button type="button" onClick={() => selectVersion(song.id)}>Select</button>
-      </div>)}
-      {!artists.length && <p className="empty">No artist metadata is available.</p>}
+    {view === 'artists' && navigation && <>
+      <ArtistBrowser navigation={navigation} versions={versions} artist={artist} onSelect={setArtist} />
+      {artist && <CollectionTracks key={artist} entries={versions.filter(v => v.artist.trim() === artist).map(v => ({
+        key: v.id, versionId: v.id, title: v.title, artist: v.artist,
+      }))} />}
     </>}
     {view === 'discover' && <DiscoverPanel {...discover} busy={busy} />}
-    {view === 'reports' && <ShowReportsPanel bridge={window.tpv.showReports} history={data.history} onOpenTrack={onOpenTrack} />}
+    {view === 'reports' && <ShowReportsPanel bridge={window.tpv.showReports} history={data.history} />}
     {view === 'history' && <><p className="muted">Shows completed and skipped performances recorded since history became available; earlier performances are not included.</p>
+      <div className="history-filters">
       <label>Search history<input type="search" value={historySearch} maxLength={200} placeholder="Singer, artist or title" onChange={e => setHistorySearch(e.target.value)} /></label>
       <label>Filter by singer<select value={historySinger} onChange={e => setHistorySinger(e.target.value)}><option value="">All singers</option>{singers.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
+      </div>
       <p className="muted">Export the matching saved history to a new CSV file. Formula-like text is prefixed with an apostrophe to reduce spreadsheet risk; saving or reopening it may remove that protection.</p>
       <button type="button" onClick={() => void exportHistory()} disabled={busy || exportBusy || exportCleanup || !history.length}>Export matching history…</button>
       {exportCleanup && <button type="button" onClick={() => void retryExportCleanup()} disabled={exportBusy}>Retry export cleanup</button>}
       {exportMessage && <p role="status">{exportMessage}</p>}
-      {history.map(item => <div className="track-row" key={item.generationId}><div>
-        <strong><HostTrackTitle track={{ versionId: item.versionId, title: item.title, artist: item.artist }} onOpen={onOpenTrack} /></strong>
-        <small>{item.singer || 'Unassigned'}{item.artist ? ` · ${item.artist}` : ''} · {item.outcome} · {new Date(item.at).toLocaleString()}</small>
-      </div></div>)}
+      <CollectionTracks columns={[{label:'Singer',width:120},{label:'Performed',width:186},{label:'Outcome',width:100}]}
+        entries={history.map(item => ({ key:item.generationId, versionId:item.versionId, title:item.title, artist:item.artist,
+          cells:[item.singer || 'Unassigned', new Date(item.at).toLocaleString(), item.outcome] }))} />
       {!history.length && <p className="empty">{data.history.length ? 'No performances match the current search and singer filter.' : 'No completed or skipped performances yet.'}</p>}
     </>}
   </section>;

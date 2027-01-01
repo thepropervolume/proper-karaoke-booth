@@ -69,11 +69,21 @@ function cellText(field: LibraryResultField, value: string | number | null | und
   return String(value);
 }
 
-export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOpenTrack, star, listRef, columns,
+export type ResultEntry = SongResult & {
+  entryKey?: string; extraCells?: React.ReactNode[]; requestId?: string;
+  readOnlyEntry?: boolean; onFind?: (trigger: HTMLButtonElement) => void;
+};
+const keyFor = (row: ResultEntry) => row.entryKey ?? row.id;
+
+export function SongResults({ rows, extraColumns = [], onDragTracks, onMove, onDelete, selected, onSelect, onQueue, onContext, onOpenTrack, star, listRef, columns,
   columnChoices, filenames, cachedVideoIds, readMetadata, readDates, metadataRevision, missingMedia, newTrackIds, onBrowseArtist, onBrowseBrand,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage, searching }: {
-  rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
-  onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
+  extraColumns?: readonly { label: string; width: number }[];
+  onDragTracks?(event: React.DragEvent, rows: ResultEntry[]): void;
+  onMove?(id: string, target: string, after: boolean): void;
+  onDelete?(id: string): void;
+  rows: readonly ResultEntry[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
+  onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata, selection?: ResultEntry[]): void;
   onOpenTrack?: OpenHostTrack;
   onBrowseArtist(artist: string): void;
   onBrowseBrand(browse: Extract<LibraryBrowse, { kind: 'brand' }>): void;
@@ -121,7 +131,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     }).map(row => Number(row.dataset.songIndex));
     const next = pageSelection(index, direction, visible, orderedRows.length);
     // The new row may not be drawn yet, and only a drawn row can take focus.
-    flushSync(() => onSelect(orderedRows[next].id));
+    flushSync(() => selectIndex(next, false, index));
     focusRow(next);
     flushSync(measureRows);
   };
@@ -141,7 +151,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     if (row.resultProvider === 'karaokenerds' && (field !== 'duration' || !cachedCommunityVideos.has(row.id))) return;
     return values?.get(row.id);
   }, [cachedCommunityVideos]);
-  const sortColumn = useMemo(() => activeLibrarySort(sort), [sort]);
+  const sortColumn = useMemo(() => onMove ? null : activeLibrarySort(sort), [sort, onMove]);
   const dateSort = sortColumn?.field === 'date';
   const metadataSort = Boolean(sortColumn && !dateSort && localMetadataColumns.has(sortColumn.field));
   const dateIds = useMemo(() => dateSort ? undatedLocalResultIds(rows, filenames) : [], [dateSort, rows, filenames]);
@@ -163,10 +173,25 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     return [...local, ...community];
   }, [metadataSort, rows, columns, dateSort, simpleOrder, visibleStart, windowSize, filenames, sortColumn, cachedCommunityVideos]);
   const { values: metadata, loading } = useLibraryResultMetadata(metadataIds, metadataRevision, readMetadata);
-  const orderedRows = useMemo(() => metadataSort ? ordered(metadata) : simpleOrder, [metadataSort, metadata, ordered, simpleOrder]);
+  const orderedRows: readonly ResultEntry[] = useMemo(() => metadataSort ? ordered(metadata) : simpleOrder, [metadataSort, metadata, ordered, simpleOrder]);
+  const anchor = useRef('');
+  const [extent, setExtent] = useState('');
+  const drag = useRef('');
+  const first = anchor.current ? orderedRows.findIndex(r => keyFor(r) === anchor.current) : -1;
+  const last = extent ? orderedRows.findIndex(r => keyFor(r) === extent) : -1;
+  const active = first >= 0 && last >= 0 && orderedRows[last].id === selected;
+  const isSelected = (index: number) => active ? index >= Math.min(first, last) && index <= Math.max(first, last) : orderedRows[index].id === selected;
+  const selection = (index: number) => active && isSelected(index)
+    ? orderedRows.slice(Math.min(first, last), Math.max(first, last) + 1) : [orderedRows[index]];
+  function selectIndex(index: number, extend: boolean, origin: number) {
+    const row = orderedRows[index];
+    if (!extend || first < 0) anchor.current = keyFor(orderedRows[extend ? origin : index]);
+    setExtent(keyFor(row));
+    onSelect(row.id);
+  }
   // The selected and focused rows stay in the page when scrolled away, so focus and arrow keys keep working.
   const rowRanges = useMemo(() => renderedRowRanges(orderedRows.length, visibleStart, windowSize,
-    [selected, focusedId].map(id => id ? orderedRows.findIndex(row => row.id === id) : -1)), [orderedRows, visibleStart, windowSize, selected, focusedId]);
+    [active ? last : orderedRows.findIndex(row => row.id === selected), orderedRows.findIndex(row => keyFor(row) === focusedId)]), [orderedRows, visibleStart, windowSize, selected, focusedId, active, last]);
   const valuesFor = (field: LibraryResultField, row: SongResult) => resultValue(field, row, filenames[row.id], resultMetadata(field, row, dateSort && field === 'date' ? dates : metadata));
   const fieldLabels = useMemo(() => new Map(columnChoices.map(field => [field.id, field.label])), [columnChoices]);
   const openColumns = (event: React.SyntheticEvent) => {
@@ -179,7 +204,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
   // Keep the song and artist readable when a whole optional column is empty.
   const visibleColumns = columns.filter(field => !optionalMetadataColumns.has(field) ||
     rows.some(row => valuesFor(field, row)));
-  const layout = [...visibleColumns.map(column => isCustomLibraryResultField(column) ? { min: 112, flex: 0.8 } : columnsLayout[column]), { min: 40 }];
+  const layout = [...extraColumns.map(c => ({ min: c.width, flex: 0 })), ...visibleColumns.map(column => isCustomLibraryResultField(column) ? { min: 112, flex: 0.8 } : columnsLayout[column]), { min: 40 }];
   const grid = layout.map(({ min, flex }) => flex ? `minmax(${min}px, ${flex}fr)` : `${min}px`).join(' ');
   const gridWidth = layout.reduce((width, { min }) => width + min + 8, 16);
   return <div className="library-results-frame">
@@ -191,8 +216,10 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     <div className="song-list__columns" role="group" aria-label="Sort or choose result columns"
       onContextMenu={openColumns}
       onKeyDown={event => { if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openColumns(event); }}>
+      {extraColumns.map(column => <strong key={column.label}>{column.label}</strong>)}
       {visibleColumns.map(field => {
         const name = fieldLabels.get(field) ?? field;
+        if (onMove) return <strong key={field} className="song-column-label">{name}</strong>;
         const direction = sortColumn?.field === field ? sortColumn.direction : null;
         const status = direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'unsorted';
         const hint = direction === 'desc' ? `Clear ${name} sorting and return to import order.` :
@@ -213,20 +240,52 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
     ...orderedRows.slice(start, end).map((row, offset) => {
       const index = start + offset;
       const missing = missingMedia?.has(row.id);
-      return <div key={`row-${row.id}`} className={`track-row song-option ${row.id === selected ? 'selected' : ''}`} data-provider={row.resultProvider} data-missing={missing || undefined}
+      return <div key={`row-${keyFor(row)}`} className={`track-row song-option ${isSelected(index) ? 'selected' : ''}`} data-provider={row.resultProvider} data-missing={missing || undefined}
       style={{ '--provider-color': RESULT_PROVIDER_COLORS[row.resultProvider],
         '--provider-ink': RESULT_PROVIDER_INK[row.resultProvider] } as React.CSSProperties} role="listitem" aria-setsize={orderedRows.length} aria-posinset={index + 1}
-      data-song-result data-song-index={index} onFocus={() => setFocusedId(row.id)} aria-current={row.id === selected || undefined} tabIndex={0}
-      onClick={() => onSelect(row.id)} onDoubleClick={() => { onSelect(row.id); if (!missing) onQueue(row); }}
-      onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY, resultMetadata('code', row, metadata)); }}
+      data-song-result data-song-index={index} onFocus={() => setFocusedId(keyFor(row))} aria-current={isSelected(index) || undefined} tabIndex={0}
+      draggable={!!onDragTracks && !row.readOnlyEntry}
+      onDragStart={event => { drag.current = row.requestId ?? ''; onDragTracks?.(event, selection(index)); }}
+      onDragEnd={() => { drag.current = ''; }}
+      onDragOver={event => {
+        if (!onMove || !drag.current || !row.requestId || row.requestId === drag.current) return;
+        event.preventDefault();
+        event.currentTarget.dataset.drop = event.clientY > event.currentTarget.getBoundingClientRect().top + event.currentTarget.offsetHeight / 2 ? 'after' : 'before';
+      }}
+      onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) delete event.currentTarget.dataset.drop; }}
+      onDrop={event => {
+        event.preventDefault();
+        const after = event.currentTarget.dataset.drop === 'after';
+        delete event.currentTarget.dataset.drop;
+        if (drag.current && row.requestId) onMove?.(drag.current, row.requestId, after);
+        drag.current = '';
+      }}
+      onClickCapture={event => {
+        if (event.shiftKey) {
+          event.preventDefault(); event.stopPropagation();
+          selectIndex(index, true, index);
+          focusRow(index);
+        }
+      }}
+      onClick={() => selectIndex(index, false, index)}
+      onDoubleClick={() => { selectIndex(index, false, index); if (!missing && !row.readOnlyEntry) onQueue(row); }}
+      onContextMenu={event => { event.preventDefault(); if (!isSelected(index)) selectIndex(index, false, index); onContext(row, event.clientX, event.clientY, resultMetadata('code', row, metadata), selection(index)); }}
       onKeyDown={event => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === 'Enter') { event.preventDefault(); if (!missing) onQueue(row); }
-        else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, resultMetadata('code', row, metadata)); }
-        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); focusRow(next); onSelect(orderedRows[next]?.id || ''); }
+        if (event.target !== event.currentTarget && !event.shiftKey) return;
+        if (event.key === 'Delete' && row.requestId && onDelete) { event.preventDefault(); if (!event.repeat) onDelete(row.requestId); }
+        else if (event.key === 'Enter') { event.preventDefault(); if (!missing && !row.readOnlyEntry) onQueue(row); }
+        else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, resultMetadata('code', row, metadata), selection(index)); }
+        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+          flushSync(() => selectIndex(next, event.shiftKey, index));
+          focusRow(next);
+        }
         else if ((event.key === 'PageDown' || event.key === 'PageUp') && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); pageFrom(index, event.key === 'PageDown' ? 1 : -1); }
       }}>
+      {row.extraCells?.map((cell,i) => <span key={i} className="song-option__cell collection-extra">{cell}</span>)}
       {visibleColumns.map(field => {
+        if (row.readOnlyEntry && !row.persisted && field !== 'title' && field !== 'artist') return <span key={field}>—</span>;
         if (field === 'format') {
           const format = libraryRecordingFormat(row, filenames[row.id]);
           const { label, help } = LIBRARY_RECORDING_FORMATS[format];
@@ -243,7 +302,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
           const catalogNumber = row.resultProvider === 'karafun' ? catalogNumberForLibraryResult(row) : '';
           return <span className="song-option__title" key={field}>
           <strong title={catalogNumber ? `${value} · ${catalogNumber}` : value}>
-            <HostTrackTitle track={{ title: row.title, artist: row.artist, versionId: row.persisted ? row.id : undefined, result: row }} onOpen={onOpenTrack} />
+            <HostTrackTitle track={{ title: row.title, artist: row.artist, versionId: row.persisted ? row.id : undefined, result: row.readOnlyEntry ? undefined : row, requestId: row.requestId }} onOpen={row.onFind ? (_, trigger) => row.onFind!(trigger) : onOpenTrack} />
           </strong>
           {newTrackIds?.has(row.id) && <span className="song-option__new badge">New</span>}
           {row.isDuet && <span className="song-option__duet badge">Duet</span>}
@@ -261,7 +320,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOp
         if (field === 'source') return <span className="song-option__cell song-option__source" data-field={field} key={field} title={value}>{value}</span>;
         return <span className="song-option__cell" data-field={field} key={field} title={value || undefined}>{value}</span>;
       })}
-      <span className="song-option__actions">{star(row)}</span>
+      <span className="song-option__actions">{!row.readOnlyEntry && star(row)}</span>
     </div>;
     })])}
     </div>

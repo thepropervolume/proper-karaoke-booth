@@ -150,3 +150,27 @@
 // Blank space stands in for rows that are not drawn. Scroll anchoring would shift the list when they are swapped.
 .library-results { scroll-padding-block-start: 32px; overflow-anchor: none; }
 .library-browse-filter { color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
+
+.collection-grid { min-width: 0; margin: 10px 0 16px; }
+.collection-grid .library-results { max-height: min(55vh, 620px); overflow: auto; }
+.collection-grid .song-list { display: block; min-width: var(--result-min-width); padding: 0; }
+.collection-grid .song-option + .song-option { margin-top: 0; }
+.collection-grid .collection-extra { display: flex; align-items: center; gap: 5px; overflow: hidden; white-space: nowrap; }
+.collection-extra button { min-height: 28px; padding: 2px 7px; }
+.collection-grid .song-option { height: 38px; }
+.song-option[draggable=true], .queue-row[draggable=true] { cursor: grab; user-select: none; }
+[data-queue-row][data-drop=before], .song-option[data-drop=before] { box-shadow: inset 0 3px var(--accent); }
+[data-queue-row][data-drop=after], .song-option[data-drop=after] { box-shadow: inset 0 -3px var(--accent); }
+.library-heading h2 { display: flex; align-items: center; gap: 8px; }
+.library-heading h2 .icon-button { vertical-align: middle; }
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-block: 12px;
+
+  label { flex: 1 1 14rem; min-width: 0; }
+  + .muted { margin-bottom: 10px; }
+}
