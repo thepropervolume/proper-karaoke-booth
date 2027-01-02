@@ -57,11 +57,20 @@ test('TPV Kit stems retain authored names and default gains across reset without
   const before = mixer.status()!;
   assert.equal(before.source, 'tpvkit');
   assert.deepEqual(before.stems.map(stem => [stem.label, stem.volume, stem.defaultVolume]), [
-    ['Original Instrumental', .65, .65], ['Guide Vocal · Lead Singer', .25, .25], ['Harmonies', 0, 0],
+    ['Original Instrumental', .65, .65], ['Lead Singer', .25, .25], ['Harmonies', 0, 0],
   ]);
   assert.equal(mixer.set({ generation: before.generation, stemId: 1, volume: 1 }).stems[1].volume, 1);
   assert.deepEqual(mixer.set({ generation: before.generation, reset: true }), before);
   active = song('new-performance');
   assert.equal(mixer.status()?.source, undefined);
   assert.deepEqual(mixer.status()?.stems.map(stem => stem.volume), [0, 0, 1, 1, 1, 1]);
+});
+
+test('Audio Levels shows human TPV Kit labels without filenames', () => {
+  const mixer = new KaraFunMixer(() => ({ generation:'show', versionId:'song', source:'tpvkit', stems:[
+    {id:0,role:'instrumental',name:'Instrumental.flac',voice:null},
+    {id:1,role:'lead',name:'Vocals.flac',voice:'Lead Vocals'},
+    {id:2,role:'backing',name:'Harmonies',voice:'Backing.ogg'},
+  ]}));
+  assert.deepEqual(mixer.status()?.stems.map(s => s.label),['Instrumental','Lead Vocals','Harmonies']);
 });

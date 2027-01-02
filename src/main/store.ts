@@ -3,6 +3,7 @@ import { normalize } from 'node:path';
 import { isMissingSongStatus, type MissingSongRequest, type MissingSongReview, type MissingSongStatus } from '../domain/missing-request';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import type { PlaylistDestination } from '../domain/playlist-transfer';
+import type { LocalPlaylistTarget } from '../domain/playlist-save';
 import type { ShowState } from '../domain';
 import { Collections } from './collections';
 import { addImportedPlaylistItem } from './imported-playlists';
@@ -122,6 +123,13 @@ export class Store<T> {
         removeDropbox.run(id);
       }
       this.writeState(state);
+    });
+  }
+
+  savePlaylistSelection(this: Store<ShowState>, state: ShowState, target: LocalPlaylistTarget, versionIds: readonly string[], additions: boolean) {
+    this.writeTransaction(() => {
+      if (additions) this.writeState(state);
+      this.collections.saveSelection(target, versionIds, state.singers, state.versions);
     });
   }
 

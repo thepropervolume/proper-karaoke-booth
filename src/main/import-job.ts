@@ -64,7 +64,7 @@ export class ImportJob<T = never> {
   }
   private changed(): void { const value = this.snapshot(); if (value) try { this.publish(value); } catch { /* UI notifications must not affect persistence. */ } }
   /** Paths must come from the main-process native picker, never from renderer input. */
-  start(kind: ImportSelection, paths: string[]): ImportProgress {
+  start(kind: ImportSelection, paths: string[], skip?: (path: string) => boolean): ImportProgress {
     if (this.controller) throw new Error('An import is already in progress.');
     if ((kind !== 'files' && kind !== 'folder') ||
         !Array.isArray(paths) || !paths.length || !paths.every(path => typeof path === 'string' && isAbsolute(path))) throw new Error('Invalid import selection.');
@@ -72,7 +72,7 @@ export class ImportJob<T = never> {
     this.controller = signal; this.results = [];
     this.progress = { jobId: randomUUID(), phase: 'scanning', discovered: 0, processed: 0, imported: 0, duplicates: 0, failed: 0, cancelled: 0, needsReview: 0, directoriesScanned: 0, skippedUnsupported: 0, current: null };
     this.changed();
-    this.completion = this.run(kind, [...paths], signal);
+    this.completion = this.run(kind, [...paths], signal, skip);
     return this.snapshot()!;
   }
   cancel(jobId: string): boolean {
@@ -148,7 +148,7 @@ export class ImportJob<T = never> {
     if (signal.aborted) throw new ImportCancelled();
     return this.commit(candidate.path, fingerprint, candidate.importDirectory, signal, sourceIdentity);
   }
-  private async run(kind: ImportSelection, paths: string[], controller: AbortController): Promise<ImportProgress> {
+  private async run(kind: ImportSelection, paths: string[], controller: AbortController, skip?: (path: string) => boolean): Promise<ImportProgress> {
     const state = this.progress!;
     let lastScanUpdate = 0;
     const onScan = (event: 'directory' | 'unsupported', name: string) => {
@@ -158,7 +158,7 @@ export class ImportJob<T = never> {
       if (now - lastScanUpdate >= 200) { lastScanUpdate = now; this.changed(); }
     };
     try {
-      for await (const candidate of candidates(kind, paths, controller.signal, onScan, this.conversion?.selectedExtensions)) {
+      for await (const candidate of candidates(kind, paths, controller.signal, onScan, this.conversion?.selectedExtensions, skip)) {
         if (controller.signal.aborted) throw new ImportCancelled();
         state.discovered++;
         if (candidate.error) {
@@ -193,7 +193,7 @@ export class ImportJob<T = never> {
 }
 
 async function* candidates(kind: 'files' | 'folder', paths: string[], signal: AbortSignal, onScan: (event: 'directory' | 'unsupported', name: string) => void,
-  selectedExtensions: readonly string[] = []): AsyncGenerator<Candidate> {
+  selectedExtensions: readonly string[] = [], skip?: (path: string) => boolean): AsyncGenerator<Candidate> {
   const paired = new Set(selectedExtensions.map(extension => `.${extension}`));
   const lyrics = new Set(['.cdg', '.lrc']);
   const stemKey = (path: string) => join(process.platform === 'win32' ? dirname(path).toLowerCase() : dirname(path), basename(path, extname(path)).toLowerCase());
@@ -208,9 +208,12 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
     return;
   }
   const stack: { path: string; root: string; importDirectory?: string }[] = paths.map(path => ({ path, root: path })).reverse();
+  const visited = new Set<string>();
   while (stack.length) {
     if (signal.aborted) throw new ImportCancelled();
     const directory = stack.pop()!;
+    if (visited.has(directory.path)) continue;
+    visited.add(directory.path);
     const label = (path: string) => { const part = relative(directory.root, path); return (part ? join(basename(directory.root), part) : basename(directory.root)).slice(0, 1024); };
     let dir;
     let importDirectory: string;
@@ -231,6 +234,7 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
         const entry = await dir.read();
         if (!entry) break;
         const path = join(directory.path, entry.name);
+        if (skip?.(path)) continue;
         if (entry.isDirectory()) stack.push({ path, root: directory.root, importDirectory });
         else if (entry.isFile()) {
           const extension = extname(entry.name).toLowerCase();

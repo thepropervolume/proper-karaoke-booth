@@ -7,7 +7,7 @@
   inset: 0;
   overflow: hidden;
   background: #090e18;
-  color: #f4f2e9;
+  color: #FFFFF3;
   font-family: var(--sq-font, "Nunito Sans", system-ui, sans-serif);
 }
 .singer-queue[hidden], .singer-queue [hidden] { display: none; }
@@ -201,7 +201,7 @@
   padding: 7px 12px;
   border-left: 3px solid #f68713;
   background: #1c1b30;
-  color: #f4f2e9;
+  color: #FFFFF3;
   font-size: 17px;
   font-weight: 800;
   overflow-wrap: anywhere;

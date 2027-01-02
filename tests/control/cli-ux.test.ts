@@ -125,14 +125,16 @@ test('Collections refresh and the original library refresh share one background 
   await serverFixture(async (_server, _d, profile) => {
     const run = (...args: string[]) => invoke(['--profile-dir', profile, ...args, '--json'], { access: fixtureAccess });
     for (const group of ['collections', 'library']) {
-      assert.match((await invoke([group, 'refresh', '--help'])).out, /Discover metadata/);
-      assert.equal((await invoke(['__complete', group, 'ref'])).out, 'refresh\n');
+      assert.match((await invoke([group, 'refresh', '--help'])).out, /Discover metadata.*rescan local files/s);
+      assert.equal((await invoke(['__complete', group, 'ref'])).out, group === 'library' ? 'refresh\nrefresh-local\n' : 'refresh\n');
       assert.equal((await run(group, 'refresh', 'unexpected')).code, 2);
       const result = await run(group, 'refresh');
       assert.equal(result.code, 0, result.err);
       assert.equal(JSON.parse(result.out).result.status, 'started');
     }
-    assert.deepEqual(operations, [{ operation: 'library.refresh' }, { operation: 'library.refresh' }]);
+    assert.equal((await run('library','refresh-local','unexpected')).code, 2);
+    assert.equal((await run('library','refresh-local')).code, 0);
+    assert.deepEqual(operations, [{ operation: 'library.refresh' }, { operation: 'library.refresh' }, {operation:'library.refresh-local'}]);
   }, { adapter: {
     getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
     applyOperation: operation => { operations.push(operation); return { status: 'started' }; },

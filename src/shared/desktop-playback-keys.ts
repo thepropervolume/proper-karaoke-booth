@@ -11,6 +11,12 @@ export function playbackArrowIsReserved(target: Element | null): boolean {
   ].join(','));
 }
 
+/** A closed manual popover still exists in the DOM and has a menu role. */
+export function playbackOverlayIsOpen(root: ParentNode): boolean {
+  return !!root.querySelector('dialog[open], [popover]:popover-open') ||
+    [...root.querySelectorAll('[role="menu"]')].some(menu => menu.getClientRects().length > 0);
+}
+
 export type PlaybackVolumeAction = 'mute' | 'volumeUp' | 'volumeDown';
 export type HardwarePlaybackAction = PlaybackVolumeAction | 'toggle' | 'play' | 'pause' | 'stop' | 'next' | 'previous';
 

@@ -27,7 +27,7 @@ const generation = flag(['--generation'], []);
 const scope = choice('--scope', ['track', 'singer']);
 const settingKeys = controlSettingsDefinitions(new URLSearchParams(), true).definitions.map(item => item.key);
 const shortcutKeys = SHORTCUT_ACTIONS.map(item => item.id);
-const refreshDiscover = leaf('Check Discover metadata and rematch the library in the background.');
+const refreshDiscover = leaf('Check Discover metadata and rematch saved songs. To rescan local files, use Refresh local library in Song Library.');
 export const setupKeys = ['path', 'api', 'live-photos', 'share-activity', 'launch'];
 export const setupFlags = ['no-changes', 'use-defaults', 'yes-to-all', 'no-to-all', 'global', 'local',
   ...setupKeys.flatMap(key => [key, 'no-' + key])];
@@ -54,6 +54,7 @@ export const grammar: Command = {
       'remove-folder': leaf('Choose a folder on the host and confirm recursive removal from the library.'),
       discover: leaf('Browse genres, styles and moods on the host.'),
       refresh: refreshDiscover,
+      'refresh-local': leaf('Rescan added folders and reapply saved filename templates to local recordings.'),
       search: { ...leaf('Search saved tracks and their recording formats, or continue with a cursor.', '[QUERY] [--cursor CURSOR] [--limit N]', [0, 2], [flag(['--cursor'], []), flag(['--limit'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
     } },
     collections: { summary: 'Update metadata used by Collections.', commands: {

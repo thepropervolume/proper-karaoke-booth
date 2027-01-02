@@ -132,9 +132,9 @@
 }
 
 @media (max-width: 850px) {
-  .app:is([data-discover], [data-singer-playlists]):not([data-library-hidden]) { --stacked-library-row: minmax(min(350px, 70vh), 1fr); }
-  .app[data-discover] > .main-panel { padding: 10px 12px; }
-  .app[data-discover] .main-panel h2 { font-size: 1.35rem; }
+  .app[data-collections]:not([data-library-hidden]) { --stacked-library-row: minmax(min(350px, 70vh), 1fr); }
+  .app[data-collections] > .main-panel { padding: 10px 12px; }
+  .app[data-collections] .main-panel h2 { font-size: 1.35rem; }
   .app .collections-heading { margin-bottom: 5px; }
   .app .collections-heading .icon-button { min-width: 32px; width: 32px; min-height: 32px; height: 32px; }
   .app[data-discover] .discover-panel { row-gap: 6px; }
@@ -145,12 +145,18 @@
 }
 
 @media (min-width: 680px) and (max-width: 850px) {
-  .app[data-discover] > .topbar { flex-wrap: nowrap; min-height: 52px; gap: 8px; padding-block: 5px; }
-  .app[data-discover] .topbar__actions { order: initial; width: auto; }
-  .app[data-discover] .topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .app[data-collections] > .topbar { flex-wrap: nowrap; min-height: 52px; gap: 8px; padding-block: 5px; }
+  .app[data-collections] .topbar__actions { order: initial; width: auto; }
+  .app[data-collections] .topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .app[data-discover] > .sidebar:not(:has(.room-share-card)) { flex-wrap: nowrap; }
   .app[data-discover] > .sidebar:not(:has(.room-share-card)) .global-search { flex: 0 0 150px; min-width: 0; }
   .app[data-discover] > .sidebar:not(:has(.room-share-card)) :is(.sidebar__workspace, .sidebar__host) { flex-wrap: nowrap; }
   .app[data-discover] > .sidebar:not(:has(.room-share-card)) .nav-item { font-size: .9rem; gap: 5px; padding-inline: 3px; }
   .app[data-discover] > .sidebar:not(:has(.room-share-card)) .nav-item svg { width: 16px; height: 16px; }
+}
+
+// Keep completed import details available in Library and Sources while browsing collections.
+.app[data-collections] .import-panel[data-phase='completed'] { display: none; }
+@media (max-width: 850px) {
+  .app > .sidebar:has(.room-share-card) .library-pins { grid-column: 1 / -1; min-width: 0; }
 }

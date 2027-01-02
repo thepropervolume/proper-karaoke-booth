@@ -1,5 +1,6 @@
 import { MAX_LATEST_TRACK_DAYS } from '../domain/latest-tracks';
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigationField, WorkspaceNavigation } from './workspace-history';
 import { APPEARANCE_FONTS, isAppearanceFont } from '../domain/appearance-font';
 import type { Settings } from '../domain/settings';
 import { isLibraryResultSort, type LibraryColumn } from '../domain/library-result-fields';
@@ -49,6 +50,10 @@ const groupForSection: Partial<Record<SettingsSection, SettingsSection>> = {
   'remote-host': 'queue', 'singer-display': 'displays', 'queue-display': 'displays',
   'home-assistant': 'integrations', api: 'advanced', cli: 'advanced', 'external-configuration': 'advanced',
 };
+export function preferenceGroupsFor(section: SettingsSection): Record<string, boolean> {
+  const target = settingsSectionAliases[section] ?? section;
+  return target === 'general' ? {} : { [groupForSection[target] ?? target]: true };
+}
 const homeAssistantKeywords = 'MQTT automation smart home discovery broker Mosquitto host port TLS username password bridge URL token device name connectivity live queue control key';
 
 
@@ -108,8 +113,9 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
       setSavingMetadata(false);
     }
   };
-  const [query, setQuery] = useState('');
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const navigation = React.useContext(WorkspaceNavigation);
+  const [query, setQuery] = useNavigationField('preferenceSearch', '');
+  const [openGroups, setOpenGroups] = useNavigationField<Record<string, boolean>>('preferenceGroups', {});
   const terms = preferenceSearchTerms(query);
   useEffect(() => { baseline.current!.appearance = value.appearance; setDraft(current => ({ ...current, appearance: value.appearance })); }, [value.appearance]);
   useEffect(() => { baseline.current!.hostZoom = value.hostZoom; setDraft(current => ({ ...current, hostZoom: value.hostZoom })); }, [value.hostZoom]);
@@ -133,11 +139,13 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     return () => element?.close();
   }, []);
   useEffect(() => {
-    if (initialSection === 'general') return;
+    if (initialSection === 'general' || navigation?.restoring.current) return;
     const target = settingsSectionAliases[initialSection] ?? initialSection;
-    const group = groupForSection[target] ?? target;
-    setQuery('');
-    setOpenGroups({ [group]: true });
+    // Workspace links update both fields atomically with the dialog route.
+    if (!navigation) {
+      setQuery('');
+      setOpenGroups(preferenceGroupsFor(initialSection));
+    }
     const frame = requestAnimationFrame(() => {
       const section = dialog.current?.querySelector(`[data-settings-section="${target}"]`);
       section?.scrollIntoView({ block: 'start' });
@@ -152,9 +160,14 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
     return Object.fromEntries((Object.keys(next) as (keyof Settings)[])
       .filter(key => JSON.stringify(next[key]) !== JSON.stringify(baseline.current![key])).map(key => [key, next[key]]));
   };
-  const leavePreferences = (navigate: () => void) => {
-    if (!savePending && (!Object.keys(draftPatch()).length || window.confirm('Leave Preferences and discard unsaved changes?'))) navigate();
-  };
+  const canLeave = () => !savePending &&
+    (!Object.keys(draftPatch()).length || window.confirm('Leave Preferences and discard unsaved changes?'));
+  React.useLayoutEffect(() => {
+    if (!navigation) return;
+    navigation.leavingPreferences.current = canLeave;
+    return () => { navigation.leavingPreferences.current = null; };
+  });
+  const leavePreferences = (navigate: () => void) => { if (canLeave()) navigate(); };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (savePending) return;

@@ -89,7 +89,7 @@ export function SongRatingDialog({ title, recordingKey, rating, canVote, onClose
         <div className="song-rating-dialog__hearts" ref={hearts} role="radiogroup" aria-label={ratingLabel} aria-describedby={`${id}-host-note`}
           onKeyDown={event => {
             const from = Number((event.target as HTMLElement).closest('[data-heart-value]')?.getAttribute('data-heart-value'));
-            if (!from || !['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+            if (event.altKey || !from || !['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
             const next = event.key === 'Home' ? 1 : event.key === 'End' ? 10 : Math.max(1, Math.min(10, from + (event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : -1)));
             choose(next); hearts.current?.querySelector<HTMLButtonElement>(`[data-heart-value="${next}"]`)?.focus();

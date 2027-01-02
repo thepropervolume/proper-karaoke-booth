@@ -79,6 +79,7 @@ button('resume_live_queue','Resume Live Queue',{resume:true});
 button('open_queue_link','Open Live Queue URL on host',{share:'openLink'});
 button('copy_queue_link','Copy Live Queue URL on host',{share:'copyLink'});
 button('copy_queue_qr','Copy Live Queue QR image on host',{share:'copyQr'});
+button('refresh_local_library', 'Refresh Local Library', { operation: { operation: 'library.refresh-local' } });
 button('refresh_discover_metadata', 'Refresh Discover Metadata', { operation: { operation: 'library.refresh' } });
 button('copy_controller_url','Copy controller URL on host',{operation:{operation:'controller.copy-url'}});
 button('view_live_controller','Open controller on host',{operation:{operation:'controller.open'}});

@@ -26,13 +26,30 @@ test('Show offers private-controller preferences and gates both URL actions on t
   assert.deepEqual(actions,['settings:remote-host','settings:remote-host','copyControllerUrl','viewLiveController']);
 });
 
+test('Window history offers Back and Forward through the host even inside Preferences', () => {
+  const actions: ApplicationMenuAction[] = [];
+  const windows = (back = false, forward = false, busy = false) => children(named(applicationMenu(
+    DEFAULT_SETTINGS, action => actions.push(action), 'win32',
+    { ...INITIAL_WORKSPACE_MENU_CONTEXT, modal: true, busy, canNavigateBack: back, canNavigateForward: forward }), 'Window'));
+  for (const [label, accelerator] of [['Back', 'Alt+Left'], ['Forward', 'Alt+Right']]) {
+    assert.equal(named(windows(), label).enabled, false);
+    assert.equal(named(windows(true, true, true), label).enabled, false);
+    const item = named(windows(label === 'Back', label === 'Forward'), label);
+    assert.equal(item.enabled, true);
+    assert.equal(item.accelerator, accelerator);
+    assert.equal(item.registerAccelerator, false);
+    item.click!(null as never, null as never, null as never);
+  }
+  assert.deepEqual(actions, ['navigateBack', 'navigateForward']);
+});
+
 test('native menus route desktop actions and mark saved View selections', () => {
   const actions: ApplicationMenuAction[] = [];
   const menu = applicationMenu({ ...DEFAULT_SETTINGS, appearance: 'day', accentColor: 'purple', fontFamily: 'serif', layout: 'library' },
     action => actions.push(action), 'linux', { ...INITIAL_WORKSPACE_MENU_CONTEXT, canPlay: true, canStop: true, performanceActive: true, canSeek: true }, true);
   assert.deepEqual(menu.map(item => item.label), ['File', 'Edit', 'Show', 'View', 'Playback', 'Window', 'Help']);
   for (const [top, labels] of [
-    ['File', ['Import Files…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Manage Files and Folders…', 'Remove Folder…', 'Refresh Discover Metadata', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
+    ['File', ['Import Files…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Manage Files and Folders…', 'Remove Folder…', 'Refresh Local Library', 'Refresh Discover Metadata', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
     ['Edit', ['Find Song', 'Preferences…']],
     ['View', ['My Sources', 'Account Songbook', 'Discover', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Toggle Mute', 'Volume Up', 'Volume Down',
@@ -50,7 +67,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
   const resources = children(named(children(named(menu, 'Help')), 'Resources'));
   for (const label of ['Download Mobile App', 'Download KaraStudio Desktop App'])
     named(resources, label).click!(null as never, null as never, null as never);
-  assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'manageFiles', 'removeFolder', 'refreshDiscover', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
+  assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'manageFiles', 'removeFolder', 'refreshLocalLibrary', 'refreshDiscover', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
     'showSources', 'showAccountSongbook', 'showDiscover', 'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'mute', 'volumeUp', 'volumeDown', 'seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute',
     'showHostWindow', 'toggleHostFullscreen',

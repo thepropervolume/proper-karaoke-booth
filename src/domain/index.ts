@@ -27,7 +27,7 @@ export type Rating = 'clean' | 'explicit' | 'unrated' | 'uncertain';
 export type Version = { id: string; title: string; artist: string; rating: Rating; removedFromLibrary?: true;
   source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
   metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean; hostAnnotations?: HostSongAnnotations;
-  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit' | 'cdg'; localDurationSeconds?: number;
+  releaseDate?: string; localAddedDate?: string; localImportTime?: number; localFileTime?: number; localFormat?: 'tpvkit' | 'cdg'; localDurationSeconds?: number;
   localLyricPairFormat?: LocalLyricPairFormat };
 
 /** Portable kits and directly played CDG songs are local media with a bounded duration. */

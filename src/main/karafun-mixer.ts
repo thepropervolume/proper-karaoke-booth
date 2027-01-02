@@ -27,7 +27,10 @@ export class KaraFunMixer {
       const voice = displayText(stem.voice);
       const name = active.source === 'tpvkit' ? displayText(stem.name) : undefined;
       const role = KARAFUN_ROLE_LABELS[stem.role];
-      const label = `${name || role}${totals(stem.role) > 1 ? ` ${ordinal}` : ''}${voice && voice !== name ? ` · ${voice}` : ''}`;
+      const fileName = /\.(flac|ogg|mp3|m4a|wav|aac|opus|aiff?)$/i;
+      const label = active.source === 'tpvkit'
+        ? ([voice, name].find(text => text && !fileName.test(text)) || role) + (totals(stem.role) > 1 ? ' ' + ordinal : '')
+        : `${name || role}${totals(stem.role) > 1 ? ` ${ordinal}` : ''}${voice && voice !== name ? ` · ${voice}` : ''}`;
       const defaultVolume = active.source === 'tpvkit' && validStemVolume(stem.defaultVolume) ? stem.defaultVolume : DEFAULT_KARAFUN_MIX[stem.role];
       return { id: stem.id, role: stem.role, label, volume: this.volumes.get(stem.id) ?? defaultVolume,
         ...(active.source === 'tpvkit' && { defaultVolume }) };
@@ -38,7 +41,7 @@ export class KaraFunMixer {
     const current = this.status();
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose a current audio channel.');
     const command = input as Record<string, unknown>;
-    if (!current || command.generation !== current.generation) throw new Error('The song changed. Reopen Vocal Mix.');
+    if (!current || command.generation !== current.generation) throw new Error('The song changed. Reopen Audio Levels.');
     const reset = command.reset === true;
     if (Object.keys(command).some(key => !(reset ? ['generation', 'reset'] : ['generation', 'stemId', 'volume']).includes(key)))
       throw new Error('Invalid audio mix command.');

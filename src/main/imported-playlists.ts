@@ -19,12 +19,16 @@ function directoryKey(directory: string): string {
   return flavor === win32 ? normalized.normalize('NFC').toLowerCase() : normalized;
 }
 
+export function importedDirectoryId(directory: string): string {
+  return 'imported-dir-' + createHash('sha256').update(directoryKey(directory)).digest('hex');
+}
+
 /** The group identity uses the selected root. Only its last component is used as a title. */
 export function addImportedPlaylistItem(db: DatabaseSync, id: string, directory?: string): void {
   let playlistId = IMPORTED_OTHER_ID;
   if (directory && pathFlavor(directory).isAbsolute(directory)) {
     const flavor = pathFlavor(directory);
-    playlistId = 'imported-dir-' + createHash('sha256').update(directoryKey(directory)).digest('hex');
+    playlistId = importedDirectoryId(directory);
     const name = flavor.basename(directory).trim().slice(0, 100) || 'Filesystem root';
     // Preserve the user's name when importing more tracks into the same folder.
     db.prepare('INSERT OR IGNORE INTO imported_playlists (id, name) VALUES (?, ?)').run(playlistId, name);

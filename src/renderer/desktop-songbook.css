@@ -1,6 +1,6 @@
 .desktop-songbook {
   margin-block: 20px;
-  max-inline-size: 56rem;
+  min-inline-size: 0;
 }
 .desktop-songbook-header {
   align-items: flex-start;
@@ -38,40 +38,21 @@
 .desktop-songbook-feedback {
   margin-block: 12px 16px;
 }
+.desktop-songbook-picker-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 16px;
+}
 .desktop-songbook-picker {
   display: grid;
   gap: 8px;
-  max-inline-size: 24rem;
-  margin-block: 16px;
-}
-.desktop-songbook-tracks {
-  list-style: none;
-  margin-block: 12px 20px;
-  padding: 0;
-}
-.desktop-songbook-track {
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-.desktop-songbook-track > div {
   min-inline-size: 0;
+  flex: 1 1 12rem;
+  max-inline-size: 24rem;
 }
-.desktop-songbook-track small {
-  display: block;
-}
-.desktop-songbook-track-title {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  color: var(--accent);
-  min-block-size: 36px;
-  overflow-wrap: anywhere;
-  padding-inline: 0;
-  text-align: start;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.desktop-songbook-track-title:hover {
-  background: transparent;
-  text-decoration-thickness: 2px;
+.desktop-songbook-picker select {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }

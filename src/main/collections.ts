@@ -6,6 +6,7 @@ import { MAX_PLAYLIST_ENTRIES, type PlaylistDestination } from '../domain/playli
 import { ensureImportedPlaylists, importedPlaylistsSnapshot } from './imported-playlists';
 import { ensurePerformanceSingers } from './schema-migrations';
 import { ensurePlaylistActivity } from './playlist-activity';
+import type { LocalPlaylistTarget } from '../domain/playlist-save';
 
 export { KJ_PICKS_ID };
 function validString(value: unknown, maximum = 500): value is string {
@@ -108,6 +109,42 @@ export class Collections {
     let added = 0;
     for (const versionId of versionIds) added += Number(add.run(playlistId, versionId).changes);
     return { playlistId, added };
+  }
+
+  /** Called inside the same Store transaction as any discovered recordings. */
+  saveSelection(target: LocalPlaylistTarget, versionIds: readonly string[],
+    singers: readonly { id: string; archived?: boolean }[], versions: readonly { id: string; source?: unknown; removedFromLibrary?: true }[]) {
+    this.assertWritable();
+    const active = new Set(singers.filter(s => !s.archived).map(s => s.id));
+    const available = new Map(versions.filter(v => !v.removedFromLibrary).map(v => [v.id, v]));
+    if (!versionIds.length || versionIds.length > MAX_PLAYLIST_ENTRIES || versionIds.some(id => !available.has(id)))
+      throw new Error('Select available library songs.');
+    if (target.kind === 'imported') {
+      if (!this.db.prepare('SELECT 1 FROM imported_playlists WHERE id = ?').get(target.id))
+        throw new Error('Imported playlist not found.');
+      const move = this.db.prepare('UPDATE imported_playlist_items SET playlist_id = ? WHERE version_id = ?');
+      for (const id of versionIds) {
+        if (available.get(id)?.source || !move.run(target.id, id).changes)
+          throw new Error('Only imported filesystem songs can move to an imported playlist.');
+      }
+      return;
+    }
+    let destination: string;
+    if (target.kind === 'playlist') {
+      const row = this.db.prepare('SELECT singer_id FROM playlists WHERE id = ?').get(target.id);
+      if (!row || (row.singer_id !== null && !active.has(String(row.singer_id)))) throw new Error('Playlist no longer available.');
+      destination = target.id;
+    } else if (target.kind === 'new' || target.kind === 'favorites') {
+      if (target.singerId !== null && !active.has(target.singerId)) throw new Error('Choose an active singer.');
+      const name = target.kind === 'new' ? target.name.trim() : 'Favorites';
+      const found = this.db.prepare('SELECT id FROM playlists WHERE singer_id IS ? AND name = ? COLLATE NOCASE ORDER BY rowid LIMIT 1')
+        .get(target.singerId, name);
+      if (found && target.kind === 'new') throw new Error('Choose a different playlist name.');
+      destination = found ? String(found.id) : randomUUID();
+      if (!found) this.db.prepare('INSERT INTO playlists (id, name, singer_id) VALUES (?, ?, ?)').run(destination, name, target.singerId);
+    } else throw new Error('Choose an available playlist.');
+    const add = this.db.prepare('INSERT OR IGNORE INTO playlist_items (playlist_id, version_id) VALUES (?, ?)');
+    for (const versionId of versionIds) add.run(destination, versionId);
   }
 
   /** IDs must resolve in the current show; no arbitrary paths or personal data cross this boundary. */
